@@ -1,0 +1,14 @@
+/* WELMITY brand tokens | v1.0 */
+:root {
+  --welmity-navy: #0B2D4A;
+  --welmity-teal: #008C8A;
+  --welmity-gold: #C6A86B;
+  --welmity-mint: #CFEDE9;
+  --welmity-pearl: #F6FAFA;
+  --welmity-slate: #475569;
+  --welmity-white: #FFFFFF;
+  --welmity-action: #007A78; /* darker teal for small white text */
+  --welmity-heading-font: Montserrat, Arial, sans-serif;
+  --welmity-body-font: Inter, Arial, sans-serif;
+  --welmity-radius: 12px;
+}

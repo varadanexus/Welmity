@@ -1,0 +1,1 @@
+Official user-supplied WELMITY raster logos. Use without alteration. The horizontal lockup is used on light backgrounds; the full signature is used for the About introduction. Original brand assets remain in resources/.

@@ -1,0 +1,12 @@
+import type {Metadata} from 'next';
+import Link from 'next/link';
+import {PublicPage,Notice} from '../../components/public-page';
+export const metadata:Metadata={title:'Service packages | Welmity',description:'Preview the proposed India patient coordination packages and their boundaries.'};
+const packages=[
+ {name:'Initial orientation',price:'Free',scope:'Process explanation, suitability screening and records checklist.',boundary:'No hospital comparison or travel booking.'},
+ {name:'Appointment coordination',price:'₹4,999',scope:'One case file, hospital request, appointment and estimate follow-up.',boundary:'Travel and in-city support excluded.'},
+ {name:'Essential travel',price:'₹14,999',scope:'Coordination plus invitation-letter follow-up, itinerary and pickup handoff.',boundary:'Third-party purchases billed separately.'},
+ {name:'Complete assistance',price:'₹24,999',scope:'Pre-arrival to discharge coordination, stay support and follow-up handover.',boundary:'Clinical responsibility remains with the hospital.'},
+ {name:'Premium concierge',price:'₹39,999',scope:'Priority coordination, family logistics, interpreter coordination and extended support.',boundary:'Availability and hours specified in contract.'}
+];
+export default function Page(){return <PublicPage eyebrow="INDIA / PATIENT COORDINATION" title="Support for every step." description="Start with free orientation, then choose the depth of coordination that fits your planned healthcare journey." cta={false}><section className="wrap section"><Notice>Illustrative fees from the proposed service model, for internal website review only. Not an offer or confirmed quotation. Final scope, taxes, refund terms and availability require approval.</Notice><div className="package-grid">{packages.map((p,i)=><article key={p.name} className="info-panel package-panel"><span className="eyebrow">{i===0?'ENTRY POINT':`TIER ${i}`}</span><h2>{p.name}</h2><strong className="package-price">{p.price}</strong><p>{p.scope}</p><p className="caption"><strong>Boundary:</strong> {p.boundary}</p><Link className="text-button" href="/plan">Prepare your checklist →</Link></article>)}</div><div className="guide-notice"><strong>Separate billing</strong><p>Coordination fees are separate from hospital treatment and third-party costs. No payments, service bookings or medical records are accepted in this development preview.</p></div></section></PublicPage>}

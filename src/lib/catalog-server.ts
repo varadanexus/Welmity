@@ -1,0 +1,28 @@
+import { specialties as editorialGuides } from './public-catalog';
+export type CareGuide = (typeof editorialGuides)[number];
+export type Provider = {slug:string;name:string;kind:'hospital'|'doctor';city:string;description:string;specialty_slugs:string[];website:string|null};
+// Public content only. The publishable key is not a privileged service-role key.
+async function readPublic<T>(table:string, query:string):Promise<T[]|null>{
+  const url=process.env.NEXT_PUBLIC_SUPABASE_URL;
+  const key=process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
+  if (!url || !key || !url.startsWith('https://') || !(key.startsWith('sb_publishable_')||key.split('.').length===3)) return null;
+  try {
+    const headers:Record<string,string>={apikey:key};
+    if (!key.startsWith('sb_publishable_')) headers.Authorization=`Bearer ${key}`;
+    const response=await fetch(`${url.replace(/\/$/,'')}/rest/v1/${table}?${query}`,{headers,cache:'no-store',signal:AbortSignal.timeout(5000)});
+    if(!response.ok)return null;
+    const data:unknown=await response.json();
+    return Array.isArray(data)?data as T[]:null;
+  } catch {return null;}
+}
+export async function getCareCatalog():Promise<{source:'local-preview'|'supabase'|'unavailable';rows:CareGuide[]}>{
+  // Explicit activation prevents unpublished guides from reappearing during a remote outage.
+  if(process.env.WELMITY_USE_REMOTE_CATALOG!=='true')return {source:'local-preview',rows:editorialGuides};
+  const rows=await readPublic<CareGuide>('welmity_care_guides','select=slug,name,category,icon,description,questions&published=eq.true&order=sort_order.asc');
+  return rows===null?{source:'unavailable',rows:[]}:{source:'supabase',rows};
+}
+export async function getCareGuides():Promise<CareGuide[]>{return (await getCareCatalog()).rows;}
+export async function getProviders(kind:'hospital'|'doctor'){
+  const rows=await readPublic<Provider>('welmity_providers',`select=slug,name,kind,city,description,specialty_slugs,website&kind=eq.${kind}&country=eq.India&published=eq.true&order=name.asc`);
+  return {available:rows!==null,rows:rows??[]};
+}
