@@ -26,3 +26,11 @@ export async function getProviders(kind:'hospital'|'doctor'){
   const rows=await readPublic<Provider>('welmity_providers',`select=slug,name,kind,city,description,specialty_slugs,website&kind=eq.${kind}&country=eq.India&published=eq.true&order=name.asc`);
   return {available:rows!==null,rows:rows??[]};
 }
+export type HospitalProfile={slug:string;group_name:string;branch_name:string;state:string;address:string;beds:number|null;icu_beds:number|null;facilities:string};
+export async function getHospitalProfile(slug:string){
+ if(!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(slug)||slug.length>100)return null;
+ const p=await readPublic<Provider>('welmity_providers',`select=slug,name,kind,city,description,specialty_slugs,website&kind=eq.hospital&published=eq.true&slug=eq.${slug}&limit=1`);
+ if(!p?.[0])return null;
+ const details=await readPublic<HospitalProfile>('welmity_hospital_profiles',`select=slug,group_name,branch_name,state,address,beds,icu_beds,facilities&slug=eq.${slug}&limit=1`);
+ return {provider:p[0],details:details?.[0]??null};
+}
