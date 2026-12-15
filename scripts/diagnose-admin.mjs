@@ -14,9 +14,10 @@ try {
  const {rows:[r]}=await client.query("select current_user='postgres' as owner_connection, (select count(*)::int from welmity_admin.roles where is_owner) as owner_roles,(select count(*)::int from welmity_admin.users) as users,(select rolcanlogin from pg_roles where rolname='welmity_admin_runtime') as runtime_login");
  console.log(JSON.stringify(r));
  stage='check bootstrap audit SQL';
- await client.query("prepare welmity_diagnostic_audit as insert into welmity_admin.audit(actor_id,action,module,target) values($1,'bootstrap','users',$1::text)");
+ await client.query("prepare welmity_diagnostic_audit as insert into welmity_admin.audit(actor_id,action,module,target) values($1,'bootstrap','users',$1::uuid::text)");
  await client.query('deallocate welmity_diagnostic_audit');
  console.log('PASS: Bootstrap audit statement parses. No database writes performed.');
  }finally{client.release();}
 }catch(e){const code=typeof e?.code==='string'&&/^[A-Z0-9_]{1,80}$/.test(e.code)?e.code:'UNKNOWN';console.error('FAIL: '+stage+'; code='+code);process.exitCode=1;}
 finally{if(pool)await pool.end();}
+

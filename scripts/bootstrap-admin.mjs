@@ -14,7 +14,8 @@ let c;let committed=false;
 try{c=await pool.connect();await c.query('begin');await c.query('select pg_advisory_xact_lock(784392613)');const {rows}=await c.query('select id from welmity_admin.roles where is_owner');if(rows.length!==1)throw Error('Owner role missing.');if((await c.query('select 1 from welmity_admin.users limit 1')).rowCount)throw Error('Bootstrap already completed; use existing owner.');
 // Random base64url generated here only, cannot contain SQL quote.
 await c.query(`alter role welmity_admin_runtime login password '${runtimePassword}'`);const owner=(await c.query('insert into welmity_admin.users(email,display_name,password_hash,role_id,must_change_password) values($1,$2,$3,$4,true) returning id',[em,name,hash,rows[0].id])).rows[0].id;
-await c.query("insert into welmity_admin.audit(actor_id,action,module,target) values($1,'bootstrap','users',$1::text)",[owner]);await c.query('commit');committed=true;
+await c.query("insert into welmity_admin.audit(actor_id,action,module,target) values($1,'bootstrap','users',$1::uuid::text)",[owner]);await c.query('commit');committed=true;
 const runtime=new URL(u);runtime.username='welmity_admin_runtime.gokdkwtgudroxvkmibmn';runtime.password=runtimePassword;runtime.port='6543';
 appendFileSync(file,`\n# Server-only admin configuration. NEVER commit.\nWELMITY_ADMIN_DATABASE_URL=${runtime.toString()}\nWELMITY_ADMIN_ORIGIN=http://localhost:3000\n${ca?'WELMITY_ADMIN_DB_CA_B64='+ca+'\n':''}`,{mode:0o600});console.log('Owner created. Server-only runtime URL saved to .env.local. Do not share it.');
 }catch(e){if(c&&!committed)await c.query('rollback').catch(()=>{});console.error(committed?'Database initialized, but writing .env.local failed. Rotate runtime credential using database owner, then set environment manually.':'Bootstrap failed. No committed changes. Verify migration, TLS and database role permissions.');process.exitCode=1;}finally{c?.release();await pool.end();}
+
