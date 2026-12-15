@@ -1,0 +1,117 @@
+/* WELMITY integrated administration shell. Navigation only; no authorization changes. */
+.wa-shell.wa-integrated {
+  --wa-header-height: 76px;
+  --wa-nav-width: 252px;
+  --wa-nav-bg: #0b2d4a;
+  display: grid;
+  grid-template-columns: var(--wa-nav-width) minmax(0, 1fr);
+  grid-template-rows: auto 1fr;
+  min-height: 100vh;
+  align-items: start;
+  transition: grid-template-columns .2s ease;
+}
+.wa-shell.wa-integrated.wa-collapsed { --wa-nav-width: 72px; }
+.wa-integrated .wa-integrated-top.wa-top {
+  grid-column: 1 / -1;
+  position: sticky;
+  top: 0;
+  z-index: 40;
+  height: var(--wa-header-height);
+  min-height: var(--wa-header-height);
+  padding: 0 22px 0 15px;
+  display: flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 18px;
+  background: linear-gradient(110deg, #071e33 0%, #0b2d4a 55%, #104b56 100%);
+  color: white;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: 0 3px 12px #071e3212;
+}
+.wa-integrated .wa-top-left { display:flex; align-items:center; gap:12px; flex:none; min-width:0; }
+.wa-integrated .wa-nav-toggle { display:grid; place-items:center; width:42px; height:42px; flex:none; padding:0; border:1px solid #ffffff2b; border-radius:9px; background:#ffffff0b; color:#fff; cursor:pointer; }
+.wa-integrated .wa-nav-toggle:hover { background:#ffffff20; }
+/* Dark-header lockup: preserve the original multicolor emblem and render
+   the navy wordmark in white for contrast, using the existing alpha asset.
+   The original asset and public website branding remain unchanged. */
+.wa-integrated .wa-top-brand {
+  display:flex; align-items:center; position:relative; padding:0;
+  background:transparent; border:0; border-radius:0; flex:none;
+  width:244px;
+}
+.wa-integrated .wa-top-brand img {
+  display:block; width:100%; height:auto; max-height:none;
+  object-fit:contain; filter:brightness(1.17);
+}
+.wa-integrated .wa-top-brand::after {
+  content:""; position:absolute; inset:0; pointer-events:none;
+  background:url('/brand/Welmity_Logo_Horizontal.webp') center / 100% 100% no-repeat;
+  clip-path:inset(0 0 0 38%); filter:brightness(0) invert(1);
+}
+.wa-integrated .wa-top-brand:focus-visible { outline:2px solid #c6a86b; outline-offset:3px; }
+.wa-integrated .wa-top-product { border-left:1px solid #ffffff27; padding-left:16px; white-space:nowrap; }
+.wa-integrated .wa-top-product strong { display:block; font-size:15px; }
+.wa-integrated .wa-top-product small { display:block; color:#a8c2d0; font-size:9px; font-weight:700; letter-spacing:1.2px; }
+.wa-integrated .wa-top-location { display:flex; gap:8px; align-items:center; min-width:0; flex:1; font-size:12px; color:#b9cfdc; white-space:nowrap; overflow:hidden; }
+.wa-integrated .wa-top-location strong { color:#fff; font-weight:600; text-overflow:ellipsis; overflow:hidden; }
+.wa-integrated .wa-integrated-top .wa-profile { flex:none; margin-left:auto; gap:10px; }
+.wa-integrated .wa-integrated-top .wa-profile small { color:#b9cfdc; }
+.wa-integrated .wa-integrated-top .wa-profile .wa-secondary { background:#ffffff0c; border-color:#ffffff35; color:#fff; }
+.wa-integrated .wa-integrated-top .wa-profile .wa-secondary:hover { background:#ffffff22; }
+.wa-integrated .wa-sidebar {
+  grid-column:1; grid-row:2; position:sticky; top:var(--wa-header-height);
+  height:calc(100dvh - var(--wa-header-height));
+  padding:16px 10px 10px; min-width:0; overflow-y:auto; overflow-x:hidden;
+  background:var(--wa-nav-bg); border-right:1px solid #ffffff0e;
+  scrollbar-width:thin; scrollbar-color:#587487 transparent;
+}
+.wa-integrated .wa-sidebar nav { display:flex; flex-direction:column; gap:9px; }
+.wa-integrated .wa-navgroup { margin:0; }
+.wa-integrated .wa-sidebar .wa-group-toggle { display:flex; align-items:center; justify-content:space-between; gap:8px; width:100%; text-transform:uppercase; letter-spacing:1.1px; font-size:10px; font-weight:700; color:#a9c2d1; padding:9px 10px; border-radius:7px; }
+.wa-integrated .wa-sidebar .wa-group-toggle:hover { background:#ffffff0e; color:#fff; }
+.wa-integrated .wa-navgroup-active .wa-group-toggle { color:#a6e2db; }
+.wa-integrated .wa-group-chevron { display:grid; place-items:center; transition:transform .18s ease; }
+.wa-integrated .wa-group-toggle[aria-expanded=true] .wa-group-chevron { transform:rotate(90deg); }
+.wa-integrated .wa-group-items { display:grid; gap:3px; padding:2px 0 4px; }
+.wa-integrated .wa-group-items[hidden] { display:none !important; }
+.wa-integrated .wa-sidebar .wa-module-link { min-height:40px; padding:9px 10px; border-radius:8px; gap:11px; font-size:13px; }
+.wa-integrated .wa-sidebar .wa-module-link i { display:grid; place-items:center; flex:none; width:22px; height:22px; }
+.wa-integrated .wa-sidebar .wa-module-link.wa-selected { background:#ffffff17; box-shadow:inset 3px 0 #72d1c4; color:white; }
+.wa-integrated .wa-rail-divider { height:1px; margin:6px 9px; background:#ffffff25; }
+.wa-integrated .wa-sidebar-bottom { padding-top:12px; margin-top:auto; }
+.wa-integrated .wa-sidebar-bottom i { flex:none; }
+.wa-integrated .wa-main { grid-column:2; grid-row:2; min-width:0; }
+.wa-integrated .wa-nav-backdrop { display:none; }
+@media (max-width:1250px) {
+  .wa-integrated .wa-top-product { display:none; }
+}
+@media (max-width:1000px) {
+  .wa-shell.wa-integrated:not(.wa-collapsed) { --wa-nav-width:220px; }
+  .wa-integrated .wa-integrated-top.wa-top { gap:12px; padding-right:12px; }
+  .wa-integrated .wa-top-brand { width:216px; }
+}
+@media (min-width:721px) {
+  .wa-integrated.wa-collapsed .wa-sidebar { padding:10px 8px; }
+  .wa-integrated.wa-collapsed .wa-sidebar .wa-module-link { justify-content:center; padding:9px 4px; }
+  .wa-integrated.wa-collapsed .wa-sidebar-bottom a { justify-content:center; padding:9px 4px; }
+}
+@media (max-width:720px) {
+  .wa-shell.wa-integrated,.wa-shell.wa-integrated.wa-collapsed { --wa-header-height:64px; display:block; }
+  .wa-integrated .wa-integrated-top.wa-top { padding:0 8px; gap:6px; }
+  .wa-integrated .wa-top-left { gap:6px; }
+  .wa-integrated .wa-nav-toggle { width:36px; height:36px; }
+  .wa-integrated .wa-top-brand { width:clamp(116px,36vw,174px); }
+  .wa-integrated .wa-top-location { display:none; }
+  .wa-integrated .wa-integrated-top .wa-profile { gap:4px; }
+  .wa-integrated .wa-integrated-top .wa-profile .wa-secondary { padding:7px 6px; font-size:11px; }
+  .wa-integrated .wa-sidebar { display:none; position:fixed; top:var(--wa-header-height); left:0; width:min(270px,85vw); height:calc(100dvh - var(--wa-header-height)); z-index:35; box-shadow:12px 0 26px #071e3240; }
+  .wa-integrated .wa-sidebar.wa-mobile-open { display:flex; }
+  .wa-integrated .wa-nav-backdrop { display:block; position:fixed; inset:var(--wa-header-height) 0 0; z-index:34; border:0; background:#071e3266; }
+  .wa-integrated.wa-collapsed .wa-sidebar button { justify-content:flex-start; }
+  .wa-integrated.wa-collapsed .wa-sidebar .wa-group-toggle { justify-content:space-between; }
+  .wa-integrated.wa-collapsed .wa-sidebar button span,.wa-integrated.wa-collapsed .wa-sidebar-bottom a span { display:initial; }
+  .wa-integrated.wa-collapsed .wa-sidebar .wa-group-chevron { display:grid; }
+}
+@media (prefers-reduced-motion:reduce) {
+  .wa-shell.wa-integrated,.wa-integrated .wa-group-chevron { transition:none; }
+}
