@@ -17,4 +17,4 @@ create policy "Approved testers create own requests" on public.welmity_test_requ
 );
 create index welmity_test_requests_owner_created on public.welmity_test_requests(user_id,created_at desc);
 -- No public read/write, update or delete grants. Only approved test accounts can create records.
--- Administrators must provision accounts and set app_metadata via an authorized admin tool, never user_metadata.
+-- Administrators must provision accounts and set app_metadata via an authorized admin tool, never user_metadata.;

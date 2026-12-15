@@ -1,0 +1,28 @@
+-- Private admin schema. RLS permits only the server-side runtime role; staff authorization remains in the API.
+revoke all on schema welmity_admin from public, anon, authenticated;
+revoke all on all tables in schema welmity_admin from public, anon, authenticated;
+alter table welmity_admin.audit enable row level security;
+create policy runtime_select on welmity_admin.audit for SELECT to welmity_admin_runtime using (true);
+create policy runtime_insert on welmity_admin.audit for INSERT to welmity_admin_runtime with check (true);
+alter table welmity_admin.login_limits enable row level security;
+create policy runtime_select on welmity_admin.login_limits for SELECT to welmity_admin_runtime using (true);
+create policy runtime_insert on welmity_admin.login_limits for INSERT to welmity_admin_runtime with check (true);
+create policy runtime_update on welmity_admin.login_limits for UPDATE to welmity_admin_runtime using (true) with check (true);
+create policy runtime_delete on welmity_admin.login_limits for DELETE to welmity_admin_runtime using (true);
+alter table welmity_admin.records enable row level security;
+create policy runtime_select on welmity_admin.records for SELECT to welmity_admin_runtime using (true);
+create policy runtime_insert on welmity_admin.records for INSERT to welmity_admin_runtime with check (true);
+create policy runtime_update on welmity_admin.records for UPDATE to welmity_admin_runtime using (true) with check (true);
+alter table welmity_admin.roles enable row level security;
+create policy runtime_select on welmity_admin.roles for SELECT to welmity_admin_runtime using (true);
+create policy runtime_insert on welmity_admin.roles for INSERT to welmity_admin_runtime with check (true);
+create policy runtime_update on welmity_admin.roles for UPDATE to welmity_admin_runtime using (true) with check (true);
+alter table welmity_admin.sessions enable row level security;
+create policy runtime_select on welmity_admin.sessions for SELECT to welmity_admin_runtime using (true);
+create policy runtime_insert on welmity_admin.sessions for INSERT to welmity_admin_runtime with check (true);
+create policy runtime_delete on welmity_admin.sessions for DELETE to welmity_admin_runtime using (true);
+alter table welmity_admin.users enable row level security;
+create policy runtime_select on welmity_admin.users for SELECT to welmity_admin_runtime using (true);
+create policy runtime_insert on welmity_admin.users for INSERT to welmity_admin_runtime with check (true);
+create policy runtime_update on welmity_admin.users for UPDATE to welmity_admin_runtime using (true) with check (true);
+revoke update, delete, truncate on welmity_admin.audit from welmity_admin_runtime;;
