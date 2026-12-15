@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import type { ReactNode } from 'react';
 import './globals.css';
+import './luxe.css';
 export const metadata: Metadata = {
   title: 'Welmity | Beyond Borders. Closer to Care.',
   description: 'Explore planned healthcare pathways in India, prepare for specialist consultations and plan the practical steps of care across borders.',
