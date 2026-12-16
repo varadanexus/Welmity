@@ -13,3 +13,12 @@
 .wp-table-scroll{overflow-x:auto}.wp-table-scroll[hidden]{display:none}.wp-table{width:100%;border-collapse:collapse;table-layout:fixed;min-width:480px}.wp-table th,.wp-table td{padding:10px 8px;border-bottom:1px solid #edf1f3;text-align:center;font-size:12px}.wp-table tr:last-child th,.wp-table tr:last-child td{border-bottom:0}.wp-table th:first-child{text-align:left;width:44%;padding-left:14px}.wp-table thead th{color:#475569;font-size:11px;text-transform:uppercase;letter-spacing:.025em;background:#f8fafb}.wp-table tbody th{font-weight:600;color:#0b2d4a}.wp-table td input{vertical-align:middle;margin:0;cursor:pointer}.wp-table td span{color:#98a7b3}.wp-empty{padding:15px;text-align:center;color:#475569}
 .wp-group-toggle:focus-visible,.wp-table input:focus-visible{outline:2px solid #008c8a;outline-offset:2px}
 @media(max-width:600px){.wa-role-modal .wa-form{padding:14px 12px 0}.wa-role-modal .wa-form>footer{margin:0 -12px;padding:12px}.wp-matrix{padding:10px}.wp-heading{flex-wrap:wrap}.wp-group-toggle{padding:10px 8px}.wp-group-toggle small{font-size:10px}}
+
+/* Keep all horizontal overflow inside the permission table, not the role dialog. */
+.wa-modal.wa-role-modal{box-sizing:border-box;max-width:calc(100vw - 28px);margin:auto;max-height:calc(100dvh - 28px);overflow:hidden}
+.wa-role-modal .wa-form{box-sizing:border-box;min-width:0;max-width:100%;overflow-x:hidden;overscroll-behavior:contain;flex:0 1 auto}
+.wa-role-modal .wa-form>label,.wa-role-modal .wp-matrix,.wa-role-modal .wp-group,.wa-role-modal .wp-table-scroll{box-sizing:border-box;min-width:0;max-width:100%}
+.wa-role-modal .wa-form input:not([type=checkbox]){box-sizing:border-box;max-width:100%}
+.wa-role-modal .wp-tools input{width:0;min-width:0;flex:1 1 220px}
+.wa-role-modal .wa-form>footer{box-sizing:border-box;margin:0;padding:14px 0;flex-shrink:0}
+@media(max-width:600px){.wa-role-modal .wa-form>footer{padding:12px 0}.wp-group-toggle{flex-wrap:wrap}.wp-group-toggle small{margin-left:auto}}

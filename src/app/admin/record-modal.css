@@ -1,0 +1,19 @@
+/* Shared modal for administrative record editors. Keep the page behind the dialog intact. */
+.wa-modal.wa-record-modal{box-sizing:border-box;width:min(1000px,calc(100vw - 32px));max-width:calc(100vw - 32px);max-height:calc(100dvh - 32px);margin:auto;padding:0;overflow:hidden;line-height:1.5}
+.wa-record-modal[open]{display:flex;flex-direction:column}
+.wa-record-modal>.wr-header{flex:0 0 auto;position:static;background:#f6fafa;padding:18px 24px;gap:16px}
+.wr-header>div{min-width:0;overflow-wrap:anywhere}
+.wr-header h2{font-size:clamp(19px,2.2vw,25px);line-height:1.25;margin:3px 0 0}
+.wr-header>button{flex:none;cursor:pointer;line-height:1.2;padding:6px 10px;border-radius:8px}
+.wr-header>button:hover:not(:disabled){background:#e5eff0}
+.wr-header>button:disabled{opacity:.5;cursor:default}
+.wa-record-modal>.wr-body{flex:0 1 auto;min-height:0;min-width:0;overflow-y:auto;overflow-x:hidden;overscroll-behavior:contain;padding:22px 24px}
+.wa-record-modal .wr-body .wa-form{padding:0;min-width:0;grid-template-columns:repeat(2,minmax(0,1fr))}
+.wa-record-modal .wa-form label{min-width:0;overflow-wrap:anywhere}
+.wa-record-modal .wa-form input,.wa-record-modal .wa-form select,.wa-record-modal .wa-form textarea,.wa-record-modal .wh-note textarea,.wa-record-modal .wh-note select{box-sizing:border-box;max-width:100%}
+.wa-record-modal .wh-review{overflow-wrap:anywhere}
+.wa-record-modal>.wr-footer{flex:0 0 auto;border-top:1px solid #dce6e9;padding:14px 24px;background:white;box-shadow:0 -5px 18px #0b2d4a09}
+.wr-footer .wa-error{margin:0 0 10px;overflow-wrap:anywhere;max-height:22dvh;overflow:auto}
+.wr-actions{display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap}
+html:has(.wa-modal[open]){overflow:hidden}
+@media(max-width:720px){.wa-modal.wa-record-modal{width:calc(100vw - 20px);max-width:calc(100vw - 20px);max-height:calc(100dvh - 20px)}.wa-record-modal>.wr-header,.wa-record-modal>.wr-body,.wa-record-modal>.wr-footer{padding:14px}.wa-record-modal .wr-body .wa-form{grid-template-columns:minmax(0,1fr)}.wr-actions>*{flex:1}}
