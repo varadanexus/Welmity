@@ -34,3 +34,14 @@ export async function getHospitalProfile(slug:string){
  const details=await readPublic<HospitalProfile>('welmity_hospital_profiles',`select=slug,group_name,branch_name,state,address,beds,icu_beds,facilities&slug=eq.${slug}&limit=1`);
  return {provider:p[0],details:details?.[0]??null};
 }
+
+export type DoctorProfile={slug:string;state:string;designation:string;qualifications:string;experience_years:number|null;clinical_expertise:string;languages:string;affiliation_slugs:string[]};
+export async function getDoctorProfile(slug:string){
+ if(!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(slug)||slug.length>100)return null;
+ const p=await readPublic<Provider>('welmity_providers',`select=slug,name,kind,city,description,specialty_slugs,website&kind=eq.doctor&published=eq.true&slug=eq.${slug}&limit=1`);
+ if(!p?.[0])return null;
+ const details=await readPublic<DoctorProfile>('welmity_doctor_profiles',`select=slug,state,designation,qualifications,experience_years,clinical_expertise,languages,affiliation_slugs&slug=eq.${slug}&limit=1`);
+ const d=details?.[0]??null;
+ const hospitals=d?.affiliation_slugs.length?(await getProviders('hospital')).rows.filter(h=>d.affiliation_slugs.includes(h.slug)):[];
+ return {provider:p[0],details:d,hospitals};
+}
