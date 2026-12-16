@@ -10,6 +10,7 @@ import {verifyContact} from './mfa-contact';
 import {roleMethodAllowed} from './mfa-role-policy-db';
 import {recordMfaSession} from './session-centre';
 import {recognizeMfaLogin} from './recognized-devices';
+import {issueTimedMfaSession} from './session-timeout';
 export type Method='password'|'email'|'whatsapp';
 export const pendingCookie='welmity_admin_mfa_pending';
 const S='welmity_admin.';
@@ -51,7 +52,7 @@ export async function finishMfa(c:PoolClient,pending:string,code:string,kind:'to
  }else if(kind==='totp')await c.query(`update ${S}admin_mfa_active set last_step=$2 where user_id=$1`,[row.user_id,step]);
  const session='M'+token(),hash=sha(session);
  await c.query(`select set_config('welmity.mfa_session_proof',$1,true)`,[`${row.user_id}:${hash}`]);
- await c.query(`insert into ${S}sessions(token_hash,user_id,expires_at) values($1,$2,clock_timestamp()+interval '1 hour')`,[hash,row.user_id]);
+ if(!await issueTimedMfaSession(c,row.user_id,hash))await c.query(`insert into ${S}sessions(token_hash,user_id,expires_at) values($1,$2,clock_timestamp()+interval '1 hour')`,[hash,row.user_id]);
  await recordMfaSession(c,hash,row.method,kind,userAgent);
  await recognizeMfaLogin(c,row.user_id,row.factor_id,hash,recognizedDeviceToken);
  if(kind==='recovery'){await mfaAudit(c,row.user_id,'mfa_recovery_code_used_'+row.method);return {session,notice:await prepareSecurityNotice(c,row.user_id,'mfa_recovery_code_used')};}
