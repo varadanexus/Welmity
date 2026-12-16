@@ -3,5 +3,5 @@ export const modules = [
 ] as const;
 export const writable = modules.map(m=>m[0]).filter(m=>m!=='dashboard'&&m!=='audit');
 export const permissions = [...modules.flatMap(m=> writable.some(x=>x===m[0])?[`${m[0]}.read`,`${m[0]}.write`]:[`${m[0]}.read`]),'cms.publish','hospitals.verify','hospitals.publish','hospital-credentials.verify','doctors.verify','doctors.publish','doctor-credentials.verify','doctor-affiliations.verify'];
-export const registers = ['cms','media','seo','enquiries','cases','referrals','settings'];
+export const registers = ['cms','media','seo','settings'];
 export const isModule = (s:string)=>modules.some(m=>m[0]===s);
