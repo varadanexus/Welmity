@@ -1,0 +1,11 @@
+import assert from 'node:assert/strict';
+import {randomBytes,randomUUID} from 'node:crypto';
+import {verificationMode,eligibleEmail,TEST_EMAIL,makeOtp,validOtp,validChallenge,otpDigest,sameDigest} from '../src/lib/admin/email-otp.ts';
+assert.equal(verificationMode('development','http://localhost:3000','true','false','false'),'simulation');
+for(const [node,origin,sim,live,delivery] of [['production','https://www.welmity.com','true','false','false'],['development','http://localhost:3000','true','true','false'],['development','http://localhost:3000','true','false','true'],['production','https://www.welmity.com','false','true','false'],['development','http://localhost:3000',undefined,undefined,undefined]])assert.equal(verificationMode(node,origin,sim,live,delivery),null);
+assert.equal(verificationMode('production','https://www.welmity.com','false','true','true'),'live');
+console.log('PASS: simulation local only; mutually exclusive modes; live delivery fails closed');
+assert(eligibleEmail('simulation',TEST_EMAIL,false));assert(!eligibleEmail('simulation',TEST_EMAIL,true));assert(!eligibleEmail('simulation','admin@welmity.com',false));assert(!eligibleEmail('live',TEST_EMAIL,false));assert(eligibleEmail('live','admin@welmity.com',true));console.log('PASS: simulation limited to one fictional non-owner account');
+for(let i=0;i<100;i++)assert(validOtp(makeOtp()));assert(!validOtp('12345'));assert(!validOtp('abcdef'));const key=randomBytes(32).toString('base64url'),challenge=randomUUID(),account=randomUUID(),session=randomBytes(32).toString('hex');assert(validChallenge(challenge));
+const args=[key,'simulation',challenge,account,session,TEST_EMAIL,'012345'];const hash=otpDigest(...args);assert(sameDigest(hash,otpDigest(...args)));for(const [i,v] of [[0,randomBytes(32).toString('base64url')],[1,'live'],[2,randomUUID()],[3,randomUUID()],[4,randomBytes(32).toString('hex')],[5,'other@example.com'],[6,'012346']]){const changed=[...args];changed[i]=v;assert(!sameDigest(hash,otpDigest(...changed)));}assert(!sameDigest(hash,'bad'));assert.throws(()=>otpDigest('bad',...args.slice(1)));console.log('PASS: keyed OTP digest bound to mode, account, session, address and challenge');
+console.log('All helper tests passed. No database or provider calls. Database expiry, cooldown, attempt limits, and consumption require integration testing.');
