@@ -1,4 +1,5 @@
 import { Buffer } from 'node:buffer';
+import {buildSecurityNotice,type SecurityNoticeKind} from '../admin/security-notice';
 
 // Server-side provider primitives. Do not import into client components or expose
 // through an unauthenticated endpoint. The synthetic portal never calls these.
@@ -66,16 +67,22 @@ export function buildEmailOtp(code:string): {subject:string;textbody:string;html
   return {subject,textbody,htmlbody};
 }
 export async function sendEmailOtp(to:string, code:string): Promise<void> {
+  if (!/^\d{6}$/.test(code)) throw new Error('Invalid verification code.');
+  return sendTransactionalEmail(to,buildEmailOtp(code));
+}
+export async function sendSecurityNotice(to:string,kind:SecurityNoticeKind,at:string,eventId:string):Promise<void>{
+  if(process.env.NODE_ENV!=='development'||process.env.WELMITY_ADMIN_ORIGIN!=='http://localhost:3000'||process.env.WELMITY_ADMIN_SECURITY_NOTICES_ENABLED!=='true'||to!==process.env.WELMITY_ADMIN_OTP_TEST_EMAIL)throw Error('Security notice delivery disabled');
+  return sendTransactionalEmail(to,buildSecurityNotice(kind,at,eventId));
+}
+async function sendTransactionalEmail(to:string,message:{subject:string;textbody:string;htmlbody:string}):Promise<void> {
   enabled('WELMITY_EMAIL_ENABLED');
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to) || to.length>254 || /@(?:example\.(?:com|net|org)|[^@]*\.invalid)$/i.test(to)) throw new Error('Invalid or fictional email recipient.');
-  if (!/^\d{6}$/.test(code)) throw new Error('Invalid verification code.');
   const url = env('WELMITY_ZEPTO_API_URL');
   if (!['https://cpaas.zoho.in/v1.1/email','https://api.zeptomail.in/v1.1/email'].includes(url)) throw new Error('Unexpected ZeptoMail endpoint.');
   const from = env('WELMITY_ZEPTO_FROM_EMAIL');
   if (!/^[a-z0-9._+-]+@welmity\.com$/i.test(from)) throw new Error('Invalid WELMITY sender.');
   const key = env('WELMITY_ZEPTO_API_KEY').replace(/^Zoho-enczapikey\s+/i,'');
   if (!key || /[\r\n]/.test(key)) throw new Error('Invalid email API key.');
-  const message = buildEmailOtp(code);
   const r = await fetch(url, {method:'POST',headers:{Authorization:`Zoho-enczapikey ${key}`,'Content-Type':'application/json'},body:JSON.stringify({from:{address:from,name:env('WELMITY_ZEPTO_FROM_NAME')},to:[{email_address:{address:to}}],...message,inline_images:[{cid:EMAIL_LOGO_CID,mime_type:"image/png",content:EMAIL_LOGO_BASE64}],track_opens:false,track_clicks:false}),redirect:'error',cache:'no-store',signal:AbortSignal.timeout(10000)});
   if (!r.ok) throw new Error(`Email request failed (HTTP ${r.status}).`);
   // HTTP acceptance is not proof of inbox delivery or recipient ownership.

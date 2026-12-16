@@ -48,7 +48,7 @@ const filtered=rows.filter(r=>Object.values(r).map(String).join(' ').toLowerCase
     <div className="wa-top-product"><strong>Administration</strong><small>WELMITY WORKSPACE</small></div>
   </div>
   <div className="wa-top-location"><span>Workspace</span><span aria-hidden="true">/</span><strong>{selected?.[1]??'Overview'}</strong></div>
-  <div className="wa-profile"><div className="wa-avatar">{actor.display_name.slice(0,2).toUpperCase()}</div><div><strong>{actor.display_name}</strong><small>{actor.role_name}</small></div><button onClick={()=>setChangePassword(true)} className="wa-secondary">Password</button><button onClick={logout} className="wa-secondary">Sign out</button></div>
+  <div className="wa-profile"><div className="wa-avatar">{actor.display_name.slice(0,2).toUpperCase()}</div><div><strong>{actor.display_name}</strong><small>{actor.role_name}</small></div><a href="/admin/security" className="wa-secondary">Security</a><button onClick={()=>setChangePassword(true)} className="wa-secondary">Password</button><button onClick={logout} className="wa-secondary">Sign out</button></div>
 </header>
 {narrow&&mobile&&<button className="wa-nav-backdrop" aria-label="Close navigation" onClick={()=>{setMobile(false);menuRef.current?.focus()}}/>}
 <aside id="welmity-admin-navigation" className={'wa-sidebar '+(mobile?'wa-mobile-open':'')}>
