@@ -1,0 +1,71 @@
+import type {SVGProps} from 'react';
+
+// WELMITY workspace glyphs: consistent 24-unit vector grid, rounded linework.
+// Presentation only. IDs are existing navigation identifiers, not permissions.
+const paths:Record<string,readonly string[]> = {
+ command:['M3 3h7v7H3z','M14 3h7v7h-7z','M3 14h7v7H3z','M14 14h7v7h-7z'],
+ overview:['M3 12a9 9 0 1 1 18 0v7H3z','M12 12l4-4','M12 7v1M7 12h1M16 12h1'],
+ hospitals:['M3 21h18M5 21V5h14v16M9 5V3h6v2','M12 8v6M9 11h6','M10 21v-4h4v4'],
+ doctors:['M5 3v6a5 5 0 0 0 10 0V3M3 3h4M13 3h4','M10 14v2a5 5 0 0 0 10 0v-3','M20 9a2 2 0 1 0 0 4 2 2 0 0 0 0-4z'],
+ treatments:['M12 21 4.6 13.6A5.5 5.5 0 0 1 12 5.5a5.5 5.5 0 0 1 7.4 8.1L12 21Z','M3 11h5l2-3 3 6 2-3h6'],
+ patients:['M9 3h6v3H9z','M9 4H5v17h14V4h-4','M8 13h2l1.5-3 2 6 1.5-3h2'],
+ referrals:['M4 5h9a4 4 0 0 1 4 4v9','M13 14l4 4 4-4','M4 5v8a5 5 0 0 0 5 5h2'],
+ pricing:['M7 3h10l4 5v13H3V8z','M3 8h18M12 12v5M9 12h6M9 15h5'],
+ website:['M3 5h18v14H3zM3 9h18','M6 7h.01M9 7h.01','M10 12l-3 2 3 2M14 12l3 2-3 2'],
+ portals:['M4 4h16v16H4zM9 4v16','M12 12h7m-3-3 3 3-3 3'],
+ administration:['M9 3h6v4H9z','M3 21h6v-5H3zM15 21h6v-5h-6z','M12 7v5M6 16v-4h12v4'],
+ security:['M12 2l8 3v6c0 5-3.4 8.6-8 11-4.6-2.4-8-6-8-11V5z','m8.5 12 2.4 2.4 4.6-5'],
+ governance:['M4 3h13l3 3v15H4zM17 3v4h3','M8 11h8M8 15h8M8 18h4'],
+ credentials:['M5 3h14v13H5z','M8 7h8M8 10h5','M12 16l-1 5 3-2 3 2-1-5','M14 12a2 2 0 1 0 0 4 2 2 0 0 0 0-4z'],
+ commercial:['M3 6h18v13H3zM3 10h18','M7 15h4M16 15h1'],
+ affiliations:['M10 13a4 4 0 0 0 6 .5l3-3a4 4 0 0 0-5.7-5.7l-2 2','M14 11a4 4 0 0 0-6-.5l-3 3a4 4 0 0 0 5.7 5.7l2-2'],
+ schedules:['M3 5h18v16H3zM7 3v4M17 3v4M3 10h18','M12 13v4l3 1'],
+ 'treatment-pricing':['M5 3h14v18H5z','M9 7h6M9 10h6M9 7a3 3 0 0 1 0 6h3l-3 4 5 0'],
+ packages:['M3 7 12 3l9 4v10l-9 4-9-4z','M3 7l9 4 9-4M12 11v10M7.5 5l9 4'],
+ cms:['M4 4h16v16H4zM4 9h16','M8 13h3v4H8zM14 13h3M14 16h3'],
+ media:['M3 4h18v16H3z','M8 7a2 2 0 1 0 0 4 2 2 0 0 0 0-4z','m3 17 5-4 4 3 4-6 5 7'],
+ seo:['M10 3a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM15 15l6 6','M6 12l3-3 2 2 3-4'],
+ enquiries:['M3 5h18v12H9l-4 4v-4H3z','M7 9h10M7 13h6'],
+ cases:['M5 6h14v15H5zM9 3h6v5H9z','M9 13h6M12 10v6'],
+ 'portal-accounts':['M4 4h16v16H4z','M12 7a3 3 0 1 0 0 6 3 3 0 0 0 0-6z','M7 17a5 5 0 0 1 10 0'],
+ users:['M10 4a4 4 0 1 0 0 8 4 4 0 0 0 0-8z','M3 21v-2a7 7 0 0 1 14 0v2','M17 5a3.5 3.5 0 0 1 0 7M18 15a5 5 0 0 1 3 4v2'],
+ roles:['M3 5h18M3 12h18M3 19h18','M8 2v6M16 9v6M10 16v6'],
+ audit:['M4 3h16v18H4z','M8 7h8M8 11h8M8 15h4','m14 17 2 2 4-4'],
+ settings:['M10 3h4l.6 2.5 2 .9 2.3-1.2 2.2 3.8-1.8 1.8v2.4l1.8 1.8-2.2 3.8-2.3-1.2-2 .9-.6 2.5h-4l-.6-2.5-2-.9-2.3 1.2-2.2-3.8 1.8-1.8v-2.4L3 9l2.2-3.8 2.3 1.2 2-.9z','M12 9a3 3 0 1 0 0 6 3 3 0 0 0 0-6z'],
+ 'security-activity':['M3 12h4l3-7 4 14 3-7h4'],
+ mfa:['M5 11h14v10H5zM8 11V7a4 4 0 0 1 8 0v4','M12 15v2'],
+ authenticator:['M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3z','M6 6h1v1H6zM17 6h1v1h-1zM6 17h1v1H6z','M14 14h3v3h4v4h-7v-4'],
+ 'recovery-codes':['M8 3h8l4 4v14H4V3zM16 3v5h4','M8 12h2M14 12h2M8 16h2M14 16h2'],
+ sessions:['M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z','M12 7v5l3 2'],
+ devices:['M3 4h14v11H3zM10 15v4M6 19h8','M17 8h4v12h-4zM19 17h.01'],
+ 'role-policies':['M12 3l8 3v6c0 4-4 8-8 10-4-2-8-6-8-10V6z','M8 10h8M8 14h8M10 8v4M14 12v4'],
+ 'session-policies':['M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z','M12 7v5l4 2','M19 3l2 2M3 5l2-2'],
+ alerts:['M6 9a6 6 0 0 1 12 0c0 5 3 5 3 8H3c0-3 3-3 3-8M10 21h4'],
+ 'alert-policy':['M5 3h14v18H5z','M8 8h8M8 12h8M8 16h8','M11 6v4M14 10v4M10 14v4'],
+ 'auto-alerts':['M13 2 5 13h6l-1 9 9-12h-7z'],
+ account:['M12 3a4 4 0 1 0 0 8 4 4 0 0 0 0-8z','M4 21v-2a8 8 0 0 1 16 0v2'],
+ password:['M9 3a6 6 0 1 0 4 10.5L16 16h3v3h3v3h-5l-7-7','M7 7h.01'],
+ 'email-verification':['M3 5h18v14H3z','m3 6 9 7 9-7','m13 16 2 2 4-4'],
+ 'mobile-verification':['M7 2h10v20H7z','M10 5h4M11 19h2','m9 12 2 2 4-4'],
+ external:['M13 3h8v8M21 3l-10 10','M21 14v7H3V3h7'],
+ menu:['M4 6h16M4 12h16M4 18h16'],
+ search:['M10 3a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM15 15l6 6'],
+ help:['M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z','M9 9a3 3 0 1 1 3 3v2M12 17h.01'],
+ chevron:['m6 9 6 6 6-6'],
+ arrow:['M4 12h16m-6-6 6 6-6 6'],
+ logout:['M10 3H4v18h6','M9 12h12m-4-4 4 4-4 4'],
+ refresh:['M20 9a8 8 0 0 0-14-3L3 9M3 3v6h6','M4 15a8 8 0 0 0 14 3l3-3M21 21v-6h-6'],
+ communications:['M3 4h18v13H9l-5 4v-4H3z','M7 9h10M7 13h6'],
+ travel:['M12 2c1.1 0 2 1.2 2 3v4l7 5v2l-7-3v5l3 2v2l-5-2-5 2v-2l3-2v-5l-7 3v-2l7-5V5c0-1.8.9-3 2-3z'],
+ finance:['M3 7h18v13H3zM6 7V4h12v3M7 13h4M16 12a1 1 0 1 0 0 2 1 1 0 0 0 0-2z'],
+ legal:['M12 3v18M8 21h8M4 7h16M6 7l-3 6h6zM18 7l-3 6h6z'],
+ analytics:['M3 3v18h18M7 17v-5M12 17V7M17 17v-8'],
+ support:['M3 12a9 9 0 0 1 18 0v5h-4v-6h4M3 11h4v6H3zM17 17v3h-5'],
+};
+const aliases:Record<string,string>={dashboard:'command','hospital-credentials':'credentials','doctor-credentials':'credentials','hospital-commercial':'commercial','doctor-commercial':'commercial','doctor-affiliations':'affiliations','doctor-schedules':'schedules'};
+export const iconKeys=Object.keys(paths).concat(Object.keys(aliases));
+export default function CommandIcon({name,size=20,...props}:{name:string;size?:number}&Omit<SVGProps<SVGSVGElement>,'name'|'width'|'height'>){
+ const key=Object.hasOwn(aliases,name)?aliases[name]:name;
+ const glyph=Object.hasOwn(paths,key)?paths[key]:paths.command;
+ return <svg {...props} className={'wc-vector-icon'+(props.className?' '+props.className:'')} width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">{glyph.map((d,index)=><path key={index} d={d}/>)}</svg>;
+}

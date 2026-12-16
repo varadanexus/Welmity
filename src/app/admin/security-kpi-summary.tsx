@@ -1,0 +1,3 @@
+import CommandIcon from './command-icons';
+import {securitySnapshot,type Row} from './department-kpis';
+export default function SecurityKpiSummary({rows}:{rows:Row[]}){return <section className="wk-security-summary"><span className="wc-kicker">ACCOUNT SECURITY PULSE</span><h2>Recent activity indicators</h2><p>Counts reflect the latest 100 events for your own account only.</p><div className="wk-kpis">{securitySnapshot(rows).map(metric=><article className={'wk-kpi'+(metric.attention&&metric.value>0?' wk-attention':'')} key={metric.label}><div className="wk-kpi-top"><span>{metric.label}</span><span className="wk-icon"><CommandIcon name="security" size={22}/></span></div><strong>{metric.value}</strong><p>{metric.detail}</p></article>)}</div></section>}

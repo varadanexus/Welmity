@@ -31,9 +31,7 @@
 .wa-integrated .wa-top-left { display:flex; align-items:center; gap:12px; flex:none; min-width:0; }
 .wa-integrated .wa-nav-toggle { display:grid; place-items:center; width:42px; height:42px; flex:none; padding:0; border:1px solid #ffffff2b; border-radius:9px; background:#ffffff0b; color:#fff; cursor:pointer; }
 .wa-integrated .wa-nav-toggle:hover { background:#ffffff20; }
-/* Dark-header lockup: preserve the original multicolor emblem and render
-   the navy wordmark in white for contrast, using the existing alpha asset.
-   The original asset and public website branding remain unchanged. */
+/* Dedicated lossless dark-header logo; no browser overlay or filter. */
 .wa-integrated .wa-top-brand {
   display:flex; align-items:center; position:relative; padding:0;
   background:transparent; border:0; border-radius:0; flex:none;
@@ -41,12 +39,7 @@
 }
 .wa-integrated .wa-top-brand img {
   display:block; width:100%; height:auto; max-height:none;
-  object-fit:contain; filter:brightness(1.17);
-}
-.wa-integrated .wa-top-brand::after {
-  content:""; position:absolute; inset:0; pointer-events:none;
-  background:url('/brand/Welmity_Logo_Horizontal.webp') center / 100% 100% no-repeat;
-  clip-path:inset(0 0 0 35.83%); filter:brightness(0) invert(1);
+  object-fit:contain;
 }
 .wa-integrated .wa-top-brand:focus-visible { outline:2px solid #c6a86b; outline-offset:3px; }
 .wa-integrated .wa-top-product { border-left:1px solid #ffffff27; padding-left:16px; white-space:nowrap; }

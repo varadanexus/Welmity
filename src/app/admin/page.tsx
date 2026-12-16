@@ -1,5 +1,4 @@
 import type {Metadata} from 'next';
-import AdminConsole from './workspace';
-import './admin.css';
 export const metadata:Metadata={title:'Administration | Welmity',robots:{index:false,follow:false}};
-export default function Page(){return <AdminConsole/>}
+// Rendered by the persistent admin layout to avoid remounting the console on navigation.
+export default function Page(){return null;}
