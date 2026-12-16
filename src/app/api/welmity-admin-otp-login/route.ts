@@ -2,6 +2,7 @@ import {NextRequest,NextResponse} from 'next/server';
 import {randomUUID} from 'node:crypto';
 import type {PoolClient} from 'pg';
 import {adminOrigin,transaction} from '../../../lib/admin/db';
+import {beginMfa,pendingResponse,clearPending} from '../../../lib/admin/mfa-enforcement';
 import {sha,token} from '../../../lib/admin/security';
 import {makeOtp,validOtp,validChallenge,sameDigest} from '../../../lib/admin/email-otp';
 import {isChannel,channelEnabled,allowlisted,normalizeOtpLogin,validBrowserToken,validAdminSessionToken,loginDigest,type LoginChannel} from '../../../lib/admin/otp-login';
@@ -37,8 +38,8 @@ export async function POST(r:NextRequest){try{
  if(b.action==='check'){
   const id=b.challenge,code=b.code,browser=r.cookies.get(preCookie)?.value;if(!validChallenge(id)||!validOtp(code)||!validBrowserToken(browser))fail(401,'Invalid, expired or already used code.');if(!await reserve('check'))fail(429,'Too many attempts. Try again later.');const browserHash=sha(browser);
   const session=await transaction(async c=>{await lock(c);await noActiveSession(c,r);const u=await account(c,channel,identifier);if(!u)return null;const row=(await c.query<{code_hash:string;attempts:number}>(`select code_hash,attempts from ${S}admin_login_challenges where user_id=$1 and id=$2 and channel=$3 and browser_hash=$4 and account_revision=$5 and status='accepted' and expires_at>now() and attempts<5 for update`,[u.id,id,channel,browserHash,u.revision])).rows[0];if(!row)return null;const expected=loginDigest(key,channel,id,u.id,browserHash,u.revision,identifier,code);if(!sameDigest(row.code_hash,expected)){await c.query(`update ${S}admin_login_challenges set attempts=attempts+1,status=case when attempts+1>=5 then 'exhausted' else status end,code_hash=case when attempts+1>=5 then null else code_hash end where user_id=$1 and id=$2`,[u.id,id]);if(row.attempts===4)await audit(c,u.id,'login_otp_attempts_exhausted',id);return null;}
-   await c.query(`update ${S}admin_login_challenges set status='consumed',code_hash=null where user_id=$1 and id=$2`,[u.id,id]);const t='L'+token();await c.query(`delete from ${S}sessions where expires_at<=now()`);await c.query(`insert into ${S}sessions(token_hash,user_id,expires_at) values($1,$2,now()+interval '1 hour')`,[sha(t),u.id]);await audit(c,u.id,'login_otp_success_'+channel,id);return t;});
-  if(!session)fail(401,'Invalid, expired or already used code.');const response=browserCookie(out({ok:true}),'');response.cookies.set('welmity_admin_session',session,{httpOnly:true,secure:false,sameSite:'strict',path:'/',maxAge:3600});return response;
+   await c.query(`update ${S}admin_login_challenges set status='consumed',code_hash=null where user_id=$1 and id=$2`,[u.id,id]);const pending=await beginMfa(c,u.id,channel);if(pending)return {pending};const t='L'+token();await c.query(`delete from ${S}sessions where expires_at<=now()`);await c.query(`insert into ${S}sessions(token_hash,user_id,expires_at) values($1,$2,now()+interval '1 hour')`,[sha(t),u.id]);await audit(c,u.id,'login_otp_success_'+channel,id);return t;});
+  if(!session)fail(401,'Invalid, expired or already used code.');if(typeof session!=='string')return pendingResponse(browserCookie(out({mfaRequired:true}),''),session.pending);const response=clearPending(browserCookie(out({ok:true}),''));response.cookies.set('welmity_admin_session',session,{httpOnly:true,secure:false,sameSite:'strict',path:'/',maxAge:3600});return response;
  }
  fail(400,'Unknown operation.');
  }catch(e){return error(e)}}

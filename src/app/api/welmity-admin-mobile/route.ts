@@ -1,4 +1,5 @@
 import {NextRequest,NextResponse} from 'next/server';
+import {mfaSessionToken} from '../../../lib/admin/mfa-policy';
 import {randomUUID} from 'node:crypto';
 import type {PoolClient} from 'pg';
 import {adminOrigin,transaction} from '../../../lib/admin/db';
@@ -12,7 +13,7 @@ const out=(data:unknown,status=200)=>NextResponse.json(data,{status,headers:{'Ca
 class RequestError extends Error {constructor(readonly status:number,message:string){super(message)}}
 function fail(status:number,message:string):never{throw new RequestError(status,message)}
 function assertEnabled(){if(!mobileVerificationEnabled(process.env.NODE_ENV,adminOrigin().origin,process.env.WELMITY_ADMIN_MOBILE_VERIFICATION_ENABLED,process.env.WELMITY_WHATSAPP_ENABLED))fail(404,'Mobile verification disabled.')}
-function sessionHash(r:NextRequest){const t=r.cookies.get('welmity_admin_session')?.value;if(!t||!/^[\w-]{43}$/.test(t))fail(401,'Sign in first.');return sha(t)}
+function sessionHash(r:NextRequest){const t=r.cookies.get('welmity_admin_session')?.value;if(!t||(!/^[\w-]{43}$/.test(t)&&!mfaSessionToken(t,process.env)))fail(401,'Sign in first.');return sha(t)}
 type User={id:string;mobile_e164:string;is_owner:boolean;password_hash:string;mobile_verified_at:string|null;must_change_password:boolean};
 async function user(c:PoolClient,session:string):Promise<User>{const u=(await c.query<User>(`select u.id,u.mobile_e164,u.password_hash,u.mobile_verified_at,u.must_change_password,r.is_owner from ${S}sessions s join ${S}users u on u.id=s.user_id join ${S}roles r on r.id=u.role_id where s.token_hash=$1 and s.expires_at>now() and u.active`,[session])).rows[0];if(!u)fail(401,'Sign in first.');if(u.must_change_password)fail(403,'Change your temporary password first.');if(!eligibleMobile(u.mobile_e164,process.env.WELMITY_ADMIN_MOBILE_TEST_RECIPIENT,u.is_owner))fail(403,'This account is not eligible for this verification mode.');return u}
 async function lock(c:PoolClient){await c.query('select pg_advisory_xact_lock(784392613)')}
