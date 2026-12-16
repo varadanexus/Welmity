@@ -1,0 +1,10 @@
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+const s=readFileSync('src/app/admin/command-shell.tsx','utf8');
+assert(!s.includes('className="wc-icon-button wc-security"'));
+assert(!s.includes('className="wc-signout"'));
+const menu=s.slice(s.indexOf('{profileOpen&&<div'),s.indexOf('{helpOpen&&<div'));
+assert(menu.includes('href="/admin/security"')&&menu.includes('Security Centre'));
+assert(menu.includes('onClick={()=>void onLogout()}')&&menu.includes('Sign out'));
+for(const marker of ['wc-help','wc-notifications','wc-profile','wc-search','wc-sidebar','Welmity_Logo_Admin_HiRes.png']) assert(s.includes(marker));
+console.log('PASS: header simplified; profile security/logout, contextual help, notifications, search, navigation and logo preserved.');
