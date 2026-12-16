@@ -1,4 +1,5 @@
 import {NextRequest,NextResponse} from 'next/server';
+import {withAutoAlerts} from '../../../lib/admin/auto-alert-delivery';
 import {transaction} from '../../../lib/admin/db';
 import {deviceCookie} from '../../../lib/admin/device-policy';
 import {sha} from '../../../lib/admin/security';
@@ -36,7 +37,7 @@ export async function POST(r:NextRequest){try{
  }
  const kind=b.kind===undefined||b.kind==='totp'?'totp':b.kind==='recovery'?'recovery':b.kind==='email'||b.kind==='whatsapp'?b.kind:null;
  if(b.action!=='verify'||!kind||typeof b.code!=='string'||(kind==='recovery'?(!recoveryCodesEnabled(process.env)||!normalizeRecoveryCode(b.code)):!/^\d{6}$/.test(b.code))||((kind==='email'||kind==='whatsapp')&&!contactMfaEnabled(process.env))||!validBrowserToken(pending))return out({error:'Invalid or expired authentication challenge. Start sign-in again.'},401);
- const code=b.code;const result=await transaction(async c=>{await mfaLock(c);return finishMfa(c,pending,code,kind,r.headers.get('user-agent')??'',r.cookies.get(deviceCookie)?.value)});
+ const code=b.code;const result=await withAutoAlerts(async c=>{await mfaLock(c);return finishMfa(c,pending,code,kind,r.headers.get('user-agent')??'',r.cookies.get(deviceCookie)?.value)});
  if(!result)return out({error:'Invalid, expired or already used code. Start sign-in again if the attempt limit is reached.'},401);
  await dispatchSecurityNotice(result.notice);const response=clearPending(out({ok:true}));response.cookies.set('welmity_admin_session',result.session,{httpOnly:true,sameSite:'strict',secure:false,path:'/',maxAge:3600});return response;
  }catch{console.error('Welmity MFA verification unavailable');return out({error:'MFA verification unavailable.'},503)}}

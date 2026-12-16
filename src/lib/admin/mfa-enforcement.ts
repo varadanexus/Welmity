@@ -1,4 +1,5 @@
 import type {PoolClient} from 'pg';
+import {recordAlertAudit} from './auto-alert-audit';
 import {NextResponse} from 'next/server';
 import {sha,token} from './security';
 import {decryptSecret,matchingStep} from './mfa-enrollment';
@@ -15,7 +16,7 @@ export type Method='password'|'email'|'whatsapp';
 export const pendingCookie='welmity_admin_mfa_pending';
 const S='welmity_admin.';
 export async function mfaLock(c:PoolClient){await c.query('select pg_advisory_xact_lock(784392613)');}
-export async function mfaAudit(c:PoolClient,user:string,action:string){await c.query(`insert into ${S}audit(actor_id,action,module,target) values($1,$2,'users','')`,[user,action]);}
+export async function mfaAudit(c:PoolClient,user:string,action:string){await recordAlertAudit(c,user,action);}
 export async function mfaActive(c:PoolClient,user:string){return !!(await c.query(`select 1 from ${S}admin_mfa_active where user_id=$1`,[user])).rowCount;}
 export async function mfaReserve(c:PoolClient,user:string,action:'verify'|'manage'){
  const row=(await c.query<{attempts:number}>(`insert into ${S}login_limits as lim(bucket,attempts,expires_at) values($1,1,clock_timestamp()+interval '15 minutes') on conflict(bucket) do update set attempts=case when lim.expires_at<=clock_timestamp() then 1 else least(lim.attempts+1,100000) end,expires_at=case when lim.expires_at<=clock_timestamp() then excluded.expires_at else lim.expires_at end returning attempts`,[`admin-mfa:${action}:${user}`])).rows[0];return row.attempts<=(action==='verify'?25:10);

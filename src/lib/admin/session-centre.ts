@@ -1,4 +1,5 @@
 import type {PoolClient} from 'pg';
+import {recordAlertAudit} from './auto-alert-audit';
 import {deviceDescription,sessionCentreEnabled,sessionHandle} from './session-policy';
 const S='welmity_admin.';
 type Primary='password'|'email'|'whatsapp';
@@ -17,5 +18,5 @@ export async function revokeOwnSessions(c:PoolClient,user:string,current:string,
  let count=0;
  if(action==='revoke-others')count=(await c.query(`delete from ${S}sessions where user_id=$1 and token_hash<>$2 and expires_at>clock_timestamp()`,[user,current])).rowCount??0;
  else{const target=(await rows(c,user,current)).find(x=>x.token_hash!==current&&sessionHandle(x.token_hash)===id);if(!target)return null;count=(await c.query(`delete from ${S}sessions where user_id=$1 and token_hash=$2 and token_hash<>$3 and expires_at>clock_timestamp()`,[user,target.token_hash,current])).rowCount??0;if(!count)return null;}
- await c.query(`insert into ${S}audit(actor_id,action,module,target) values($1,$2,'users','')`,[user,action==='revoke'?'session_revoked_other':'session_revoked_others']);return count;
+ await recordAlertAudit(c,user,action==='revoke'?'session_revoked_other':'session_revoked_others',count>0);return count;
 }

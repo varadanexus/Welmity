@@ -1,4 +1,5 @@
 import {NextRequest,NextResponse} from 'next/server';
+import {withAutoAlerts} from '../../../lib/admin/auto-alert-delivery';
 import type {PoolClient} from 'pg';
 import {transaction,adminOrigin} from '../../../lib/admin/db';
 import {sha,verifyPassword} from '../../../lib/admin/security';
@@ -20,12 +21,12 @@ export async function POST(r:NextRequest){try{gate();if(r.headers.get('origin')!
  if(b.confirm!==true||(action!=='register'&&action!=='rename'&&action!=='remove'))fail(400,'Confirm a valid device action.');
  if(action==='register'){
  if(!name||typeof password!=='string'||Buffer.byteLength(password)>256||typeof code!=='string'||!/^\d{6}$/.test(code))fail(400,'Device name, current password and fresh authenticator code required.');
- const result=await transaction(async c=>{await mfaLock(c);const u=await account(c,r);if(!await mfaReserve(c,u.id,'manage'))return {status:'limited'} as const;const step=await verifyPassword(password,u.password_hash)?verifyFactor(u.id,u,code):null;if(step===null){await auditDevice(c,u.id,'device_registration_invalid');return {status:'invalid'} as const;}
+ const result=await withAutoAlerts(async c=>{await mfaLock(c);const u=await account(c,r);if(!await mfaReserve(c,u.id,'manage'))return {status:'limited'} as const;const step=await verifyPassword(password,u.password_hash)?verifyFactor(u.id,u,code):null;if(step===null){await auditDevice(c,u.id,'device_registration_invalid');return {status:'invalid'} as const;}
  const result=await registerDevice(c,u.id,u.factor_id,u.hash,name,r.headers.get('user-agent')??'',deviceToken);if(result.status==='ok')await c.query('update welmity_admin.admin_mfa_active set last_step=$2 where user_id=$1',[u.id,step]);return result;});
  if(result.status==='limited')fail(429,'Too many attempts. Try later.');if(result.status==='invalid')fail(403,'Incorrect password or invalid or used authenticator code.');if(result.status!=='ok')fail(409,result.status==='exists'?'This browser or session is already linked. Remove the old device first.':result.status==='limit'?'Device limit reached. Remove a device first.':'Sign out and sign in again to create session metadata.');
  const response=out({ok:true});cookie(response,deviceCookie,result.rawToken,deviceLifetime);return response;
  }
  if(!deviceId(id))fail(400,'Invalid device identifier.');
  if(action==='rename'){if(!name)fail(400,'Enter a valid device name.');const ok=await transaction(async c=>{await mfaLock(c);const u=await account(c,r);return renameDevice(c,u.id,u.factor_id,id,name);});if(!ok)fail(404,'Device not found.');return out({ok:true});}
- const result=await transaction(async c=>{await mfaLock(c);const u=await account(c,r);return removeDevice(c,u.id,u.factor_id,u.hash,id,deviceToken);});if(!result)fail(404,'Device not found.');const response=out({ok:true,count:result.count,signedOut:result.signedOut});if(result.clearDevice)cookie(response,deviceCookie,'',0);if(result.signedOut)cookie(response,'welmity_admin_session','',0);return response;
+ const result=await withAutoAlerts(async c=>{await mfaLock(c);const u=await account(c,r);return removeDevice(c,u.id,u.factor_id,u.hash,id,deviceToken);});if(!result)fail(404,'Device not found.');const response=out({ok:true,count:result.count,signedOut:result.signedOut});if(result.clearDevice)cookie(response,deviceCookie,'',0);if(result.signedOut)cookie(response,'welmity_admin_session','',0);return response;
  }catch(e){return error(e)}}

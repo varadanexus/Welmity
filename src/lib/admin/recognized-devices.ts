@@ -1,9 +1,10 @@
 import type {PoolClient} from 'pg';
+import {recordAlertAudit} from './auto-alert-audit';
 import {deviceDigest,devicesEnabled} from './device-policy';
 import {deviceDescription} from './session-policy';
 import {token} from './security';
 const S='welmity_admin.';
-export async function auditDevice(c:PoolClient,user:string,action:string){await c.query(`insert into ${S}audit(actor_id,action,module,target) values($1,$2,'users','')`,[user,action]);}
+export async function auditDevice(c:PoolClient,user:string,action:string){await recordAlertAudit(c,user,action);}
 // Called only after MFA succeeds and the session and metadata have been inserted.
 export async function recognizeMfaLogin(c:PoolClient,user:string,factor:string,hash:string,raw:unknown){
  if(!devicesEnabled(process.env))return;

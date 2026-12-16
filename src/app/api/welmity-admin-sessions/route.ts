@@ -1,4 +1,5 @@
 import {NextRequest,NextResponse} from 'next/server';
+import {withAutoAlerts} from '../../../lib/admin/auto-alert-delivery';
 import type {PoolClient} from 'pg';
 import {transaction,adminOrigin} from '../../../lib/admin/db';
 import {sha} from '../../../lib/admin/security';
@@ -17,5 +18,5 @@ async function account(c:PoolClient,r:NextRequest){const t=r.cookies.get('welmit
 export async function GET(r:NextRequest){try{gate();return out(await transaction(async c=>{await mfaLock(c);const u=await account(c,r);return {sessions:await listOwnSessions(c,u.id,u.hash)};}));}catch(e){return error(e)}}
 export async function POST(r:NextRequest){try{gate();if(r.headers.get('origin')!=='http://localhost:3000')fail(403,'Invalid request origin.');if(!r.headers.get('content-type')?.startsWith('application/json'))fail(415,'JSON required.');const raw=await r.text();if(raw.length>1000)fail(413,'Request too large.');let b:Record<string,unknown>;try{const v=JSON.parse(raw);if(!v||typeof v!=='object'||Array.isArray(v))throw Error();b=v;}catch{fail(400,'Invalid request.');}
  const action=b.action,id=b.id;if((action!=='revoke'&&action!=='revoke-others')||b.confirm!==true||(action==='revoke'&&(typeof id!=='string'||!/^[a-f0-9]{64}$/.test(id))))fail(400,'Confirm a valid session management action.');
- const count=await transaction(async c=>{await mfaLock(c);const u=await account(c,r);return revokeOwnSessions(c,u.id,u.hash,action,typeof id==='string'?id:undefined);});if(count===null)fail(404,'Other active session not found.');return out({ok:true,count});
+ const count=await withAutoAlerts(async c=>{await mfaLock(c);const u=await account(c,r);return revokeOwnSessions(c,u.id,u.hash,action,typeof id==='string'?id:undefined);});if(count===null)fail(404,'Other active session not found.');return out({ok:true,count});
  }catch(e){return error(e)}}

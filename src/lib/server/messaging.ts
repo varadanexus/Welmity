@@ -70,9 +70,10 @@ export async function sendEmailOtp(to:string, code:string): Promise<void> {
   if (!/^\d{6}$/.test(code)) throw new Error('Invalid verification code.');
   return sendTransactionalEmail(to,buildEmailOtp(code));
 }
-export async function sendSecurityNotice(to:string,kind:SecurityNoticeKind,at:string,eventId:string):Promise<void>{
+export async function sendSecurityNotice(to:string,kind:SecurityNoticeKind,at:string,eventId:string,automatic=false):Promise<void>{
+  if(automatic&&(process.env.WELMITY_ADMIN_AUTO_ALERTS_ENABLED!=='true'||process.env.WELMITY_ADMIN_AUTO_ALERTS_EMAIL_ENABLED!=='true'))throw Error('Automatic security notices disabled');
   if(process.env.NODE_ENV!=='development'||process.env.WELMITY_ADMIN_ORIGIN!=='http://localhost:3000'||process.env.WELMITY_ADMIN_SECURITY_NOTICES_ENABLED!=='true'||to!==process.env.WELMITY_ADMIN_OTP_TEST_EMAIL)throw Error('Security notice delivery disabled');
-  return sendTransactionalEmail(to,buildSecurityNotice(kind,at,eventId));
+  return sendTransactionalEmail(to,buildSecurityNotice(kind,at,eventId,automatic));
 }
 async function sendTransactionalEmail(to:string,message:{subject:string;textbody:string;htmlbody:string}):Promise<void> {
   enabled('WELMITY_EMAIL_ENABLED');
