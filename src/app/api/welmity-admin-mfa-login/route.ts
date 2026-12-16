@@ -5,10 +5,14 @@ import {validBrowserToken} from '../../../lib/admin/otp-login';
 import {mfaLocal} from '../../../lib/admin/mfa-policy';
 import {recoveryCodesEnabled,normalizeRecoveryCode} from '../../../lib/admin/mfa-recovery-codes';
 import {dispatchSecurityNotice} from '../../../lib/admin/security-notifications';
+import {contactMfaEnabled} from '../../../lib/admin/mfa-contact-policy';
+import {contactOptions,prepareContact,recordContactDelivery} from '../../../lib/admin/mfa-contact';
+import {sendEmailOtp} from '../../../lib/server/messaging';
+import {sendWhatsAppTemplateOtp} from '../../../lib/server/whatsapp-messaging';
 import {mfaLock,finishMfa,pendingCookie,clearPending} from '../../../lib/admin/mfa-enforcement';
 export const runtime='nodejs';export const dynamic='force-dynamic';
 const out=(v:unknown,status=200)=>NextResponse.json(v,{status,headers:{'Cache-Control':'no-store, private','X-Content-Type-Options':'nosniff','X-Robots-Tag':'noindex, nofollow','Referrer-Policy':'no-referrer'}});
-export async function GET(){return out({recoveryCodes:recoveryCodesEnabled(process.env)});}
+export async function GET(r:NextRequest){try{const pending=r.cookies.get(pendingCookie)?.value;const contacts=contactMfaEnabled(process.env)&&validBrowserToken(pending)?await transaction(async c=>{await mfaLock(c);return contactOptions(c,pending)}):{};return out({recoveryCodes:recoveryCodesEnabled(process.env),contacts});}catch{return out({error:'MFA options unavailable.'},503)}}
 export async function POST(r:NextRequest){try{
  if(!mfaLocal(process.env))return out({error:'MFA trial disabled.'},404);
  if(r.headers.get('origin')!=='http://localhost:3000')return out({error:'Invalid request origin.'},403);
@@ -17,8 +21,18 @@ export async function POST(r:NextRequest){try{
  let b:Record<string,unknown>;try{const v=JSON.parse(raw);if(!v||typeof v!=='object'||Array.isArray(v))throw Error();b=v;}catch{return out({error:'Invalid request.'},400)}
  const pending=r.cookies.get(pendingCookie)?.value;
  if(b.action==='cancel'){if(validBrowserToken(pending))await transaction(async c=>{await mfaLock(c);await c.query('delete from welmity_admin.admin_mfa_pending where token_hash=$1',[sha(pending)]);});return clearPending(out({ok:true}));}
- const kind=b.kind===undefined||b.kind==='totp'?'totp':b.kind==='recovery'?'recovery':null;
- if(b.action!=='verify'||!kind||typeof b.code!=='string'||(kind==='totp'?!/^\d{6}$/.test(b.code):!recoveryCodesEnabled(process.env)||!normalizeRecoveryCode(b.code))||!validBrowserToken(pending))return out({error:'Invalid or expired authentication challenge. Start sign-in again.'},401);
+ if(b.action==='send-contact'){
+  if(!contactMfaEnabled(process.env)||!validBrowserToken(pending)||b.consent!==true||(b.channel!=='email'&&b.channel!=='whatsapp'))return out({error:'This verification method is unavailable.'},403);
+  const channel=b.channel;const prepared=await transaction(async c=>{await mfaLock(c);return prepareContact(c,pending,channel)});
+  if(prepared.status==='denied')return out({error:'This verification method is unavailable or the challenge expired.'},403);
+  if(prepared.status==='limited'){const response=out({error:'Please wait before requesting another code.',retryAfter:prepared.retryAfter},429);response.headers.set('Retry-After',String(prepared.retryAfter));return response;}
+  let accepted=false;try{if(channel==='email')await sendEmailOtp(prepared.to,prepared.code);else await sendWhatsAppTemplateOtp(prepared.to,prepared.code);accepted=true;}catch{/* No provider details or secrets in logs. No automatic retry. */}
+  const valid=await transaction(async c=>{await mfaLock(c);return recordContactDelivery(c,prepared,accepted)});
+  if(!valid)return out({error:'Delivery could not be confirmed or the sign-in challenge changed. Try another method or request a fresh code after the cooldown.'},503);
+  return out({ok:true,retryAfter:30,message:'Code request accepted by provider. Use only the latest requested code before your original sign-in challenge expires.'});
+ }
+ const kind=b.kind===undefined||b.kind==='totp'?'totp':b.kind==='recovery'?'recovery':b.kind==='email'||b.kind==='whatsapp'?b.kind:null;
+ if(b.action!=='verify'||!kind||typeof b.code!=='string'||(kind==='recovery'?(!recoveryCodesEnabled(process.env)||!normalizeRecoveryCode(b.code)):!/^\d{6}$/.test(b.code))||((kind==='email'||kind==='whatsapp')&&!contactMfaEnabled(process.env))||!validBrowserToken(pending))return out({error:'Invalid or expired authentication challenge. Start sign-in again.'},401);
  const code=b.code;const result=await transaction(async c=>{await mfaLock(c);return finishMfa(c,pending,code,kind)});
  if(!result)return out({error:'Invalid, expired or already used code. Start sign-in again if the attempt limit is reached.'},401);
  await dispatchSecurityNotice(result.notice);const response=clearPending(out({ok:true}));response.cookies.set('welmity_admin_session',result.session,{httpOnly:true,sameSite:'strict',secure:false,path:'/',maxAge:3600});return response;

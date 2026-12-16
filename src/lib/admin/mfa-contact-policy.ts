@@ -1,0 +1,6 @@
+import {createHmac} from 'node:crypto';
+export type ContactChannel='email'|'whatsapp';
+export function contactMfaEnabled(env:Record<string,string|undefined>){return env.NODE_ENV==='development'&&env.WELMITY_ADMIN_ORIGIN==='http://localhost:3000'&&env.WELMITY_ADMIN_MFA_ENFORCEMENT_ENABLED==='true'&&env.WELMITY_ADMIN_MFA_CONTACT_ENABLED==='true';}
+export function contactChannelAllowed(primary:string,channel:ContactChannel,env:Record<string,string|undefined>){return contactMfaEnabled(env)&&['password','email','whatsapp'].includes(primary)&&primary!==channel&&(channel==='email'?env.WELMITY_EMAIL_ENABLED==='true':env.WELMITY_WHATSAPP_ENABLED==='true');}
+export function contactDigest(key:string,user:string,pendingHash:string,id:string,channel:ContactChannel,destination:string,code:string){if(!/^[A-Za-z0-9_-]{43}$/.test(key)||Buffer.from(key,'base64url').length!==32||!/^\d{6}$/.test(code)||! /^[a-f0-9]{64}$/.test(pendingHash))throw Error('Invalid MFA OTP configuration');return createHmac('sha256',Buffer.from(key,'base64url')).update(JSON.stringify(['welmity-admin-mfa-contact-v1',user,pendingHash,id,channel,destination,code])).digest('hex');}
+export function maskContact(channel:ContactChannel,destination:string){return channel==='email'?destination.slice(0,1)+'•••@'+destination.split('@')[1]:'••••'+destination.slice(-4);}
