@@ -1,0 +1,15 @@
+.wphone{display:grid;align-content:start;gap:6px;min-width:0;font:inherit;color:inherit}
+.wphone>.wphone-row{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:stretch;gap:6px;min-width:0}
+.wphone .wphone-row>input,.wphone .wphone-panel>input{width:100%;min-width:0;box-sizing:border-box;min-height:38px;margin:0}
+.wphone .wphone-toggle,.wphone .wphone-results>button{font:inherit;color:#0b2d4a;background:#fff;border:1px solid #b7c8ce;border-radius:8px;padding:8px 10px;cursor:pointer;display:flex;gap:8px;align-items:center;justify-content:space-between;text-align:left}
+.wphone .wphone-toggle{white-space:nowrap;min-width:84px;font-weight:600}
+.wphone .wphone-toggle:disabled{opacity:.6;cursor:default}
+.wphone .wphone-panel{padding:8px;border:1px solid #b7c8ce;border-radius:9px;background:white;box-shadow:0 5px 18px #0b2d4a12;min-width:0}
+.wphone .wphone-results{max-height:190px;overflow-y:auto;overscroll-behavior:contain;display:grid;gap:2px;margin-top:6px}
+.wphone .wphone-results>button{border-color:transparent;width:100%;min-width:0;min-height:34px;padding:7px 8px}
+.wphone .wphone-results>button span{min-width:0;overflow-wrap:anywhere}
+.wphone .wphone-results>button strong{flex:none}
+.wphone .wphone-results>button[aria-pressed=true],.wphone .wphone-results>button:hover{background:#e5f4f3;color:#075e5c}
+.wphone button:focus-visible,.wphone input:focus-visible{outline:2px solid #008c8a;outline-offset:2px}
+.wphone .wphone-help{font-size:11px;font-weight:400;line-height:1.5;color:#475569}
+.wphone .wphone-results>p{margin:6px 8px;font-size:13px}

@@ -1,0 +1,25 @@
+import assert from 'node:assert/strict';
+import {requestWhatsAppOtp,checkWhatsAppOtp,sendEmailOtp} from '../src/lib/server/messaging.ts';
+// No real credentials, network or messages. This process overwrites its own env only.
+const a='AC'+'a'.repeat(32), s='VA'+'b'.repeat(32), v='VE'+'c'.repeat(32);
+Object.assign(process.env,{WELMITY_TWILIO_ACCOUNT_SID:a,WELMITY_TWILIO_VERIFY_SERVICE_SID:s,WELMITY_TWILIO_API_KEY_SID:'SK'+'d'.repeat(32),WELMITY_TWILIO_API_KEY_SECRET:'mock',WELMITY_ZEPTO_API_KEY:'Zoho-enczapikey mock',WELMITY_ZEPTO_API_URL:'https://cpaas.zoho.in/v1.1/email',WELMITY_ZEPTO_FROM_EMAIL:'auth@welmity.com',WELMITY_ZEPTO_FROM_NAME:'WELMITY',WELMITY_EMAIL_ENABLED:'false',WELMITY_WHATSAPP_ENABLED:'false'});
+let calls=0, next;
+globalThis.fetch=async (url,init)=>{calls++;assert.ok(next,'unexpected network request');return next(url,init)};
+const mobile='+447700900123', email='mock@welmity.com';
+await assert.rejects(requestWhatsAppOtp(mobile),/disabled/);
+await assert.rejects(sendEmailOtp(email,'123456'),/disabled/);
+assert.equal(calls,0);console.log('PASS: both delivery switches fail closed');
+process.env.WELMITY_WHATSAPP_ENABLED='true';process.env.WELMITY_EMAIL_ENABLED='true';
+await assert.rejects(requestWhatsAppOtp('+919876543210'),/Indian/);
+await assert.rejects(requestWhatsAppOtp('+12025550101'),/Fictional/);
+await assert.rejects(sendEmailOtp('test-patient@example.com','123456'),/fictional/);
+assert.equal(calls,0);console.log('PASS: India and synthetic recipients blocked');
+next=(url,init)=>{assert.equal(url,`https://verify.twilio.com/v2/Services/${s}/Verifications`);assert.equal(init.body.get('Channel'),'whatsapp');assert.equal(init.body.get('To'),mobile);return Response.json({account_sid:a,service_sid:s,sid:v,status:'pending',channel:'whatsapp',to:mobile})};
+assert.deepEqual(await requestWhatsAppOtp(mobile),{verificationSid:v});console.log('PASS: WhatsApp request payload');
+next=(url,init)=>{assert.equal(url,`https://verify.twilio.com/v2/Services/${s}/VerificationCheck`);assert.equal(init.body.get('VerificationSid'),v);assert.equal(init.body.get('Code'),'123456');return Response.json({account_sid:a,service_sid:s,sid:v,status:'approved',valid:true,channel:'whatsapp'})};
+assert.equal(await checkWhatsAppOtp(v,'123456'),true);console.log('PASS: verification check');
+next=()=>Response.json({account_sid:a,service_sid:s,sid:v,status:'pending',valid:false,channel:'whatsapp'});assert.equal(await checkWhatsAppOtp(v,'000000'),false);console.log('PASS: rejected OTP');
+next=(url,init)=>{assert.equal(url,'https://cpaas.zoho.in/v1.1/email');assert.equal(init.headers.Authorization,'Zoho-enczapikey mock');const body=JSON.parse(init.body);assert.equal(body.from.address,'auth@welmity.com');assert.equal(body.to[0].email_address.address,email);assert.ok(body.textbody.includes('123456'));return Response.json({ok:true})};
+await sendEmailOtp(email,'123456');console.log('PASS: email payload');
+next=()=>new Response(null,{status:401});await assert.rejects(sendEmailOtp(email,'123456'),/HTTP 401/);console.log('PASS: provider rejection');
+console.log('All mock checks passed; no messages sent.');

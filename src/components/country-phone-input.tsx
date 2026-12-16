@@ -1,0 +1,41 @@
+'use client';
+import {useEffect,useId,useRef,useState} from 'react';
+import {countryDialCodes} from './country-dial-codes';
+import './country-phone-input.css';
+type Country=typeof countryDialCodes[number];
+type Props={value:string;onChange:(value:string)=>void;disabled?:boolean;required?:boolean;label?:string;testOnly?:boolean};
+const us=countryDialCodes.find(c=>c[0]==='US')!;
+function forNumber(value:string,prefer:Country=us):Country{
+ if(value.startsWith(prefer[2]))return prefer;
+ const matches=countryDialCodes.filter(c=>value.startsWith(c[2])).sort((a,b)=>b[2].length-a[2].length);
+ return matches[0]??prefer;
+}
+const searchKey=(s:string)=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
+export default function CountryPhoneInput({value,onChange,disabled=false,required=false,label='Mobile number',testOnly=false}:Props){
+ const [country,setCountry]=useState<Country>(()=>forNumber(value));
+ const selected=value&&!value.startsWith(country[2])?forNumber(value,country):country;
+ const [open,setOpen]=useState(false);const [query,setQuery]=useState('');
+ const inputId=useId(),panelId=useId(),helpId=useId();
+ const searchRef=useRef<HTMLInputElement>(null),toggleRef=useRef<HTMLButtonElement>(null),rootRef=useRef<HTMLDivElement>(null),phoneRef=useRef<HTMLInputElement>(null);
+ useEffect(()=>{if(open)searchRef.current?.focus()},[open]);
+ useEffect(()=>{if(!open)return;function outside(e:PointerEvent){if(e.target instanceof Node&&!rootRef.current?.contains(e.target))setOpen(false)}document.addEventListener('pointerdown',outside);return()=>document.removeEventListener('pointerdown',outside)},[open]);
+ const local=value.startsWith(selected[2])?value.slice(selected[2].length):'';
+ const q=searchKey(query.trim());
+ const matches=countryDialCodes.filter(c=>searchKey(c.join(' ')).includes(q));
+ function choose(c:Country){setCountry(c);if(c[2]!==selected[2])onChange('');setOpen(false);setQuery('');phoneRef.current?.focus()}
+ function change(raw:string){
+  const cleaned=raw.replace(/[^\d+]/g,'');
+  if(cleaned.startsWith('+')){const candidate=forNumber(cleaned,selected);const digits=cleaned.replace(/\D/g,'').slice(0,15);setCountry(candidate);onChange(digits?`+${digits}`:'');return}
+  const digits=cleaned.replace(/\D/g,'').slice(0,15-(selected[2].length-1));onChange(digits?selected[2]+digits:'');
+ }
+ // Test accounts are restricted on the server as well. Never enable a real number here.
+ const validTest=!testOnly||!value||/^\+120255501\d{2}$/.test(value);
+ const validInternational=!value||/^\+[1-9]\d{1,14}$/.test(value);
+ useEffect(()=>{phoneRef.current?.setCustomValidity(!validInternational?'Enter an international number.':!validTest?'Use a reserved fictional +1 202-555-0100 to 0199 number for this test.':'')},[validTest,validInternational]);
+ return <div className="wphone" ref={rootRef} onKeyDown={e=>{if(e.key==='Escape'&&open){e.preventDefault();e.stopPropagation();setOpen(false);toggleRef.current?.focus()}}}>
+  <label htmlFor={inputId}>{label}{required?' *':''}</label>
+  <div className="wphone-row"><button ref={toggleRef} type="button" className="wphone-toggle" disabled={disabled} aria-label={`Country code: ${selected[1]} ${selected[2]}`} aria-expanded={open&&!disabled} aria-controls={panelId} onClick={()=>{setQuery('');setOpen(o=>!o)}}><span>{selected[0]} {selected[2]}</span><span aria-hidden="true">▾</span></button><input ref={phoneRef} id={inputId} type="tel" inputMode="tel" autoComplete="tel-national" value={local} placeholder={testOnly&&selected[2]==='+1'?'2025550101':'Mobile number'} required={required} disabled={disabled} aria-describedby={testOnly?helpId:undefined} onChange={e=>change(e.target.value)}/></div>
+  {open&&!disabled&&<div id={panelId} className="wphone-panel"><input ref={searchRef} type="search" aria-label="Search countries or calling codes" placeholder="Search country, ISO or +code" value={query} onChange={e=>setQuery(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();if(matches.length===1)choose(matches[0])}}}/><div className="wphone-results" role="group" aria-label="Available countries">{matches.map(c=><button type="button" key={c[0]} aria-pressed={selected[0]===c[0]} onClick={()=>choose(c)}><span>{c[1]} <small>({c[0]})</small></span><strong>{c[2]}</strong></button>)}{!matches.length&&<p>No matching countries.</p>}</div></div>}
+  {testOnly&&<small id={helpId} className="wphone-help">Test only: use a fictional US +1 202-555-0100 to 0199 number. Other codes are for UI preview; WhatsApp delivery is disabled.</small>}
+ </div>
+}
