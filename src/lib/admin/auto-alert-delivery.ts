@@ -24,14 +24,14 @@ async function handleEvent(id:string){
  if(!autoAlertsEnabled(process.env))return;
  const claim=await transaction(async c=>{
   await lock(c);
-  const e=(await c.query<{id:string;action:ExtraSecurityEvent;created_at:Date;user_id:string;status:string|null}>(`select a.id,a.action,a.created_at,a.actor_id as user_id,d.status from ${S}audit a left join ${S}admin_alert_deliveries d on d.event_id=a.id and d.user_id=a.actor_id where a.id=$1 and a.module='users'`,[id])).rows[0];
+  const e=(await c.query<{id:string;action:ExtraSecurityEvent;created_at:Date;user_id:string;status:string|null}>(`select a.id,a.action,a.created_at,a.recipient_id as user_id,d.status from ${S}admin_alert_event_scope a left join ${S}admin_alert_deliveries d on d.event_id=a.id and d.user_id::text=a.recipient_id where a.id=$1`,[id])).rows[0];
   if(!e||!isExtraSecurityEvent(e.action))return null;
   const u=await eligible(c,e.user_id);if(!u)return null;
   const settings=await readAutoSettings(c,e.user_id);if(settings.mode==='off')return null;
   const policy=await readAutoRules(c,e.user_id);
   if((await c.query(`select 1 from ${S}admin_auto_alert_evaluations where event_id=$1`,[id])).rowCount)return null;
   const now=(await c.query<{now:Date}>('select clock_timestamp() as now')).rows[0].now;
-  const attempts=(await c.query<Omit<Attempt,'claimed_at'>&{claimed_at:Date}>(`select a.action,d.claimed_at from ${S}admin_alert_deliveries d join ${S}audit a on a.id=d.event_id and a.actor_id=d.user_id where d.user_id=$1 and d.claimed_at>$2::timestamptz-interval '24 hours' and d.claimed_at<=$2::timestamptz`,[e.user_id,now])).rows.map(a=>({...a,claimed_at:a.claimed_at.toISOString()}));
+  const attempts=(await c.query<Omit<Attempt,'claimed_at'>&{claimed_at:Date}>(`select a.action,d.claimed_at from ${S}admin_alert_deliveries d join ${S}admin_alert_event_scope a on a.id=d.event_id and a.recipient_id=d.user_id::text where d.user_id=$1 and d.claimed_at>$2::timestamptz-interval '24 hours' and d.claimed_at<=$2::timestamptz`,[e.user_id,now])).rows.map(a=>({...a,claimed_at:a.claimed_at.toISOString()}));
   const event:Candidate={id:e.id,action:e.action,created_at:e.created_at.toISOString(),status:e.status};
   const decision=evaluateAutoEvent(settings,policy,event,attempts,now.getTime(),autoEmailEnabled(process.env)&&noticeEnabled(process.env,u.email,u.verified,u.is_owner));
   let claimed=false;

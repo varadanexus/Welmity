@@ -1,4 +1,6 @@
 import {NextRequest,NextResponse} from 'next/server';
+import {withAutoAlerts} from '../../../lib/admin/auto-alert-delivery';
+import {recordOwnerPolicyAlert} from '../../../lib/admin/auto-alert-audit';
 import type {PoolClient} from 'pg';
 import {transaction,adminOrigin} from '../../../lib/admin/db';
 import {sha,verifyPassword} from '../../../lib/admin/security';
@@ -25,7 +27,7 @@ export async function GET(r:NextRequest){try{gate();return out(await transaction
 export async function POST(r:NextRequest){try{gate();if(r.headers.get('origin')!=='http://localhost:3000')fail(403,'Invalid request origin.');if(!r.headers.get('content-type')?.startsWith('application/json'))fail(415,'JSON required.');const raw=await r.text();if(raw.length>2500)fail(413,'Request too large.');let b:Record<string,unknown>;try{const v=JSON.parse(raw);if(!v||typeof v!=='object'||Array.isArray(v))throw Error();b=v;}catch{fail(400,'Invalid request.')}
  const role=b.roleId,password=b.password,version=b.version,policy=parseRolePolicy(b.policy);
  if(typeof role!=='string'||!/^([a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12})$/.test(role)||typeof password!=='string'||!password||Buffer.byteLength(password)>256||typeof version!=='number'||!Number.isSafeInteger(version)||version<0||!policy||b.confirm!==true)fail(400,'Valid role, policy, owner password and confirmation required.');
- const result=await transaction(async c=>{await mfaLock(c);const a=await owner(c,r);if(!await mfaReserve(c,a.id,'manage'))return 'limited';if(!await verifyPassword(password,a.password_hash))return 'password';
+ const result=await withAutoAlerts(async c=>{await mfaLock(c);const a=await owner(c,r);if(!await mfaReserve(c,a.id,'manage'))return 'limited';if(!await verifyPassword(password,a.password_hash))return 'password';
  const target=(await c.query<{id:string;is_owner:boolean}>(`select id,is_owner from ${S}roles where id=$1 for update`,[role])).rows[0];if(!target||target.is_owner)return 'protected';
  const old=(await c.query<Stored>(`select required,methods,grace_days,trial_user_id,version from ${S}admin_mfa_role_policies where role_id=$1 for update`,[role])).rows[0];if((old?.version??0)!==version)return 'stale';
  let testUser:string|null=null;if(policy.trial){const u=(await c.query<{id:string}>(`select u.id from ${S}users u join ${S}admin_mfa_active a on a.user_id=u.id where u.role_id=$1 and u.email=$2 and u.email_verified_at is not null and u.active and not u.must_change_password for update of u,a`,[role,process.env.WELMITY_ADMIN_OTP_TEST_EMAIL??''])).rows[0];if(!u)return 'ineligible';testUser=u.id;
@@ -35,7 +37,7 @@ export async function POST(r:NextRequest){try{gate();if(r.headers.get('origin')!
  await c.query(`insert into ${S}admin_mfa_role_policies(role_id,required,methods,grace_days,trial_user_id,version) values($1,$2,$3,$4,$5,$6) on conflict(role_id) do update set required=excluded.required,methods=excluded.methods,grace_days=excluded.grace_days,trial_user_id=excluded.trial_user_id,version=excluded.version,updated_at=clock_timestamp()`,[role,policy.required,policy.methods,policy.graceDays,testUser,after.version]);
  await c.query(`insert into ${S}admin_mfa_role_policy_history(role_id,actor_id,before_policy,after_policy) values($1,$2,$3::jsonb,$4::jsonb)`,[role,a.id,JSON.stringify(before),JSON.stringify(after)]);
  // Revoke only the selected non-owner test account, not the whole role.
- for(const id of new Set([old?.trial_user_id,testUser].filter((v):v is string=>!!v))){const safe=(await c.query(`select 1 from ${S}users u join ${S}roles r on r.id=u.role_id where u.id=$1 and u.email=$2 and not r.is_owner`,[id,process.env.WELMITY_ADMIN_OTP_TEST_EMAIL??''])).rowCount;if(safe){await c.query(`delete from ${S}admin_mfa_pending where user_id=$1`,[id]);await c.query(`delete from ${S}sessions where user_id=$1`,[id]);}}
+ for(const id of new Set([old?.trial_user_id,testUser].filter((v):v is string=>!!v))){const safe=(await c.query(`select 1 from ${S}users u join ${S}roles r on r.id=u.role_id where u.id=$1 and u.email=$2 and not r.is_owner`,[id,process.env.WELMITY_ADMIN_OTP_TEST_EMAIL??''])).rowCount;if(safe){await c.query(`delete from ${S}admin_mfa_pending where user_id=$1`,[id]);await c.query(`delete from ${S}sessions where user_id=$1`,[id]);await recordOwnerPolicyAlert(c,a.id,id,role,'mfa_role_policy_changed');}}
  return 'ok';});
  if(result==='limited')fail(429,'Too many attempts. Try again later.');if(result==='password')fail(403,'Incorrect owner password.');if(result==='protected')fail(403,'Owner role is protected.');if(result==='stale')fail(409,'Policy changed. Refresh and try again.');if(result==='ineligible')fail(409,'This role has no eligible active MFA test account. Save as draft instead.');if(result==='other')fail(409,'Disable the previous role trial before starting another.');if(result!=='ok')fail(503,'Policy update unavailable.');return out({ok:true});
  }catch(e){return error(e)}}

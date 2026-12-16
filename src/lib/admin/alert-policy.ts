@@ -1,5 +1,5 @@
 // Simulation only. This module cannot send or claim an email.
-export const policyKinds=['device_unrecognized_login','mfa_activated','mfa_deactivated','mfa_challenge_exhausted','device_registered','device_removed','session_revoked_other','session_revoked_others'] as const;
+export const policyKinds=['device_unrecognized_login','mfa_activated','mfa_deactivated','mfa_challenge_exhausted','device_registered','device_removed','session_revoked_other','session_revoked_others','mfa_role_policy_changed','session_role_policy_changed'] as const;
 export type PolicyKind=typeof policyKinds[number];
 export type AlertPolicy={enabled:boolean;kinds:PolicyKind[];cooldownMinutes:number;dailyLimit:number;version:number};
 export type Candidate={id:string;action:PolicyKind;created_at:string;status:string|null};
@@ -14,7 +14,7 @@ export function parseAlertPolicy(v:unknown):AlertPolicy|null{
  if(enabled&&kinds.length===0)return null;
  return {enabled,kinds:kinds as PolicyKind[],cooldownMinutes,dailyLimit,version};
 }
-const priority:Record<PolicyKind,number>={mfa_deactivated:0,mfa_challenge_exhausted:1,device_unrecognized_login:1,mfa_activated:1,device_removed:1,device_registered:2,session_revoked_other:2,session_revoked_others:2};
+const priority:Record<PolicyKind,number>={mfa_deactivated:0,mfa_challenge_exhausted:1,device_unrecognized_login:1,mfa_activated:1,device_removed:1,device_registered:2,session_revoked_other:2,session_revoked_others:2,mfa_role_policy_changed:1,session_role_policy_changed:1};
 export type Decision='would_send'|'suspended'|'event_disabled'|'already_claimed'|'cooldown'|'budget'|'outside_window';
 // Evaluate a hypothetical batch NOW, not a replay of historical delivery times.
 // Existing claims (including unknown and cancelled) consume the shared 24h budget.
