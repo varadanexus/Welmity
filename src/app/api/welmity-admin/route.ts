@@ -1,5 +1,6 @@
 import {listTestPortals,saveTestPortal} from '../../../lib/admin/test-portals';
 import {normalizeLoginIdentifier,normalizeUsername,normalizeMobile} from '../../../lib/admin/identifiers';
+import {validAdminSessionToken} from '../../../lib/admin/otp-login';
 import {NextRequest,NextResponse} from 'next/server';
 import type {PoolClient} from 'pg';
 import {listOperations,changeOperations} from '../../../lib/admin/operations';
@@ -36,7 +37,7 @@ function bool(v:unknown){if(typeof v!=='boolean')fail(400,'Invalid toggle.');ret
 function optional(v:unknown,max=2000){return str(v??'',max,0)}
 function integer(v:unknown){if(typeof v!=='number'||!Number.isInteger(v)||v<0||v>100000)fail(400,'Invalid sort order.');return v}
 function jsonActor(a:Actor){return {...a,permissions:a.is_owner?permissions:a.permissions};}
-async function actor(c:PoolClient,r:NextRequest):Promise<Actor>{const t=r.cookies.get(cookieName)?.value;if(!t||!/^[\w-]{43}$/.test(t))fail(401,'Sign in required.');const {rows}=await c.query<Actor>(`select u.id,u.email,u.display_name,u.role_id,u.must_change_password,r.name as role_name,r.is_owner,r.permissions from ${S}sessions s join ${S}users u on u.id=s.user_id join ${S}roles r on r.id=u.role_id where s.token_hash=$1 and s.expires_at>now() and u.active`,[sha(t)]);if(!rows[0])fail(401,'Session expired.');return rows[0]}
+async function actor(c:PoolClient,r:NextRequest):Promise<Actor>{const t=r.cookies.get(cookieName)?.value;if(!validAdminSessionToken(t,process.env.NODE_ENV,adminOrigin().origin,process.env.WELMITY_ADMIN_OTP_LOGIN_ENABLED))fail(401,'Sign in required.');const {rows}=await c.query<Actor>(`select u.id,u.email,u.display_name,u.role_id,u.must_change_password,r.name as role_name,r.is_owner,r.permissions from ${S}sessions s join ${S}users u on u.id=s.user_id join ${S}roles r on r.id=u.role_id where s.token_hash=$1 and s.expires_at>now() and u.active`,[sha(t)]);if(!rows[0])fail(401,'Session expired.');return rows[0]}
 async function log(c:PoolClient,a:string|null,action:string,module:string,target=''){await c.query(`insert into ${S}audit(actor_id,action,module,target) values($1,$2,$3,$4)`,[a,action,module,target]);}
 async function lock(c:PoolClient){await c.query('select pg_advisory_xact_lock(784392613)')}
 async function newSession(c:PoolClient,id:string){const t=token();await c.query(`delete from ${S}sessions where expires_at<=now()`);await c.query(`insert into ${S}sessions(token_hash,user_id,expires_at) values($1,$2,now()+interval '8 hours')`,[sha(t),id]);return t}
