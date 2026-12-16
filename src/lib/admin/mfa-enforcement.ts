@@ -8,6 +8,7 @@ import {prepareSecurityNotice} from './security-notifications';
 import type {SecurityNotice} from './security-notice';
 import {verifyContact} from './mfa-contact';
 import {roleMethodAllowed} from './mfa-role-policy-db';
+import {recordMfaSession} from './session-centre';
 export type Method='password'|'email'|'whatsapp';
 export const pendingCookie='welmity_admin_mfa_pending';
 const S='welmity_admin.';
@@ -29,7 +30,7 @@ export async function beginMfa(c:PoolClient,user:string,method:Method):Promise<s
 export function pendingResponse(response:NextResponse,t:string){response.cookies.set(pendingCookie,t,{httpOnly:true,sameSite:'strict',secure:false,path:'/api/welmity-admin-mfa-login',maxAge:300});response.cookies.set('welmity_admin_session','',{httpOnly:true,sameSite:'strict',secure:false,path:'/',maxAge:0});return response;}
 export function clearPending(response:NextResponse){response.cookies.set(pendingCookie,'',{httpOnly:true,sameSite:'strict',secure:false,path:'/api/welmity-admin-mfa-login',maxAge:0});return response;}
 // Only this path issues an MFA-protected local session. No session exists during step one.
-export async function finishMfa(c:PoolClient,pending:string,code:string,kind:'totp'|'recovery'|'email'|'whatsapp'='totp'):Promise<{session:string;notice:SecurityNotice|null}|null>{
+export async function finishMfa(c:PoolClient,pending:string,code:string,kind:'totp'|'recovery'|'email'|'whatsapp'='totp',userAgent=''):Promise<{session:string;notice:SecurityNotice|null}|null>{
  if(!mfaLocal(process.env))return null;
  const row=(await c.query<Factor&{user_id:string;email:string;verified:boolean;is_owner:boolean;active:boolean;must_change_password:boolean;attempts:number;method:Method}>(`select p.user_id,p.attempts,p.method,a.factor_id,a.encrypted_secret,a.last_step,u.email,u.email_verified_at is not null as verified,r.is_owner,u.active,u.must_change_password,(extract(epoch from clock_timestamp())*1000)::bigint::text as now_ms from ${S}admin_mfa_pending p join ${S}admin_mfa_active a on a.user_id=p.user_id and a.factor_id=p.factor_id join ${S}users u on u.id=p.user_id join ${S}roles r on r.id=u.role_id where p.token_hash=$1 and p.expires_at>clock_timestamp() and p.attempts<5 and p.account_revision=u.xmin::text||':'||r.xmin::text for update of p,a,u,r`,[sha(pending)])).rows[0];
  if(!row||!row.active||(row.must_change_password&&row.method!=='password')||!mfaEligible(process.env,row.email,row.verified,row.is_owner))return null;
@@ -50,6 +51,7 @@ export async function finishMfa(c:PoolClient,pending:string,code:string,kind:'to
  const session='M'+token(),hash=sha(session);
  await c.query(`select set_config('welmity.mfa_session_proof',$1,true)`,[`${row.user_id}:${hash}`]);
  await c.query(`insert into ${S}sessions(token_hash,user_id,expires_at) values($1,$2,clock_timestamp()+interval '1 hour')`,[hash,row.user_id]);
+ await recordMfaSession(c,hash,row.method,kind,userAgent);
  if(kind==='recovery'){await mfaAudit(c,row.user_id,'mfa_recovery_code_used_'+row.method);return {session,notice:await prepareSecurityNotice(c,row.user_id,'mfa_recovery_code_used')};}
  await mfaAudit(c,row.user_id,kind==='email'||kind==='whatsapp'?'mfa_contact_login_'+kind+'_after_'+row.method:'mfa_login_success_'+row.method);return {session,notice:null};
 }
