@@ -7,6 +7,7 @@ import {recoveryCodesEnabled,recoveryCodeDigest,normalizeRecoveryCode} from './m
 import {prepareSecurityNotice} from './security-notifications';
 import type {SecurityNotice} from './security-notice';
 import {verifyContact} from './mfa-contact';
+import {roleMethodAllowed} from './mfa-role-policy-db';
 export type Method='password'|'email'|'whatsapp';
 export const pendingCookie='welmity_admin_mfa_pending';
 const S='welmity_admin.';
@@ -32,6 +33,7 @@ export async function finishMfa(c:PoolClient,pending:string,code:string,kind:'to
  if(!mfaLocal(process.env))return null;
  const row=(await c.query<Factor&{user_id:string;email:string;verified:boolean;is_owner:boolean;active:boolean;must_change_password:boolean;attempts:number;method:Method}>(`select p.user_id,p.attempts,p.method,a.factor_id,a.encrypted_secret,a.last_step,u.email,u.email_verified_at is not null as verified,r.is_owner,u.active,u.must_change_password,(extract(epoch from clock_timestamp())*1000)::bigint::text as now_ms from ${S}admin_mfa_pending p join ${S}admin_mfa_active a on a.user_id=p.user_id and a.factor_id=p.factor_id join ${S}users u on u.id=p.user_id join ${S}roles r on r.id=u.role_id where p.token_hash=$1 and p.expires_at>clock_timestamp() and p.attempts<5 and p.account_revision=u.xmin::text||':'||r.xmin::text for update of p,a,u,r`,[sha(pending)])).rows[0];
  if(!row||!row.active||(row.must_change_password&&row.method!=='password')||!mfaEligible(process.env,row.email,row.verified,row.is_owner))return null;
+ if(!await roleMethodAllowed(c,row.user_id,kind))return null;
  if(!await mfaReserve(c,row.user_id,'verify'))return null;
  let step:number|null=null,digest:string|null=null,valid=false;
  if(kind==='recovery'){

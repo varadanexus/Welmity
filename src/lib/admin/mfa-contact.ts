@@ -5,13 +5,15 @@ import {mfaEligible} from './mfa-policy';
 import {contactChannelAllowed,contactDigest,maskContact,type ContactChannel} from './mfa-contact-policy';
 import {makeOtp,sameDigest} from './email-otp';
 import {sha} from './security';
+import {effectiveRolePolicy,type EffectivePolicy} from './mfa-role-policy-db';
+import {methodAllowed} from './mfa-role-policy';
 const S='welmity_admin.';
-type Account={user_id:string;method:string;email:string;verified:boolean;is_owner:boolean;mobile_e164:string|null;mobile_verified:boolean;};
+type Account={user_id:string;method:string;email:string;verified:boolean;is_owner:boolean;mobile_e164:string|null;mobile_verified:boolean;policy?:EffectivePolicy|null;};
 // All calls occur under the existing shared MFA transaction lock.
 async function account(c:PoolClient,pendingHash:string):Promise<Account|null>{
- const u=(await c.query<Account>(`select p.user_id,p.method,u.email,u.email_verified_at is not null as verified,r.is_owner,u.mobile_e164,u.mobile_verified_at is not null as mobile_verified from ${S}admin_mfa_pending p join ${S}admin_mfa_active a on a.user_id=p.user_id and a.factor_id=p.factor_id join ${S}users u on u.id=p.user_id join ${S}roles r on r.id=u.role_id where p.token_hash=$1 and p.expires_at>clock_timestamp() and p.attempts<5 and p.account_revision=u.xmin::text||':'||r.xmin::text and u.active and not u.must_change_password for update of p,a,u,r`,[pendingHash])).rows[0];return u&&mfaEligible(process.env,u.email,u.verified,u.is_owner)?u:null;
+ const u=(await c.query<Account>(`select p.user_id,p.method,u.email,u.email_verified_at is not null as verified,r.is_owner,u.mobile_e164,u.mobile_verified_at is not null as mobile_verified from ${S}admin_mfa_pending p join ${S}admin_mfa_active a on a.user_id=p.user_id and a.factor_id=p.factor_id join ${S}users u on u.id=p.user_id join ${S}roles r on r.id=u.role_id where p.token_hash=$1 and p.expires_at>clock_timestamp() and p.attempts<5 and p.account_revision=u.xmin::text||':'||r.xmin::text and u.active and not u.must_change_password for update of p,a,u,r`,[pendingHash])).rows[0];return u&&mfaEligible(process.env,u.email,u.verified,u.is_owner)?{...u,policy:await effectiveRolePolicy(c,u.user_id)}:null;
 }
-function destination(u:Account,channel:ContactChannel){const to=channel==='email'?u.email:u.mobile_e164;return contactChannelAllowed(u.method,channel,process.env)&&to&&normalizeOtpLogin(channel,to)===to&&allowlisted(channel,to,process.env)&&(channel==='email'?u.verified:u.mobile_verified)?to:null;}
+function destination(u:Account,channel:ContactChannel){const to=channel==='email'?u.email:u.mobile_e164;return methodAllowed(u.policy??null,channel)&&contactChannelAllowed(u.method,channel,process.env)&&to&&normalizeOtpLogin(channel,to)===to&&allowlisted(channel,to,process.env)&&(channel==='email'?u.verified:u.mobile_verified)?to:null;}
 export async function contactOptions(c:PoolClient,pending:string){const u=await account(c,sha(pending));if(!u)return {};const result:Partial<Record<ContactChannel,string>>={};for(const channel of ['email','whatsapp'] as const){const to=destination(u,channel);if(to)result[channel]=maskContact(channel,to);}return result;}
 async function reserve(c:PoolClient,user:string,channel:ContactChannel){
  const cooldown=`admin-mfa-contact:cooldown:${user}:${channel}`,limit=`admin-mfa-contact:send:${user}`;

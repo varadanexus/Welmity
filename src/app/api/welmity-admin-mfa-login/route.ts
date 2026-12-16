@@ -6,13 +6,15 @@ import {mfaLocal} from '../../../lib/admin/mfa-policy';
 import {recoveryCodesEnabled,normalizeRecoveryCode} from '../../../lib/admin/mfa-recovery-codes';
 import {dispatchSecurityNotice} from '../../../lib/admin/security-notifications';
 import {contactMfaEnabled} from '../../../lib/admin/mfa-contact-policy';
+import {pendingRolePolicy} from '../../../lib/admin/mfa-role-policy-db';
+import {methodAllowed} from '../../../lib/admin/mfa-role-policy';
 import {contactOptions,prepareContact,recordContactDelivery} from '../../../lib/admin/mfa-contact';
 import {sendEmailOtp} from '../../../lib/server/messaging';
 import {sendWhatsAppTemplateOtp} from '../../../lib/server/whatsapp-messaging';
 import {mfaLock,finishMfa,pendingCookie,clearPending} from '../../../lib/admin/mfa-enforcement';
 export const runtime='nodejs';export const dynamic='force-dynamic';
 const out=(v:unknown,status=200)=>NextResponse.json(v,{status,headers:{'Cache-Control':'no-store, private','X-Content-Type-Options':'nosniff','X-Robots-Tag':'noindex, nofollow','Referrer-Policy':'no-referrer'}});
-export async function GET(r:NextRequest){try{const pending=r.cookies.get(pendingCookie)?.value;const contacts=contactMfaEnabled(process.env)&&validBrowserToken(pending)?await transaction(async c=>{await mfaLock(c);return contactOptions(c,pending)}):{};return out({recoveryCodes:recoveryCodesEnabled(process.env),contacts});}catch{return out({error:'MFA options unavailable.'},503)}}
+export async function GET(r:NextRequest){try{const pending=r.cookies.get(pendingCookie)?.value;const options=validBrowserToken(pending)?await transaction(async c=>{await mfaLock(c);const policy=await pendingRolePolicy(c,sha(pending));return {recoveryCodes:recoveryCodesEnabled(process.env)&&methodAllowed(policy,'recovery'),contacts:contactMfaEnabled(process.env)?await contactOptions(c,pending):{}}}):{recoveryCodes:recoveryCodesEnabled(process.env),contacts:{}};return out(options);}catch{return out({error:'MFA options unavailable.'},503)}}
 export async function POST(r:NextRequest){try{
  if(!mfaLocal(process.env))return out({error:'MFA trial disabled.'},404);
  if(r.headers.get('origin')!=='http://localhost:3000')return out({error:'Invalid request origin.'},403);
