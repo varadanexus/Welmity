@@ -1,0 +1,13 @@
+import assert from 'node:assert/strict';
+import {normalizeLoginIdentifier as login,normalizeUsername as username,normalizeMobile as mobile} from '../src/lib/admin/identifiers.ts';
+assert.equal(login(' Admin@Example.com '),'admin@example.com');
+assert.equal(login('Staff.One'),'staff.one');
+assert.throws(()=>login('+12025550101'));
+assert.throws(()=>login('a@b'));
+assert.equal(username(' STAFF_01 '),'staff_01');
+assert.equal(username(''),null);assert.equal(username(undefined),null);
+for(const v of ['a','123abc','bad@domain.com','bad space',false])assert.throws(()=>username(v));
+assert.equal(mobile('+12025550101'),'+12025550101');
+assert.equal(mobile(''),null);
+for(const v of ['12345','+0123456789','+1 2025550101',42])assert.throws(()=>mobile(v));
+console.log('PASS: normalization, optional values, invalid input, mobile login blocked. No network calls.');
