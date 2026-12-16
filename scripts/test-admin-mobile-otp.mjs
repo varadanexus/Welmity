@@ -1,0 +1,13 @@
+import assert from 'node:assert/strict';
+import {mobileVerificationEnabled as enabled,eligibleMobile,mobileOtpDigest as digest} from '../src/lib/admin/mobile-otp.ts';
+const local='http://localhost:3000', phone='+919999999999';
+assert.equal(enabled('development',local,'true','true'),true);
+for(const args of [['production',local,'true','true'],['development','https://www.welmity.com','true','true'],['development',local,'false','true'],['development',local,'true','false']])assert.equal(enabled(...args),false);
+assert.equal(eligibleMobile(phone,phone,false),true);assert.equal(eligibleMobile(phone,phone,true),false);assert.equal(eligibleMobile(phone,'+919999999998',false),false);assert.equal(eligibleMobile('+12025550101','+12025550101',false),false);assert.equal(eligibleMobile(null,phone,false),false);
+console.log('PASS: local-only, both switches required, allowlisted non-owner recipient only');
+const key=Buffer.alloc(32,1).toString('base64url'),id='00000000-0000-4000-8000-000000000001',user='00000000-0000-4000-8000-000000000002',session='a'.repeat(64),code='000001';
+const args=[key,id,user,session,phone,code], expected=digest(...args);assert.match(expected,/^[a-f0-9]{64}$/);assert.equal(digest(...args),expected);
+const variants=[Buffer.alloc(32,2).toString('base64url'),'00000000-0000-4000-8000-000000000003','00000000-0000-4000-8000-000000000004','b'.repeat(64),'+919999999998','000002'];variants.forEach((v,i)=>{const copy=[...args];copy[i]=v;assert.notEqual(digest(...copy),expected)});
+assert.throws(()=>digest('bad',...args.slice(1)));assert.throws(()=>digest(...args.slice(0,5),'invalid'));
+console.log('PASS: OTP digest bound to key, challenge, user, session, phone and code');
+console.log('Helper tests passed. No database, network or messages. Integration limits and replay tests remain pending.');
