@@ -46,7 +46,7 @@
 .wa-integrated .wa-top-brand::after {
   content:""; position:absolute; inset:0; pointer-events:none;
   background:url('/brand/Welmity_Logo_Horizontal.webp') center / 100% 100% no-repeat;
-  clip-path:inset(0 0 0 38%); filter:brightness(0) invert(1);
+  clip-path:inset(0 0 0 35.83%); filter:brightness(0) invert(1);
 }
 .wa-integrated .wa-top-brand:focus-visible { outline:2px solid #c6a86b; outline-offset:3px; }
 .wa-integrated .wa-top-product { border-left:1px solid #ffffff27; padding-left:16px; white-space:nowrap; }

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {requestWhatsAppOtp,checkWhatsAppOtp,sendEmailOtp} from '../src/lib/server/messaging.ts';
+import {requestWhatsAppOtp,checkWhatsAppOtp,sendEmailOtp,buildEmailOtp,EMAIL_LOGO_URL} from '../src/lib/server/messaging.ts';
 // No real credentials, network or messages. This process overwrites its own env only.
 const a='AC'+'a'.repeat(32), s='VA'+'b'.repeat(32), v='VE'+'c'.repeat(32);
 Object.assign(process.env,{WELMITY_TWILIO_ACCOUNT_SID:a,WELMITY_TWILIO_VERIFY_SERVICE_SID:s,WELMITY_TWILIO_API_KEY_SID:'SK'+'d'.repeat(32),WELMITY_TWILIO_API_KEY_SECRET:'mock',WELMITY_ZEPTO_API_KEY:'Zoho-enczapikey mock',WELMITY_ZEPTO_API_URL:'https://cpaas.zoho.in/v1.1/email',WELMITY_ZEPTO_FROM_EMAIL:'auth@welmity.com',WELMITY_ZEPTO_FROM_NAME:'WELMITY',WELMITY_EMAIL_ENABLED:'false',WELMITY_WHATSAPP_ENABLED:'false'});
@@ -19,7 +19,8 @@ assert.deepEqual(await requestWhatsAppOtp(mobile),{verificationSid:v});console.l
 next=(url,init)=>{assert.equal(url,`https://verify.twilio.com/v2/Services/${s}/VerificationCheck`);assert.equal(init.body.get('VerificationSid'),v);assert.equal(init.body.get('Code'),'123456');return Response.json({account_sid:a,service_sid:s,sid:v,status:'approved',valid:true,channel:'whatsapp'})};
 assert.equal(await checkWhatsAppOtp(v,'123456'),true);console.log('PASS: verification check');
 next=()=>Response.json({account_sid:a,service_sid:s,sid:v,status:'pending',valid:false,channel:'whatsapp'});assert.equal(await checkWhatsAppOtp(v,'000000'),false);console.log('PASS: rejected OTP');
-next=(url,init)=>{assert.equal(url,'https://cpaas.zoho.in/v1.1/email');assert.equal(init.headers.Authorization,'Zoho-enczapikey mock');const body=JSON.parse(init.body);assert.equal(body.from.address,'auth@welmity.com');assert.equal(body.to[0].email_address.address,email);assert.ok(body.textbody.includes('123456'));return Response.json({ok:true})};
+next=(url,init)=>{assert.equal(url,'https://cpaas.zoho.in/v1.1/email');assert.equal(init.headers.Authorization,'Zoho-enczapikey mock');const body=JSON.parse(init.body);assert.equal(body.from.address,'auth@welmity.com');assert.equal(body.to[0].email_address.address,email);assert.ok(body.textbody.includes('123456'));assert.ok(body.htmlbody.includes('123456'));assert.ok(body.htmlbody.includes('#0B2D4A'));assert.ok(body.htmlbody.includes(`src="${EMAIL_LOGO_URL}"`));assert.ok(body.htmlbody.includes('alt="WELMITY"'));assert.equal((body.htmlbody.match(/<img\b/g)||[]).length,1);assert.ok(!body.htmlbody.includes('data:image/')); assert.equal(body.subject,'Your WELMITY verification code');return Response.json({ok:true})};
 await sendEmailOtp(email,'123456');console.log('PASS: email payload');
 next=()=>new Response(null,{status:401});await assert.rejects(sendEmailOtp(email,'123456'),/HTTP 401/);console.log('PASS: provider rejection');
+assert.throws(()=>buildEmailOtp('<script>'),/Invalid verification code/);assert.ok(buildEmailOtp('000000').htmlbody.includes('000000'));console.log('PASS: branded template validation');
 console.log('All mock checks passed; no messages sent.');
