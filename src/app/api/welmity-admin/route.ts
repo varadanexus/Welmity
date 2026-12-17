@@ -3,6 +3,8 @@ import {normalizeLoginIdentifier,normalizeUsername,normalizeMobile} from '../../
 import {validAdminSessionToken} from '../../../lib/admin/otp-login';
 import {NextRequest,NextResponse} from 'next/server';
 import type {PoolClient} from 'pg';
+import {directoryModule} from '../../../lib/admin/contact-directory';
+import {listContactDirectory} from '../../../lib/admin/contact-directory-db';
 import {listOperations,changeOperations} from '../../../lib/admin/operations';
 import {isOperationsModule,operationsTables} from '../../../lib/admin/operations-fields';
 import {listPricing,changePricing} from '../../../lib/admin/pricing';
@@ -68,7 +70,7 @@ async function lock(c:PoolClient){await c.query('select pg_advisory_xact_lock(78
 async function newSession(c:PoolClient,id:string){const t=token();await c.query(`delete from ${S}sessions where expires_at<=now()`);await c.query(`insert into ${S}sessions(token_hash,user_id,expires_at) values($1,$2,now()+interval '8 hours')`,[sha(t),id]);return t}
 function withCookie(response:NextResponse,t:string){response.cookies.set(cookieName,t,{httpOnly:true,secure:adminOrigin().protocol==='https:',sameSite:'strict',path:'/',maxAge:t?28800:0});return response}
 async function reserve(identifier:string){return transaction(async c=>{const matched=await c.query<{email:string}>(`select email from ${S}users where email=$1 or username=$1`,[identifier]);const emailAddress=matched.rows[0]?.email??identifier;await c.query(`delete from ${S}login_limits where expires_at<=now()`);let allowed=true;for(const [b,max,minutes] of [['global',60,5],[sha(emailAddress),6,15]] as const){const {rows}=await c.query(`insert into ${S}login_limits as lim(bucket,attempts,expires_at) values($1,1,now()+$2::int*interval '1 minute') on conflict(bucket) do update set attempts=case when lim.expires_at<=now() then 1 else least(lim.attempts+1,100000) end,expires_at=case when lim.expires_at<=now() then excluded.expires_at else lim.expires_at end returning attempts`,[b,minutes]);if(rows[0].attempts>max)allowed=false}return allowed})}
-async function list(c:PoolClient,a:Actor,m:string){if(m==='communications-foundation'){if(!a.is_owner||a.must_change_password)fail(403,'Owner access required.');const {rows}=await c.query(`select count(*)::int as total,
+async function list(c:PoolClient,a:Actor,m:string){const directoryScope=directoryModule(m);if(directoryScope!==null){if(!a.is_owner||a.must_change_password)fail(403,'Owner access required.');return listContactDirectory(c,directoryScope);}if(m==='communications-foundation'){if(!a.is_owner||a.must_change_password)fail(403,'Owner access required.');const {rows}=await c.query(`select count(*)::int as total,
  count(*) filter(where status<>'closed')::int as open,
  count(*) filter(where status<>'closed' and method='email')::int as "emailOpen",
  count(*) filter(where status<>'closed' and method='whatsapp')::int as "whatsappOpen",
