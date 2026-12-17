@@ -10,6 +10,13 @@ export const CHAT_KEY='welmity.amity.chat.v1';
 export type ChatEntry<T extends string>={id:number;role:'visitor'|'guide';text:string;topic?:T;draft?:string;scope?:SearchScope};
 export type ChatSession<T extends string>={entries:ChatEntry<T>[];open:boolean;lastTopic:T};
 type TabStore=Pick<Storage,'getItem'|'setItem'|'removeItem'>;
+// Public chat is held only in the current JavaScript document, never on disk or the server.
+// The singleton survives client-side page remounts but not a full document reload.
+export function createMemoryChatStore():TabStore{
+ const data=new Map<string,string>();
+ return {getItem:key=>data.get(key)??null,setItem:(key,value)=>{data.set(key,value);},removeItem:key=>{data.delete(key);}};
+}
+export const publicChatMemory=createMemoryChatStore();
 export function readChat<T extends string>(store:TabStore|null, fallback:ChatSession<T>, isTopic:(v:unknown)=>v is T, cleanDraft:(v:unknown)=>string|null):ChatSession<T>{
  try{
   const raw=store?.getItem(CHAT_KEY);if(!raw||raw.length>180000)return fallback;

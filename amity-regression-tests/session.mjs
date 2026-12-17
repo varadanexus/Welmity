@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {CHAT_KEY,readChat,writeChat,clearChatStorage} from '../src/lib/amity-chat-session.ts';
+import {CHAT_KEY,readChat,writeChat,clearChatStorage,createMemoryChatStore,publicChatMemory} from '../src/lib/amity-chat-session.ts';
 const map=new Map();const store={getItem:k=>map.get(k)??null,setItem:(k,v)=>map.set(k,v),removeItem:k=>map.delete(k)};
 const fallback={entries:[{id:0,role:'guide',text:'Welcome'}],open:false,lastTopic:'unknown'};
 const valid=v=>['unknown','services','hospitals'].includes(v);const clean=v=>typeof v==='string'&&v==='draft'?v:null;
@@ -14,4 +14,15 @@ writeChat(store,{...session,lastTopic:'invalid'});assert.deepEqual(readChat(stor
 writeChat(store,{...session,entries:[{id:1,role:'guide',text:'X',topic:'invalid'}]});assert.deepEqual(readChat(store,fallback,valid,clean),fallback);
 writeChat(store,{...session,entries:[{id:1,role:'guide',text:'X',draft:'bad'}]});assert.equal(readChat(store,fallback,valid,clean).entries[0].draft,undefined);
 const blocked={getItem(){throw Error('blocked')},setItem(){throw Error('blocked')},removeItem(){throw Error('blocked')}};assert.deepEqual(readChat(blocked,fallback,valid,clean),fallback);assert.equal(writeChat(blocked,session),false);assert.equal(clearChatStorage(blocked),false);
-console.log('PASS: session round-trip, exact messages, open/closed state, previous topic, interrupted reply, clear, invalid data and blocked storage.');
+// Simulate public widget unmount/remount using the same document-local store.
+clearChatStorage(publicChatMemory);
+assert.equal(writeChat(publicChatMemory,session),true);
+assert.deepEqual(readChat(publicChatMemory,fallback,valid,clean),session);
+assert.deepEqual(readChat(createMemoryChatStore(),fallback,valid,clean),fallback);
+writeChat(publicChatMemory,{...session,open:false});
+assert.equal(readChat(publicChatMemory,fallback,valid,clean).open,false);
+writeChat(publicChatMemory,pending);
+assert.match(readChat(publicChatMemory,fallback,valid,clean).entries.at(-1).text,/interrupted/);
+assert.equal(clearChatStorage(publicChatMemory),true);
+assert.deepEqual(readChat(publicChatMemory,fallback,valid,clean),fallback);
+console.log('PASS: session round-trip, exact messages, open/closed state, previous topic, interrupted reply, clear, invalid data, blocked storage and public document-memory isolation.');
