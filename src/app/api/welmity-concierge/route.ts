@@ -65,6 +65,7 @@ export async function POST(request:Request){
  });
  samples.push(sample('router',result.source,performance.now()-routerStarted));
  if(managed&&!production)await recordPerformance(sandbox?'sandbox':'preview',samples); // existing test analytics remain isolated
+ if(managed&&production&&samples.some(s=>s.metric==='cloudflare'||s.metric==='groq'))await recordPerformance('production',samples);
  if(production&&(await readPublicControl())?.enabled!==true)return reply({mode:'guide'},404);
  const payload=result.text?({mode:'ai-preview',topic:input.topic,draft:result.text,source:result.source}):{mode:'guide',reason:result.source==='limit'?'local-limit':'provider-unavailable'};
  const response=reply(sandbox?{...payload,source:result.source,provider:successfulProvider}:payload);
