@@ -14,15 +14,19 @@ import {MODEL,cleanDraft,localRequest,parseInput} from '../../../lib/amity-ai-pr
 import {createRouter,type Provider,type Turn} from '../../../lib/amity-cloud-chat';
 import {readNavigationJson,cloudPreviewAllowed} from '../../../lib/amity-safety-request';
 import {enterpriseRoute} from '../../../lib/admin/amity-enterprise-db';
-// AMITY_CLOUD_V1: no browser model. Local preview, never production.
+import {readPublicControl} from '../../../lib/admin/amity-production-db';
+import {productionCloudAllowed,publicOriginAllowed} from '../../../lib/amity-production';
+// AMITY_CLOUD_V1: category-only navigation, managed quotas in both environments.
 export const runtime='nodejs';
 const routeAI=createRouter();
 const reply=(body:object,status=200)=>NextResponse.json(body,{status,headers:{'Cache-Control':'no-store'}});
 export async function POST(request:Request){
- if(!cloudPreviewAllowed(process.env.NODE_ENV,process.env.WELMITY_CONCIERGE_AI,process.env.AMITY_MANAGED_POLICY)||!localRequest(request))return reply({mode:'guide'},404);
+ const production=process.env.NODE_ENV==='production';
+ if(production){if(!publicOriginAllowed(request)||!productionCloudAllowed(process.env.NODE_ENV,process.env.WELMITY_CONCIERGE_AI,process.env.AMITY_MANAGED_POLICY,(await readPublicControl())?.enabled===true))return reply({mode:'guide'},404);}
+ else if(!cloudPreviewAllowed(process.env.NODE_ENV,process.env.WELMITY_CONCIERGE_AI,process.env.AMITY_MANAGED_POLICY)||!localRequest(request))return reply({mode:'guide'},404);
  const sandboxRequested=request.headers.has('x-amity-sandbox')||request.headers.has('x-amity-personality');
  const sandbox=sandboxRequested?parseSandboxHeaders(request.headers):null;
- if(sandboxRequested&&(!sandbox||!await sandboxOwner(request)))return reply({mode:'guide',reason:'sandbox-access-denied'},403);
+ if(sandboxRequested&&(production||!sandbox||!await sandboxOwner(request)))return reply({mode:'guide',reason:'sandbox-access-denied'},403);
  let value:unknown;try{value=await readNavigationJson(request);}catch{return reply({mode:'guide'},400);}
  const input=parseInput(value);
  if(!input)return reply({mode:'guide',reason:'category-only'},400);
@@ -47,7 +51,7 @@ export async function POST(request:Request){
  let successfulProvider:Provider|null=null;
  const samples:Sample[]=[];const routerStarted=performance.now();
  const result=await routeAI(key,visitor,providers,async p=>{
-  if(managed&&!await reserveAmityAttempt(visitor,p))return {text:null};
+  if(!await (production?reserveAmityAttempt(visitor,p,true):reserveAmityAttempt(visitor,p)))return {text:null};
   const isCF=p==='cloudflare';const providerStarted=performance.now();
   try{
    const r=await fetch(isCF?`https://api.cloudflare.com/client/v4/accounts/${account}/ai/v1/chat/completions`:'https://api.groq.com/openai/v1/chat/completions',{
@@ -60,8 +64,9 @@ export async function POST(request:Request){
   }catch{samples.push(sample(p,'network_error',performance.now()-providerStarted));return {text:null,cooldownMs:30000};}
  });
  samples.push(sample('router',result.source,performance.now()-routerStarted));
- if(managed)await recordPerformance(sandbox?'sandbox':'preview',samples);
+ if(managed&&!production)await recordPerformance(sandbox?'sandbox':'preview',samples); // existing test analytics remain isolated
+ if(production&&(await readPublicControl())?.enabled!==true)return reply({mode:'guide'},404);
  const payload=result.text?({mode:'ai-preview',topic:input.topic,draft:result.text,source:result.source}):{mode:'guide',reason:result.source==='limit'?'local-limit':'provider-unavailable'};
  const response=reply(sandbox?{...payload,source:result.source,provider:successfulProvider}:payload);
- response.cookies.set('amity_preview_id',visitor,{httpOnly:true,sameSite:'strict',path:'/',maxAge:86400});return response;
+ response.cookies.set('amity_preview_id',visitor,{httpOnly:true,sameSite:'strict',path:'/',maxAge:86400,secure:production});return response;
 }

@@ -3,6 +3,7 @@ import {createHash} from 'node:crypto';
 import {readFile,stat} from 'node:fs/promises';
 import path from 'node:path';
 import {transaction} from './db';
+import {getPublicControl} from './amity-production-db';
 import {validatePolicy,type AmityPolicy,type AmityProvider} from './amity-policy';
 const columns='enabled,cloudflare,groq,first_provider,visitor_cap,daily_cap,cf_cap,groq_cap';
 export async function getAmityPolicy(c:PoolClient):Promise<AmityPolicy|null>{const r=await c.query(`select ${columns} from welmity_admin.amity_policy where id=1`);return validatePolicy(r.rows[0]);}
@@ -10,9 +11,9 @@ export async function saveAmityPolicy(c:PoolClient,p:AmityPolicy){await c.query(
 export async function readManagedPolicy(){try{return await transaction(getAmityPolicy)}catch{return null;}}
 // Reserve each actual provider attempt before making the network request. Counts persist across processes.
 // No text, IP address, user name or patient information is stored; only a daily hashed random visitor cookie.
-export async function reserveAmityAttempt(visitor:string,provider:AmityProvider):Promise<boolean>{
+export async function reserveAmityAttempt(visitor:string,provider:AmityProvider,production=false):Promise<boolean>{
  try{return await transaction(async c=>{
-  await c.query('select pg_advisory_xact_lock(784392621)');const p=await getAmityPolicy(c);if(!p?.enabled||!p[provider])return false;
+  await c.query('select pg_advisory_xact_lock(784392621)');if(production&&(await getPublicControl(c))?.enabled!==true)return false;const p=await getAmityPolicy(c);if(!p?.enabled||!p[provider])return false;
   const d=(await c.query("select (now() at time zone 'UTC')::date::text as day")).rows[0].day as string;
   const h=createHash('sha256').update('amity:'+d+':'+visitor).digest('hex');
   await c.query("delete from welmity_admin.amity_usage where day < $1::date-1",[d]);
