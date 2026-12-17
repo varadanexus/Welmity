@@ -1,7 +1,7 @@
-export type Channel='sandbox'|'preview'|'production';
+export type Channel='sandbox'|'preview'|'production'|'live_sandbox';
 // Server-only collection eligibility. Production never shares local test channels.
 export function performanceChannelAllowed(environment:string|undefined,managed:string|undefined,source:Channel,publicEnabled=false,performanceEnabled=false):boolean{
- return managed==='true'&&(source==='production'?environment==='production'&&publicEnabled&&performanceEnabled:environment==='development'&&(source==='sandbox'||source==='preview'));
+ return managed==='true'&&((source==='production'||source==='live_sandbox')?environment==='production'&&publicEnabled&&performanceEnabled:environment==='development'&&(source==='sandbox'||source==='preview'));
 }
 export type Provider='cloudflare'|'groq';
 export type Metric=Provider|'router';

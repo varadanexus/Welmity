@@ -13,22 +13,22 @@ export async function savePerformanceControl(c:PoolClient,p:PublicControl){
 // No text, visitor identifier, request ID, headers, IP, or provider response body.
 export async function recordPerformance(source:Channel,samples:readonly Sample[]){
  if(process.env.AMITY_MANAGED_POLICY!=='true'||!samples.length)return;
- if(source==='production'){
-  // No new write for cache-only, rate-limited or preflight-only public requests.
-  if(process.env.NODE_ENV!=='production'||!samples.some(s=>s.metric==='cloudflare'||s.metric==='groq'))return;
+ if(source==='production'||source==='live_sandbox'){
+  if(process.env.NODE_ENV!=='production')return;
  }else if(!performanceChannelAllowed(process.env.NODE_ENV,process.env.AMITY_MANAGED_POLICY,source))return;
  try{await transaction(async c=>{
   await c.query("set local statement_timeout = '1000ms'");await c.query("set local lock_timeout = '500ms'");
-  if(source==='production'){
+  if(source==='production'||source==='live_sandbox'){
    // Same policy lock as quota reservations and master-switch mutations.
    await c.query('select pg_advisory_xact_lock(784392621)');
-   const {rows}=await c.query('select public_enabled,public_performance_enabled from welmity_admin.amity_policy where id=1');
+   const {rows}=await c.query('select public_enabled,public_performance_enabled,live_sandbox_enabled from welmity_admin.amity_policy where id=1');
+   if(source==='live_sandbox'&&rows[0]?.live_sandbox_enabled!==true)return;
    if(!performanceChannelAllowed(process.env.NODE_ENV,process.env.AMITY_MANAGED_POLICY,source,rows[0]?.public_enabled===true,rows[0]?.public_performance_enabled===true))return;
   }
   for(const s of samples.slice(0,3))await c.query(`insert into welmity_admin.amity_performance_daily as d(day,source,metric,outcome,count,total_ms,max_ms)
    values((now() at time zone 'UTC')::date,$1,$2,$3,1,$4,$4)
    on conflict(day,source,metric,outcome) do update set count=d.count+1,total_ms=d.total_ms+excluded.total_ms,max_ms=greatest(d.max_ms,excluded.max_ms) where d.count<1000`,[source,s.metric,s.outcome,s.ms]);
- });}catch{/* best effort; never change the chat result */}
+ });}catch{if(source==='production'||source==='live_sandbox')console.warn('AMITY: aggregate performance sample not recorded');/* best effort; no raw data or exception details */}
 }
 export async function listAmityPerformance(c:PoolClient){
  const ready=(await c.query("select to_regclass('welmity_admin.amity_performance_daily') is not null as ready")).rows[0].ready===true;

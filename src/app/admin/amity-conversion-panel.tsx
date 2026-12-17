@@ -2,6 +2,7 @@
 import {useEffect,useState} from 'react';
 import {conversionTotals,type ConversionRow,type ConversionSource,type UnlinkedRow} from '../../lib/amity-conversion';
 import './amity-command.css';
+import AmityLivePanel from './amity-live-panel';
 type Data={ready:boolean;enabled:boolean;rows:ConversionRow[];unlinked:UnlinkedRow[]};
 export default function AmityConversionPanel(){
  const [data,setData]=useState<Data|null>(null),[error,setError]=useState(''),[busy,setBusy]=useState(true),[reload,setReload]=useState(0),[source,setSource]=useState<ConversionSource>('sandbox');
@@ -9,7 +10,7 @@ export default function AmityConversionPanel(){
  const t=data?conversionTotals(data.rows,source):null;const count=data?.unlinked.find(r=>r.source===source)?.count??0;
  const stages=t?[['Form attempts',t.opened],['Reached step 2',t.step_two],['Saved enquiries',t.submitted]] as const:[];
  return <section className="wc-home amity-cc"><div className="wc-page-heading"><div><span className="wc-kicker">WELMITY / AMITY AI / OWNER ONLY</span><h1>Lead Conversion Analytics</h1><p>Callback form cohorts · seven calendar days (IST) · synthetic tests only.</p></div><button className="wa-secondary" disabled={busy} onClick={()=>setReload(n=>n+1)}>Refresh</button></div>
- <div className="amity-cc-banner"><strong>Form completion, not patient conversion</strong><p>One random test form request ID links a form attempt to a saved fictional enquiry. No chat messages, contact values or patient details are returned to this dashboard.</p></div>
+ <AmityLivePanel mode="conversion"/><div className="amity-cc-banner"><strong>Form completion, not patient conversion</strong><p>One random test form request ID links a form attempt to a saved fictional enquiry. No chat messages, contact values or patient details are returned to this dashboard.</p></div>
  {error&&<p className="wa-error" role="alert">{error}</p>}{busy&&<p role="status">Loading conversion analytics…</p>}{data&&!data.ready&&<p>Database setup required.</p>}
  {data?.ready&&t&&<><div className="wa-toolbar" style={{margin:'16px 0'}}><label>Test channel <select value={source} onChange={e=>setSource(e.target.value as ConversionSource)}><option value="sandbox">AI Sandbox</option><option value="preview">Website preview (owner tests)</option></select></label><span>{data.enabled?'Local collection enabled':'Local collection disabled'}</span></div>
  <div style={{display:'grid',gridTemplateColumns:'repeat(auto-fit,minmax(140px,1fr))',gap:12,margin:'16px 0'}}>{[['Form attempts',t.opened],['Saved enquiries',t.submitted],['Completion rate',t.completion===null?'—':t.completion.toFixed(1)+'%'],['Cancelled, unsaved',t.cancelled],['Unresolved, unsaved',t.pending],['Currently qualified / options shared',t.qualified]].map(([label,n])=><article className="wa-panel" key={label} style={{padding:16,borderTop:'3px solid #008C8A'}}><small>{label}</small><div style={{fontSize:26,fontWeight:700,color:'#0B2D4A'}}>{n.toLocaleString()}</div></article>)}</div>

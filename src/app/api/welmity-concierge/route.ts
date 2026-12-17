@@ -26,7 +26,7 @@ export async function POST(request:Request){
  else if(!cloudPreviewAllowed(process.env.NODE_ENV,process.env.WELMITY_CONCIERGE_AI,process.env.AMITY_MANAGED_POLICY)||!localRequest(request))return reply({mode:'guide'},404);
  const sandboxRequested=request.headers.has('x-amity-sandbox')||request.headers.has('x-amity-personality');
  const sandbox=sandboxRequested?parseSandboxHeaders(request.headers):null;
- if(sandboxRequested&&(production||!sandbox||!await sandboxOwner(request)))return reply({mode:'guide',reason:'sandbox-access-denied'},403);
+ if(sandboxRequested&&(!sandbox||!await sandboxOwner(request)))return reply({mode:'guide',reason:'sandbox-access-denied'},403);
  let value:unknown;try{value=await readNavigationJson(request);}catch{return reply({mode:'guide'},400);}
  const input=parseInput(value);
  if(!input)return reply({mode:'guide',reason:'category-only'},400);
@@ -38,7 +38,7 @@ export async function POST(request:Request){
  const managed=process.env.AMITY_MANAGED_POLICY==='true';
  if(managed){const policy=await readManagedPolicy();if(!policy?.enabled)return reply({mode:'guide',reason:'managed-policy-disabled'});providers=orderedProviders(policy,providers);}
  if(sandbox&&sandbox.provider!=='auto')providers=providers.filter(p=>p===sandbox.provider);
- const enterpriseOrder=await enterpriseRoute(providers,sandbox?'sandbox':'preview',!!sandbox&&sandbox.provider!=='auto');
+ const enterpriseOrder=await enterpriseRoute(providers,sandbox?'sandbox':'preview',production||!!sandbox&&sandbox.provider!=='auto');
  if(!enterpriseOrder)return reply({mode:'guide',reason:'enterprise-paused-or-unavailable'});
  providers=enterpriseOrder;
  if(!providers.length)return reply({mode:'guide',reason:'configuration'},503);
@@ -51,7 +51,7 @@ export async function POST(request:Request){
  let successfulProvider:Provider|null=null;
  const samples:Sample[]=[];const routerStarted=performance.now();
  const result=await routeAI(key,visitor,providers,async p=>{
-  if(!await (production?reserveAmityAttempt(visitor,p,true):reserveAmityAttempt(visitor,p)))return {text:null};
+  if(!await (production?(sandbox?reserveAmityAttempt(visitor,p,true,true):reserveAmityAttempt(visitor,p,true)):reserveAmityAttempt(visitor,p)))return {text:null};
   const isCF=p==='cloudflare';const providerStarted=performance.now();
   try{
    const r=await fetch(isCF?`https://api.cloudflare.com/client/v4/accounts/${account}/ai/v1/chat/completions`:'https://api.groq.com/openai/v1/chat/completions',{
@@ -65,7 +65,7 @@ export async function POST(request:Request){
  });
  samples.push(sample('router',result.source,performance.now()-routerStarted));
  if(managed&&!production)await recordPerformance(sandbox?'sandbox':'preview',samples); // existing test analytics remain isolated
- if(managed&&production&&samples.some(s=>s.metric==='cloudflare'||s.metric==='groq'))await recordPerformance('production',samples);
+ if(managed&&production)await recordPerformance(sandbox?'live_sandbox':'production',samples);
  if(production&&(await readPublicControl())?.enabled!==true)return reply({mode:'guide'},404);
  const payload=result.text?({mode:'ai-preview',topic:input.topic,draft:result.text,source:result.source}):{mode:'guide',reason:result.source==='limit'?'local-limit':'provider-unavailable'};
  const response=reply(sandbox?{...payload,source:result.source,provider:successfulProvider}:payload);

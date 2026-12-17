@@ -20,6 +20,10 @@ export function followupIntent(text:string,previous:NavigationTopic|undefined):D
  if(navigationContext(previous)&&/^(?:is (?:it|that) (?:dangerous|serious|safe)|(?:will|would) (?:it|that) work|what (?:should|can) (?:he|she|they|i) do|which (?:one|option) is medically best)(?: please)?$/.test(q))return {kind:'clinical'};
  // Explicit requests for help are independent of prior context. Only route, never submit a form automatically.
  if(/^(?:(?:please|yes) )?(?:(?:can|could) (?:you|someone) )?(?:call me back|call me|contact me|request a callback|request assistance|speak to (?:a |your )?(?:human|representative|coordinator)|talk to (?:a |your )?(?:human|representative|coordinator))(?: please)?$/.test(q))return {kind:'topic',topic:'contact'};
+ // Explicit business-navigation phrasing, not free-form medical inference.
+ if(/^(?:please )?(?:how (?:can|do|does) (?:i|we|welmity) (?:get started|begin|help|assist)(?: with (?:medical travel|care planning|international patients|treatment planning))?|what (?:services|assistance) (?:do|does) (?:you|welmity) (?:offer|provide))(?: please)?$/.test(q))return {kind:'topic',topic:'services'};
+ if(/^(?:please )?(?:i (?:would like|want|need) (?:a callback|to speak to a coordinator)|can (?:i|we) request (?:a callback|assistance)|how (?:can|do) (?:i|we) contact (?:you|welmity))(?: please)?$/.test(q))return {kind:'topic',topic:'contact'};
+ if(previous&&/^(?:can (?:you|we) explain (?:that|this) again|could you explain (?:that|this) again|more about (?:that|this))(?: please)?$/.test(q))return {kind:'topic',topic:previous};
  // Clear, short referential requests. Other utterances continue through the existing classifier.
  if(previous){
   if(/^(?:(?:and|also) )?(?:how much (?:will|would|does) (?:it|that|this) cost|how much|what about (?:the )?(?:cost|costs|price|budget|charges)|what is the estimate|can i get an estimate)(?: please)?$/.test(q))return {kind:'topic',topic:'costs'};

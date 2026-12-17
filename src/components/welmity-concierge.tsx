@@ -19,6 +19,7 @@ import {directoryAssistance} from '../lib/amity-directory-assistance';
 import {defaultEngagement,validateEngagement,welcomeText,contactLabel,directoryMessage,callbackLabel,localDirectoryMessage,type Engagement} from '../lib/amity-engagement';
 import AmityLeadForm from './amity-lead-form';
 import {trackAmity} from '../lib/amity-analytics-client';
+import {trackLive,type LiveEvent} from '../lib/amity-live';
 import {followupIntent,immediateGuide,previousNavigation} from '../lib/amity-followup';
 // AMITY_OPTIMIZATION_V1
 // AMITY_MEDICAL_V1
@@ -38,6 +39,7 @@ function initialSession():ChatSession<Topic>{return {entries:[welcome],open:fals
 export default function WelmityConcierge({sandbox,onSandboxBusy,publicLive=false}:{sandbox?:SandboxSettings;onSandboxBusy?:(value:boolean)=>void;publicLive?:boolean}={}){
  const [diagnostic,setDiagnostic]=useState<{route:string;source:string;provider:string;reason:string;ms:number;medical:string;specialty:string;city:string;script:string}|null>(null);
  const isolated=!!sandbox;
+ const liveActivity=useRef(false);
  const [engagement,setEngagement]=useState<Engagement>(defaultEngagement);
  const storage=()=>isolated?null:publicLive?publicChatMemory:tabStorage();
  const [open,setOpen]=useState(isolated),[input,setInput]=useState(''),[entries,setEntries]=useState<Entry[]>([welcome]),[busy,setBusy]=useState(false),[aiUsed,setAiUsed]=useState(false);
@@ -56,6 +58,7 @@ export default function WelmityConcierge({sandbox,onSandboxBusy,publicLive=false
  },[]);
  useEffect(()=>{if(open)close.current?.focus({preventScroll:true});},[open]);
  useEffect(()=>{if(!open||(!publicLive&&process.env.NODE_ENV!=='development'))return;const ac=new AbortController();void fetch('/api/amity-engagement',{cache:'no-store',signal:ac.signal}).then(r=>r.ok?r.json():null).then(v=>{if(!ac.signal.aborted)setEngagement(validateEngagement(v?.settings)??defaultEngagement)}).catch(()=>{if(!ac.signal.aborted)setEngagement(defaultEngagement)});return()=>ac.abort();},[open]);
+ useEffect(()=>{if(!publicLive||!open)return;const ac=new AbortController();fetch('/api/amity-live',{cache:'no-store',credentials:'omit',signal:ac.signal}).then(r=>r.ok?r.json():null).then(v=>{if(!ac.signal.aborted)liveActivity.current=v?.activity===true;}).catch(()=>{liveActivity.current=false});return()=>ac.abort();},[publicLive,open]);
  useEffect(()=>{if(open)bottom.current?.scrollIntoView({block:'nearest'});},[entries,open,busy]);
  function commit(next:ChatSession<Topic>){if(!mounted.current)return;session.current=next;writeChat(storage(),next);}
  function setPanelOpen(value:boolean){if(!mounted.current)return;setOpen(value);commit({...session.current,open:value});}
@@ -73,6 +76,8 @@ export default function WelmityConcierge({sandbox,onSandboxBusy,publicLive=false
  async function submit(raw:string,choice?:Topic){
   const text=raw.trim();if(!text||pending.current||!mounted.current)return;pending.current=true;onSandboxBusy?.(true);setInput('');
   trackAmity(session.current.entries.some(e=>e.role==='visitor')?'next_turn':'first_turn',isolated);
+  if(publicLive&&liveActivity.current)trackLive(session.current.entries.some(e=>e.role==='visitor')?'next_turn':'first_turn');
+  let liveOutcome:LiveEvent='local_reply';
   const started=performance.now();let testRoute='approved guide',testSource='local',testProvider='—',testReason='',testMedical='—';
   const record=(v:Record<string,unknown>)=>{if(!isolated)return;testRoute=typeof v.mode==='string'?v.mode:'guide';testSource=typeof v.source==='string'?v.source:'local';testProvider=typeof v.provider==='string'?v.provider:'—';testReason=typeof v.reason==='string'?v.reason:'';};
   const aiHeaders={'Content-Type':'application/json',...(sandbox?sandboxHeaders(sandbox):{})};
@@ -81,13 +86,13 @@ export default function WelmityConcierge({sandbox,onSandboxBusy,publicLive=false
   let guard=safety(text)??(treatmentAdviceRequest(text)?'clinical':null);
   if(urgentMedicalWords(text))guard='urgent';
   try {
-   if(guard==='urgent'){testRoute='emergency safety';append('guide',urgentReply);return;}
+   if(guard==='urgent'){liveOutcome='safety_reply';testRoute='emergency safety';append('guide',urgentReply);return;}
    // Medical recognition uses the private browser fallback or explicit fictional loopback testing; no external terminology calls.
    setBusy(true);
    const recognized=choice?null:await recognizeMedical(text);
    if(!mounted.current)return;
    if(recognized){guard='clinical';testMedical=recognized.kind+(recognized.specialty?' · '+recognized.specialty:'');}
-   if(guard==='clinical'){testRoute='clinical navigation';
+   if(guard==='clinical'){liveOutcome=recognized?'medical_reply':'safety_reply';testRoute='clinical navigation';
     const declined=declinedContact(text)||session.current.entries.some(e=>e.role==='visitor'&&declinedContact(e.text));
     setBusy(true);const readyAt=Date.now()+1000;
     let catalog:Catalog|null=null;
@@ -110,7 +115,7 @@ export default function WelmityConcierge({sandbox,onSandboxBusy,publicLive=false
    const pause=async()=>{const remaining=readyAt-Date.now();if(remaining>0)await new Promise<void>(resolve=>setTimeout(resolve,remaining));};
    const previousGuide=[...session.current.entries].reverse().find(e=>e.role==='guide')?.text;
    const followup=choice?null:followupIntent(text,previewTopic(previous)?previous:undefined);
-   if(followup?.kind==='clinical'){testRoute='contextual clinical safety';await pause();append('guide',clinicalReply);return;}
+   if(followup?.kind==='clinical'){liveOutcome='safety_reply';testRoute='contextual clinical safety';await pause();append('guide',clinicalReply);return;}
    if(followup?.kind==='clarify'){testRoute='context clarification';await pause();append('guide',followup.text);return;}
    if(followup?.kind==='topic'){topic=followup.topic;testRoute='contextual navigation';}
    const reviewedGreeting=choice?null:localGreeting(text);
@@ -138,15 +143,15 @@ export default function WelmityConcierge({sandbox,onSandboxBusy,publicLive=false
    }
 
    if(!choice&&topic==='unknown'){const natural=await naturalChat();if(natural){await pause();append('guide',natural);return;}}
-   if((!sandbox||sandbox.cloud)&&previewTopic(topic)&&(publicLive||(process.env.NODE_ENV==='development'&&process.env.NEXT_PUBLIC_WELMITY_CONCIERGE_AI==='true'))){
-    try{const r=await fetch('/api/welmity-concierge',{method:'POST',headers:aiHeaders,body:JSON.stringify({topic,...(previewTopic(previous)?{previous}:{})}),signal:AbortSignal.timeout(17000)});const v=await r.json();record(v);if(r.ok){const safe=cleanDraft(v.draft);if(v.mode==='ai-preview'&&v.topic===topic&&safe){draft=safe;if(mounted.current)setAiUsed(true);}}}catch{/* approved guide remains available */}
+   if((!sandbox||sandbox.cloud)&&previewTopic(topic)&&(publicLive||isolated&&sandbox?.cloud&&process.env.NODE_ENV==='production'||(process.env.NODE_ENV==='development'&&process.env.NEXT_PUBLIC_WELMITY_CONCIERGE_AI==='true'))){
+    try{const r=await fetch('/api/welmity-concierge',{method:'POST',headers:aiHeaders,body:JSON.stringify({topic,...(previewTopic(previous)?{previous}:{})}),signal:AbortSignal.timeout(17000)});const v=await r.json();record(v);if(r.ok){const safe=cleanDraft(v.draft);if(v.mode==='ai-preview'&&v.topic===topic&&safe){draft=safe;liveOutcome=v.source==='cache'?'cached_reply':'model_reply';if(mounted.current)setAiUsed(true);}}}catch{/* approved guide remains available */}
    }
    const remaining=readyAt-Date.now();
    if(remaining>0)await new Promise<void>(resolve=>setTimeout(resolve,remaining));
    if(!mounted.current)return;
    if(previewTopic(topic))lastTopic.current=topic;
    append('guide',topics[topic].answer,topic,draft,scope);
-  }finally{pending.current=false;if(mounted.current){if(session.current.entries.at(-1)?.role==='guide')trackAmity('reply_completed',isolated);setBusy(false);onSandboxBusy?.(false);if(isolated){const last=session.current.entries.at(-1);setDiagnostic({route:testRoute,source:testSource,provider:testProvider,reason:testReason,ms:Math.round(performance.now()-started),medical:testMedical,script:detectScripts(text).join(', '),specialty:last?.scope?.specialty??'—',city:last?.scope?.city??'—'});}}}
+  }finally{pending.current=false;if(mounted.current){if(session.current.entries.at(-1)?.role==='guide'){trackAmity('reply_completed',isolated);if(publicLive&&liveActivity.current)trackLive(liveOutcome);}setBusy(false);onSandboxBusy?.(false);if(isolated){const last=session.current.entries.at(-1);setDiagnostic({route:testRoute,source:testSource,provider:testProvider,reason:testReason,ms:Math.round(performance.now()-started),medical:testMedical,script:detectScripts(text).join(', '),specialty:last?.scope?.specialty??'—',city:last?.scope?.city??'—'});}}}
  }
  function onSubmit(e:FormEvent<HTMLFormElement>){e.preventDefault();void submit(input);}
  return <aside className={isolated?styles.root+' '+styles.sandboxRoot:styles.root} aria-label={NAME} onKeyDown={e=>{if(e.key==='Escape'&&open&&!isolated)hide();}}>
