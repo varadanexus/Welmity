@@ -1,0 +1,165 @@
+'use client';
+import {useEffect,useRef,useState} from 'react';
+import type {FormEvent} from 'react';
+import Link from 'next/link';
+import {classify,clinicalReply,isTopic,quickTopics,safeTerms,safety,topics,urgentReply} from '../lib/concierge-guide';
+import type {Topic} from '../lib/concierge-guide';
+import {cleanDraft,previewTopic} from '../lib/amity-ai-preview';
+import {readChat,writeChat,clearChatStorage,type ChatSession} from '../lib/amity-chat-session';
+import {usePathname} from 'next/navigation';
+import {isDirectory,conversationIntent,scopeFor,type Catalog,type SearchScope} from '../lib/amity-knowledge';
+import {LiveKnowledge,useLiveKnowledge} from './amity-live-knowledge';
+import {smallTalkReply} from '../lib/amity-small-talk';
+import {localGreeting,detectScripts} from '../lib/amity-language';
+import {clinicalNavigation,contactInvitation,declinedContact} from '../lib/amity-conversion';
+import {clinicalDirectoryReply,isClinicalDirectoryReply,treatmentAdviceRequest} from '../lib/amity-care-navigation';
+import {urgentMedicalWords} from '../lib/amity-medical';
+import {recognizeMedical} from '../lib/amity-medical-client';
+import {directoryAssistance} from '../lib/amity-directory-assistance';
+import {defaultEngagement,validateEngagement,welcomeText,contactLabel,directoryMessage,callbackLabel,localDirectoryMessage,type Engagement} from '../lib/amity-engagement';
+import AmityLeadForm from './amity-lead-form';
+import {trackAmity} from '../lib/amity-analytics-client';
+import {followupIntent,immediateGuide,previousNavigation} from '../lib/amity-followup';
+// AMITY_OPTIMIZATION_V1
+// AMITY_MEDICAL_V1
+// AMITY_CARE_NAV_V1
+// AMITY_CONVERSION_V1
+// AMITY_SAFETY_V1: raw social messages stay out of cloud requests.
+// AMITY_CLOUD_V1
+import styles from './welmity-concierge.module.css';
+import {sandboxHeaders,type SandboxSettings} from '../lib/amity-sandbox-settings';
+// AMITY AI — WELMITY care planning assistant.
+const NAME='AMITY AI';
+type Entry={id:number;role:'visitor'|'guide';text:string;topic?:Topic;draft?:string;scope?:SearchScope};
+const welcome:Entry={id:0,role:'guide',text:'Hello! I’m AMITY AI, your healthcare concierge by WELMITY. I can help you explore treatment information, hospital profiles and practical care-planning resources. How can I help you today?'};
+// AMITY_SESSION_V1
+function tabStorage():Storage|null{try{return window.sessionStorage;}catch{return null;}}
+function initialSession():ChatSession<Topic>{return {entries:[welcome],open:false,lastTopic:'unknown'};}
+export default function WelmityConcierge({sandbox,onSandboxBusy}:{sandbox?:SandboxSettings;onSandboxBusy?:(value:boolean)=>void}={}){
+ const [diagnostic,setDiagnostic]=useState<{route:string;source:string;provider:string;reason:string;ms:number;medical:string;specialty:string;city:string;script:string}|null>(null);
+ const isolated=!!sandbox;
+ const [engagement,setEngagement]=useState<Engagement>(defaultEngagement);
+ const storage=()=>isolated?null:tabStorage();
+ const [open,setOpen]=useState(isolated),[input,setInput]=useState(''),[entries,setEntries]=useState<Entry[]>([welcome]),[busy,setBusy]=useState(false),[aiUsed,setAiUsed]=useState(false);
+ const launcher=useRef<HTMLButtonElement>(null),close=useRef<HTMLButtonElement>(null),bottom=useRef<HTMLDivElement>(null),sequence=useRef(0),pending=useRef(false),lastTopic=useRef<Topic>('unknown');
+ const session=useRef<ChatSession<Topic>>(initialSession()),mounted=useRef(false);
+ const pathname=usePathname()??'';
+ const directoryRevision=entries.reduce((latest,e)=>e.role==='guide'&&isDirectory(e.topic)?e.id:latest,-1);
+ const live=useLiveKnowledge(open&&directoryRevision>=0,pathname,directoryRevision);
+ useEffect(()=>{
+  mounted.current=true;
+  const restored=readChat(storage(),{...initialSession(),open:isolated},isTopic,process.env.NODE_ENV==='development'&&process.env.NEXT_PUBLIC_WELMITY_CONCIERGE_AI==='true'?cleanDraft:()=>null);
+  session.current=restored;sequence.current=restored.entries[restored.entries.length-1].id;lastTopic.current=restored.lastTopic;
+  setEntries(restored.entries);setOpen(restored.open);setAiUsed(restored.entries.some(e=>!!e.draft));
+  writeChat(storage(),restored);
+  return()=>{mounted.current=false;};
+ },[]);
+ useEffect(()=>{if(open)close.current?.focus({preventScroll:true});},[open]);
+ useEffect(()=>{if(!open||process.env.NODE_ENV!=='development')return;const ac=new AbortController();void fetch('/api/amity-engagement',{cache:'no-store',signal:ac.signal}).then(r=>r.ok?r.json():null).then(v=>{if(!ac.signal.aborted)setEngagement(validateEngagement(v?.settings)??defaultEngagement)}).catch(()=>{if(!ac.signal.aborted)setEngagement(defaultEngagement)});return()=>ac.abort();},[open]);
+ useEffect(()=>{if(open)bottom.current?.scrollIntoView({block:'nearest'});},[entries,open,busy]);
+ function commit(next:ChatSession<Topic>){if(!mounted.current)return;session.current=next;writeChat(storage(),next);}
+ function setPanelOpen(value:boolean){if(!mounted.current)return;setOpen(value);commit({...session.current,open:value});}
+ function hide(){setPanelOpen(false);launcher.current?.focus({preventScroll:true});}
+ function append(role:Entry['role'],text:string,topic?:Topic,draft?:string,scope?:SearchScope){
+  if(!mounted.current)return;
+  const next=[...session.current.entries,{id:++sequence.current,role,text,topic,draft,scope}].slice(-40);
+  commit({...session.current,entries:next,lastTopic:lastTopic.current});setEntries(next);
+ }
+ function clearConversation(){
+  if(pending.current||!mounted.current)return;
+  clearChatStorage(storage());setDiagnostic(null);sequence.current=0;lastTopic.current='unknown';
+  const next={...initialSession(),open:session.current.open};commit(next);setEntries(next.entries);setInput('');setAiUsed(false);
+ }
+ async function submit(raw:string,choice?:Topic){
+  const text=raw.trim();if(!text||pending.current||!mounted.current)return;pending.current=true;onSandboxBusy?.(true);setInput('');
+  trackAmity(session.current.entries.some(e=>e.role==='visitor')?'next_turn':'first_turn',isolated);
+  const started=performance.now();let testRoute='approved guide',testSource='local',testProvider='—',testReason='',testMedical='—';
+  const record=(v:Record<string,unknown>)=>{if(!isolated)return;testRoute=typeof v.mode==='string'?v.mode:'guide';testSource=typeof v.source==='string'?v.source:'local';testProvider=typeof v.provider==='string'?v.provider:'—';testReason=typeof v.reason==='string'?v.reason:'';};
+  const aiHeaders={'Content-Type':'application/json',...(sandbox?sandboxHeaders(sandbox):{})};
+  // Exact messages remain in the browser tab; local terminology lookup may receive text on the WELMITY server during fictional tests.
+  append('visitor',raw);
+  let guard=safety(text)??(treatmentAdviceRequest(text)?'clinical':null);
+  if(urgentMedicalWords(text))guard='urgent';
+  try {
+   if(guard==='urgent'){testRoute='emergency safety';append('guide',urgentReply);return;}
+   // Medical recognition uses the private browser fallback or explicit fictional loopback testing; no external terminology calls.
+   setBusy(true);
+   const recognized=choice?null:await recognizeMedical(text);
+   if(!mounted.current)return;
+   if(recognized){guard='clinical';testMedical=recognized.kind+(recognized.specialty?' · '+recognized.specialty:'');}
+   if(guard==='clinical'){testRoute='clinical navigation';
+    const declined=declinedContact(text)||session.current.entries.some(e=>e.role==='visitor'&&declinedContact(e.text));
+    setBusy(true);const readyAt=Date.now()+1000;
+    let catalog:Catalog|null=null;
+    try{const r=await fetch('/api/amity-public-knowledge',{cache:'no-store',signal:AbortSignal.timeout(7000)});if(r.ok)catalog=await r.json() as Catalog;}catch{/* no fabricated listings */}
+    const scope=scopeFor(text,'hospitals',undefined,undefined,catalog);
+    // Do not use a provider name from a clinical narrative as a cross-directory constraint.
+    const clinicalScope:SearchScope={specialty:recognized?recognized.specialty:scope.specialty,city:scope.city};
+    const reply=clinicalDirectoryReply(text,clinicalScope,declined);
+    const remaining=readyAt-Date.now();if(remaining>0)await new Promise<void>(resolve=>setTimeout(resolve,remaining));
+    if(!mounted.current)return;
+    if(reply){lastTopic.current='hospitals';append('guide',reply,'hospitals',undefined,clinicalScope);}
+    else if(recognized)append('guide',declined?clinicalReply:clinicalNavigation(text),declined?undefined:'opinion');
+    else append('guide',declined?clinicalReply:clinicalNavigation(text),declined?undefined:'opinion');
+    return;
+   }
+   setBusy(true);
+   const readyAt=Date.now()+1000;
+   const words=safeTerms(text);const previous=previousNavigation(session.current.entries)??'unknown';
+   let topic=choice??classify(words);let draft:string|undefined;let scope:SearchScope|undefined;
+   const pause=async()=>{const remaining=readyAt-Date.now();if(remaining>0)await new Promise<void>(resolve=>setTimeout(resolve,remaining));};
+   const previousGuide=[...session.current.entries].reverse().find(e=>e.role==='guide')?.text;
+   const followup=choice?null:followupIntent(text,previewTopic(previous)?previous:undefined);
+   if(followup?.kind==='clinical'){testRoute='contextual clinical safety';await pause();append('guide',clinicalReply);return;}
+   if(followup?.kind==='clarify'){testRoute='context clarification';await pause();append('guide',followup.text);return;}
+   if(followup?.kind==='topic'){topic=followup.topic;testRoute='contextual navigation';}
+   const reviewedGreeting=choice?null:localGreeting(text);
+   if(reviewedGreeting){testRoute='reviewed multilingual greeting';await pause();if(mounted.current)append('guide',reviewedGreeting);return;}
+   const socialReply=choice||followup?.kind==='topic'?null:smallTalkReply(text,previousGuide);
+   const naturalChat=async():Promise<string|null>=>{return null;}; // local social fallback only
+   if(socialReply){testRoute='social conversation';const natural=await naturalChat();await pause();append('guide',natural??socialReply);return;}
+   const preceding=immediateGuide(session.current.entries) as Entry|undefined;
+   const priorTopic=preceding&&isDirectory(preceding.topic)?preceding.topic:undefined;
+   let catalog:Catalog|null=null;
+   if(isDirectory(topic)||topic==='unknown'||priorTopic){
+    try{const response=await fetch('/api/amity-public-knowledge',{cache:'no-store',signal:AbortSignal.timeout(7000)});if(response.ok)catalog=await response.json() as Catalog;}catch{/* directory cards report availability separately */}
+   }
+   if(!mounted.current)return;
+   const intent=conversationIntent(text,topic,choice,priorTopic,catalog);
+   if(intent.unresolved&&topic==='unknown'){await pause();append('guide','Do you want to change the city, specialty or provider type? Please specify which one.');return;}
+   if(isTopic(intent.topic))topic=intent.topic;
+   if(!choice&&topic==='unknown'&&/^(what next|tell me more|how does it work|more details|and then|what about that)[?.! ]*$/i.test(text)&&previewTopic(previous))topic=previous;
+   if(isDirectory(topic)){
+    testRoute='directory navigation';
+    const precedingIndex=preceding?session.current.entries.findIndex(e=>e.id===preceding.id):-1;
+    const oldVisitor=precedingIndex>0?session.current.entries[precedingIndex-1]:undefined;
+    const inherited=preceding?.scope??(priorTopic&&oldVisitor?.role==='visitor'?scopeFor(oldVisitor.text,priorTopic,undefined,undefined,catalog):undefined);
+    scope=scopeFor(text,topic,priorTopic,inherited,catalog,choice);
+   }
+
+   if(!choice&&topic==='unknown'){const natural=await naturalChat();if(natural){await pause();append('guide',natural);return;}}
+   if((!sandbox||sandbox.cloud)&&previewTopic(topic)&&process.env.NODE_ENV==='development'&&process.env.NEXT_PUBLIC_WELMITY_CONCIERGE_AI==='true'){
+    try{const r=await fetch('/api/welmity-concierge',{method:'POST',headers:aiHeaders,body:JSON.stringify({topic,...(previewTopic(previous)?{previous}:{})}),signal:AbortSignal.timeout(17000)});const v=await r.json();record(v);if(r.ok){const safe=cleanDraft(v.draft);if(v.mode==='ai-preview'&&v.topic===topic&&safe){draft=safe;if(mounted.current)setAiUsed(true);}}}catch{/* approved guide remains available */}
+   }
+   const remaining=readyAt-Date.now();
+   if(remaining>0)await new Promise<void>(resolve=>setTimeout(resolve,remaining));
+   if(!mounted.current)return;
+   if(previewTopic(topic))lastTopic.current=topic;
+   append('guide',topics[topic].answer,topic,draft,scope);
+  }finally{pending.current=false;if(mounted.current){if(session.current.entries.at(-1)?.role==='guide')trackAmity('reply_completed',isolated);setBusy(false);onSandboxBusy?.(false);if(isolated){const last=session.current.entries.at(-1);setDiagnostic({route:testRoute,source:testSource,provider:testProvider,reason:testReason,ms:Math.round(performance.now()-started),medical:testMedical,script:detectScripts(text).join(', '),specialty:last?.scope?.specialty??'—',city:last?.scope?.city??'—'});}}}
+ }
+ function onSubmit(e:FormEvent<HTMLFormElement>){e.preventDefault();void submit(input);}
+ return <aside className={isolated?styles.root+' '+styles.sandboxRoot:styles.root} aria-label={NAME} onKeyDown={e=>{if(e.key==='Escape'&&open&&!isolated)hide();}}>
+ {open&&<section id="welmity-concierge-panel" className={styles.panel} role="region" aria-label="AMITY AI care planning chat">
+ <header className={styles.header}><span className={styles.mark} aria-hidden="true">A</span><div><strong>{NAME}</strong><small>{aiUsed?'AI draft preview · Local only':'By WELMITY · Care planning preview'}</small></div>{!isolated&&<button ref={close} className={styles.close} onClick={hide} aria-label="Close AMITY AI">×</button>}</header>
+ <div className={styles.notice}>General information only. {isolated?'Sandbox history is temporary and isolated.':'Chat history is kept in this browser tab.'} Do not share medical reports, symptoms or personal details. Use Clear chat to remove it. <a href="/amity-medical/ATTRIBUTION.txt" target="_blank" rel="noopener noreferrer">Terminology sources</a>.</div>
+ {process.env.NODE_ENV==='development'&&process.env.NEXT_PUBLIC_AMITY_SYNTHETIC_SOCIAL_TEST==='true'&&<div role="note" style={{padding:'6px 12px',fontSize:11,background:'#fff4dc',color:'#0b2d4a'}}>Local synthetic test only: cloud AI receives approved navigation categories, not conversation history. Local terminology lookup may receive the typed fictional message on the WELMITY development server only. Use fictional messages only; never enter personal details. Clear chat on shared devices.</div>}
+ <div className={styles.log} role="log" aria-live="polite" aria-label="Conversation">{entries.map((e,i)=>{const question=i>0&&entries[i-1].role==='visitor'?entries[i-1].text:'';const dual=e.topic==='hospitals'&&isClinicalDirectoryReply(e.text);const help=e.role==='guide'&&isDirectory(e.topic)?directoryAssistance(live.catalog,live.status,dual?['hospitals','doctors']:[e.topic],dual?'':question,e.scope):null;const declined=entries.slice(0,i+1).some(x=>x.role==='visitor'&&declinedContact(x.text));return <div key={e.id} className={e.role==='guide'?styles.guide:styles.visitor}>{e.draft&&<div style={{borderBottom:'1px solid #c2d3d9',marginBottom:8,paddingBottom:8}}><small><strong>AI draft · unreviewed local test</strong></small><p>{e.draft}</p><small><strong>Approved WELMITY guide</strong></small></div>}<p>{e.id===0&&e.role==='guide'?welcomeText(engagement):e.text}</p>{e.role==='guide'&&isDirectory(e.topic)&&(e.topic==='hospitals'&&isClinicalDirectoryReply(e.text)?<>{e.scope?.specialty?<><LiveKnowledge heading="Hospitals" catalog={live.catalog} status={live.status} topic="hospitals" scope={e.scope} question=""/><LiveKnowledge heading="Doctors & specialists" catalog={live.catalog} status={live.status} topic="doctors" scope={e.scope} question=""/><Link href="/doctors">Specialist directory →</Link></>:<p>Explore the directories to choose a specialty.</p>}</>:<LiveKnowledge catalog={live.catalog} status={live.status} topic={e.topic} scope={e.scope} question={i>0&&entries[i-1].role==='visitor'?entries[i-1].text:''}/>)} {/* AMITY_LEAD_CAPTURE_V1 */}{e.topic&&(topics[e.topic].href==='/contact'?(i===entries.length-1&&e.text!==urgentReply&&<AmityLeadForm label='Request assistance' sandbox={isolated}/>):<Link href={topics[e.topic].href}>{topics[e.topic].link} →</Link>)}{help&&!declined?<div style={{marginTop:10,paddingTop:9,borderTop:'1px solid #c2d3d9'}}><p style={{margin:'0 0 8px'}}>{process.env.NODE_ENV==='development'?localDirectoryMessage(engagement):directoryMessage(engagement)}</p>{i===entries.length-1&&<AmityLeadForm label={contactLabel(engagement)} sandbox={isolated}/>} </div>:!help&&contactInvitation(entries,i,engagement)&&<div style={{marginTop:10,paddingTop:9,borderTop:'1px solid #c2d3d9'}}>{!isClinicalDirectoryReply(e.text)&&<p style={{fontSize:12,margin:'0 0 7px'}}>If you’d prefer help planning your next step, you can explore our assistance options. It’s entirely up to you.</p>}{i===entries.length-1&&<AmityLeadForm label={contactInvitation(entries,i,engagement)??'Request assistance'} sandbox={isolated}/>} </div>}</div>})}{busy&&<div className={styles.typing} role="status"><span className={styles.typingDots} aria-hidden="true"><i/><i/><i/></span><span>AMITY AI is typing…</span></div>}<div ref={bottom}/></div>
+ <div className={styles.quick} aria-label="Quick topics">{quickTopics.map(t=><button type="button" key={t} disabled={busy} onClick={()=>void submit(process.env.NODE_ENV==='development'&&topics[t].href==='/contact'?callbackLabel(topics[t].label):topics[t].label,t)}>{process.env.NODE_ENV==='development'&&topics[t].href==='/contact'?callbackLabel(topics[t].label):topics[t].label}</button>)}</div>
+ <form onSubmit={onSubmit} className={styles.form}><input aria-label="General care planning question" placeholder="Ask about costs, travel…" maxLength={240} autoComplete="off" value={input} onChange={e=>setInput(e.target.value)}/><button type="submit" disabled={busy||!input.trim()} aria-label="Send question">↑</button></form>
+ <footer className={styles.footer}><span>Not medical advice · <Link href="/privacy">Privacy</Link></span><button disabled={busy} type="button" onClick={clearConversation}>Clear chat</button></footer>
+ </section>}
+ {!isolated&&<button ref={launcher} type="button" className={styles.launcher} aria-expanded={open} aria-controls={open?'welmity-concierge-panel':undefined} onClick={()=>open?hide():setPanelOpen(true)}><svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" strokeWidth="1.7" aria-hidden="true"><path d="M20 11.5a8 8 0 0 1-8 8H5l1.5-3.5A8 8 0 1 1 20 11.5Z"/><path d="M9 10h6M9 13.5h4"/></svg>{open?'Close AMITY AI':'Ask AMITY AI'}</button>}
+ {isolated&&<section className={styles.sandboxDiagnostics} aria-label="Test diagnostics"><strong>Latest response diagnostics</strong>{diagnostic?<><p>Route: {diagnostic.route} · Source: {diagnostic.source}</p><p>Provider: {diagnostic.provider} · Elapsed: {diagnostic.ms} ms (includes typing delay)</p><p>Medical recognition: {diagnostic.medical}</p><p>Writing script: {diagnostic.script}</p><p>Specialty: {diagnostic.specialty} · City: {diagnostic.city}</p>{diagnostic.reason&&<p>Fallback reason: {diagnostic.reason}</p>}<p>Directory: {directoryRevision<0?'Not requested':live.status}</p></>:<p>Send a fictional message to inspect the result.</p>}</section>}
+ </aside>;
+}

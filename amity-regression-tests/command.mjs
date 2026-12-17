@@ -1,0 +1,5 @@
+import assert from 'node:assert/strict';import fs from 'node:fs';import path from 'node:path';import {pathToFileURL} from 'node:url';
+const {defaultPolicy,validatePolicy,orderedProviders}=await import(pathToFileURL(path.resolve('src/lib/admin/amity-policy.ts')).href);
+assert.deepEqual(validatePolicy(defaultPolicy),defaultPolicy);assert.equal(validatePolicy({...defaultPolicy,visitor_cap:13}),null);assert.equal(validatePolicy({...defaultPolicy,daily_cap:121}),null);assert.equal(validatePolicy({...defaultPolicy,cf_cap:0}),null);assert.equal(validatePolicy({...defaultPolicy,groq_cap:1.5}),null);assert.equal(validatePolicy({...defaultPolicy,secret:'no'}),null);assert.equal(validatePolicy({...defaultPolicy,enabled:'true'}),null);assert.deepEqual(orderedProviders(defaultPolicy,['cloudflare','groq']),[]);assert.deepEqual(orderedProviders({...defaultPolicy,enabled:true,first_provider:'groq'},['cloudflare','groq']),['groq','cloudflare']);assert.deepEqual(orderedProviders({...defaultPolicy,enabled:true,groq:false},['cloudflare','groq']),['cloudflare']);
+
+console.log('PASS: managed quota policies functional checks.');

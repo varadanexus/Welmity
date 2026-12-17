@@ -8,6 +8,7 @@ export const departments:readonly Department[]=[
  {id:'patients',title:'Patient Operations',category:'Patient & business operations',icon:'PO',description:'Synthetic enquiries and case coordination.',pages:['enquiries','cases']},
  {id:'referrals',title:'Referral Management',category:'Patient & business operations',icon:'RM',description:'Synthetic referral register and status tracking.',pages:['referrals']},
  {id:'pricing',title:'Pricing & Packages',category:'Patient & business operations',icon:'PP',description:'Treatment estimates, hospital costing and service packages.',pages:['treatment-pricing','packages']},
+ {id:'amity-ai',title:'AMITY AI Command Centre',category:'Digital experience',icon:'AI',description:'Owner-only AI provider controls, live knowledge coverage and usage.',pages:['amity-control','amity-personality','amity-sandbox','amity-knowledge','amity-languages','amity-engagement','amity-leads','amity-analytics','amity-conversion','amity-enterprise','amity-performance','amity-safety']},
  {id:'website',title:'Website Management',category:'Digital experience',icon:'WM',description:'Public website content, approved media and SEO proposals.',pages:['cms','media','seo']},
  {id:'portals',title:'Portal Management',category:'Digital experience',icon:'PM',description:'Owner-managed synthetic portal accounts.',pages:['portal-accounts']},
  {id:'administration',title:'Administration',category:'Administration & governance',icon:'AD',description:'Administrator accounts, roles and permission management.',pages:['users','roles']},
@@ -15,7 +16,7 @@ export const departments:readonly Department[]=[
  {id:'governance',title:'System Governance',category:'Administration & governance',icon:'SG',description:'Audit history and administrative settings register.',pages:['audit','settings']},
 ];
 export type NavItem={id:string;label:string;href:string;icon:string;group:string;probe?:string;ownerOnly?:boolean};
-export const canRead=(actor:CommandActor,id:string)=> (id!=='portal-accounts'||actor.is_owner)&&(actor.is_owner||actor.permissions.includes(id+'.read'));
+export const canRead=(actor:CommandActor,id:string)=> (!['portal-accounts','amity-control','amity-personality','amity-sandbox','amity-knowledge','amity-languages','amity-engagement','amity-leads','amity-analytics','amity-conversion','amity-enterprise','amity-performance','amity-safety'].includes(id)||actor.is_owner)&&(actor.is_owner||actor.permissions.includes(id+'.read'));
 export const departmentFor=(id:string)=>departments.find(d=>d.pages.includes(id));
 export function departmentHref(id:string){return id==='security'?'/admin/security':'/admin/workspaces/'+id;}
 export function moduleHref(id:string){const d=departmentFor(id);return d?departmentHref(d.id)+'?page='+encodeURIComponent(id):'/admin';}

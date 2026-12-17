@@ -1,0 +1,14 @@
+import assert from 'node:assert/strict';import fs from 'node:fs';
+import {callbackLabel,localDirectoryMessage,defaultEngagement,contactLabel,directoryMessage} from '../src/lib/amity-engagement.ts';
+assert.equal(callbackLabel(contactLabel(defaultEngagement)),'Request a Callback');
+assert.equal(callbackLabel(contactLabel({...defaultEngagement,button:'assistance'})),'Request assistance');
+assert.match(localDirectoryMessage(defaultEngagement),/Request a callback/);
+assert.match(directoryMessage(defaultEngagement),/Contact WELMITY/);
+const read=p=>fs.readFileSync(p,'utf8');
+const form=read('src/components/amity-lead-form.tsx'),chat=read('src/components/welmity-concierge.tsx'),css=read('src/components/welmity-concierge.module.css'),api=read('src/app/api/amity-test-leads/route.ts');
+assert.match(form,/onClick=\{start\}>\{callbackLabel\(label\)\}/);assert.match(form,/scrollIntoView\(\{block:'nearest'\}\)/);
+assert.ok(form.includes("if(process.env.NODE_ENV!=='development')return <Link"));assert.ok(form.includes("fetch('/api/amity-test-leads'"));assert.ok(form.includes('validateLead(draft)'));
+assert.ok(css.includes('.root .log .visitor p{color:#fff!important;opacity:1;')||css.includes('.root .log .visitor p{color:#fff!important;opacity:1;font-weight:500;}'));
+assert.ok(chat.includes('help&&!declined?'));assert.ok(chat.includes('e.text!==urgentReply'));assert.ok(chat.includes("if(guard==='urgent')"));assert.ok(chat.includes('AMITY_LEAD_CAPTURE_V1'));
+assert.ok(api.includes("process.env.NODE_ENV!=='development'"));assert.ok(api.includes('!await sandboxOwner(request)'));assert.ok(api.includes('validateLead(value)'));
+console.log('PASS: callback labels, production fallback, form focus/scroll, scoped visitor contrast and static owner/consent/emergency guards. No network or database calls.');

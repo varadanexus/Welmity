@@ -1,0 +1,32 @@
+import fs from 'node:fs';import path from 'node:path';import {createHash} from 'node:crypto';import {parseObo,ingest,addTerm} from './amity-medical-index.mjs';
+import {previousIndex,coverageRegression,recordRefresh,wikiJson} from './amity-medical-refresh-safety.mjs';
+import {fetchWikiLabels} from './amity-wiki-labels.mjs';
+const dir='public/amity-medical',file=path.join(dir,'index.json');
+const opts=process.argv.slice(2);const wikiLimit=Number(opts.find(x=>x.startsWith('--wiki-limit='))?.split('=')[1]??300);
+if(!Number.isInteger(wikiLimit)||wikiLimit<0||wikiLimit>3000)throw Error('Wikidata limit must be 0–3000.');
+const headers={'User-Agent':'Welmity-AMITY-terminology-import/1.0 (https://www.welmity.com/contact; public terminology refresh)'};
+async function get(url,max=100_000_000){const r=await fetch(url,{headers,signal:AbortSignal.timeout(120000)});if(!r.ok){const h=r.headers.get('retry-after');const retryAfter=h?(Number(h)||Math.max(0,(Date.parse(h)-Date.now())/1000)||0):0;throw Object.assign(Error(`${new URL(url).hostname}: HTTP ${r.status}`),{retryAfter});}const len=Number(r.headers.get('content-length'));if(len>max)throw Error('Source exceeds size limit');const reader=r.body.getReader();let n=0;const parts=[];for(;;){const {done,value}=await reader.read();if(done)break;n+=value.length;if(n>max){await reader.cancel();throw Error('Source exceeds size limit');}parts.push(Buffer.from(value));}return Buffer.concat(parts);}
+const urls={doid:'https://purl.obolibrary.org/obo/doid.obo',mondo:'https://github.com/monarch-initiative/mondo/releases/latest/download/mondo.obo',rxnorm:'https://rxnav.nlm.nih.gov/REST/allconcepts.json?tty=IN+BN'};
+const hash=b=>createHash('sha256').update(b).digest('hex');
+const wait=ms=>new Promise(r=>setTimeout(r,ms));
+try{
+ if(!fs.existsSync('src/lib/amity-knowledge.ts'))throw Error('Run from D:\\welmity.');
+ const index=Object.create(null),sources={},all=[];const counts={};
+ for(const [key,prefix,min] of [['doid','DOID',5000],['mondo','MONDO',10000]]){console.log('Downloading '+key+' (developer machine only)...');const b=await get(urls[key]);const text=b.toString('utf8'),rows=parseObo(text,prefix);if(rows.size<min)throw Error('Incomplete '+key+' release: '+rows.size);const mapped=ingest(rows,index);all.push(...mapped);sources[key]={url:urls[key],sha256:hash(b),version:text.match(/^data-version: (.+)$/m)?.[1]??'not supplied',concepts:rows.size,mapped:mapped.length,license:key==='doid'?'CC0 1.0':'CC BY 4.0'};console.log(sources[key]);}
+ // Public entities only; link translations by source ontology ID, never by free-form patient text.
+ const qids=new Map();for(const r of all)for(const q of r.wikidata){const old=qids.get(q);if(old&&old[1]!==r.specialty)qids.set(q,['ambiguous','',q]);else if(!old)qids.set(q,['disease',r.specialty,q]);}
+ // Prefer common conditions, then public DOID-linked entities; batch bounded by operator choice.
+ const priority=/^(thyroid cancer|thyroid carcinoma|breast cancer|lung cancer|cancer|carcinoma|heart disease|myocardial infarction|kidney disease|renal failure|chronic kidney disease|liver cirrhosis|keratoconus|glaucoma|stroke|epilepsy|arthritis|asthma|diabetes mellitus|skin disease|leukemia|lymphoma|colorectal cancer)$/i;
+ const doids=all.filter(r=>r.id.startsWith('DOID:')).sort((a,b)=>Number(priority.test(b.name))-Number(priority.test(a.name))||a.name.length-b.name.length).slice(0,wikiLimit);
+ let wikiError='',wikiCount=0;
+ try{for(let i=0;i<doids.length;i+=50){const batch=doids.slice(i,i+50),map=new Map(batch.map(r=>[r.id,r]));const values=[...map.keys()].map(s=>JSON.stringify(s)).join(' ');const query=`SELECT DISTINCT ?item ?id WHERE { VALUES ?id { ${values} } ?item wdt:P699 ?id . }`;
+ const data=await wikiJson(get,'https://query.wikidata.org/sparql?format=json&query='+encodeURIComponent(query),10_000_000);for(const row of data.results?.bindings??[]){const q=row.item?.value?.match(/\/(Q\d+)$/)?.[1],r=map.get(row.id?.value);if(q&&r){const old=qids.get(q);if(old&&old[1]!==r.specialty)qids.set(q,['ambiguous','',q]);else if(!old)qids.set(q,['disease',r.specialty,q]);}}await wait(1100);}
+ const list=[...qids].filter(([,e])=>e[0]==='disease').slice(0,wikiLimit);for(let i=0;i<list.length;i+=20){const batch=list.slice(i,i+20),map=new Map(batch);const labels=await fetchWikiLabels((url,max)=>wikiJson(get,url,max),batch.map(([q])=>q));for(const [id,terms] of labels){const entry=map.get(id);if(!entry)continue;wikiCount++;for(const term of terms)addTerm(index,term,entry);}await wait(2000);}if(wikiLimit&&wikiCount===0)throw Error('Wikidata returned no linked labels');}
+ catch(e){wikiError=e.message;console.warn('Wikidata partial/unavailable: '+wikiError);}
+ sources.wikidata={license:'CC0 1.0',method:'WDQS labels and aliases',entities:wikiCount,limit:wikiLimit,status:wikiError?'partial':wikiLimit?'completed bounded import':'disabled',note:wikiError};
+ try{const b=await get(urls.rxnorm,30_000_000),v=JSON.parse(b.toString()),rows=v.minConceptGroup?.minConcept??[];if(!Array.isArray(rows)||rows.length<1000)throw Error('Incomplete RxNorm response');for(const r of rows)if(['IN','BN'].includes(r.tty)&&/^\d+$/.test(r.rxcui)&&typeof r.name==='string')addTerm(index,r.name,['medication','',`RXCUI:${r.rxcui}`]);sources.rxnorm={license:'Non-proprietary RxNorm API; NLM attribution',concepts:rows.length,sha256:hash(b),url:urls.rxnorm,status:'imported'};}catch(e){sources.rxnorm={status:'unavailable',note:e.message};console.warn('RxNorm unavailable: '+e.message);}
+ for(const [kind] of Object.values(index))counts[kind]=(counts[kind]??0)+1;
+ if(!counts.disease||counts.disease<5000)throw Error('Too few disease terms; keeping old index.');
+ const payload={schema:1,generatedAt:new Date().toISOString(),sources,counts,terms:index};const regression=coverageRegression(previousIndex(file),payload);if(regression)throw Error(regression);const bytes=JSON.stringify(payload);if(Buffer.byteLength(bytes)>35_000_000)throw Error('Index too large; lower Wikidata limit.');
+ fs.mkdirSync(dir,{recursive:true});fs.writeFileSync(file+'.tmp',bytes);fs.renameSync(file+'.tmp',file);recordRefresh(sources.wikidata.status==='partial'||sources.rxnorm.status!=='imported'?'partial':'success',JSON.stringify(counts));console.log('PASS: local index built: '+JSON.stringify(counts)+', '+Math.round(Buffer.byteLength(bytes)/1024)+' KB. Review source statuses above. No patient text, AI calls or DB writes.');
+}catch(e){recordRefresh('failed',e.message);console.error('STOP: '+e.message+'; existing index retained.');process.exitCode=1;}

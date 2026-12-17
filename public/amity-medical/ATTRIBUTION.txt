@@ -1,0 +1,7 @@
+AMITY AI public medical terminology index — attribution and scope
+Human Disease Ontology: https://disease-ontology.org/ ; https://github.com/DiseaseOntology/HumanDiseaseOntology ; CC0 1.0 https://creativecommons.org/publicdomain/zero/1.0/
+Mondo Disease Ontology: https://mondo.monarchinitiative.org/ ; https://github.com/monarch-initiative/mondo ; CC BY 4.0 https://creativecommons.org/licenses/by/4.0/ . AMITY extracts and normalizes names and exact synonyms, and derives care-directory categories from selected ontology ancestors; this is a modified subset, not an official Mondo classification or clinical recommendation. Source versions and hashes are recorded in index.json.
+Wikidata: https://www.wikidata.org/ ; structured labels and aliases CC0 1.0. Only matched public entity identifiers are queried during the developer import.
+This product uses publicly available data from the U.S. National Library of Medicine (NLM), National Institutes of Health, Department of Health and Human Services; NLM is not responsible for the product and does not endorse or recommend this or any other product.
+RxNorm API: https://lhncbc.nlm.nih.gov/RxNav/TermsofService.html . Only active non-proprietary ingredient/brand names; no proprietary/RxClass endpoints.
+No endorsement implied by any source. Medical terminology matches are not diagnoses, treatment recommendations, or validated emergency triage. Mappings must be reviewed before production use.

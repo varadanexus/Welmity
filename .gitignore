@@ -26,3 +26,10 @@ out/
 *.key
 supabase/.temp/
 supabase/.branches/
+
+/.amity-maintenance/
+
+/.amity-medical-history.json
+
+# Local AMITY installation backups (never publish)
+/.amity-*-backup/

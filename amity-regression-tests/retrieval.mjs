@@ -1,0 +1,18 @@
+import assert from 'node:assert/strict';import fs from 'node:fs';
+import {createPublicCatalogLoader} from '../src/lib/amity-catalog-cache.ts';
+import {findKnowledge,scopeFor} from '../src/lib/amity-knowledge.ts';
+let time=0,calls=0,fail=false,partial=false;
+const get=createPublicCatalogLoader(async()=>{calls++;if(fail)throw Error('fixture outage');return {version:calls,complete:!partial};},v=>v.complete,5000,()=>time);
+const values=await Promise.all(Array.from({length:20},()=>get()));assert.equal(calls,1);assert.ok(values.every(v=>v.version===1));
+time=4999;assert.equal((await get()).version,1);time=5000;assert.equal((await get()).version,2);
+time=10000;fail=true;await assert.rejects(get(),/fixture outage/);fail=false;partial=true;assert.equal((await get()).complete,false);assert.equal((await get()).version,5);partial=false;assert.equal((await get()).version,6);
+const catalog={guides:[{slug:'cancer-care',name:'Cancer care',category:'Medical'},{slug:'nephrology',name:'Nephrology',category:'Medical'}],guideSource:'supabase',hospitals:[{slug:'h-test',name:'Test Hospital',city:'Hyderabad',specialty_slugs:['cancer-care']},{slug:'k-test',name:'Test Kidney Centre',city:'Bengaluru',specialty_slugs:['nephrology']}],doctors:[],hospitalsAvailable:true,doctorsAvailable:true};
+assert.deepEqual(findKnowledge(catalog,'hospitals','',{specialty:'cancer',city:'hyderabad'}).rows.map(r=>r.href),['/hospitals/h-test']);
+assert.equal(findKnowledge(catalog,'hospitals','',{specialty:'cancer',city:'bengaluru'}).rows.length,0);
+assert.equal(findKnowledge(catalog,'hospitals','',{provider:'unlisted provider'}).rows.length,0);
+assert.equal(scopeFor('kidney doctors in Bangalore','doctors',undefined,undefined,catalog).city,'bengaluru');
+const replacement={...catalog,hospitals:[{slug:'new-test',name:'New Test Hospital',city:'Pune',specialty_slugs:['cancer-care']}]};
+assert.equal(scopeFor('New Test Hospital','hospitals',undefined,undefined,replacement).provider,'new test hospital');
+assert.equal(findKnowledge(replacement,'hospitals','',{specialty:'cancer',city:'hyderabad'}).rows.length,0);
+const route=fs.readFileSync('src/app/api/amity-public-knowledge/route.ts','utf8');assert.ok(route.includes("'Cache-Control':'no-store, max-age=0'"));assert.ok(route.includes("c.guideSource==='supabase'&&c.hospitalsAvailable&&c.doctorsAvailable"));
+console.log('PASS: 20-way request coalescing, TTL expiry, outage propagation, partial-result retry, matching, snapshot replacement and no-store response. No network, DB or AI calls.');

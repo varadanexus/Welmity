@@ -1,0 +1,8 @@
+import assert from 'node:assert/strict';import fs from 'node:fs';import {fetchWikiLabels} from '../amity-wiki-labels.mjs';
+const fixture={results:{bindings:[{item:{value:'http://www.wikidata.org/entity/Q1'},term:{value:'سرطان الغدة الدرقية','xml:lang':'ar'}},{item:{value:'http://www.wikidata.org/entity/Q1'},term:{value:'甲状腺癌','xml:lang':'zh'}},{item:{value:'http://www.wikidata.org/entity/Q2'},term:{value:'unrequested','xml:lang':'en'}},{item:{value:'http://www.wikidata.org/entity/Q1'},term:{value:'without language'}}]}};
+const out=await fetchWikiLabels(async(url,max)=>{const u=new URL(url);assert.equal(u.origin,'https://query.wikidata.org');assert.match(u.searchParams.get('query'),/VALUES \?item \{ wd:Q1 \}/);assert.match(u.searchParams.get('query'),/rdfs:label skos:altLabel/);assert.equal(max,20_000_000);return fixture;},['Q1']);assert.deepEqual([...out.get('Q1')],['سرطان الغدة الدرقية','甲状腺癌']);assert.equal(out.size,1);
+await assert.rejects(fetchWikiLabels(async()=>{throw Error('should not call')},['arbitrary patient text']),/Invalid/);
+await assert.rejects(fetchWikiLabels(async()=>({}),['Q1']),/incomplete/);
+await assert.rejects(fetchWikiLabels(async()=>{throw Error('HTTP 429')},['Q1']),/429/);
+const src=fs.readFileSync('refresh-amity-medical.mjs','utf8');assert.ok(src.includes('fetchWikiLabels'));assert.ok(src.includes('coverageRegression(previousIndex(file),payload)'));assert.ok(src.includes('await wait(2000)'));assert.ok(!src.includes('wbgetentities'));assert.ok(src.includes('if(wikiLimit&&wikiCount===0)'));
+console.log('PASS: multilingual fixture labels, allowed entity checks, invalid result rejection, failure propagation and preservation guard. No live calls.');

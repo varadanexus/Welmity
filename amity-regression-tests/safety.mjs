@@ -1,0 +1,17 @@
+import assert from 'node:assert/strict';import fs from 'node:fs';
+import {readNavigationJson,cloudPreviewAllowed} from '../src/lib/amity-safety-request.ts';
+import {parseInput} from '../src/lib/amity-ai-preview.ts';
+const req=(body,type='application/json')=>new Request('http://localhost:3000/api/welmity-concierge',{method:'POST',headers:{'Content-Type':type},body});
+assert.deepEqual(parseInput(await readNavigationJson(req(JSON.stringify({topic:'costs',previous:'travel'})))),{topic:'costs',previous:'travel'});
+for(const data of [{kind:'social',messages:[{role:'user',content:'fictional visitor'}]},{topic:'costs',text:'private text'},{topic:'costs',previous:'private text'},{topic:'constructor'},[],null])assert.equal(parseInput(await readNavigationJson(req(JSON.stringify(data)))),null);
+await assert.rejects(()=>readNavigationJson(req('x'.repeat(513))));await assert.rejects(()=>readNavigationJson(req(JSON.stringify('界'.repeat(200)))));await assert.rejects(()=>readNavigationJson(req('{}','text/plain')));await assert.rejects(()=>readNavigationJson(req('{')));
+await assert.rejects(()=>readNavigationJson(req(new Uint8Array([0xff,0xfe]))));
+assert.equal(cloudPreviewAllowed('development','true','true'),true);for(const flags of [['production','true','true'],['development','false','true'],['development','true','false'],['development','true',undefined]])assert.equal(cloudPreviewAllowed(...flags),false);
+const read=p=>fs.readFileSync(p,'utf8');const r=read('src/app/api/welmity-concierge/route.ts'),c=read('src/components/welmity-concierge.tsx'),n=read('src/app/admin/command-navigation.ts'),m=read('src/lib/admin/modules.ts'),a=read('src/app/api/welmity-admin/route.ts');
+assert.ok(r.includes('cloudPreviewAllowed(process.env.NODE_ENV,process.env.WELMITY_CONCIERGE_AI,process.env.AMITY_MANAGED_POLICY)'));
+assert.ok(r.includes("if(!input)return reply({mode:'guide',reason:'category-only'},400)"));assert.ok(r.includes('const turns:Turn[]=[{role:'));
+assert.ok(r.indexOf('const input=parseInput(value)')<r.indexOf('const result=await routeAI'));assert.ok(r.indexOf('reserveAmityAttempt(visitor,p)')<r.indexOf('const providerStarted=performance.now()'));
+assert.ok(r.includes('await sandboxOwner(request)'));assert.ok(!/\bparseSocial\b|\bsocialOutput\b|\bSOCIAL_SYSTEM\b|social-preview/.test(r));assert.ok(!c.includes("kind:'social',messages"));assert.ok(c.includes('// local social fallback only'));
+assert.ok(c.indexOf("if(guard==='urgent')")>=0&&c.indexOf("if(guard==='urgent')")<c.indexOf('const followup='));assert.ok(c.indexOf("if(guard==='clinical')")>=0&&c.indexOf("if(guard==='clinical')")<c.indexOf('const followup='));
+assert.ok(n.includes("'amity-performance','amity-safety'].includes(id)"));assert.ok(m.includes("'amity-performance','amity-safety'].includes(m[0])"));assert.ok(a.includes("'amity-performance','amity-safety','portal-accounts'"));assert.ok(a.includes("if(m==='amity-control'){if(!a.is_owner)fail(403"));
+console.log('PASS: bounded JSON, category allowlist, invalid UTF-8, raw social rejection, mandatory managed policy, owner-only navigation, quota ordering and clinical branch checks. No network or database calls.');

@@ -3,6 +3,19 @@ import type {SVGProps} from 'react';
 // WELMITY workspace glyphs: consistent 24-unit vector grid, rounded linework.
 // Presentation only. IDs are existing navigation identifiers, not permissions.
 const paths:Record<string,readonly string[]> = {
+ 'amity-enterprise':['M12 2l9 5v10l-9 5-9-5V7z','M3 7l9 5 9-5M12 12v10'],
+ 'amity-safety':['M12 2l8 3v6c0 5-3 9-8 11-5-2-8-6-8-11V5z','M8 12l3 3 5-6'],
+ 'amity-performance':['M3 18h18M4 14l5-5 4 3 7-8','M16 4h4v4'],
+ 'amity-conversion':['M3 4h18l-7 8v6l-4 2v-8z'],
+ 'amity-analytics':['M3 3v18h18','M7 17v-5M12 17V7M17 17v-8'],
+ 'amity-leads':['M3 5h18v12H9l-6 4z','M7 9h10M7 13h6'],
+ 'amity-engagement':['M3 5h18v12H9l-6 4z','M7 9h10M7 13h6'],
+ 'amity-languages':['M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18z','M3 12h18M12 3c-5 5-5 13 0 18M12 3c5 5 5 13 0 18'],
+ 'amity-knowledge':['M4 3h12a4 4 0 0 1 4 4v14H8a4 4 0 0 1-4-4z','M4 17h16M12 6v7M8.5 9.5h7'],
+ 'amity-sandbox':['M8 3h8M10 3v7l-6 9a1 1 0 0 0 1 2h14a1 1 0 0 0 1-2l-6-9V3','M8 15h8M11 18h.01'],
+ 'amity-personality':['M4 5h16v12H9l-5 4V5z','M8 11h.01M16 11h.01','M9 14h6'],
+ 'amity-ai':['M4 5h16v12H9l-5 4V5z','M9 11h.01M15 11h.01M10 14h4','M12 2v3'],
+ 'amity-control':['M3 6h18M3 12h18M3 18h18','M8 3v6M16 9v6M11 15v6'],
  command:['M3 3h7v7H3z','M14 3h7v7h-7z','M3 14h7v7H3z','M14 14h7v7h-7z'],
  overview:['M3 12a9 9 0 1 1 18 0v7H3z','M12 12l4-4','M12 7v1M7 12h1M16 12h1'],
  hospitals:['M3 21h18M5 21V5h14v16M9 5V3h6v2','M12 8v6M9 11h6','M10 21v-4h4v4'],

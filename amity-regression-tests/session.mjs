@@ -1,0 +1,17 @@
+import assert from 'node:assert/strict';
+import {CHAT_KEY,readChat,writeChat,clearChatStorage} from '../src/lib/amity-chat-session.ts';
+const map=new Map();const store={getItem:k=>map.get(k)??null,setItem:(k,v)=>map.set(k,v),removeItem:k=>map.delete(k)};
+const fallback={entries:[{id:0,role:'guide',text:'Welcome'}],open:false,lastTopic:'unknown'};
+const valid=v=>['unknown','services','hospitals'].includes(v);const clean=v=>typeof v==='string'&&v==='draft'?v:null;
+const session={entries:[...fallback.entries,{id:1,role:'visitor',text:'Can you help me find a hospital?'},{id:2,role:'guide',text:'Browse hospitals',topic:'hospitals',draft:'draft'}],open:true,lastTopic:'hospitals'};
+assert.equal(writeChat(store,session),true);assert.deepEqual(readChat(store,fallback,valid,clean),session);
+assert.deepEqual(readChat(store,fallback,valid,clean).entries[1].text,session.entries[1].text);
+const pending={...session,entries:[...session.entries,{id:3,role:'visitor',text:'Tell me more'}]};writeChat(store,pending);const restored=readChat(store,fallback,valid,clean);assert.equal(restored.entries.at(-1).id,4);assert.match(restored.entries.at(-1).text,/interrupted/);writeChat(store,restored);assert.deepEqual(readChat(store,fallback,valid,clean),restored);
+writeChat(store,{...session,open:false});assert.equal(readChat(store,fallback,valid,clean).open,false);
+assert.equal(clearChatStorage(store),true);assert.equal(map.has(CHAT_KEY),false);assert.deepEqual(readChat(store,fallback,valid,clean),fallback);
+store.setItem(CHAT_KEY,'invalid json');assert.deepEqual(readChat(store,fallback,valid,clean),fallback);
+writeChat(store,{...session,lastTopic:'invalid'});assert.deepEqual(readChat(store,fallback,valid,clean),fallback);
+writeChat(store,{...session,entries:[{id:1,role:'guide',text:'X',topic:'invalid'}]});assert.deepEqual(readChat(store,fallback,valid,clean),fallback);
+writeChat(store,{...session,entries:[{id:1,role:'guide',text:'X',draft:'bad'}]});assert.equal(readChat(store,fallback,valid,clean).entries[0].draft,undefined);
+const blocked={getItem(){throw Error('blocked')},setItem(){throw Error('blocked')},removeItem(){throw Error('blocked')}};assert.deepEqual(readChat(blocked,fallback,valid,clean),fallback);assert.equal(writeChat(blocked,session),false);assert.equal(clearChatStorage(blocked),false);
+console.log('PASS: session round-trip, exact messages, open/closed state, previous topic, interrupted reply, clear, invalid data and blocked storage.');
