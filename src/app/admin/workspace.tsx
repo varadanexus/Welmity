@@ -26,6 +26,7 @@ import {canRead,departments,departmentFor,canOpenDepartment} from './command-nav
 import {isCommunicationWorkspace} from '../../lib/admin/communications-foundation';
 import CommunicationsOverview from './communications-overview';
 import ContactDirectory from './contact-directory';
+import {canWriteDirectory} from '../../lib/admin/contact-directory';
 type Actor={id:string;email:string;display_name:string;role_name:string;is_owner:boolean;permissions:string[];must_change_password:boolean};
 type Row=Record<string,unknown>;type Field={key:string;label:string;kind?:'select'|'textarea'|'checkbox'|'password'|'number';options?:[string,string][];required?:boolean};
 const opts=(a:string[]):[string,string][]=>a.map(x=>[x,x]);
@@ -69,7 +70,7 @@ export default function AdminConsole({workspaceId="command",initialPage="",passw
  const module=initialPage;
  // Key only the content by route and authorization, never the console/shell. Old private rows and drafts are never shown on a different register.
  const contentKey=JSON.stringify([actor.id,actor.is_owner,[...actor.permissions].sort(),workspaceId,module]);
- return <CommandShell actor={actor} workspace={workspaceId} page={module} onLogout={logout} onPassword={()=>setChangePassword(true)}>{notice&&<p role="alert" className="wa-error">{notice}</p>}{workspaceId==='amity-ai'&&actor.is_owner?<AmityCommand key={contentKey} page={module}/>:workspaceId==='contact-directory'&&actor.is_owner?<ContactDirectory key={contentKey} page={module}/>:isCommunicationWorkspace(workspaceId)&&actor.is_owner?<CommunicationsOverview key={contentKey} workspace={workspaceId}/>:<WorkspaceContent key={contentKey} actor={actor} workspaceId={workspaceId} module={module} onAccessDenied={()=>void session(false)}/> }</CommandShell>;
+ return <CommandShell actor={actor} workspace={workspaceId} page={module} onLogout={logout} onPassword={()=>setChangePassword(true)}>{notice&&<p role="alert" className="wa-error">{notice}</p>}{workspaceId==='amity-ai'&&actor.is_owner?<AmityCommand key={contentKey} page={module}/>:workspaceId==='contact-directory'?<ContactDirectory key={contentKey} page={module} owner={actor.is_owner} write={canWriteDirectory(actor)}/>:isCommunicationWorkspace(workspaceId)&&actor.is_owner?<CommunicationsOverview key={contentKey} workspace={workspaceId}/>:<WorkspaceContent key={contentKey} actor={actor} workspaceId={workspaceId} module={module} onAccessDenied={()=>void session(false)}/> }</CommandShell>;
 }
 function RegisterSkeleton(){return <div className="wa-panel wc-register-skeleton" role="status" aria-live="polite"><div className="wc-register-loading-label"><span className="wc-loading-dot" aria-hidden="true"/>Retrieving records…</div><div className="wc-skeleton-head" aria-hidden="true"><span/><span/><span/><span/></div>{Array.from({length:5},(_,i)=><div className="wc-skeleton-row" key={i} aria-hidden="true"><span/><span/><span/><span/></div>)}</div>}
 function WorkspaceContent({actor,workspaceId,module,onAccessDenied}:{actor:Actor;workspaceId:string;module:string;onAccessDenied:()=>void}){

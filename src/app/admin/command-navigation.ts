@@ -1,5 +1,5 @@
 import {modules} from '../../lib/admin/modules';
-import {directoryPages,directoryPage} from '../../lib/admin/contact-directory';
+import {directoryPages,directoryPage,canAccessDirectory} from '../../lib/admin/contact-directory';
 import {communicationWorkspaces,isCommunicationWorkspace} from '../../lib/admin/communications-foundation';
 export type CommandActor={id?:string;email?:string;display_name:string;role_name:string;is_owner:boolean;permissions:string[];must_change_password:boolean};
 export type Department={id:string;title:string;category:string;icon:string;description:string;pages:readonly string[]};
@@ -19,13 +19,13 @@ export const departments:readonly Department[]=[
  {id:'governance',title:'System Governance',category:'Administration & governance',icon:'SG',description:'Audit history and administrative settings register.',pages:['audit','settings']},
 ];
 export type NavItem={id:string;label:string;href:string;icon:string;group:string;probe?:string;ownerOnly?:boolean};
-export const canRead=(actor:CommandActor,id:string)=> directoryPage(id)?actor.is_owner&&!actor.must_change_password:(!['portal-accounts','amity-control','amity-personality','amity-sandbox','amity-knowledge','amity-languages','amity-engagement','amity-leads','amity-analytics','amity-conversion','amity-enterprise','amity-performance','amity-safety'].includes(id)||actor.is_owner)&&(actor.is_owner||actor.permissions.includes(id+'.read'));
+export const canRead=(actor:CommandActor,id:string)=> directoryPage(id)?canAccessDirectory(actor,directoryPage(id)!.scope):(!['portal-accounts','amity-control','amity-personality','amity-sandbox','amity-knowledge','amity-languages','amity-engagement','amity-leads','amity-analytics','amity-conversion','amity-enterprise','amity-performance','amity-safety'].includes(id)||actor.is_owner)&&(actor.is_owner||actor.permissions.includes(id+'.read'));
 export const departmentFor=(id:string)=>departments.find(d=>d.pages.includes(id));
 export function departmentHref(id:string){return id==='security'?'/admin/security':'/admin/workspaces/'+id;}
 export function moduleHref(id:string){const d=departmentFor(id);return d?departmentHref(d.id)+'?page='+encodeURIComponent(id):'/admin';}
-export function canOpenDepartment(actor:CommandActor,d:Department){return isCommunicationWorkspace(d.id)?actor.is_owner&&!actor.must_change_password:d.id==='security'||d.pages.some(p=>canRead(actor,p));}
+export function canOpenDepartment(actor:CommandActor,d:Department){return d.id==='contact-directory'?canAccessDirectory(actor,'overview'):isCommunicationWorkspace(d.id)?actor.is_owner&&!actor.must_change_password:d.id==='security'||d.pages.some(p=>canRead(actor,p));}
 export function visibleDepartments(actor:CommandActor){return departments.filter(d=>canOpenDepartment(actor,d));}
-export function departmentItems(actor:CommandActor,id:string):NavItem[]{if(id==='contact-directory')return actor.is_owner&&!actor.must_change_password?directoryPages.map(p=>({id:p.id,label:p.title,href:moduleHref(p.id),icon:p.icon,group:'Directory records',ownerOnly:true})):[];const d=departments.find(d=>d.id===id);if(!d)return [];return d.pages.filter(p=>canRead(actor,p)).flatMap(p=>{const m=modules.find(m=>m[0]===p);return m?[{id:p,label:m[1],href:moduleHref(p),icon:m[3],group:'Workspace records'}]:[]});}
+export function departmentItems(actor:CommandActor,id:string):NavItem[]{if(id==='contact-directory')return directoryPages.filter(p=>canAccessDirectory(actor,p.scope)).map(p=>({id:p.id,label:p.title,href:moduleHref(p.id),icon:p.icon,group:'Directory records',ownerOnly:['enquiry','hospital','doctor','staff'].includes(p.scope)}));const d=departments.find(d=>d.id===id);if(!d)return [];return d.pages.filter(p=>canRead(actor,p)).flatMap(p=>{const m=modules.find(m=>m[0]===p);return m?[{id:p,label:m[1],href:moduleHref(p),icon:m[3],group:'Workspace records'}]:[]});}
 export const securityItems:readonly NavItem[]=[
  {id:'security-activity',label:'Security activity',href:'/admin/security',icon:'◈',group:'Overview'},
  {id:'mfa',label:'MFA settings',href:'/admin/security/mfa',icon:'◇',group:'Authentication',probe:'/api/welmity-admin-mfa-policy'},

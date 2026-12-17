@@ -82,7 +82,7 @@ const paths:Record<string,readonly string[]> = {
  analytics:['M3 3v18h18M7 17v-5M12 17V7M17 17v-8'],
  support:['M3 12a9 9 0 0 1 18 0v5h-4v-6h4M3 11h4v6H3zM17 17v3h-5'],
 };
-const aliases:Record<string,string>={'directory-all':'contact-directory','directory-enquiries':'patients','directory-hospitals':'hospitals','directory-doctors':'doctors','directory-staff':'users','directory-duplicates':'affiliations','directory-preferences':'security','directory-settings':'settings',dashboard:'command','hospital-credentials':'credentials','doctor-credentials':'credentials','hospital-commercial':'commercial','doctor-commercial':'commercial','doctor-affiliations':'affiliations','doctor-schedules':'schedules'};
+const aliases:Record<string,string>={'directory-referrals':'referrals','directory-business':'contact-directory','directory-archived':'audit','directory-all':'contact-directory','directory-enquiries':'patients','directory-hospitals':'hospitals','directory-doctors':'doctors','directory-staff':'users','directory-duplicates':'affiliations','directory-preferences':'security','directory-settings':'settings',dashboard:'command','hospital-credentials':'credentials','doctor-credentials':'credentials','hospital-commercial':'commercial','doctor-commercial':'commercial','doctor-affiliations':'affiliations','doctor-schedules':'schedules'};
 export const iconKeys=Object.keys(paths).concat(Object.keys(aliases));
 export default function CommandIcon({name,size=20,...props}:{name:string;size?:number}&Omit<SVGProps<SVGSVGElement>,'name'|'width'|'height'>){
  const key=Object.hasOwn(aliases,name)?aliases[name]:name;
