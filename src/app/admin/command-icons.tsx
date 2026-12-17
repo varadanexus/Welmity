@@ -3,6 +3,13 @@ import type {SVGProps} from 'react';
 // WELMITY workspace glyphs: consistent 24-unit vector grid, rounded linework.
 // Presentation only. IDs are existing navigation identifiers, not permissions.
 const paths:Record<string,readonly string[]> = {
+ email:['M3 5h18v14H3z','m3 6 9 7 9-7'],
+ whatsapp:['M3 20l1.5-5A9 9 0 1 1 8 20z','M8 8c0 4 4 8 8 8'],
+ 'call-management':['M6 3h4l2 5-3 2a12 12 0 0 0 5 5l2-3 5 2v4c0 2-2 3-4 3A17 17 0 0 1 3 7c0-2 1-4 3-4z'],
+ 'contact-directory':['M5 3h15v18H5z','M3 7h4M3 12h4M3 17h4','M13 7a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z','M9 17a4 4 0 0 1 8 0'],
+ meetings:['M3 6h12v12H3z','m15 10 6-4v12l-6-4'],
+ 'notification-studio':['M6 9a6 6 0 0 1 12 0v5l2 3H4l2-3z','M10 20h4M19 3l2 2'],
+ 'follow-up-centre':['M5 5h14v16H5zM9 3h6v4H9z','m8 12 2 2 4-4','M8 17h8'],
  'amity-enterprise':['M12 2l9 5v10l-9 5-9-5V7z','M3 7l9 5 9-5M12 12v10'],
  'amity-safety':['M12 2l8 3v6c0 5-3 9-8 11-5-2-8-6-8-11V5z','M8 12l3 3 5-6'],
  'amity-performance':['M3 18h18M4 14l5-5 4 3 7-8','M16 4h4v4'],

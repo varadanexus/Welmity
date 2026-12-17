@@ -1,6 +1,8 @@
+import {communicationWorkspaces} from '../../lib/admin/communications-foundation';
 export type PageHelp={title:string;purpose:string;actions:readonly string[];note?:string};
 const help=(title:string,purpose:string,actions:string[],note?:string):PageHelp=>({title,purpose,actions,note});
 export const overviewHelp:Record<string,PageHelp>={
+ ...Object.fromEntries(communicationWorkspaces.map(w=>[w.id,help(w.title+' Dashboard',w.description,['Review current aggregate KPIs when available.','Refresh the AMITY snapshot if applicable.','Review channel readiness before future activation.'],'Owner-only foundation. No new sends, synchronization or patient contact storage. '+w.planned)])),
  'amity-ai':help('AMITY AI Command Centre','Review current published knowledge, provider configuration and reserved AI attempts.',['Review live KPI cards and source coverage.','Use the public master switch and Provider & quota controls to manage availability.','Refresh to obtain current aggregate counts.'],'Owner only. Use the master switch for public activation; no real patient capture.'),
  command:help('Central Command Centre','Your starting point for all authorized WELMITY workspaces.', ['Select a module to open its departmental dashboard.','Use quick actions to open frequently used registers.','Search modules and pages from the top navigation.'],'Available modules depend on your assigned role. Search does not search private records.'),
  hospitals:help('Hospital Management Dashboard','Monitor the hospital network, onboarding and credential readiness.',['Review the KPI cards and onboarding status breakdown.','Open attention items to inspect pending verification or expiry flags.','Use the sidebar for hospital profiles, credentials and commercial records.']),

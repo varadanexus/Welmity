@@ -22,7 +22,9 @@ import './navigation.css';
 import CommandShell from './command-shell';
 import CommandHome from './command-home';
 import AmityCommand from './amity-command';
-import {canRead,departments,departmentFor} from './command-navigation';
+import {canRead,departments,departmentFor,canOpenDepartment} from './command-navigation';
+import {isCommunicationWorkspace} from '../../lib/admin/communications-foundation';
+import CommunicationsOverview from './communications-overview';
 type Actor={id:string;email:string;display_name:string;role_name:string;is_owner:boolean;permissions:string[];must_change_password:boolean};
 type Row=Record<string,unknown>;type Field={key:string;label:string;kind?:'select'|'textarea'|'checkbox'|'password'|'number';options?:[string,string][];required?:boolean};
 const opts=(a:string[]):[string,string][]=>a.map(x=>[x,x]);
@@ -60,13 +62,13 @@ export default function AdminConsole({workspaceId="command",initialPage="",passw
  if(loading)return <div className="wa-splash" role="status"><img src="/brand/Welmity_Logo_Horizontal.webp" alt="Welmity" width={280} style={{display:"block",maxWidth:"75vw",height:"auto",margin:"0 auto 16px"}}/><small>Opening administration…</small></div>;
  if(!actor||actor.must_change_password)return <>{notice&&<div className="wa-global-error" role="alert">{notice}</div>}<AccessForm actor={actor} onDone={()=>{setChangePassword(false);if(workspaceId!=='command')window.location.replace('/admin');else void session()}} onLogout={logout}/></>;
  if(changePassword)return <CommandShell actor={actor} workspace="account" page="password" onLogout={logout}><AccessForm actor={actor} onDone={()=>{setChangePassword(false);window.location.replace('/admin')}} onLogout={logout}/><div className="wc-home"><button className="wa-secondary" onClick={()=>setChangePassword(false)}>Cancel password change</button></div></CommandShell>;
- const validWorkspace=workspaceId==='command'||departments.some(d=>d.id===workspaceId&&d.id!=='security'&&d.pages.some(p=>canRead(actor,p)));
+ const validWorkspace=workspaceId==='command'||departments.some(d=>d.id===workspaceId&&d.id!=='security'&&canOpenDepartment(actor,d));
  const validPage=!initialPage||(departmentFor(initialPage)?.id===workspaceId&&canRead(actor,initialPage));
  if(!validWorkspace||!validPage)return <CommandShell actor={actor} workspace="command" page="__unavailable__" onLogout={logout} onPassword={()=>setChangePassword(true)}><section className="wc-home"><div className="wc-empty"><h1>Workspace not available</h1><p>This page is not assigned to your account.</p><Link href="/admin" prefetch={false}>Return to Command Centre →</Link></div></section></CommandShell>;
  const module=initialPage;
  // Key only the content by route and authorization, never the console/shell. Old private rows and drafts are never shown on a different register.
  const contentKey=JSON.stringify([actor.id,actor.is_owner,[...actor.permissions].sort(),workspaceId,module]);
- return <CommandShell actor={actor} workspace={workspaceId} page={module} onLogout={logout} onPassword={()=>setChangePassword(true)}>{notice&&<p role="alert" className="wa-error">{notice}</p>}{workspaceId==='amity-ai'&&actor.is_owner?<AmityCommand key={contentKey} page={module}/>:<WorkspaceContent key={contentKey} actor={actor} workspaceId={workspaceId} module={module} onAccessDenied={()=>void session(false)}/> }</CommandShell>;
+ return <CommandShell actor={actor} workspace={workspaceId} page={module} onLogout={logout} onPassword={()=>setChangePassword(true)}>{notice&&<p role="alert" className="wa-error">{notice}</p>}{workspaceId==='amity-ai'&&actor.is_owner?<AmityCommand key={contentKey} page={module}/>:isCommunicationWorkspace(workspaceId)&&actor.is_owner?<CommunicationsOverview key={contentKey} workspace={workspaceId}/>:<WorkspaceContent key={contentKey} actor={actor} workspaceId={workspaceId} module={module} onAccessDenied={()=>void session(false)}/> }</CommandShell>;
 }
 function RegisterSkeleton(){return <div className="wa-panel wc-register-skeleton" role="status" aria-live="polite"><div className="wc-register-loading-label"><span className="wc-loading-dot" aria-hidden="true"/>Retrieving records…</div><div className="wc-skeleton-head" aria-hidden="true"><span/><span/><span/><span/></div>{Array.from({length:5},(_,i)=><div className="wc-skeleton-row" key={i} aria-hidden="true"><span/><span/><span/><span/></div>)}</div>}
 function WorkspaceContent({actor,workspaceId,module,onAccessDenied}:{actor:Actor;workspaceId:string;module:string;onAccessDenied:()=>void}){

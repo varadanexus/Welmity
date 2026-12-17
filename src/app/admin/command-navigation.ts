@@ -1,4 +1,5 @@
 import {modules} from '../../lib/admin/modules';
+import {communicationWorkspaces,isCommunicationWorkspace} from '../../lib/admin/communications-foundation';
 export type CommandActor={id?:string;email?:string;display_name:string;role_name:string;is_owner:boolean;permissions:string[];must_change_password:boolean};
 export type Department={id:string;title:string;category:string;icon:string;description:string;pages:readonly string[]};
 export const departments:readonly Department[]=[
@@ -11,6 +12,7 @@ export const departments:readonly Department[]=[
  {id:'amity-ai',title:'AMITY AI Command Centre',category:'Digital experience',icon:'AI',description:'Owner-only AI provider controls, live knowledge coverage and usage.',pages:['amity-control','amity-personality','amity-sandbox','amity-knowledge','amity-languages','amity-engagement','amity-leads','amity-analytics','amity-conversion','amity-enterprise','amity-performance','amity-safety']},
  {id:'website',title:'Website Management',category:'Digital experience',icon:'WM',description:'Public website content, approved media and SEO proposals.',pages:['cms','media','seo']},
  {id:'portals',title:'Portal Management',category:'Digital experience',icon:'PM',description:'Owner-managed synthetic portal accounts.',pages:['portal-accounts']},
+ ...communicationWorkspaces.map(w=>({id:w.id,title:w.title,category:'Communications',icon:w.icon,description:w.description,pages:[]})),
  {id:'administration',title:'Administration',category:'Administration & governance',icon:'AD',description:'Administrator accounts, roles and permission management.',pages:['users','roles']},
  {id:'security',title:'Security Centre',category:'Administration & governance',icon:'SC',description:'Account protection, sessions, policies and security alerts.',pages:[]},
  {id:'governance',title:'System Governance',category:'Administration & governance',icon:'SG',description:'Audit history and administrative settings register.',pages:['audit','settings']},
@@ -20,7 +22,8 @@ export const canRead=(actor:CommandActor,id:string)=> (!['portal-accounts','amit
 export const departmentFor=(id:string)=>departments.find(d=>d.pages.includes(id));
 export function departmentHref(id:string){return id==='security'?'/admin/security':'/admin/workspaces/'+id;}
 export function moduleHref(id:string){const d=departmentFor(id);return d?departmentHref(d.id)+'?page='+encodeURIComponent(id):'/admin';}
-export function visibleDepartments(actor:CommandActor){return departments.filter(d=>d.id==='security'||d.pages.some(p=>canRead(actor,p)));}
+export function canOpenDepartment(actor:CommandActor,d:Department){return isCommunicationWorkspace(d.id)?actor.is_owner&&!actor.must_change_password:d.id==='security'||d.pages.some(p=>canRead(actor,p));}
+export function visibleDepartments(actor:CommandActor){return departments.filter(d=>canOpenDepartment(actor,d));}
 export function departmentItems(actor:CommandActor,id:string):NavItem[]{const d=departments.find(d=>d.id===id);if(!d)return [];return d.pages.filter(p=>canRead(actor,p)).flatMap(p=>{const m=modules.find(m=>m[0]===p);return m?[{id:p,label:m[1],href:moduleHref(p),icon:m[3],group:'Workspace records'}]:[]});}
 export const securityItems:readonly NavItem[]=[
  {id:'security-activity',label:'Security activity',href:'/admin/security',icon:'◈',group:'Overview'},

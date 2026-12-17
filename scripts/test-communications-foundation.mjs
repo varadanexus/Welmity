@@ -1,0 +1,10 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import {communicationWorkspaces,isCommunicationWorkspace} from '../src/lib/admin/communications-foundation.ts';
+const read=p=>fs.readFileSync(p,'utf8');
+assert.deepEqual(communicationWorkspaces.map(w=>w.id),['email','whatsapp','call-management','contact-directory','meetings','notification-studio','follow-up-centre']);
+assert.equal(isCommunicationWorkspace('communications'),false);
+const nav=read('src/app/admin/command-navigation.ts'),ws=read('src/app/admin/workspace.tsx'),api=read('src/app/api/welmity-admin/route.ts'),home=read('src/app/admin/command-home.tsx'),ui=read('src/app/admin/communications-overview.tsx');
+assert.ok(nav.includes("category:'Communications'"));assert.ok(nav.includes('actor.is_owner&&!actor.must_change_password'));assert.ok(ws.includes('canOpenDepartment(actor,d)'));assert.ok(ws.includes('isCommunicationWorkspace(workspaceId)&&actor.is_owner'));assert.ok(ws.includes('departmentFor(initialPage)?.id===workspaceId&&canRead(actor,initialPage)'));assert.ok(!home.includes("['Communication Centre','communications']"));
+const section=api.slice(api.indexOf("if(m==='communications-foundation')"),api.indexOf("if(m==='amity-live-activity'"));assert.ok(section.includes("if(!a.is_owner||a.must_change_password)fail(403"));assert.ok(section.includes('from welmity_admin.amity_live_enquiries where expires_at>now()'));assert.ok(section.includes('count(*)'));assert.ok(!/\b(insert|update|delete)\b/i.test(section));assert.ok(!section.includes('select name'));assert.ok(!section.includes('select contact'));assert.ok(ui.includes('No provider calls'));assert.ok(ui.includes('Unavailable values are not counted as zero'));
+console.log('PASS: seven independent workspace IDs, owner guards, aggregate-only source, no umbrella workspace and unavailable KPI handling. Source checks only; no database or provider calls.');
