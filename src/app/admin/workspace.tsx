@@ -26,9 +26,12 @@ import {canRead,departments,departmentFor,canOpenDepartment} from './command-nav
 import {isCommunicationWorkspace} from '../../lib/admin/communications-foundation';
 import CommunicationsOverview from './communications-overview';
 import ContactDirectory from './contact-directory';
+import DocumentWorkspace from './document-workspace';
+import DelegatedDocumentWorkspace from './document-delegated';
 import EmailWorkspace from './email-workspace';
+import {clearMailSession} from './zoho-mail-cache';
 import {canWriteDirectory} from '../../lib/admin/contact-directory';
-type Actor={id:string;email:string;display_name:string;role_name:string;is_owner:boolean;permissions:string[];must_change_password:boolean};
+type Actor={id:string;email:string;display_name:string;role_name:string;is_owner:boolean;permissions:string[];must_change_password:boolean;document_read?:boolean};
 type Row=Record<string,unknown>;type Field={key:string;label:string;kind?:'select'|'textarea'|'checkbox'|'password'|'number';options?:[string,string][];required?:boolean};
 const opts=(a:string[]):[string,string][]=>a.map(x=>[x,x]);
 const value=(r:Row,k:string)=>String(r[k]??'');
@@ -48,14 +51,14 @@ export default function AdminConsole({workspaceId="command",initialPage="",passw
  async function session(initial=true){
   sessionRequest.current?.abort();const ac=new AbortController();sessionRequest.current=ac;if(initial)setLoading(true);
   try{const v=await request('',undefined,ac.signal);if(ac.signal.aborted)return;if(!v.actor)throw Object.assign(Error('Sign in required.'),{status:401});setActor(old=>JSON.stringify(old)===JSON.stringify(v.actor)?old:v.actor);setNotice('');}
-  catch(e){if(ac.signal.aborted)return;setActor(null);if(routeRef.current!=='command'&&(e as {status?:number}).status===401){window.location.replace('/admin');return;}if((e as {status?:number}).status!==401)setNotice((e as Error).message);}
+  catch(e){if(ac.signal.aborted)return;clearMailSession();setActor(null);if(routeRef.current!=='command'&&(e as {status?:number}).status===401){window.location.replace('/admin');return;}if((e as {status?:number}).status!==401)setNotice((e as Error).message);}
   finally{if(!ac.signal.aborted&&sessionRequest.current===ac)setLoading(false);}
  }
  // One authenticated console for Command Centre and all management routes. The server still authorizes each data request.
  useEffect(()=>{void session();return()=>sessionRequest.current?.abort()},[]);
  useEffect(()=>{setChangePassword(false)},[workspaceId,initialPage]);
  useEffect(()=>{if(actor&&workspaceId==='command'&&passwordRequested){setChangePassword(true);window.history.replaceState(null,'','/admin');}},[actor?.id,workspaceId,passwordRequested]);
- async function logout(){try{await request('',{action:'logout'});sessionRequest.current?.abort();setActor(null);setChangePassword(false);window.location.replace('/admin');}catch(e){setNotice((e as Error).message)}}
+ async function logout(){try{await request('',{action:'logout'});sessionRequest.current?.abort();clearMailSession();setActor(null);setChangePassword(false);window.location.replace('/admin');}catch(e){setNotice((e as Error).message)}}
  useSafeRefresh(async(mayApply,signal)=>{
   try{const v=await request('',undefined,signal);if(!mayApply())return;
    if(!v.actor||v.actor.id!==actor?.id||v.actor.must_change_password){window.location.replace('/admin');return;}
@@ -70,8 +73,8 @@ export default function AdminConsole({workspaceId="command",initialPage="",passw
  if(!validWorkspace||!validPage)return <CommandShell actor={actor} workspace="command" page="__unavailable__" onLogout={logout} onPassword={()=>setChangePassword(true)}><section className="wc-home"><div className="wc-empty"><h1>Workspace not available</h1><p>This page is not assigned to your account.</p><Link href="/admin" prefetch={false}>Return to Command Centre →</Link></div></section></CommandShell>;
  const module=initialPage;
  // Key only the content by route and authorization, never the console/shell. Old private rows and drafts are never shown on a different register.
- const contentKey=JSON.stringify([actor.id,actor.is_owner,[...actor.permissions].sort(),workspaceId,module]);
- return <CommandShell actor={actor} workspace={workspaceId} page={module} onLogout={logout} onPassword={()=>setChangePassword(true)}>{notice&&<p role="alert" className="wa-error">{notice}</p>}{workspaceId==='amity-ai'&&actor.is_owner?<AmityCommand key={contentKey} page={module}/>:workspaceId==='email'&&actor.is_owner?<EmailWorkspace key={contentKey} page={module}/>:workspaceId==='contact-directory'?<ContactDirectory key={contentKey} page={module} owner={actor.is_owner} write={canWriteDirectory(actor)}/>:isCommunicationWorkspace(workspaceId)&&actor.is_owner?<CommunicationsOverview key={contentKey} workspace={workspaceId}/>:<WorkspaceContent key={contentKey} actor={actor} workspaceId={workspaceId} module={module} onAccessDenied={()=>void session(false)}/> }</CommandShell>;
+ const contentKey=JSON.stringify([actor.id,actor.is_owner,actor.document_read,[...actor.permissions].sort(),workspaceId,module]);
+ return <CommandShell actor={actor} workspace={workspaceId} page={module} onLogout={logout} onPassword={()=>setChangePassword(true)}>{notice&&<p role="alert" className="wa-error">{notice}</p>}{workspaceId==='amity-ai'&&actor.is_owner?<AmityCommand key={contentKey} page={module}/>:workspaceId==='email'&&actor.is_owner?<EmailWorkspace key={contentKey} page={module}/>:workspaceId==='document-management'&&actor.is_owner?<DocumentWorkspace key={contentKey} page={module}/>:workspaceId==='document-management'&&actor.document_read===true?<DelegatedDocumentWorkspace key={contentKey}/>:workspaceId==='contact-directory'?<ContactDirectory key={contentKey} page={module} owner={actor.is_owner} write={canWriteDirectory(actor)}/>:isCommunicationWorkspace(workspaceId)&&actor.is_owner?<CommunicationsOverview key={contentKey} workspace={workspaceId}/>:<WorkspaceContent key={contentKey} actor={actor} workspaceId={workspaceId} module={module} onAccessDenied={()=>void session(false)}/> }</CommandShell>;
 }
 function RegisterSkeleton(){return <div className="wa-panel wc-register-skeleton" role="status" aria-live="polite"><div className="wc-register-loading-label"><span className="wc-loading-dot" aria-hidden="true"/>Retrieving records…</div><div className="wc-skeleton-head" aria-hidden="true"><span/><span/><span/><span/></div>{Array.from({length:5},(_,i)=><div className="wc-skeleton-row" key={i} aria-hidden="true"><span/><span/><span/><span/></div>)}</div>}
 function WorkspaceContent({actor,workspaceId,module,onAccessDenied}:{actor:Actor;workspaceId:string;module:string;onAccessDenied:()=>void}){
