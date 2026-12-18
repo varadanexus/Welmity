@@ -1,0 +1,11 @@
+export const webhookStatuses=['accepted','queued','sending','sent','delivered','read','failed','undelivered'] as const;
+export type WebhookStatus=typeof webhookStatuses[number];
+export type WebhookKind='inbound'|'status';
+export type WebhookReceipt={kind:WebhookKind;state:'text'|WebhookStatus;eventKey:string;payloadDigest:string;messageKey:string};
+export type WebhookRejection='method'|'path'|'content_type'|'body_size'|'malformed_form'|'signature'|'account'|'channel'|'message_sid'|'unsupported_payload'|'unsupported_status';
+export type WebhookValidation={ok:true;receipt:WebhookReceipt}|{ok:false;reason:WebhookRejection};
+export type WebhookCheck={label:string;passed:boolean};
+export type WebhookRunSummary={runId:string;createdAt:string;receiptCount:number};
+export type WebhookConfigReadiness={originConfigured:boolean;authTokenConfigured:boolean;eventKeyConfigured:boolean;accountConfigured:boolean;senderConfigured:boolean};
+export type WebhookSecuritySnapshot={available:boolean;localLabEnabled:boolean;publicInboundEnabled:false;publicStatusEnabled:false;liveValidationEnabled:false;configuration:WebhookConfigReadiness;receiptCount:number|null;runLimit:number;runs:WebhookRunSummary[]};
+export type WebhookLabResult={runId:string;created:number;replayed:number;conflicts:number;checks:WebhookCheck[];liveValidationEnabled:false;providerRequests:0};

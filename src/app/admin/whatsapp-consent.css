@@ -1,0 +1,19 @@
+.wwa-consent-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:0 0 16px}
+.wwa-consent-metrics .wk-panel{display:flex;flex-direction:column;gap:10px;margin:0}
+.wwa-consent-metrics strong{font-size:28px;color:#10364c}
+.wwa-consent-policy{display:flex;align-items:center;justify-content:space-between;gap:20px}
+.wwa-consent-policy h2{margin-bottom:6px}
+.wwa-consent-policy p{max-width:720px}
+.wwa-consent-tabs{display:flex;gap:8px;border-bottom:1px solid #d9e5e7;margin:12px 0}
+.wwa-consent-tabs button{background:transparent;border:0;padding:12px 14px;font-weight:600;color:#436071;cursor:pointer;border-bottom:2px solid transparent}
+.wwa-consent-tabs button[aria-pressed=true]{color:#007e82;border-bottom-color:#007e82}
+.wwa-consent-table{overflow:auto}
+.wwa-consent-table table{width:100%;border-collapse:collapse;font-size:12px;text-align:left}
+.wwa-consent-table th{background:#f1f6f7;color:#365969;padding:12px;white-space:nowrap}
+.wwa-consent-table td{padding:12px;border-bottom:1px solid #e3ebec;vertical-align:middle}
+.wwa-consent-table .wwa-actions{margin:0;flex-wrap:wrap}
+.wwa-consent-status{display:inline-block;border-radius:20px;padding:5px 9px;background:#edf1f4;color:#486171;font-size:11px;font-weight:600;white-space:nowrap}
+.wwa-consent-status.state-granted{background:#e2f3eb;color:#176247}
+.wwa-consent-status.state-withdrawn,.wwa-consent-status.state-declined{background:#f9e9e5;color:#943b2b}
+.wwa-consent-gate{padding:11px 12px;border:1px solid #d8e3e6;background:#f3f7f8;border-radius:8px;margin:10px 0;font-size:12px}
+@media(max-width:800px){.wwa-consent-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.wwa-consent-policy{align-items:flex-start;flex-direction:column}}

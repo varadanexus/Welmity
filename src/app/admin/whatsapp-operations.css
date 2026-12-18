@@ -1,0 +1,22 @@
+.wwa-operations-banner{display:flex;align-items:center;justify-content:space-between;gap:20px;background:linear-gradient(110deg,#0e344e,#0c6269);color:#fff;border-radius:12px;padding:22px;margin-bottom:16px}
+.wwa-operations-banner h2{color:white;font-size:22px;margin:0 0 8px}
+.wwa-operations-banner p{margin:0;color:#d8edee;font-size:12px;max-width:650px}
+.wwa-operations-off{display:flex;align-items:center;gap:10px;white-space:nowrap;font-size:13px;color:#fae4b2}
+.wwa-switch{display:inline-flex;align-items:center;width:44px;height:24px;border-radius:16px;background:#526b76;padding:3px;border:1px solid #9bb0b9}
+.wwa-switch span{height:16px;width:16px;border-radius:50%;background:#f2f6f6}
+.wwa-operations-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:0 0 16px}
+.wwa-operations-metrics .wk-panel{display:flex;flex-direction:column;gap:8px;margin:0;min-height:91px}
+.wwa-operations-metrics strong{font-size:24px;color:#123b50}
+.wwa-operations-metrics span{font-size:12px;color:#506b73}
+.wwa-operations-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px;margin:0 0 14px}
+.wwa-operations-grid .wk-panel{margin:0}
+.wwa-operations-pill{font-size:11px;font-weight:600;color:#795208;background:#fbf1d9;border-radius:18px;padding:5px 9px;white-space:nowrap}
+.wwa-operations-table{overflow-x:auto;margin-top:16px}
+.wwa-operations-table table{width:100%;border-collapse:collapse;text-align:left;font-size:12px}
+.wwa-operations-table th{background:#f1f6f7;color:#365969;padding:12px;white-space:nowrap}
+.wwa-operations-table td{border-bottom:1px solid #e1eaec;padding:12px;vertical-align:middle}
+.wwa-operations-table td small{display:block;margin-top:4px;color:#5b747b}
+.wwa-operations-form{display:grid;grid-template-columns:1fr 1fr auto;align-items:end;gap:12px;margin:16px 0}
+.wwa-operations-form label{display:flex;flex-direction:column;gap:5px}
+.wwa-operations-form input,.wwa-operations-form select{width:100%;min-width:0}
+@media(max-width:850px){.wwa-operations-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.wwa-operations-grid,.wwa-operations-form{grid-template-columns:1fr}.wwa-operations-banner{align-items:flex-start;flex-direction:column}}

@@ -1,0 +1,14 @@
+import type {TemplateKey} from './whatsapp-template-catalog';
+import type {InboundFixtureKey} from './whatsapp-inbound-fixtures';
+export const deliveryStatuses=['queued','accepted','delivered','read','failed'] as const;
+export type DeliveryStatus=typeof deliveryStatuses[number];
+export const deliveryLabels:Record<DeliveryStatus,string>={queued:'Queued',accepted:'Accepted',delivered:'Delivered',read:'Read',failed:'Failed'};
+export function deliveryTransitions(s:DeliveryStatus):DeliveryStatus[]{switch(s){case 'queued':return ['accepted','failed'];case 'accepted':return ['delivered','failed'];case 'delivered':return ['read'];default:return []}}
+export type EligibleDraft={id:string;conversation_id:string;conversation_reference:string;conversation_revision:number;contact_reference:string;template_key:TemplateKey;template_version:number;created_at:string};
+export type OutboundRow={id:string;draft_id:string;conversation_reference:string;contact_reference:string;template_key:TemplateKey;template_version:number;status:DeliveryStatus;revision:number;created_at:string;updated_at:string};
+export type InboundRow={id:string;conversation_reference:string;contact_reference:string;fixture_key:InboundFixtureKey;received_at:string;read_at:string|null};
+export type DeliveryEvent={id:string;outbound_id:string;previous_status:DeliveryStatus|null;status:DeliveryStatus;revision:number;occurred_at:string};
+export type WhatsAppAudit={id:string;action:string;target:string;actor_id:string|null;created_at:string};
+export const auditActions=['test_contact_created','test_conversation_created','test_conversation_open','test_conversation_waiting','test_conversation_closed','test_conversation_archived','test_template_enabled','test_template_disabled','test_draft_saved','test_draft_discarded','test_inbound_recorded','test_inbound_marked_read','test_delivery_queued','test_delivery_accepted','test_delivery_delivered','test_delivery_read','test_delivery_failed','test_consent_granted','test_consent_declined','test_consent_withdrawn','provider_probe_attempt','provider_probe_result','operational_policy_saved','operational_preparation_locked','operational_template_mapped','operational_template_cleared','operational_recipient_rehearsed','operational_recipient_archived','operational_recipient_consent_granted','operational_recipient_consent_declined','operational_recipient_consent_withdrawn','operational_template_check_attempt','operational_template_check_result','webhook_security_rehearsed','webhook_security_replayed','operational_dispatch_rehearsed'] as const;
+export type DeliveryCounts=Record<DeliveryStatus|'total',number>;
+export type HistorySnapshot={available:boolean;drafts:EligibleDraft[];outbound:OutboundRow[];inbound:InboundRow[];events:DeliveryEvent[];audit:WhatsAppAudit[];counts:DeliveryCounts|null;liveDeliveryEnabled:false};

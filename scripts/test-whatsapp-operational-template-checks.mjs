@@ -1,0 +1,77 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import {registerHooks} from 'node:module';
+registerHooks({resolve(s,c,n){return n(['./whatsapp-provider-probe','./whatsapp-operations-types','./whatsapp-template-check-types','../server/whatsapp-operational-template-probe','../server/whatsapp-provider-probe'].includes(s)?s+'.ts':s,c);}});
+const {approvalProbeEnabled,approvalProbeBinding,checkOperationalTemplateApproval}=await import('../src/lib/server/whatsapp-operational-template-probe.ts');
+const {evaluateTemplateEvidence,whatsappTemplateCheckSnapshot,reserveOperationalTemplateCheck,completeOperationalTemplateCheck}=await import('../src/lib/admin/whatsapp-operational-template-check-db.ts');
+const {operationalPurposeList}=await import('../src/lib/admin/whatsapp-operations-types.ts');
+const {metadataCandidate}=await import('../src/lib/admin/whatsapp-template-check-types.ts');
+const env={NODE_ENV:'development',WELMITY_WHATSAPP_OPERATIONAL_TEMPLATE_PROBE_ENABLED:'true',WELMITY_TWILIO_ACCOUNT_SID:'AC'+'a'.repeat(32),WELMITY_TWILIO_API_KEY_SID:'SK'+'b'.repeat(32),WELMITY_TWILIO_API_KEY_SECRET:'secret-dont-return',WELMITY_TWILIO_WHATSAPP_CONTENT_SID:'HX'+'c'.repeat(32),WELMITY_WHATSAPP_FROM:'whatsapp:+12025550124'};
+const sid='HX'+'d'.repeat(32),actor='00000000-0000-4000-8000-000000000001',attemptId='00000000-0000-4000-8000-000000000002',purpose=operationalPurposeList[0].key,binding=approvalProbeBinding(env);
+const approval={account_sid:env.WELMITY_TWILIO_ACCOUNT_SID,sid,whatsapp:{status:'approved',category:'UTILITY',type:'whatsapp',content_type:'twilio/text',name:'private-name',rejection_reason:'private-reason'}};
+const response=(v,status=200)=>new Response(JSON.stringify(v),{status,headers:{'content-type':'application/json'}});
+function mock(v){const calls=[];return {calls,fetch:async(url,init)=>{calls.push({url,init});if(v instanceof Error)throw v;return v;}};}
+assert.equal(approvalProbeEnabled({...env,NODE_ENV:'production'}),false);
+assert.equal(approvalProbeEnabled({...env,WELMITY_WHATSAPP_OPERATIONAL_TEMPLATE_PROBE_ENABLED:'false'}),false);
+for(const [s,e] of [[sid,{}],[sid,{...env,NODE_ENV:'production'}],[env.WELMITY_TWILIO_WHATSAPP_CONTENT_SID,env],['https://untrusted.example',env]]){const f=mock(response(approval));assert.equal((await checkOperationalTemplateApproval(s,e,f.fetch)).outcome,'unavailable');assert.equal(f.calls.length,0);}
+const f=mock(response(approval)),good=await checkOperationalTemplateApproval(sid,env,f.fetch);
+assert.deepEqual(good,{outcome:'approved',category:'utility',contentKind:'text'});assert(metadataCandidate(good));assert.equal(f.calls.length,1);assert.equal(f.calls[0].url,'https://content.twilio.com/v1/Content/'+sid+'/ApprovalRequests');assert.equal(f.calls[0].init.method,'GET');assert.equal(f.calls[0].init.redirect,'error');assert.equal(f.calls[0].init.cache,'no-store');assert(f.calls[0].init.signal instanceof AbortSignal);assert(!f.calls[0].init.body);
+for(const privatePart of [sid,env.WELMITY_TWILIO_ACCOUNT_SID,env.WELMITY_TWILIO_API_KEY_SECRET,'private-name','private-reason'])assert(!JSON.stringify(good).includes(privatePart));
+for(const [b,expected] of [[{...approval,account_sid:'AC'+'f'.repeat(32)},'account_mismatch'],[{...approval,sid:'HX'+'f'.repeat(32)},'template_mismatch'],[{...approval,whatsapp:null},'not_submitted'],[{...approval,whatsapp:{status:'approved',category:'UTILITY'}},'invalid_response']])assert.equal((await checkOperationalTemplateApproval(sid,env,mock(response(b)).fetch)).outcome,expected);
+for(const [status,expected] of [[401,'unauthorized'],[403,'unauthorized'],[404,'not_found'],[429,'rate_limited'],[503,'provider_error']])assert.equal((await checkOperationalTemplateApproval(sid,env,mock(response({},status)).fetch)).outcome,expected);
+assert.equal((await checkOperationalTemplateApproval(sid,env,mock(new Response('x'.repeat(300000))).fetch)).outcome,'invalid_response');
+assert.equal((await checkOperationalTemplateApproval(sid,env,mock(Error('private-error')).fetch)).outcome,'unavailable');
+for(const [field,value] of [['category','MARKETING'],['category','AUTHENTICATION'],['status','paused'],['content_type','twilio/flows'],['content_type','unknown'],['status','secret-provider-status']]){
+ const r=await checkOperationalTemplateApproval(sid,env,mock(response({...approval,whatsapp:{...approval.whatsapp,[field]:value}})).fetch);assert(!metadataCandidate(r));assert(!JSON.stringify(r).includes('secret-provider-status'));
+}
+assert.notEqual(approvalProbeBinding({...env,WELMITY_TWILIO_ACCOUNT_SID:'AC'+'f'.repeat(32)}),binding);
+assert.equal(approvalProbeBinding({...env,WELMITY_TWILIO_API_KEY_SECRET:'different-key-secret'}),binding);
+const now=Date.now(),timestamp=new Date(now-2000).toISOString(),evidence={purpose,mapping_revision:0,configuration_binding:binding,started_at:timestamp,completed_at:timestamp,outcome:'approved',category:'utility',content_kind:'text'};
+assert.equal(evaluateTemplateEvidence(evidence,true,0,binding,now).state,'approved_metadata');
+assert.equal(evaluateTemplateEvidence(evidence,true,1,binding,now).state,'stale');
+assert.equal(evaluateTemplateEvidence(evidence,true,0,'other',now).state,'stale');
+assert.equal(evaluateTemplateEvidence(evidence,true,0,binding,now+86400001).state,'stale');
+assert.equal(evaluateTemplateEvidence({...evidence,completed_at:null},true,0,binding,now).state,'checking');
+assert.equal(evaluateTemplateEvidence({...evidence,completed_at:null},true,0,binding,now+61000).state,'interrupted');
+assert.equal(evaluateTemplateEvidence(evidence,false,0,binding,now).state,'not_mapped');
+assert.equal(evaluateTemplateEvidence({...evidence,category:'marketing'},true,0,binding,now).state,'blocked');
+assert.equal(evaluateTemplateEvidence({...evidence,outcome:'invalidated'},true,0,binding,now).state,'blocked');
+function fixture({authorized=true,available=true,mode='preparation',policyRevision=0,mappingRevision=0,mappedSid=sid,live=false,verified=false,real=false,recent=0,daily=0,latest=[evidence],stale=false}={}){
+ const calls=[];const c={query:async(q,p)=>{calls.push({q,p});
+ if(q.includes('set_config'))return {rows:[{}]};if(q.includes('as authorized'))return {rows:[{authorized}]};if(q.includes('as available'))return {rows:[{available}]};
+ if(q.includes('from welmity_admin.whatsapp_operations_control'))return {rows:[{mode,revision:policyRevision,live_enabled:live,incoming_enabled:false,real_contacts_enabled:real}]};
+ if(q.includes('order by purpose')&&q.includes('from welmity_admin.whatsapp_operational_templates'))return {rows:operationalPurposeList.map((x,i)=>({purpose:x.key,content_sid:i===0?mappedSid:null,revision:mappingRevision,provider_verified:verified}))};
+ if(q.includes('where purpose=$1 for update'))return {rows:[{content_sid:mappedSid,revision:mappingRevision,provider_verified:verified}]};
+ if(q.includes('select distinct on (purpose)'))return {rows:latest};
+ if(q.includes('as recent')&&q.includes('operational_template_check_attempt'))return {rows:[{recent,daily}]};
+ if(q.startsWith('insert into welmity_admin.whatsapp_operational_template_checks'))return {rows:[{id:attemptId,started_at:new Date().toISOString()}]};
+ if(q.startsWith('update welmity_admin.whatsapp_operational_template_checks'))return {rowCount:stale?0:1,rows:stale?[]:[{id:attemptId}]};
+ throw Error('Unknown SQL: '+q);
+ }};return {c,calls};
+}
+const body={action:'whatsapp-operational-template-check',purpose,revision:0,confirmReadOnly:true};
+const snapshot=await whatsappTemplateCheckSnapshot(fixture().c,actor,env);
+assert.equal(snapshot.available,true);assert.equal(snapshot.rows[0].state,'approved_metadata');assert.equal(snapshot.rows[0].canCheck,true);assert.equal(snapshot.rows[0].sid_suffix,'dddd');assert.equal(snapshot.liveEnabled,false);assert.equal(snapshot.releaseEligible,false);
+for(const privatePart of [sid,binding,env.WELMITY_TWILIO_API_KEY_SECRET,env.WELMITY_TWILIO_ACCOUNT_SID])assert(!JSON.stringify(snapshot).includes(privatePart));
+assert.equal((await whatsappTemplateCheckSnapshot(fixture({latest:[]}).c,actor,env)).rows[0].state,'not_checked');
+assert.equal((await whatsappTemplateCheckSnapshot(fixture({mappedSid:env.WELMITY_TWILIO_WHATSAPP_CONTENT_SID}).c,actor,env)).rows[0].canCheck,false);
+assert.equal((await whatsappTemplateCheckSnapshot(fixture({available:false}).c,actor,env)).available,false);
+assert.equal((await whatsappTemplateCheckSnapshot(fixture({mode:'locked'}).c,actor,env)).rows[0].canCheck,false);
+for(const b of [{...body,sid},{...body,confirmReadOnly:false},{...body,purpose:'marketing'},{...body,revision:'0'}])assert.equal((await reserveOperationalTemplateCheck(fixture().c,actor,b,env)).status,400);
+for(const opt of [{available:false},{mode:'locked'},{mappingRevision:1},{live:true},{real:true},{verified:true},{mappedSid:null},{mappedSid:env.WELMITY_TWILIO_WHATSAPP_CONTENT_SID}])assert.equal((await reserveOperationalTemplateCheck(fixture(opt).c,actor,body,env)).status,409);
+assert.equal((await reserveOperationalTemplateCheck(fixture({authorized:false}).c,actor,body,env)).status,403);
+assert.equal((await reserveOperationalTemplateCheck(fixture().c,actor,body,{...env,NODE_ENV:'production'})).status,403);
+for(const opt of [{recent:1,daily:1},{daily:8}])assert.equal((await reserveOperationalTemplateCheck(fixture(opt).c,actor,body,env)).status,429);
+const fx=fixture(),reservation=await reserveOperationalTemplateCheck(fx.c,actor,body,env);assert(reservation.ok);assert.equal(reservation.sid,sid);assert.equal(reservation.id,attemptId);
+assert(!JSON.stringify(fx.calls.at(-1).p).includes(sid));assert(!JSON.stringify(fx.calls.at(-1).p).includes(env.WELMITY_TWILIO_API_KEY_SECRET));
+const completion=fixture();assert.deepEqual(await completeOperationalTemplateCheck(completion.c,actor,reservation,good,env),{ok:true,result:good});assert.deepEqual(completion.calls.at(-1).p,['approved','utility','text',attemptId,actor]);
+for(const opt of [{mode:'locked'},{policyRevision:1},{mappingRevision:1},{mappedSid:'HX'+'f'.repeat(32)},{real:true}])assert.equal((await completeOperationalTemplateCheck(fixture(opt).c,actor,reservation,good,env)).result.outcome,'invalidated');
+assert.equal((await completeOperationalTemplateCheck(fixture().c,actor,reservation,good,{...env,WELMITY_WHATSAPP_OPERATIONAL_TEMPLATE_PROBE_ENABLED:'false'})).result.outcome,'invalidated');
+assert.equal((await completeOperationalTemplateCheck(fixture().c,actor,{...reservation,startedAt:new Date(now-70000).toISOString()},good,env)).result.outcome,'invalidated');
+assert.equal((await completeOperationalTemplateCheck(fixture({stale:true}).c,actor,reservation,good,env)).status,409);
+const migration=fs.readdirSync('supabase/migrations').find(p=>/^\d{14}_welmity_whatsapp_operational_template_checks\.sql$/.test(p));assert(migration);
+const read=p=>fs.readFileSync(p,'utf8'),sql=read('supabase/migrations/'+migration);
+assert(sql.includes('enable row level security'));assert(sql.includes('completed_at is null'));assert(sql.includes("new.outcome<>'invalidated'"));assert(!/grant delete|security definer|alter table welmity_admin.whatsapp_operations_control/i.test(sql));
+const route=read('src/app/api/welmity-admin/route.ts');assert(route.includes("if(m==='whatsapp-operational-template-checks'){if(!a.is_owner||a.must_change_password)fail(403,'Owner access required.');"));assert(route.includes("await log(c,a.id,'operational_template_check_attempt','whatsapp',result.purpose)"));assert(route.includes('checkOperationalTemplateApproval(reservation.sid)'));assert(route.includes('a.id!==reservation.actorId'));assert(route.includes("action in ('provider_probe_attempt','operational_template_check_attempt')"));
+assert(read('src/app/admin/whatsapp-operations.tsx').includes('<WhatsAppTemplateChecks reloadKey={reload}/>'));assert(read('src/app/api/welmity-whatsapp-webhook/route.ts').includes('404'));
+console.log('PASS: strict read-only one-GET metadata, account/SID binding, non-OTP Utility text classification, no raw provider data, reservation quota, owner guards, stale/remap/mode invalidation, completed-once evidence, UI and live OFF. Mock provider only.');

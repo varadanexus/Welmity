@@ -1,0 +1,5 @@
+.wwa-probe-heading{display:flex;gap:16px;justify-content:space-between;align-items:start}
+.wwa-probe-badge{background:#e8f3f3;color:#176768;padding:6px 10px;border-radius:6px;font-size:12px;font-weight:600;white-space:nowrap}
+.wwa-probe-note{border:1px solid #c7e3e3;background:#eff8f8;padding:12px;border-radius:8px;margin:12px 0;font-size:12px}
+.wwa-probe-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin:14px 0}
+@media(max-width:650px){.wwa-probe-heading{flex-direction:column}}

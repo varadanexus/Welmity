@@ -1,0 +1,30 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import {whatsappRegister,whatsappRegisterChange,nextStatuses} from '../src/lib/admin/whatsapp-register-db.ts';
+const id='00000000-0000-4000-8000-000000000001',contact='00000000-0000-4000-8000-000000000002',conv='00000000-0000-4000-8000-000000000003';
+function fixture({authorized=true,available=true,active=false,status='open',revision=0,contactExists=true,count=0}={}){
+ const calls=[];const c={query:async(q,p)=>{calls.push({q,p});
+  if(q.includes('set_config'))return {rows:[{}]};
+  if(q.includes('as authorized'))return {rows:[{authorized}]};
+  if(q.includes('to_regclass'))return {rows:[{available}]};
+  if(q.includes('count(*)'))return {rows:[{n:count}]};
+  if(q.includes('order by created_at')||q.includes('order by x.updated_at'))return {rows:[]};
+  if(q.includes('select id from welmity_admin.whatsapp_contacts'))return {rows:contactExists?[{id:contact}]:[],rowCount:contactExists?1:0};
+  if(q.includes('for update'))return {rows:[{id:conv,status,revision,contact_id:contact}]};
+  if(q.includes('select id from welmity_admin.whatsapp_conversations'))return {rows:active?[{id:conv}]:[],rowCount:active?1:0};
+  if(q.startsWith('insert into'))return {rows:[{id:q.includes('whatsapp_contacts')?contact:conv}],rowCount:1};
+  if(q.startsWith('update '))return {rows:[{id:conv}],rowCount:1};
+  throw Error('Unexpected SQL: '+q);
+ }};return {c,calls};
+}
+const no=fixture({authorized:false});assert.equal((await whatsappRegisterChange(no.c,id,{action:'whatsapp-test-contact-create',category:'patient_test'})).status,403);assert.equal(no.calls.length,2);await assert.rejects(()=>whatsappRegister(no.c,id),/access changed/);
+assert.deepEqual(await whatsappRegister(fixture({available:false}).c,id),{available:false,contacts:[],conversations:[]});assert.deepEqual(await whatsappRegister(fixture().c,id),{available:true,contacts:[],conversations:[]});
+const good=fixture();assert.equal((await whatsappRegisterChange(good.c,id,{action:'whatsapp-test-contact-create',category:'patient_test'})).ok,true);assert.match(good.calls.at(-1).p[0],/^WA-CT-[0-9A-F]{12}$/);assert.equal(good.calls[0].p[0],id);assert.match(good.calls[0].q,/\$1,true/);
+for(const bad of [{action:'whatsapp-test-contact-create',category:'patient_test',phone:'test'},{action:'whatsapp-test-contact-create',category:'Actual name'},{action:'whatsapp-test-conversation-status',id:conv,revision:0,status:'sent'}])assert.equal((await whatsappRegisterChange(fixture().c,id,bad)).ok,false);
+assert.equal((await whatsappRegisterChange(fixture({count:200}).c,id,{action:'whatsapp-test-contact-create',category:'patient_test'})).status,409);
+const create={action:'whatsapp-test-conversation-create',contactId:contact};assert.equal((await whatsappRegisterChange(fixture({active:true}).c,id,create)).status,409);assert.equal((await whatsappRegisterChange(fixture({contactExists:false}).c,id,create)).status,404);assert.equal((await whatsappRegisterChange(fixture().c,id,create)).ok,true);
+const change={action:'whatsapp-test-conversation-status',id:conv,revision:0,status:'waiting'};assert.equal((await whatsappRegisterChange(fixture({revision:1}).c,id,change)).status,409);assert.equal((await whatsappRegisterChange(fixture({status:'archived'}).c,id,change)).status,409);assert.equal((await whatsappRegisterChange(fixture().c,id,change)).ok,true);assert.equal((await whatsappRegisterChange(fixture({status:'closed',active:true}).c,id,{...change,status:'open'})).status,409);
+assert.deepEqual(nextStatuses('archived'),['closed']);assert.deepEqual(nextStatuses('closed'),['open','archived']);
+const sqlFile=fs.readdirSync('supabase/migrations').find(n=>/^\d{14}_welmity_whatsapp_register\.sql$/.test(n));assert(sqlFile);const sql=fs.readFileSync('supabase/migrations/'+sqlFile,'utf8');assert.match(sql,/enable row level security/);assert.match(sql,/for update to welmity_admin_runtime using[\s\S]+with check/);assert.match(sql,/create unique index whatsapp_one_active_conversation/);assert(!/grant\s+(all|delete)/i.test(sql));assert(!/security definer/i.test(sql));
+const route=fs.readFileSync('src/app/api/welmity-admin/route.ts','utf8');assert(route.includes("if(m==='whatsapp-test-register'){if(!a.is_owner||a.must_change_password)fail(403,'Owner access required.');return whatsappRegister(c,a.id);}"));assert(route.includes("await log(c,a.id,result.event,'whatsapp',result.target)"));assert(route.includes("await lock(c);const a=await actor(c,r);if(!a.is_owner||a.must_change_password)fail(403,'Owner access required.');const result=await whatsappRegisterChange"));
+console.log('PASS: owner-only test register, missing migration, generated references, bounded contacts, duplicate prevention, stale revision/transition denial, no free text, audit route and RLS migration structure.');
