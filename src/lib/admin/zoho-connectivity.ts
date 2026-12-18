@@ -200,4 +200,3 @@ export async function readZohoMailbox(address:string,c:Credential,q:ZohoReadRequ
  return {ok:true as const,kind:'list' as const,rows,hasMore:rows.length===zohoReadPageSize&&q.start<1001};
  }catch{return {ok:false as const,reason:'provider_unavailable' as const};}
 }
-
