@@ -1,0 +1,20 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+const route=fs.readFileSync('src/app/api/welmity-whatsapp-live/route.ts','utf8');
+const sql=fs.readFileSync('supabase/migrations/20261219101843_welmity_whatsapp_unknown_review.sql','utf8');
+function check(ok,name){assert(ok,name);console.log('PASS: '+name)}
+const read=route.slice(route.indexOf('async function readUnknownContacts'),route.indexOf('async function mutateUnknownContact'));
+const mutate=route.slice(route.indexOf('async function mutateUnknownContact'),route.indexOf('export async function GET'));
+check(read.includes('await actor(c,r)')&&mutate.includes('await actor(c,r)'),'owner session enforced');
+check(route.includes("searchParams.get('view')==='unknown'")&&route.includes("b.action==='unknown_contact'")&&route.includes('sameOrigin(r);'),'API routing and same-origin guard');
+check(!read.includes('phone_ciphertext')&&!read.includes('phone_digest')&&read.includes('u.phone_suffix'),'masked contact projection');
+check(read.includes('m.provider_message_sid=r.provider_message_sid')&&read.includes("m.direction='inbound'"),'receipt-linked historical text only');
+check(mutate.includes('b.confirm!==true')&&mutate.includes('openLivePhone(row.phone_ciphertext)')&&mutate.includes('livePhoneDigest(phone)'),'explicit confirmation and encrypted identity verification');
+check(sql.includes('u.revision<>p_revision')&&sql.includes("e.event_type='reviewed' and e.revision=u.revision"),'optimistic revision and fresh review required');
+check(sql.includes("set recipient_id=rid,unknown_contact_id=null")&&!/delete\s+from\s+welmity_admin\.whatsapp_live_messages/i.test(sql),'conversation and messages preserved');
+check(sql.includes("u.key_fingerprint,'not_recorded',null,v_actor,v_actor")&&!/insert into\s+welmity_admin\.whatsapp_live_recipient_consent_events/i.test(sql),'no inherited consent');
+check(sql.includes('transaction_id=pg_catalog.txid_current()')&&sql.includes('delete from welmity_admin.whatsapp_live_unknown_conversion_permits'),'private transaction permit consumed');
+check(sql.includes('real_enabled is distinct from true or enabled is distinct from true')&&sql.includes('pg_advisory_xact_lock(28412,0)'),'release gate and serialized conversion');
+check(sql.includes("values(u.id,'converted',v_actor,u.conversation_id,rid,rev)")&&sql.includes("when p_operation='ignore' then 'ignored'"),'state change and audit');
+check(!/\b(?:insert into|update)\s+welmity_admin\.whatsapp_live_dispatch\b/i.test(sql)&&!mutate.includes('sendLive'),'no provider or dispatch writes');
+console.log('PASS: L6.8C.1 static checks only; local database regression pending.');

@@ -22,7 +22,10 @@ export const overviewHelp:Record<string,PageHelp>={
  governance:help('System Governance Dashboard','Review administrative audit activity and settings proposals.',['Inspect recent recorded actions.','Review settings proposal status.','Open the audit or settings register for details.'],'Settings proposals do not change runtime configuration.')
 };
 export const registerHelp:Record<string,PageHelp>={
- 'whatsapp-inbox':help('WhatsApp Inbox','Manage generated test conversations.',['Open a conversation for a test contact.','Select a thread and simulate a test incoming event.','Mark test events read or replay an event to check duplicate protection.','Change conversation status when appropriate.'],'No real messages or provider calls.'),
+ 'whatsapp-assigned-read':help('Assigned WhatsApp conversations','Read the conversations assigned to your staff account.',['Open an assigned conversation.','Refresh to verify your current access.','Return to Command Centre when finished.'],'Read only. Sending, management and directory access are not granted.'),
+ 'whatsapp-inbox':help('WhatsApp Inbox','Manage live customer conversations.',['Select an operational conversation.','Review consent and service-window eligibility.','Compose a message or select an approved template.','Confirm delivery and review provider status.'],'Real messaging may incur provider charges.'),
+ 'whatsapp-live-contacts':help('Live Contacts','Manage operational customer records.',['Search masked recipient records.','Enroll a contact.','Record actual communication consent.','Review conversation and service-window status.'],'Enrollment does not authorize or send messages.'),
+ 'whatsapp-test-inbox':help('WhatsApp Test Inbox','Manage generated test conversations.',['Open a conversation for a test contact.','Select a thread and simulate a test incoming event.','Mark test events read or replay an event to check duplicate protection.','Change conversation status when appropriate.'],'No real messages or provider calls.'),
  'whatsapp-contacts':help('WhatsApp Contacts','Manage synthetic contact references.',['Select a test contact category.','Create a generated reference.','Use Inbox to open a test conversation.'],'Do not enter any real contact details.'),
  'whatsapp-history':help('Message History','Review history availability.',['Create a simulated delivery for an eligible test draft.','Review the delivery timeline and simulate allowed transitions.','Search the read-only audit trail.'],'No verified provider delivery or actual messaging.'),
  'whatsapp-templates':help('Message Templates','Review template-management readiness.',['Enable predefined templates for test drafts.','Preview sample text and open Inbox to prepare a draft.','Disable a preset to prevent new drafts.'],'No external approval status is verified. No sending.'),
@@ -94,6 +97,7 @@ export function resolvePageHelp(workspace:string,page:string,pathname:string):Pa
  if(workspace==='account'&&page==='password')return passwordHelp;
  if(workspace==='command')return path==='/admin'?(overviewHelp.command):unavailable;
  if(workspace==='security'||workspace==='account')return own(routeHelp,path)??unavailable;
+ if(workspace==='whatsapp-assigned')return path==='/admin/whatsapp-assigned'?(own(registerHelp,'whatsapp-assigned-read')??unavailable):unavailable;
  if(path!=='/admin/workspaces/'+workspace)return unavailable;
  return (page?own(registerHelp,page):own(overviewHelp,workspace))??unavailable;
 }

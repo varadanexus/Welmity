@@ -18,7 +18,7 @@ export function sealLivePhone(phone:string){
  return `v2.${iv.toString('hex')}.${ct.toString('hex')}.${tag.toString('hex')}`;
 }
 export function openLivePhone(value:string){
- const m=/^v2\.([0-9a-f]{24})\.([0-9a-f]{16,30})\.([0-9a-f]{32})$/.exec(value);
+ const m=/^v2\.([0-9a-f]{24})\.((?:[0-9a-f]{2}){9,16})\.([0-9a-f]{32})$/.exec(value);
  if(!m)throw Error('Invalid encrypted recipient.');
  const d=createDecipheriv('aes-256-gcm',derive('welmity-whatsapp-live-encryption-v1'),Buffer.from(m[1],'hex'));
  d.setAAD(Buffer.from('welmity/whatsapp/live-recipient/v2')); d.setAuthTag(Buffer.from(m[3],'hex'));

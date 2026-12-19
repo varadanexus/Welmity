@@ -1,0 +1,32 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import {snapshot,reviewAvailability} from '../src/app/admin/whatsapp-unknown-contacts-model.ts';
+const id='10000000-0000-4000-8000-000000000001', cid='10000000-0000-4000-8000-000000000002';
+const time='2026-01-01T00:00:00.000Z';
+const contact={id,reference:'WA-UNK-123456789ABC',phone_suffix:'0000',state:'pending',conversation_id:cid,recipient_id:null,
+ first_inbound_at:time,last_inbound_at:time,inbound_count:1,revision:0,reviewed_at:null,converted_at:null,review_current:false};
+const base={ok:true,control:{inboxEnabled:true,captureEnabled:true,conversionEnabled:true},items:[contact],hasMore:false,selected:contact,
+ messages:[],events:[],hasOlder:false,hasOlderEvents:false};
+const check=(condition,name)=>{assert(condition,name);console.log('PASS: '+name)};
+check(snapshot(base,id),'valid masked response');
+check(!snapshot(base,cid),'stale selected identity rejected');
+check(!snapshot({...base,selected:{...contact,phone_suffix:'+99999999'}},id),'full phone rejected in identity field');
+check(!snapshot({...base,selected:{...contact,revision:-1}},id),'invalid revision rejected');
+check(!snapshot({...base,selected:null,messages:[{id,text:'fictional',contentAvailable:true,occurredAt:time}]},''),'unbound message history rejected');
+check(!snapshot({...base,control:{...base.control,inboxEnabled:false},selected:null},id),'disabled inbox cannot show cached contacts');
+check(reviewAvailability(base,false,false,'','general').canReview&&!reviewAvailability(base,false,false,'','general').canConvert,'review required before conversion');
+const reviewed={...base,selected:{...contact,review_current:true,revision:1}};
+check(reviewAvailability(reviewed,false,false,'','general').canConvert,'fresh review plus category permits conversion');
+check(!reviewAvailability(reviewed,false,false,'','').canConvert&&!reviewAvailability(reviewed,false,false,'','other').canConvert,'valid category required');
+check(!reviewAvailability(reviewed,true,false,'','general').canConvert&&!reviewAvailability(reviewed,false,true,'','general').canReview&&!reviewAvailability(reviewed,false,false,'error','general').canReview,'loading, busy and error block actions');
+check(!reviewAvailability({...reviewed,control:{...base.control,conversionEnabled:false}},false,false,'','general').canConvert,'conversion gate enforced');
+check(!reviewAvailability({...reviewed,selected:{...contact,state:'ignored'}},false,false,'','general').canReview,'ignored state terminal');
+const parent=fs.readFileSync('src/app/admin/whatsapp-live-inbox.tsx','utf8');
+const ui=fs.readFileSync('src/app/admin/whatsapp-unknown-contacts.tsx','utf8');
+check(parent.includes("view==='unknown'?<WhatsAppUnknownContacts")&&parent.includes("view==='conversations'&&data&&current"),'unknown view separate from dispatch composer');
+check(parent.includes('sendLock.current||managementLock.current||profileLock.current||unknownLock.current')&&parent.includes('Discard the unsent message before opening unknown contacts?'),'switch respects existing locks and draft confirmation');
+check(ui.includes('busyLock.current=true;readyLock.current=false;onBusyChange(true)')&&ui.includes('invalidate();setCategory(\'\');setReload'),'mutation lock and fresh snapshot required');
+check(ui.includes('confirm:true')&&ui.includes("v.consentState!=='not_recorded'"),'explicit conversion and no-consent response');
+check(!/\b(?:localStorage|sessionStorage|sendLive|send_freeform)\b/.test(ui)&&!ui.includes('phone_ciphertext'),'no browser persistence or outbound operations');
+check(ui.includes("view:'unknown'")&&ui.includes("action:'unknown_contact'")&&ui.includes('ac.abort()'),'API wiring and abort stale read');
+console.log('PASS: L6.8C.2 model and static interaction checks. Browser validation pending.');

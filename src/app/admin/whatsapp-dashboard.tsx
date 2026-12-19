@@ -5,6 +5,8 @@ import CommandIcon from './command-icons';
 import WhatsAppReadiness from './whatsapp-readiness';
 import WhatsAppProviderProbe from './whatsapp-provider-probe';
 import WhatsAppRegister from './whatsapp-register';
+import WhatsAppLiveInbox from './whatsapp-live-inbox';
+import WhatsAppLiveDirectory from './whatsapp-live-directory';
 import {WhatsAppTemplates} from './whatsapp-composer';
 import {useWhatsAppInbound} from './whatsapp-inbound';
 import WhatsAppHistory from './whatsapp-history';
@@ -46,7 +48,7 @@ function WhatsAppOverview(){
   <div className="wk-panels"><section className="wk-panel"><h2>Conversation status</h2>{cards.slice(1).map(([label,key])=><div key={key} style={{display:'grid',gridTemplateColumns:'minmax(110px,1fr) 2fr 48px',gap:10,alignItems:'center',margin:'12px 0'}}><span>{label}</span><div role="presentation" style={{height:9,borderRadius:6,background:'#e4ecef',overflow:'hidden'}}><div style={{height:'100%',background:'#087f83',width:(data?.counts?.total?Math.min(100,data.counts[key]/data.counts.total*100):0)+'%'}}/></div><strong style={{textAlign:'right'}}>{loading?'…':fmt(data?.counts?.[key])}</strong></div>)}<p className="wcom-muted">Counts are mutually exclusive current conversation statuses.</p></section>
   <section className="wk-panel"><h2>AMITY callback coordination</h2><p>Review existing callback requests without creating duplicate contact records.</p><Link className="wcom-link" href="/admin/workspaces/amity-ai?page=amity-leads" prefetch={false}>Manage AMITY enquiries →</Link><h3>Message delivery</h3><p>Unavailable until operational messaging and verified provider events are implemented.</p></section></div>
   <div className="wwa-links" aria-label="WhatsApp workspace pages">{whatsappPages.map(p=><Link key={p.id} href={whatsappPageHref(p.id)} prefetch={false} className="wwa-link-card"><span className="wwa-link-title"><span className="wwa-thread-icon"><CommandIcon name={p.id} size={20}/></span><strong>{p.label}</strong></span><p>{p.description}</p></Link>)}</div>
-  <section className="wk-panel"><div className="wwa-heading-row"><h2>Recent conversations</h2><Link href={whatsappPageHref('whatsapp-inbox')} prefetch={false} className="wcom-link">Open inbox →</Link></div>
+  <section className="wk-panel"><div className="wwa-heading-row"><h2>Recent test conversations</h2><Link href={whatsappPageHref('whatsapp-test-inbox')} prefetch={false} className="wcom-link">Open test inbox →</Link></div>
    {loading?<p>Loading…</p>:!data?.available?<p>Conversation register unavailable.</p>:data.recent.length===0?<p>No synthetic conversations recorded.</p>:<div style={{overflowX:'auto'}}><table style={{width:'100%',borderCollapse:'collapse',textAlign:'left'}}><thead><tr><th>Reference</th><th>Status</th><th>Updated (IST)</th></tr></thead><tbody>{data.recent.map(row=><tr key={row.test_reference}><td style={{padding:'10px 6px'}}>{row.test_reference}</td><td>{statusLabels[row.status]??row.status}</td><td>{new Date(row.updated_at).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'})}</td></tr>)}</tbody></table></div>}
   </section>
   {at&&!loading&&!error&&<p className="wcom-muted">Snapshot: {new Date(at).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'})} IST</p>}
@@ -55,7 +57,9 @@ function WhatsAppOverview(){
 
 export default function WhatsAppDashboard({page=''}:{page?:string}){
  if(!page)return <WhatsAppOverview/>;
- if(page==='whatsapp-inbox')return <WhatsAppRegister mode="inbox"/>;
+ if(page==='whatsapp-inbox')return <WhatsAppLiveInbox/>;
+ if(page==='whatsapp-live-contacts')return <WhatsAppLiveDirectory/>;
+ if(page==='whatsapp-test-inbox')return <WhatsAppRegister mode="inbox"/>;
  if(page==='whatsapp-contacts')return <WhatsAppRegister mode="contacts"/>;
  if(page==='whatsapp-templates')return <WhatsAppTemplates/>;
  if(page==='whatsapp-history')return <WhatsAppHistory/>;
@@ -66,6 +70,6 @@ export default function WhatsAppDashboard({page=''}:{page?:string}){
  if(!item)return <section className="wc-home"><p role="alert">Workspace page unavailable.</p></section>;
  return <section className="wc-home wk-overview wcom wwa">
   <div className="wc-page-heading"><div><h1>{item.title}</h1><p>{item.description}</p></div><Link href={whatsappPageHref('')} prefetch={false} className="wcom-link">← Dashboard</Link></div>
-  {page==='whatsapp-settings'?<><WhatsAppReadiness/><WhatsAppProviderProbe/><section className="wk-panel"><h2>Operational boundaries</h2><p>Existing OTP verification is separate. The reserved incoming webhook is disabled and rejects all requests. Do not configure a provider callback URL yet. No live sending, synchronization or real contact collection is enabled.</p></section></>:<section className="wk-panel wwa-disabled-panel"><span className="wwa-thread-icon"><CommandIcon name={item.id} size={22}/></span><h2>{page==='whatsapp-templates'?'Template management not enabled':'Message history not available'}</h2><p>{page==='whatsapp-templates'?'Composer and reusable test templates are planned for the next phase. No external template approval has been checked.':'Live delivery history is not available. Synthetic incoming events can be reviewed in the test inbox; they are not verified provider messages or read receipts.'}</p><Link href={whatsappPageHref('whatsapp-inbox')} prefetch={false} className="wcom-link">Open test inbox →</Link></section>}
+  {page==='whatsapp-settings'?<><WhatsAppReadiness/><WhatsAppProviderProbe/><section className="wk-panel"><h2>Operational boundaries</h2><p>Existing OTP verification is separate. The reserved incoming webhook is disabled and rejects all requests. Do not configure a provider callback URL yet. No live sending, synchronization or real contact collection is enabled.</p></section></>:<section className="wk-panel wwa-disabled-panel"><span className="wwa-thread-icon"><CommandIcon name={item.id} size={22}/></span><h2>{page==='whatsapp-templates'?'Template management not enabled':'Message history not available'}</h2><p>{page==='whatsapp-templates'?'Composer and reusable test templates are planned for the next phase. No external template approval has been checked.':'Live delivery history is not available. Synthetic incoming events can be reviewed in the test inbox; they are not verified provider messages or read receipts.'}</p><Link href={whatsappPageHref('whatsapp-test-inbox')} prefetch={false} className="wcom-link">Open test inbox →</Link></section>}
  </section>;
 }

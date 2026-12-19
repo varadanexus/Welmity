@@ -1,0 +1,660 @@
+'use client';
+
+import {useEffect,useState,useRef} from 'react';
+import Link from 'next/link';
+import CommandIcon from './command-icons';
+import {whatsappPageHref} from '../../lib/admin/whatsapp-pages';
+import './whatsapp-live-inbox.css';
+import WhatsAppCustomerProfile from './whatsapp-customer-profile';
+import WhatsAppConversationManager from './whatsapp-conversation-manager';
+import WhatsAppUnknownContacts from './whatsapp-unknown-contacts';
+
+type Conversation={
+ status:string;
+ revision:number;
+ assigned_to:string|null;
+ last_read_at:string|null;
+ unread_count:number;
+ id:string;
+ recipient_id:string;
+ reference:string;
+ category:string;
+ phone_suffix:string;
+ consent_state:string;
+ archived:boolean;
+ last_inbound_at:string|null;
+ last_verified_inbound_at:string|null;
+ service_window_open:boolean;
+ daily_used:number;
+};
+
+type Message={
+ id:string;
+ direction:'inbound'|'outbound';
+ text:string|null;
+ contentAvailable:boolean;
+ contentRemoved?:boolean;
+ occurredAt:string;
+ outcome:string|null;
+ providerStatus:string|null;
+};
+
+type Snapshot={
+ inbox:{
+  enabled:boolean;
+  freeform_enabled:boolean;
+  retention_days:number;
+ };
+ control:{
+  outbound_enabled:boolean;
+  real_contacts_enabled:boolean;
+  daily_limit:number;
+  recipient_daily_limit:number;
+ };
+ conversations:Conversation[];
+ conversationId:string|null;
+ messages:Message[];
+ hasOlder:boolean;
+ templates:{purpose:string;revision:number}[];
+ dailyUsed:number;
+ serverTime:string;
+ transport:{
+  enabled:boolean;
+  freeformEnabled:boolean;
+  captureEnabled:boolean;
+ };
+};
+
+const endpoint='/api/welmity-whatsapp-live';
+
+const time=(value:string|null)=>value
+ ?new Date(value).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'})
+ :'Not available';
+
+function remaining(value:string|null,now:number){
+ if(!value)return 0;
+ return Math.max(0,Date.parse(value)+1438*60000-now);
+}
+
+function countdown(ms:number){
+ const seconds=Math.max(0,Math.floor(ms/1000));
+ return [
+  Math.floor(seconds/3600),
+  Math.floor(seconds%3600/60),
+  seconds%60
+ ].map(n=>String(n).padStart(2,'0')).join(':');
+}
+
+function delivery(m:Message){
+ if(m.direction==='inbound')return 'Received';
+ return m.providerStatus??m.outcome??'Pending';
+}
+
+export default function WhatsAppLiveInbox(){
+ const [view,setView]=useState<'conversations'|'unknown'>('conversations');
+ const unknownLock=useRef(false);
+ const [unknownBusy,setUnknownBusy]=useState(false);
+ const [data,setData]=useState<Snapshot|null>(null);
+ const [selected,setSelected]=useState('');
+ const [search,setSearch]=useState('');
+ const [filter,setFilter]=useState('all');
+ const [loading,setLoading]=useState(true);
+ const [error,setError]=useState('');
+ const [reload,setReload]=useState(0);
+ const [now,setNow]=useState(0);
+ const [offset,setOffset]=useState(0);
+ const [draft,setDraft]=useState('');
+ const [purpose,setPurpose]=useState('');
+ const [mode,setMode]=useState<'freeform'|'template'>('freeform');
+ const [sending,setSending]=useState(false);
+ const [sendNotice,setSendNotice]=useState('');
+ const [uncertain,setUncertain]=useState(false);
+ const sendLock=useRef(false);
+ const managementLock=useRef(false);
+ const profileLock=useRef(false);
+ const [profileActive,setProfileActive]=useState(false);
+
+ function profileInteraction(value:boolean){
+  profileLock.current=value;
+  setProfileActive(value);
+ }
+ const [managing,setManaging]=useState(false);
+
+ function managementBusy(value:boolean){
+  managementLock.current=value;
+  setManaging(value);
+ }
+
+ useEffect(()=>{
+  function protectDraft(e:BeforeUnloadEvent){
+   if(draft.trim()||purpose||sending||managing||profileLock.current||unknownLock.current){
+    e.preventDefault();
+    e.returnValue='';
+   }
+  }
+
+  window.addEventListener('beforeunload',protectDraft);
+  return()=>window.removeEventListener('beforeunload',protectDraft);
+ },[draft,purpose,sending,managing]);
+
+ useEffect(()=>{
+  const timer=setInterval(()=>setNow(Date.now()),1000);
+  setNow(Date.now());
+  return()=>clearInterval(timer);
+ },[]);
+
+ useEffect(()=>{
+  if(view!=='conversations')return;
+  const ac=new AbortController();
+  setLoading(true);
+  setData(null);
+  setError('');
+
+  const query=new URLSearchParams({view:'inbox'});
+  if(selected)query.set('conversationId',selected);
+
+  fetch(endpoint+'?'+query.toString(),{
+   credentials:'same-origin',
+   cache:'no-store',
+   signal:ac.signal
+  }).then(async r=>{
+   const v=await r.json();
+
+   if(!r.ok)
+    throw Error(v.error??'Live inbox unavailable.');
+
+   if(!v.inbox||!v.control||!v.transport||
+      !Array.isArray(v.conversations)||
+      !Array.isArray(v.messages))
+    throw Error('Invalid inbox response.');
+
+   if(!ac.signal.aborted){
+    setData(v);
+    setOffset(Date.parse(v.serverTime)-Date.now());
+   }
+  }).catch(e=>{
+   if(!ac.signal.aborted)
+    setError(e instanceof Error?e.message:'Inbox unavailable.');
+  }).finally(()=>{
+   if(!ac.signal.aborted)setLoading(false);
+  });
+
+  return()=>ac.abort();
+ },[selected,reload,view]);
+
+ const current=data?.conversations.find(c=>c.id===selected);
+ const clock=now+offset;
+ const left=remaining(current?.last_verified_inbound_at??null,clock);
+
+ const windowOpen=!!current?.service_window_open&&left>0;
+
+ const needle=search.trim().toLowerCase();
+
+ const rows=(data?.conversations??[]).filter(c=>{
+  const match=!needle||
+   c.reference.toLowerCase().includes(needle)||
+   c.phone_suffix.includes(needle);
+
+  return match&&(
+   filter==='all'||
+   (filter==='active'&&!c.archived)||
+   (filter==='window'&&!c.archived&&c.service_window_open&&
+    remaining(c.last_verified_inbound_at,clock)>0)||
+   (filter==='archived'&&c.archived)||
+   (filter==='unread'&&c.unread_count>0)||
+   (filter==='open'&&c.status==='open'&&!c.archived)||
+   (filter==='awaiting_response'&&c.status==='awaiting_response'&&!c.archived)||
+   (filter==='resolved'&&c.status==='resolved')||
+   (filter==='conversation_archived'&&c.status==='archived')||
+   (filter==='assigned'&&!!c.assigned_to)||
+   (filter==='unassigned'&&!c.assigned_to)
+  );
+ });
+
+
+ const canDispatch=!!(
+  view==='conversations'&&data&&current&&!loading&&!error&&
+  data.inbox.enabled&&
+  data.control.outbound_enabled&&
+  data.control.real_contacts_enabled&&
+  data.transport.enabled&&
+  current.consent_state==='granted'&&
+  !current.archived&&
+  current.status!=='archived'&&
+  !managing&&!profileActive&&
+  data.dailyUsed<data.control.daily_limit&&
+  current.daily_used<data.control.recipient_daily_limit
+ );
+
+ const canFreeform=!!(
+  canDispatch&&windowOpen&&
+  data?.inbox.freeform_enabled&&
+  data?.transport.freeformEnabled
+ );
+
+ const canTemplate=!!(
+  canDispatch&&data?.templates.some(t=>t.purpose===purpose)
+ );
+
+ function refresh(){setReload(n=>n+1);}
+
+ function unknownInteraction(value:boolean){
+  unknownLock.current=value;
+  setUnknownBusy(value);
+ }
+
+ function switchInboxView(next:'conversations'|'unknown'){
+  if(next===view||sendLock.current||managementLock.current||profileLock.current||unknownLock.current)return;
+  if(next==='unknown'&&(draft.trim()||purpose)){
+   if(!window.confirm('Discard the unsent message before opening unknown contacts?'))return;
+   setDraft('');setPurpose('');setMode('freeform');
+  }
+  setData(null);setLoading(true);
+  setView(next);
+ }
+
+ function manualRefresh(){
+  if(view!=='conversations'||unknownLock.current||sendLock.current||managementLock.current||profileLock.current)return;
+  refresh();
+ }
+
+ function selectConversation(id:string){
+  if(sendLock.current||managementLock.current||profileLock.current)return;
+
+  if((draft.trim()||purpose)&&id!==selected&&
+     !window.confirm('Discard the unsent message?'))return;
+
+  if(id!==selected){
+   setDraft('');
+   setPurpose('');
+   setSendNotice('');
+   setMode('freeform');
+  }
+
+  setSelected(id);
+ }
+
+ async function sendMessage(){
+  if(view!=='conversations'||unknownLock.current||!current||sendLock.current||managementLock.current||profileLock.current||uncertain)return;
+
+  const freeform=mode==='freeform';
+
+  if(freeform&&(!canFreeform||!draft.trim()||draft.length>1600))
+   return;
+
+  if(!freeform&&!canTemplate)return;
+
+  if(!window.confirm(
+   'Send a real WhatsApp message to '+current.reference+
+   '? Provider charges may apply.'
+  ))return;
+
+  sendLock.current=true;
+  setSending(true);
+  setSendNotice('');
+
+  try{
+   const requestId=crypto.randomUUID();
+
+   const payload=freeform
+    ?{
+      action:'send_freeform',
+      requestId,
+      recipientId:current.recipient_id,
+      text:draft
+     }
+    :{
+      action:'send',
+      requestId,
+      recipientId:current.recipient_id,
+      purpose
+     };
+
+   const response=await fetch(endpoint,{
+    method:'POST',
+    credentials:'same-origin',
+    cache:'no-store',
+    headers:{'Content-Type':'application/json'},
+    body:JSON.stringify(payload)
+   });
+
+   const result=await response.json();
+
+   if(response.status>=500||
+      result.outcome==='uncertain'||
+      result.outcome==='reserved'){
+    setUncertain(true);
+    setSendNotice(
+     'Delivery outcome uncertain. Request '+requestId+
+     '. Review dispatch history before attempting another message.'
+    );
+    return;
+   }
+
+   if(!response.ok||!result.ok){
+    setSendNotice(result.error??'Dispatch blocked.');
+    return;
+   }
+
+   if(result.outcome==='accepted'){
+    setDraft('');
+    setPurpose('');
+    setSendNotice('Message accepted by provider. Delivery confirmation pending.');
+   }else{
+    setUncertain(true);
+    setSendNotice('Unexpected dispatch outcome. Review dispatch history.');
+   }
+
+  }catch{
+   setUncertain(true);
+   setSendNotice(
+    'Dispatch outcome unknown. Do not resend until dispatch history is reviewed.'
+   );
+  }finally{
+   sendLock.current=false;
+   setSending(false);
+   refresh();
+  }
+ }
+
+
+ return <section className="wc-home wk-overview wcom wwa wli">
+  <div className="wc-page-heading">
+   <div>
+    <span className="wc-kicker">WELMITY · COMMUNICATIONS</span>
+    <h1>WhatsApp Inbox</h1>
+    <p>Live customer conversations and service coordination.</p>
+   </div>
+   <div className="wwa-actions">
+    <Link href={whatsappPageHref('whatsapp-operations')}
+     className="wa-secondary" prefetch={false} aria-disabled={unknownBusy}
+     onClick={e=>{if(unknownLock.current)e.preventDefault();}}>Operations Control</Link>
+    {view==='conversations'&&<button type="button" className="wa-secondary"
+     disabled={loading||sending||managing||profileActive} onClick={manualRefresh}>Refresh</button>}
+   </div>
+  </div>
+
+  <div className="wli-view-tabs" role="group" aria-label="Inbox view">
+   <button type="button" aria-pressed={view==='conversations'}
+    disabled={sending||managing||profileActive||unknownBusy} onClick={()=>switchInboxView('conversations')}>Conversations</button>
+   <button type="button" aria-pressed={view==='unknown'}
+    disabled={sending||managing||profileActive||unknownBusy} onClick={()=>switchInboxView('unknown')}>Unknown contacts</button>
+  </div>
+
+  {view==='unknown'?<WhatsAppUnknownContacts onBusyChange={unknownInteraction}/>:<>
+  <div className="wli-metrics">
+   <article>
+    <span>Inbox status</span>
+    <strong>{data?data.inbox.enabled?'Enabled':'OFF':'—'}</strong>
+   </article>
+   <article>
+    <span>Conversations loaded</span>
+    <strong>{data?data.conversations.length:'—'}</strong>
+   </article>
+   <article>
+    <span>Daily dispatch usage</span>
+    <strong>{data?data.dailyUsed+' / '+data.control.daily_limit:'—'}</strong>
+   </article>
+   <article>
+    <span>Free-form delivery</span>
+    <strong>{data?data.inbox.freeform_enabled&&
+     data.inbox.enabled&&data.transport.freeformEnabled&&
+     data.transport.enabled&&data.control.outbound_enabled&&
+     data.control.real_contacts_enabled?'Enabled':'OFF':'—'}</strong>
+   </article>
+  </div>
+
+  {error&&<p className="wa-error" role="alert">{error}</p>}
+  {loading&&<p role="status">Loading live inbox…</p>}
+
+  {data&&!data.inbox.enabled&&
+   <div className="wwa-notice">
+    Live inbox capture is disabled. Message history and free-form
+    messaging remain unavailable until authorized activation.
+   </div>}
+
+  <div className="wli-layout">
+   <aside className="wli-sidebar">
+    <div className="wli-sidebar-heading">
+     <h2>Conversations</h2>
+     <input aria-label="Search conversations"
+      placeholder="Search reference or last 4 digits"
+      maxLength={60} value={search}
+      onChange={e=>setSearch(e.target.value)}/>
+     <select aria-label="Conversation filter"
+      value={filter} onChange={e=>setFilter(e.target.value)}>
+      <option value="all">All conversations</option>
+      <option value="active">Active contacts</option>
+      <option value="window">Open service window</option>
+      <option value="unread">Unread messages</option>
+      <option value="open">Open conversations</option>
+      <option value="awaiting_response">Awaiting response</option>
+      <option value="resolved">Resolved conversations</option>
+      <option value="assigned">Assigned conversations</option>
+      <option value="unassigned">Unassigned conversations</option>
+      <option value="conversation_archived">Archived conversations</option>
+      <option value="archived">Archived contacts</option>
+     </select>
+    </div>
+
+    <div className="wli-list">
+     {!loading&&!rows.length&&
+      <p className="wwa-empty">No matching live conversations.</p>}
+
+     {rows.map(c=>
+      <button type="button" key={c.id}
+       disabled={!data?.inbox.enabled||sending||managing||loading||profileActive}
+       aria-pressed={selected===c.id}
+       className={'wli-contact '+(selected===c.id?'wli-active':'')}
+       onClick={()=>selectConversation(c.id)}>
+       <span className="wwa-thread-icon">
+        <CommandIcon name="whatsapp" size={20}/>
+       </span>
+       <span className="wli-contact-text">
+        <strong>{c.reference}</strong>
+        <small>{c.status.replaceAll('_',' ')}</small>
+        {c.unread_count>0&&
+         <span className="wcm-badge">
+          {c.unread_count>99?'99+':c.unread_count} unread
+         </span>}
+        <small>•••• {c.phone_suffix} · {c.category}</small>
+        <small>{time(c.last_inbound_at)}</small>
+       </span>
+      </button>
+     )}
+    </div>
+   </aside>
+
+   <section className="wli-chat" aria-label="Live message history">
+    {current?<>
+
+     <header className="wli-chat-header">
+      <div>
+       <h2>{current.reference}</h2>
+       <p>WhatsApp · •••• {current.phone_suffix}</p>
+      </div>
+      <span className={'wwa-status '+(windowOpen?'wwa-open':'wwa-closed')}>
+       {windowOpen?'Service window open':'Service window closed'}
+      </span>
+     </header>
+
+     <div className="wli-stream" aria-label="Messages">
+      {data?.hasOlder&&
+       <p className="wli-system">Showing the latest 100 messages.</p>}
+
+      {!data?.messages.length&&
+       <div className="wli-empty">No stored messages.</div>}
+
+      {data?.messages.map(m=>
+       <article key={m.id}
+        className={'wli-bubble wli-'+m.direction}>
+        <p>{m.contentAvailable?m.text:m.contentRemoved===true?'Content removed under retention policy.':'Message content unavailable.'}</p>
+        <footer>
+         <time>{time(m.occurredAt)}</time>
+         <span className={'wli-delivery wli-status-'+delivery(m)}>
+          {delivery(m)}
+         </span>
+        </footer>
+       </article>
+      )}
+     </div>
+
+     <div className="wli-composer">
+      <div className="wli-compose-heading">
+       <strong>Message composer</strong>
+       <span>Live delivery</span>
+      </div>
+
+      <div className="wli-compose-tabs">
+       <button type="button"
+        aria-pressed={mode==='freeform'}
+        disabled={sending}
+        onClick={()=>setMode('freeform')}>
+        Free-form message
+       </button>
+
+       <button type="button"
+        aria-pressed={mode==='template'}
+        disabled={sending}
+        onClick={()=>setMode('template')}>
+        Approved template
+       </button>
+      </div>
+
+      {mode==='freeform'?<>
+       {!canFreeform&&<p className="wli-compose-warning">
+        Free-form sending unavailable. Check the service window,
+        consent, activation switches and dispatch limits.
+       </p>}
+
+       <textarea
+        aria-label="WhatsApp message"
+        placeholder="Write your message..."
+        value={draft}
+        maxLength={1600}
+        disabled={!canFreeform||sending||uncertain}
+        onChange={e=>setDraft(e.target.value)}
+       />
+
+       <small>{draft.length} / 1600 characters</small>
+
+      </>:<>
+       <select
+        aria-label="Approved operational template"
+        value={purpose}
+        disabled={!canDispatch||sending||uncertain}
+        onChange={e=>setPurpose(e.target.value)}>
+        <option value="">Select an approved template</option>
+        {data?.templates.map(t=>
+         <option key={t.purpose} value={t.purpose}>
+          {t.purpose.replace(/_/g,' ')}
+         </option>
+        )}
+       </select>
+
+       <small>Only provider-verified operational templates are listed.</small>
+      </>}
+
+      {sendNotice&&<p role="status" className="wli-compose-warning">
+       {sendNotice}
+      </p>}
+
+      {uncertain&&<Link
+       href={whatsappPageHref('whatsapp-operations')}
+       prefetch={false} className="wcom-link">
+       Review operational dispatch records
+      </Link>}
+
+      <div className="wli-compose-footer">
+       <small>Provider charges may apply.</small>
+
+       <button type="button"
+        className="wli-send"
+        disabled={
+         sending||uncertain||
+         (mode==='freeform'
+          ?!canFreeform||!draft.trim()
+          :!canTemplate)
+        }
+        onClick={sendMessage}>
+        {sending?'Submitting...':'Send WhatsApp message'}
+       </button>
+      </div>
+     </div>
+
+    </>:<div className="wli-empty">
+     <CommandIcon name="whatsapp" size={48}/>
+     <h3>Select a customer conversation</h3>
+     <p>Verified live messages will appear here.</p>
+    </div>}
+   </section>
+
+   <aside className="wli-details">
+    <h2>Customer details</h2>
+
+    {current&&data&&<WhatsAppConversationManager
+     key={current.id}
+     conversation={current}
+     messageId={
+      data.conversationId===current.id&&
+       !data.hasOlder&&
+       !data.messages.some(m=>m.direction==='inbound'&&!m.contentAvailable&&m.contentRemoved!==true)
+       ?[...data.messages].reverse().find(
+        m=>m.direction==='inbound'&&(m.contentAvailable||m.contentRemoved===true)
+       )?.id??null
+       :null
+     }
+     disabled={loading||sending||profileActive||!!error||!data.inbox.enabled}
+     onBusyChange={managementBusy}
+     onChanged={refresh}/>}
+
+
+    {current&&<WhatsAppCustomerProfile
+     key={current.recipient_id}
+     recipientId={current.recipient_id}
+     archived={current.archived}
+     disabled={loading||sending||managing||!!error}
+     onInteractionChange={profileInteraction}/>}
+
+
+    {current?<>
+     <dl>
+      <dt>Contact reference</dt><dd>{current.reference}</dd>
+      <dt>WhatsApp number</dt><dd>•••• {current.phone_suffix}</dd>
+      <dt>Category</dt><dd>{current.category}</dd>
+      <dt>Consent</dt><dd>{current.consent_state}</dd>
+      <dt>Contact status</dt><dd>{current.archived?'Archived':'Active'}</dd>
+      <dt>Last verified inbound</dt>
+      <dd>{time(current.last_verified_inbound_at)}</dd>
+     </dl>
+
+     <div className="wli-window">
+      <small>Safe sending window remaining</small>
+      <strong>{windowOpen?countdown(left):'00:00:00'}</strong>
+      <p>{windowOpen?'Free-form window active.':'Approved template required.'}</p>
+     </div>
+
+     <dl>
+      <dt>Recipient dispatch usage</dt>
+      <dd>{current.daily_used} / {data?.control.recipient_daily_limit}</dd>
+      <dt>Planned content retention (not enforced)</dt>
+      <dd>{data?.inbox.retention_days} days</dd>
+     </dl>
+
+     <Link href={whatsappPageHref('whatsapp-live-contacts')}
+      prefetch={false} className="wcom-link">Manage recipient →</Link>
+    </>:<p className="wwa-empty">No customer selected.</p>}
+
+    <div className="wli-privacy">
+     <CommandIcon name="security" size={20}/>
+     <div>
+      <strong>Restricted workspace</strong>
+      <p>Owner access. Encrypted message storage.
+      Contact numbers are masked.</p>
+     </div>
+    </div>
+   </aside>
+  </div>
+  </>}
+ </section>;
+}

@@ -32,7 +32,7 @@ import DelegatedDocumentWorkspace from './document-delegated';
 import EmailWorkspace from './email-workspace';
 import {clearMailSession} from './zoho-mail-cache';
 import {canWriteDirectory} from '../../lib/admin/contact-directory';
-type Actor={id:string;email:string;display_name:string;role_name:string;is_owner:boolean;permissions:string[];must_change_password:boolean;document_read?:boolean};
+type Actor={id:string;email:string;display_name:string;role_name:string;is_owner:boolean;permissions:string[];must_change_password:boolean;document_read?:boolean;whatsapp_staff_read?:boolean};
 type Row=Record<string,unknown>;type Field={key:string;label:string;kind?:'select'|'textarea'|'checkbox'|'password'|'number';options?:[string,string][];required?:boolean};
 const opts=(a:string[]):[string,string][]=>a.map(x=>[x,x]);
 const value=(r:Row,k:string)=>String(r[k]??'');

@@ -1,0 +1,17 @@
+import fs from 'node:fs';import assert from 'node:assert/strict';
+const read=p=>fs.readFileSync(p,'utf8');
+const n=read('src/app/admin/command-navigation.ts'),a=read('src/app/api/welmity-admin/route.ts'),s=read('src/app/admin/command-protected.tsx'),p=read('src/app/admin/whatsapp-assigned/page.tsx'),r=read('src/app/api/welmity-whatsapp-assigned/route.ts'),sql=read('supabase/migrations/20261219164112_welmity_whatsapp_staff_navigation.sql');
+assert.match(n,/actor.whatsapp_staff_read===true&&!actor.is_owner&&!actor.must_change_password/);
+assert.match(n,/if\(id==='whatsapp'\)return canAccessWhatsApp\(actor\)/);
+assert.match(n,/id==='whatsapp-assigned'\?canOpenAssignedWhatsApp\(actor\)/);
+assert.match(n,/href:'\/admin\/whatsapp-assigned'/);
+assert.match(a,/whatsapp_staff_read:await staffWhatsAppNavigation\(c,a\)/);
+assert.match(a,/WELMITY_WHATSAPP_STAFF_READ_ENABLED!=='true'\|\|a.is_owner\|\|a.must_change_password/);
+assert.match(a,/rollback to savepoint whatsapp_staff_navigation/);
+assert.match(sql,/whatsapp_live_staff_actor\(\) is not null/);
+assert.doesNotMatch(sql,/insert into|update welmity_admin|delete from/i);
+assert.match(p,/CommandProtected workspace="whatsapp-assigned"/);
+assert.match(s,/assigned&&\(!canOpenAssignedWhatsApp\(actor\)\|\|sync==='stale'\)/);
+assert.match(r,/validAdminSessionToken\(token,process.env.NODE_ENV/);
+assert.doesNotMatch(r,/export async function POST|sendLive/);
+console.log('PASS: server-derived navigation, fail-closed session probe, unchanged owner workspace, protected staff shell, stale capability denial, shared session token policy, no provider or mutation path.');

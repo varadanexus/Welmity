@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {whatsappPages,whatsappPage,whatsappPageHref,canAccessWhatsApp} from '../src/lib/admin/whatsapp-pages.ts';
-assert.deepEqual(whatsappPages.map(p=>p.id),['whatsapp-inbox','whatsapp-contacts','whatsapp-history','whatsapp-templates','whatsapp-settings','whatsapp-consent','whatsapp-operations','whatsapp-recipients']);
+assert.deepEqual(whatsappPages.map(p=>p.id),['whatsapp-inbox','whatsapp-live-contacts','whatsapp-contacts','whatsapp-history','whatsapp-templates','whatsapp-settings','whatsapp-consent','whatsapp-operations','whatsapp-recipients','whatsapp-test-inbox']);
 assert.equal(whatsappPageHref('whatsapp-inbox'),'/admin/workspaces/whatsapp?page=whatsapp-inbox');
 assert.equal(whatsappPageHref(''),'/admin/workspaces/whatsapp');
 assert.equal(whatsappPage('unknown'),undefined);
@@ -18,7 +18,10 @@ assert(workspace.includes("workspaceId==='whatsapp'&&actor.is_owner?<WhatsAppDas
 const dash=file('src/app/admin/whatsapp-dashboard.tsx');
 const overview=dash.split('export default function WhatsAppDashboard')[0];
 assert(!overview.includes('<WhatsAppRegister')&&!overview.includes('<WhatsAppReadiness'));
-assert(dash.includes('<WhatsAppRegister mode="inbox"/>'));
+assert(dash.includes("if(page==='whatsapp-inbox')return <WhatsAppLiveInbox/>;"));
+assert(dash.includes("if(page==='whatsapp-test-inbox')return <WhatsAppRegister mode=\"inbox\"/>;"));
+assert.equal(whatsappPage('whatsapp-test-inbox').group,'Test Workspace');
+assert.equal(whatsappPageHref('whatsapp-test-inbox'),'/admin/workspaces/whatsapp?page=whatsapp-test-inbox');
 assert(dash.includes('<WhatsAppRegister mode="contacts"/>'));
 assert(dash.includes("page==='whatsapp-settings'?"));
 const register=file('src/app/admin/whatsapp-register.tsx');
@@ -26,3 +29,8 @@ assert(register.includes('aria-label="Conversation list"')&&register.includes('a
 assert(register.includes("action:'whatsapp-test-contact-create'")&&register.includes("action:'whatsapp-test-conversation-create'")&&register.includes("action:'whatsapp-test-conversation-status'"));
 assert(!register.includes('type="tel"')&&!register.includes('action:\'whatsapp-send'));
 console.log('PASS: separate sidebar routes, owner-only page guard, KPI-only overview, Contacts, split-pane Inbox, History/Templates readiness, Settings and preserved test actions.');
+
+assert.equal(whatsappPage('whatsapp-live-contacts').group,'WhatsApp operations');
+assert.equal(whatsappPageHref('whatsapp-live-contacts'),'/admin/workspaces/whatsapp?page=whatsapp-live-contacts');
+assert(dash.includes("if(page==='whatsapp-live-contacts')return <WhatsAppLiveDirectory/>;"));
+console.log('PASS: Live Contacts navigation and routing');

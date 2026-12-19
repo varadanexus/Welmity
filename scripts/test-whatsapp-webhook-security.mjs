@@ -13,10 +13,21 @@ assert.equal(webhookConfigReadiness({...env,WELMITY_TWILIO_WEBHOOK_AUTH_TOKEN:un
 assert.equal(webhookConfigReadiness({...env,WELMITY_WHATSAPP_WEBHOOK_EVENT_KEY:'bad'}).eventKeyConfigured,false);
 const inboundPublic=fs.readFileSync('src/app/api/welmity-whatsapp-webhook/route.ts','utf8');
 const statusPublic=fs.readFileSync('src/app/api/welmity-whatsapp-webhook/status/route.ts','utf8');
-for(const source of [inboundPublic,statusPublic]){
- assert(source.includes('validateTwilioFormSignature'));
- assert(source.includes('liveCallbackConfigured'));
- assert(!source.includes('sendLiveOperationalTemplate'));
+for(const source of [inboundPublic,statusPublic]) assert(!source.includes('sendLiveOperationalTemplate'));
+assert.match(inboundPublic,/if\(!liveCallbackConfigured\(\)\)return closed\(\)/);
+assert.match(inboundPublic,/if\(!validateTwilioFormSignature\(url,body,req.headers.get\('x-twilio-signature'\)\)\)return closed\(403\)/);
+assert.match(statusPublic,/const parsed=parseStatusCallback\(new URL\(r.url\).search,raw,r.headers.get\('x-twilio-signature'\)\);\s*if\(!parsed.ok\)return xml\(parsed.status\);\s*const \{sid,status,digest,binding\}=parsed.value;\s*await transaction/);
+const callbackSecurity=fs.readFileSync('src/lib/server/whatsapp-live-callback-security.ts','utf8');
+assert.match(callbackSecurity,/function parseStatusCallback[^\n]*\{\s*if\(!liveCallbackConfigured\(env\)\)return \{ok:false,status:404\}/);
+assert.equal((callbackSecurity.match(/if\(!validateTwilioFormSignature\(url,p,signature,env\)\)return \{ok:false,status:403\}/g)||[]).length,2);
+const {parseStatusCallback,twilioSignature}=await import('../src/lib/server/whatsapp-live-callback-security.ts');
+const callbackEnv={WELMITY_WHATSAPP_PUBLIC_ORIGIN:'https://welmity.com',WELMITY_TWILIO_AUTH_TOKEN:'a'.repeat(32),WELMITY_WHATSAPP_FROM:'whatsapp:+12025550100',WELMITY_TWILIO_ACCOUNT_SID:'AC'+'a'.repeat(32)};
+const callbackForm=new URLSearchParams({MessageSid:'SM'+'a'.repeat(32),MessageStatus:'delivered',AccountSid:callbackEnv.WELMITY_TWILIO_ACCOUNT_SID,From:callbackEnv.WELMITY_WHATSAPP_FROM,To:'whatsapp:+12025550101'});
+for(const search of ['', '?request=00000000-0000-4000-8000-000000000001&proof='+'b'.repeat(64)]){
+ const sig=twilioSignature(callbackEnv.WELMITY_WHATSAPP_PUBLIC_ORIGIN+'/api/welmity-whatsapp-webhook/status'+search,callbackForm,callbackEnv.WELMITY_TWILIO_AUTH_TOKEN);
+ assert.equal(parseStatusCallback(search,callbackForm.toString(),sig,callbackEnv).ok,true);
+ assert.deepEqual(parseStatusCallback(search,callbackForm.toString(),'invalid',callbackEnv),{ok:false,status:403});
+ assert.deepEqual(parseStatusCallback(search,callbackForm.toString(),sig,{}),{ok:false,status:404});
 }
 const suite=await runWebhookFixtureSuite(run);assert.equal(suite.checks.length,21);assert(suite.checks.every(c=>c.passed),JSON.stringify(suite.checks.filter(c=>!c.passed)));assert.equal(suite.receipts.length,2);assert.equal(suite.conflicts.length,2);const repeat=await runWebhookFixtureSuite(run);assert.deepEqual(repeat,suite);const next=await runWebhookFixtureSuite(actor);assert.notEqual(next.receipts[0].eventKey,suite.receipts[0].eventKey);
 for(const r of [...suite.receipts,...suite.conflicts]){for(const k of ['eventKey','messageKey','payloadDigest'])assert.match(r[k],/^[a-f0-9]{64}$/);assert.deepEqual(Object.keys(r).sort(),['eventKey','kind','messageKey','payloadDigest','state']);}

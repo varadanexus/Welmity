@@ -19,5 +19,18 @@ const inbound=fs.readFileSync('src/app/api/welmity-whatsapp-webhook/route.ts','u
 const status=fs.readFileSync('src/app/api/welmity-whatsapp-webhook/status/route.ts','utf8');
 assert.match(inbound,/x-twilio-signature/i);
 assert.match(status,/x-twilio-signature/i);
-assert.doesNotMatch(inbound,/Body['"]?\s*[,)]/);
-console.log('PASS: signed live callback routes, canonical origin binding, bounded form parsing, metadata-only persistence and no outbound transport.');
+
+assert.match(inbound,/WELMITY_WHATSAPP_INBOX_CAPTURE/);
+assert.match(inbound,/sealInboxText\(sid,text\)/);
+assert.match(inbound,/sealed\?\.ciphertext/);
+assert.match(inbound,/whatsapp_live_ingest_inbox/);
+assert.match(inbound,/whatsapp_live_ingest_inbound/);
+
+assert.ok(
+    inbound.indexOf('if(!validateTwilioFormSignature') <
+    inbound.indexOf("body.get('Body')")
+);
+
+assert.doesNotMatch(inbound,/console\.(log|error|warn)/);
+
+console.log('PASS: signed live callback routes, canonical origin binding, bounded form parsing, guarded encrypted inbox capture and metadata-only fallback and no outbound transport.');

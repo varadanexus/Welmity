@@ -4,6 +4,11 @@ import Link from 'next/link';
 import {operationalPurposeList,validPlannedLimits,type OperationsSnapshot,type OperationalPurpose,type PreparationMode} from '../../lib/admin/whatsapp-operations-types';
 import {whatsappPageHref} from '../../lib/admin/whatsapp-pages';
 import './whatsapp-operations.css';
+import WhatsAppLiveDispatchReview from './whatsapp-live-dispatch-review';
+import WhatsAppLiveRolePermissions from './whatsapp-live-role-permissions';
+import WhatsAppLiveRetention from './whatsapp-live-retention';
+import WhatsAppLiveBudget from './whatsapp-live-budget';
+import WhatsAppLiveUsage from './whatsapp-live-usage';
 import WhatsAppTemplateChecks from './whatsapp-template-checks';
 import WhatsAppWebhookSecurity from './whatsapp-webhook-security';
 import WhatsAppDispatchRehearsal from './whatsapp-dispatch-rehearsal';
@@ -66,6 +71,11 @@ export default function WhatsAppOperations(){
    </form>
    <p className="wcom-muted">Only use an existing intended operational Content SID. Do not create a paid resource or enter an OTP template, credentials, real phone number, clinical information or message text.</p>
   </section>
+  <WhatsAppLiveUsage reloadKey={reload}/>
+  <WhatsAppLiveBudget reloadKey={reload}/>
+  <WhatsAppLiveRetention reloadKey={reload}/>
+  <WhatsAppLiveDispatchReview reloadKey={reload}/>
+  <WhatsAppLiveRolePermissions reloadKey={reload}/>
   <WhatsAppTemplateChecks reloadKey={reload}/>
   <WhatsAppWebhookSecurity reloadKey={reload}/>
   <WhatsAppDispatchRehearsal reloadKey={reload}/>
