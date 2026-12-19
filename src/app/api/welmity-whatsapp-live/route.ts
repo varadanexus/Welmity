@@ -128,11 +128,11 @@ export async function POST(r:NextRequest){
 
    const reservation=await transaction(async c=>{
     const id=await actor(c,r);
-    await c.query('select pg_advisory_xact_lock(28410,78)');
+    await c.query('select pg_advisory_xact_lock(28410,77)');
     const prior=(await c.query('select request_id,outcome,provider_message_sid,provider_status from welmity_admin.whatsapp_live_dispatch where request_id=$1',[requestId])).rows[0];
     if(prior)return {replay:true,...prior};
 
-    const ctl=(await c.query('select * from welmity_admin.whatsapp_live_release_control where singleton for update')).rows[0];
+    const ctl=(await c.query('select * from welmity_admin.whatsapp_live_release_control where singleton')).rows[0];
     if(!ctl?.outbound_enabled)fail(409,'Live outbound is OFF.');
 
     const rec=(await c.query("select id,phone_ciphertext,consent_state,archived from welmity_admin.whatsapp_live_recipients where id=$1 for update",[recipientId])).rows[0];
