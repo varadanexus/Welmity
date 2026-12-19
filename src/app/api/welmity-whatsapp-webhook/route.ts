@@ -34,7 +34,7 @@ export async function POST(req:Request){
  const from=body.get('From')||'';
  const to=body.get('To')||'';
  const n=Number(body.get('NumMedia')||'0');
- if(!/^SM[0-9A-Fa-f]{32}$/.test(sid)||!/^whatsapp:\+[1-9]\d{7,14}$/.test(from)||
+ if(!/^(SM|MM)[0-9A-Fa-f]{32}$/.test(sid)||!/^whatsapp:\+[1-9]\d{7,14}$/.test(from)||
     to!==process.env.WELMITY_WHATSAPP_FROM?.trim()||!Number.isSafeInteger(n)||n<0||n>10)return closed(400);
 
  const phone=from.slice('whatsapp:'.length);

@@ -20,7 +20,7 @@ export async function POST(r:NextRequest){
   if(!/^(SM|MM)[0-9a-fA-F]{32}$/.test(sid)||!['accepted','queued','sending','sent','delivered','read','failed','undelivered'].includes(status))return xml(400);
   const digest=eventDigest('status',p);
   await transaction(async c=>{
-   await c.query('select welmity_admin.whatsapp_live_ingest_status($1,$2,$3,$4,$5)',[sid,status,digest,'',0]);
+   await c.query('select welmity_admin.whatsapp_live_ingest_status($1,$2,$3)',[sid,digest,status]);
    await c.query('select welmity_admin.whatsapp_live_status_apply($1,$2)',[sid,status]);
   });
   return xml(200);
