@@ -5,14 +5,19 @@ registerHooks({resolve(s,c,n){return n(['../admin/whatsapp-webhook-security-type
 const {webhookConfigReadiness,parseWebhookForm,validFixtureSignature,fixtureSignature,fixtureReceipt,inspectFixtureRequest,WEBHOOK_PATHS,WEBHOOK_BODY_LIMIT,webhookStatusDisposition}=await import('../src/lib/server/whatsapp-operational-webhook-security.ts');
 const {runWebhookFixtureSuite}=await import('../src/lib/server/whatsapp-operational-webhook-fixtures.ts');
 const {whatsappWebhookSecurity,whatsappWebhookSecurityRun}=await import('../src/lib/admin/whatsapp-webhook-security-db.ts');
-const inboundRoute=await import('../src/app/api/welmity-whatsapp-webhook/route.ts'),statusRoute=await import('../src/app/api/welmity-whatsapp-webhook/status/route.ts');
 const actor='00000000-0000-4000-8000-000000000001',run='00000000-0000-4000-8000-000000000002';
 const env={NODE_ENV:'development',WELMITY_WHATSAPP_WEBHOOK_PUBLIC_ORIGIN:'https://welmity.com',WELMITY_TWILIO_WEBHOOK_AUTH_TOKEN:'a'.repeat(32),WELMITY_WHATSAPP_WEBHOOK_EVENT_KEY:Buffer.alloc(32,9).toString('base64'),WELMITY_TWILIO_ACCOUNT_SID:'AC'+'a'.repeat(32),WELMITY_WHATSAPP_FROM:'whatsapp:+12025550100',WELMITY_TWILIO_API_KEY_SECRET:'not-the-auth-token'};
 assert.deepEqual(Object.values(webhookConfigReadiness(env)),[true,true,true,true,true]);assert.deepEqual(Object.values(webhookConfigReadiness({})),[false,false,false,false,false]);
 assert.equal(webhookConfigReadiness({...env,WELMITY_WHATSAPP_WEBHOOK_PUBLIC_ORIGIN:'https://welmity.com.evil.invalid'}).originConfigured,false);
 assert.equal(webhookConfigReadiness({...env,WELMITY_TWILIO_WEBHOOK_AUTH_TOKEN:undefined}).authTokenConfigured,false);
 assert.equal(webhookConfigReadiness({...env,WELMITY_WHATSAPP_WEBHOOK_EVENT_KEY:'bad'}).eventKeyConfigured,false);
-for(const r of [inboundRoute,statusRoute])for(const f of [r.GET,r.POST]){const out=f(new Proxy({},{get(){throw Error('Public callback read request');}}));assert.equal(out.status,404);assert.equal(await out.text(),'');assert(out.headers.get('cache-control').includes('no-store'));}
+const inboundPublic=fs.readFileSync('src/app/api/welmity-whatsapp-webhook/route.ts','utf8');
+const statusPublic=fs.readFileSync('src/app/api/welmity-whatsapp-webhook/status/route.ts','utf8');
+for(const source of [inboundPublic,statusPublic]){
+ assert(source.includes('validateTwilioFormSignature'));
+ assert(source.includes('liveCallbackConfigured'));
+ assert(!source.includes('sendLiveOperationalTemplate'));
+}
 const suite=await runWebhookFixtureSuite(run);assert.equal(suite.checks.length,21);assert(suite.checks.every(c=>c.passed),JSON.stringify(suite.checks.filter(c=>!c.passed)));assert.equal(suite.receipts.length,2);assert.equal(suite.conflicts.length,2);const repeat=await runWebhookFixtureSuite(run);assert.deepEqual(repeat,suite);const next=await runWebhookFixtureSuite(actor);assert.notEqual(next.receipts[0].eventKey,suite.receipts[0].eventKey);
 for(const r of [...suite.receipts,...suite.conflicts]){for(const k of ['eventKey','messageKey','payloadDigest'])assert.match(r[k],/^[a-f0-9]{64}$/);assert.deepEqual(Object.keys(r).sort(),['eventKey','kind','messageKey','payloadDigest','state']);}
 for(const s of ['Body=x&Body=y','Body=%XX','Body=%FF','Body=x&&To=y','%42ody=x&Body=y','a','__proto__=x','Body=%00'])assert.equal(parseWebhookForm(Buffer.from(s)),null);
@@ -52,4 +57,4 @@ const file=fs.readdirSync('supabase/migrations').find(x=>/^\d{14}_welmity_whatsa
 const sql=fs.readFileSync('supabase/migrations/'+file,'utf8');assert(sql.includes("check(data_class='rehearsal')"));assert(sql.includes('event_key text not null unique'));assert(sql.includes('unique(run_id,kind)'));assert(sql.includes('enable row level security'));assert(!/grant update|grant delete|security definer|alter table welmity_admin.whatsapp_operations_control/i.test(sql));
 const route=fs.readFileSync('src/app/api/welmity-admin/route.ts','utf8');assert(route.includes("if(m==='whatsapp-webhook-security'){if(!a.is_owner||a.must_change_password)fail(403,'Owner access required.');"));assert(route.includes("await log(c,a.id,result.event,'whatsapp',result.target);return {ok:true,result:result.result}"));
 const source=fs.readFileSync('src/lib/server/whatsapp-operational-webhook-security.ts','utf8');assert(!/\bfetch\s*\(/.test(source));assert(fs.readFileSync('src/app/admin/whatsapp-operations.tsx','utf8').includes('<WhatsAppWebhookSecurity reloadKey={reload}/>'));
-console.log('PASS: closed public callbacks, reference HMAC/strict bounded form, signed channel/account binding, unsupported payload and delivery-state denial, persisted replay/conflict logic, capped owner-only RLS rehearsal, sanitized output and no provider network. Mock database and fixed fixtures only.');
+console.log('PASS: signed public callback source guards, reference HMAC/strict bounded form, signed channel/account binding, unsupported payload and delivery-state denial, persisted replay/conflict logic, capped owner-only RLS rehearsal, sanitized output and no provider network. Mock database and fixed fixtures only.');

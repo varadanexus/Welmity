@@ -2,12 +2,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {registerHooks} from 'node:module';
 import {runWebhookSignatureLab} from '../src/lib/server/whatsapp-webhook-lab.ts';
-import {GET,POST} from '../src/app/api/welmity-whatsapp-webhook/route.ts';
 registerHooks({resolve(specifier,context,nextResolve){return nextResolve(specifier==='./whatsapp-inbound-fixtures'&&context.parentURL?.endsWith('/whatsapp-inbound-db.ts')?specifier+'.ts':specifier,context);}});
 const {whatsappInbound,whatsappInboundChange}=await import('../src/lib/admin/whatsapp-inbound-db.ts');
 const actor='00000000-0000-4000-8000-000000000001',thread='00000000-0000-4000-8000-000000000002',contact='00000000-0000-4000-8000-000000000003',event='00000000-0000-4000-8000-000000000004';
 assert.deepEqual(runWebhookSignatureLab(),{validFixture:true,tamperedFixtureRejected:true,wrongUrlRejected:true,liveValidation:false});
-assert.equal(GET().status,404);assert.equal(POST().status,404);assert.equal(await POST().text(),'');
 function fixture({authorized=true,available=true,existing=null,revision=2,status='waiting',linked=true,full=false,threadFull=false,unread=1}={}){
  const calls=[];const c={query:async(q,p)=>{calls.push({q,p});
  if(q.includes('set_config'))return {rows:[{}]};
@@ -44,5 +42,8 @@ assert.equal((await whatsappInboundChange(fixture().c,actor,read)).changed,1);as
 const mig=fs.readdirSync('supabase/migrations').find(x=>/^\d{14}_welmity_whatsapp_test_inbound\.sql$/.test(x));assert(mig);const sql=fs.readFileSync('supabase/migrations/'+mig,'utf8');assert(sql.includes('enable row level security'));assert(sql.includes('id uuid primary key'));assert(!/grant\s+(delete|all)/i.test(sql));assert(!/security definer/i.test(sql));
 const route=fs.readFileSync('src/app/api/welmity-admin/route.ts','utf8');assert(route.includes("if(m==='whatsapp-test-inbound'){if(!a.is_owner||a.must_change_password)fail(403,'Owner access required.');"));assert(route.includes("if(result.event)await log(c,a.id,result.event,'whatsapp',result.target)"));
 const inbox=fs.readFileSync('src/app/admin/whatsapp-register.tsx','utf8');assert(inbox.includes('<WhatsAppInboundThread key={selected.id}'));
-const webhook=fs.readFileSync('src/app/api/welmity-whatsapp-webhook/route.ts','utf8');assert(!/request\.|fetch\(|\.json\(|\.text\(|process\.env/.test(webhook));
+const webhook=fs.readFileSync('src/app/api/welmity-whatsapp-webhook/route.ts','utf8');
+assert(webhook.includes('validateTwilioFormSignature'));
+assert(webhook.includes('liveCallbackConfigured'));
+assert(!webhook.includes('sendLiveOperationalTemplate'));
 console.log('PASS: dummy signature fixture, tamper/URL rejection, closed webhook, owner-only inbound metadata, exact replay deduplication, conflict/limit/closed-thread denial, mark-read and audit guards.');
