@@ -37,6 +37,7 @@ const tests=[
  'test-whatsapp-operational-recipients.mjs','test-whatsapp-operations.mjs',
  'test-whatsapp-provider-probe.mjs','test-whatsapp-navigation.mjs','test-whatsapp-register.mjs',
  'test-whatsapp-readiness.mjs','test-whatsapp-live-callbacks.mjs','test-whatsapp-final-live.mjs',
+ 'test-whatsapp-inbound-webhook-hardening.mjs','test-whatsapp-inbound-route.mjs',
  'test-whatsapp-inbound.mjs','test-whatsapp-webhook-security.mjs','test-whatsapp-unknown-contacts-schema.mjs',
  'test-whatsapp-unknown-capture.mjs','test-whatsapp-unknown-review.mjs','test-whatsapp-unknown-contacts-ui.mjs',
  'test-whatsapp-live-usage.mjs','test-whatsapp-live-budget.mjs','test-whatsapp-live-retention.mjs',
@@ -89,6 +90,7 @@ try{
  const mapping=spawnSync('docker',['port',container,'5432/tcp'],{encoding:'utf8',env,timeout:15000});
  assert(mapping.status===0&&mapping.stdout.includes(':55322'),'Expected local Docker QA container on 55322');
  const suite=[
+ ['L10C.5D1 inbound verification recovery SQL','test-whatsapp-inbound-verification-retry-qa.sql',3,false],
  ['Integrated 14-migration chain + L9A regression','test-whatsapp-consolidated-qa.sql',12,true],
  ['L9C.1 dispatch review SQL','test-whatsapp-dispatch-review-qa.sql',1,false],
  ['L9C.2 correlated callback SQL','test-whatsapp-dispatch-correlation-qa.sql',2,false]

@@ -2,7 +2,7 @@ import {verifyLiveInboundTimestamp} from '../../../lib/server/whatsapp-live-inbo
 import {sealInboxText} from '../../../lib/server/whatsapp-live-inbox-crypto';
 import {livePhoneDigest,liveRecipientKeyFingerprint,sealLivePhone} from '../../../lib/admin/whatsapp-live-recipient-crypto';
 import {transaction} from '../../../lib/admin/db';
-import {eventDigest,liveCallbackConfigured,senderDigest,validateTwilioFormSignature} from '../../../lib/server/whatsapp-live-callback-security';
+import {eventDigest,liveCallbackConfigured,readTwilioFormRequest,senderDigest,twilioAccountMatches,validateTwilioFormSignature} from '../../../lib/server/whatsapp-live-callback-security';
 
 export const runtime='nodejs';
 
@@ -17,21 +17,14 @@ function canonicalUrl(req:Request){
  if(incoming.pathname!==expected.pathname||incoming.search)return null;
  return expected.href;
 }
-async function form(req:Request){
- const ct=req.headers.get('content-type')||'';
- if(!ct.toLowerCase().startsWith('application/x-www-form-urlencoded'))return null;
- const length=Number(req.headers.get('content-length')||'0');
- if(!Number.isFinite(length)||length<0||length>32768)return null;
- const raw=await req.text();
- if(raw.length>32768)return null;
- return new URLSearchParams(raw);
-}
 export function GET(){return closed();}
 export async function POST(req:Request){
  if(!liveCallbackConfigured())return closed();
  const url=canonicalUrl(req);if(!url)return closed(400);
- const body=await form(req);if(!body)return closed(415);
+ const parsed=await readTwilioFormRequest(req);if(!parsed.ok)return closed(parsed.status);
+ const body=parsed.params;
  if(!validateTwilioFormSignature(url,body,req.headers.get('x-twilio-signature')))return closed(403);
+ if(!twilioAccountMatches(body))return closed(403);
 
  const sid=body.get('MessageSid')||'';
  const from=body.get('From')||'';
@@ -42,12 +35,6 @@ export async function POST(req:Request){
 
  const captureUnknown=process.env.WELMITY_WHATSAPP_INBOX_CAPTURE==='true' &&
   process.env.WELMITY_WHATSAPP_UNKNOWN_CAPTURE==='true';
- if(captureUnknown){
-  const account=process.env.WELMITY_TWILIO_ACCOUNT_SID?.trim()??'';
-  const names=[...body.keys()];
-  if(!/^AC[0-9a-fA-F]{32}$/.test(account)||body.get('AccountSid')!==account||
-    new Set(names).size!==names.length)return closed(400);
- }
 
  const phone=from.slice('whatsapp:'.length);
  const digest=eventDigest('inbound',body);
@@ -64,7 +51,7 @@ export async function POST(req:Request){
      : await c.query('select welmity_admin.whatsapp_live_ingest_inbox($1,$2,$3,$4,$5,$6,$7,$8,$9) as outcome',
        [sid,digest,blind,phone.slice(-4),n,livePhoneDigest(phone),liveRecipientKeyFingerprint(),sealed?.ciphertext??null,sealed?.fingerprint??null]);
 
-    return ingestion.rows[0]?.outcome==='stored';
+    return ingestion.rows[0]?.outcome;
    }
    await c.query('select welmity_admin.whatsapp_live_ingest_inbound($1,$2,$3,$4,$5)',[
     sid,digest,blind,phone.slice(-4),n
@@ -72,7 +59,7 @@ export async function POST(req:Request){
 
   });
 
-  if(stored===true){
+  if(stored==='stored'||stored==='verification_retry'){
    const verified=await verifyLiveInboundTimestamp(sid,from,to);
    if(verified){
     try{
