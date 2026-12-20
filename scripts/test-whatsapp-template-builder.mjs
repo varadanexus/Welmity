@@ -1,6 +1,6 @@
 // Invoked only by the disposable template integration harness. No live HTTP.
 import assert from 'node:assert/strict';
-import {blank,issues,isForm,content} from '../src/lib/admin/whatsapp-template-builder.ts';
+import {blank,issues,isForm,content,fieldsForBody,variableIds,renderSample} from '../src/lib/admin/whatsapp-template-builder.ts';
 export async function testBuilder({GET,POST,NextRequest,origin,token,pool,tx,account,sid,endpoint,request}){
  const form={...blank(),name:'demo',body:'Welcome {{1}}, your visit is confirmed.',fields:[{label:'Guest',sample:'Sample guest'}]};
  const card={...form,kind:'whatsapp/card',header:'Welcome',footer:'Example',body:'Please confirm your upcoming visit.',fields:[],buttons:[{type:'QUICK_REPLY',title:'Confirm',target:''}]};
@@ -78,12 +78,33 @@ export async function testBuilder({GET,POST,NextRequest,origin,token,pool,tx,acc
  mode='refused';const failed=await run(op(await save('partial')));assert.equal(failed.state,'approval_failed');assert.ok(failed.sid);
  await toggle(false);assert.equal((await send(op(failed))).status,409);await toggle(true);
  mode='ok';const count=creates;assert.equal((await run(op(failed))).sid,failed.sid);assert.equal(creates,count);
- mode='interrupt';const interrupted=await save('interrupt'),approvalCount=submits;
+ const body='Hello {{1}},\n\nYour appointment with {{2}} at {{3}} has been confirmed for {{4}} at {{5}}.\n\nPlease arrive 15 minutes before your scheduled appointment.\n\nThank you,\nTeam WELMITY';
+ const variables={'1':'Alex Morgan','2':'Dr. James','3':'Example Hospital','4':'15 January 2027','5':'10:30 AM'};
+ const fields=['Patient name','Doctor name','Hospital name','Appointment date','Appointment time'].map((label,i)=>({label,sample:variables[i+1]}));
+ const visit={...form,name:'interrupt',body,fields};
+ assert.deepEqual(variableIds(body),[1,2,3,4,5]);assert.deepEqual(issues(visit),[]);
+ assert.deepEqual(content({...blank(),name:'static',body:'Thank you.'},'abc').variables,{});
+ assert.deepEqual(content(form,'abc').variables,{'1':'Sample guest'});
+ assert.deepEqual(fieldsForBody(body+' Updated',fields),fields);
+ const gap=fieldsForBody(body.replace('{{2}}',''),fields);assert.equal(gap[1].sample,'');assert.equal(gap[2],fields[2]);
+ assert.ok(renderSample(visit).includes('Dr. James at Example Hospital'));
+ for(const sample of ['', '   ','a\nb','x'.repeat(121),'{{1}}'])assert.throws(()=>content({...form,fields:[{label:'Guest',sample}]},'abc'));
+ for(const bad of ['{{0}}','{{01}}','{{2}}','{{9999999999}}','{{1}','{{1}} {{1}}'])assert.ok(issues({...form,body:`Hello ${bad}, welcome to the clinic.`}).length);
+ assert.ok(issues({...form,body:'Hello {{1}} your visit is '+ 'x'.repeat(998)}).length);
+ const incomplete=await run({action:'save',form:{...visit,fields:fieldsForBody(body,[])}});
+ assert.equal((await send(op(incomplete))).status,400);
+ const interrupted=await run({...op(incomplete,'save'),form:visit}),approvalCount=submits;
+ assert.deepEqual((await manager()).drafts.find(d=>d.id===interrupted.id).form,visit);
+ mode='interrupt';
  assert.equal((await send(op(interrupted))).status,409);
  const held=(await manager()).drafts.find(d=>d.id===interrupted.id);
+ assert.deepEqual(held.form,visit);
+ assert.deepEqual(templates.get(held.sid),{account_sid:account,sid:held.sid,friendly_name:'interrupt_w'+held.id.replaceAll('-',''),language:'en',variables,types:{'twilio/text':{body}}});
  assert.equal(held.state,'created');assert.ok(held.sid);assert.equal(submits,approvalCount);
  assert.equal((await send(op(held))).status,409);assert.equal(submits,approvalCount);
  await toggle(true);mode='ok';const reservedCount=creates;assert.equal((await run(op(held))).sid,held.sid);assert.equal(creates,reservedCount);
+ assert.deepEqual(approvals.get(held.sid),{name:'interrupt',category:'UTILITY',status:'received',type:'whatsapp'});
+ console.log('PASS: exact five-sample Content payload, saved revision, SID and approval recovery');
  mode='timeout';const unknown=await run(op(await save('timeout')));assert.equal(unknown.state,'create_unknown');assert.equal((await send(op(unknown))).status,409);
  assert.equal((await send(op(unknown,'reconcile'))).status,409);
  assert.equal((await POST(request('POST'))).status,200);

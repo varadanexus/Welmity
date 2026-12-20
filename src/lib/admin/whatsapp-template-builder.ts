@@ -16,8 +16,18 @@ export function isForm(v:unknown):v is Form{
   v.buttons.every(b=>record(b)&&Object.keys(b).length===3&&['QUICK_REPLY','URL','PHONE'].includes(String(b.type))&&typeof b.type==='string'&&str(b.title,40)&&str(b.target,512))&&
   Array.isArray(v.fields)&&v.fields.length<=20&&v.fields.every(f=>record(f)&&Object.keys(f).length===2&&str(f.label,60)&&str(f.sample,120));
 }
-export function renderSample(f:Form){return f.body.replace(/\{\{(\d+)\}\}/g,(_,n)=>f.fields[Number(n)-1]?.sample||`Sample ${n}`)}
+// Never compact gaps in the positional draft model: {{3}} owns slot 3.
+export function variableIds(body:string){
+ const matches=body.matchAll(/(?<!\{)\{\{([1-9]\d?)\}\}(?!\})/g);
+ return [...new Set(Array.from(matches,m=>Number(m[1])).filter(id=>id<=20))].sort((a,b)=>a-b);
+}
+export function fieldsForBody(body:string,fields:Form['fields']){
+ const ids=new Set(variableIds(body));
+ return Array.from({length:Math.max(0,...ids)},(_,i)=>ids.has(i+1)&&fields[i]?fields[i]:{label:'',sample:''});
+}
+export function renderSample(f:Form){return f.body.replace(/\{\{([1-9]\d*)\}\}/g,(token,n)=>f.fields[+n-1]?.sample.trim()?f.fields[+n-1].sample:token)}
 const plain=(s:string)=>!/[{}\x00-\x1f\x7f]| {5}/.test(s);
+export const validSample=(value:string)=>!!value.trim()&&value.length<=120&&plain(value);
 function publicWebsite(s:string){
  try{
   const u=new URL(s);
@@ -33,9 +43,10 @@ export function issues(f:Form){
  if(tokens.length&&(f.body.replace(/\{\{\d+\}\}/g,' ').match(/[\p{L}\p{M}\d]+/gu)?.length??0)<2*tokens.length+1)errors.push(`Include at least ${2*tokens.length+1} words outside the variables.`);
  if(/\}\}[^\p{L}\d]*\{\{/u.test(f.body))errors.push('Place a word between placeholders.');
  if(/[{}\x00-\x09\x0b-\x1f\x7f]| {5}/.test(f.body.replace(/\{\{[1-9]\d*\}\}/g,'')))errors.push('Check placeholder syntax, tabs and repeated spaces.');
+ if(tokens.some(t=>Number(t.slice(2,-2))>20))errors.push('This editor supports {{1}} through {{20}}.');
  if(tokens.length!==f.fields.length||tokens.some((t,i)=>t!==`{{${i+1}}}`))errors.push('Use each variable exactly once, in sequence starting at {{1}}. Remove unused fields.');
- if(/^\s*\{\{|\}\}\s*$|\}\}\s*\{\{/.test(f.body))errors.push('Separate variables with text and do not start or end with a variable.');
- if(f.fields.some(x=>!x.label.trim()||!x.sample.trim()||!plain(x.sample)))errors.push('Give each variable a label and a single-line synthetic sample.');
+ if(/^\s*\{\{|\}\}[^\p{L}\d]*$|\}\}\s*\{\{/u.test(f.body))errors.push('Separate variables with text and do not start or end with a variable.');
+ if(f.fields.some(x=>!x.label.trim()||!validSample(x.sample)))errors.push('Give each variable a label and a single-line fictional sample (1–120 characters).');
  if(new Set(f.fields.map(x=>x.label.trim().toLowerCase())).size!==f.fields.length)errors.push('Use distinct variable labels.');
  if(f.kind==='twilio/text'&&(f.buttons.length||f.header||f.footer))errors.push('Text supports the body only. Select Interactive card for extra components.');
  if(f.kind==='whatsapp/card'&&!f.buttons.length)errors.push('Add at least one card button.');

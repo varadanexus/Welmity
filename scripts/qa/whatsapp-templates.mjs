@@ -24,7 +24,7 @@ const now=new Date().toISOString();
 const items=Array.from({length:14},(_,i)=>({id:String(i),sid:'HX'+'0'.repeat(31)+i.toString(16),name:'Sample '+i,whatsappName:['appointment_reminder','travel_update','welcome_note','callback_confirmation','partner_update'][i]||'notice_'+i,category:i%3?'marketing':'utility',status:['approved','pending','rejected','paused','disabled','approved','approved'][i%7],language:i%2?'hi':'en',kinds:['twilio/quick-reply'],seen:now,revision:1,purpose:i===0?'appointment_coordination':null,detail:{variables:['1'],components:[{kind:'twilio/quick-reply',supported:true,header:'Visit reminder',body:'Hello {{1}}, please confirm your appointment.',footer:'Example only',buttons:[{type:'QUICK_REPLY',title:'Confirm'}],media:0}]}}));
 const browser=await chromium.launch({headless:true});
 try{
- for(const width of [1920,1440,1280,1024,768,390,360]){
+ for(const width of [1920,1440,1280,1262,1024,768,390,360]){
   const page=await browser.newPage({viewport:{width,height:width===390?844:980}}),errors=[];
   page.on('pageerror',e=>errors.push(e.message));page.setDefaultTimeout(4500);
   let sync=0,missing=false,drafts=[],writes=0;
@@ -70,16 +70,16 @@ try{
   assert.equal(await page.locator('.wlt-metrics strong').first().textContent(),String(items.length));
   await page.getByText('Create Template',{exact:true}).click();const dlg=page.locator('dialog');
   await dlg.getByLabel('Template name').fill('visit_reminder');
-  await dlg.getByLabel('Message body').fill('Hello ');await dlg.getByText('Insert Variable').click();await page.waitForTimeout(60);await dlg.getByLabel('Message body').press('End');await page.keyboard.insertText(', please confirm your upcoming visit.');
+  await dlg.getByLabel('Message body').fill('Hello ');await dlg.getByText('Insert Variable').first().click();await page.waitForTimeout(60);await dlg.getByLabel('Message body').press('End');await page.keyboard.insertText(', please confirm your upcoming visit.');
   await shot('builder');await dlg.getByLabel('Local label').fill('Guest');await dlg.getByLabel('Sample value').fill('Sample Guest');await shot('variables');
-  await dlg.getByText('Save Draft').click();await dlg.getByText('Submit for Approval').click();await shot('variable-review');await dlg.getByText('Back',{exact:true}).click();
-  await dlg.getByLabel('Content type').selectOption('whatsapp/card');await dlg.getByText('Remove last variable').click();await dlg.getByLabel('Message body').fill('Please confirm your upcoming visit.');await dlg.getByLabel('Text header').fill('Visit reminder');
+  await dlg.getByText('Save Draft').click();await dlg.getByText('Review & Submit').click();await shot('variable-review');await dlg.getByText('Back',{exact:true}).click();
+  await dlg.getByLabel('Content type').selectOption('whatsapp/card');await dlg.getByLabel('Remove {{1}}').click();await dlg.getByLabel('Message body').fill('Please confirm your upcoming visit.');await dlg.getByLabel('Text header').fill('Visit reminder');
   await dlg.getByText('Quick reply',{exact:true}).click();assert.ok(await dlg.getByText('Website URL',{exact:true}).isDisabled());await dlg.getByLabel('Quick reply title').fill('Confirm');await shot('buttons');
   page.once('dialog',d=>d.dismiss());await page.keyboard.press('Escape');assert.ok(await dlg.isVisible());
   if(await dlg.locator('.wlt-toggle').isVisible()){await dlg.locator('.wlt-toggle').click();await shot('mobile-preview');await dlg.locator('.wlt-toggle').click()}
-  await dlg.getByText('Save Draft').click();await dlg.getByText('Submit for Approval').click();await shot('review');assert.equal(writes,0);
+  await dlg.getByText('Save Draft').click();await dlg.getByText('Review & Submit').click();await shot('review');assert.equal(writes,0);
   await dlg.getByText('Back',{exact:true}).click();await dlg.getByLabel('Close editor').click();await page.getByText('Edit draft',{exact:true}).waitFor();await shot('drafts');
-  await page.getByText('Edit draft',{exact:true}).click();await dlg.getByText('Submit for Approval').click();await dlg.getByText('Confirm submission').click();await dlg.waitFor({state:'detached'});assert.equal(writes,1);
+  await page.getByText('Edit draft',{exact:true}).click();await dlg.getByText('Review & Submit').click();await dlg.getByText('Submit for WhatsApp Approval').click();await dlg.waitFor({state:'detached'});assert.equal(writes,1);
   assert.deepEqual(errors,[]);await page.close();
  }
  console.log('PASS: desktop/mobile manager, pagination, filtering, sync, drawer, preview, keyboard dismissal. Screenshots:',out);
