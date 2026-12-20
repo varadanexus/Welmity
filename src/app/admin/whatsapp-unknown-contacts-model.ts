@@ -1,3 +1,4 @@
+import type {Attachment} from './whatsapp-attachment-cards';
 export type State='pending'|'ignored'|'converted';
 export type Filter=State|'all';
 export type Contact={
@@ -5,7 +6,7 @@ export type Contact={
  conversation_id:string|null;recipient_id:string|null;first_inbound_at:string;last_inbound_at:string;
  inbound_count:number;revision:number;reviewed_at:string|null;converted_at:string|null;review_current:boolean;
 };
-type Message={id:string;text:string|null;contentAvailable:boolean;contentRemoved?:boolean;occurredAt:string};
+type Message={attachments?:Attachment[];id:string;text:string|null;contentAvailable:boolean;contentRemoved?:boolean;occurredAt:string};
 type Event={id:string;event_type:string;revision:number;created_at:string;num_media:number|null};
 export type Snapshot={
  ok:true;control:{inboxEnabled:boolean;captureEnabled:boolean;conversionEnabled:boolean};

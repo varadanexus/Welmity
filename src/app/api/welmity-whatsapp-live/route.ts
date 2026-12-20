@@ -1,3 +1,7 @@
+import {after} from 'next/server';
+import {attachmentsEnabled,readAttachment,storeAttachment} from '../../../lib/server/whatsapp-attachment-storage';
+import {ATTACHMENT_TYPES,validMime} from '../../../lib/server/whatsapp-attachment-crypto';
+import type {PoolClient} from 'pg';
 import {newDispatchCorrelation,correlatedStatusUrl} from '../../../lib/server/whatsapp-live-callback-security';
 
 import {
@@ -149,6 +153,67 @@ async function readConversationAssignees(r:NextRequest){
  });
 }
 
+
+async function attachmentLists(c:PoolClient,ids:string[]){
+ const result=new Map<string,unknown[]>();
+ if(!ids.length||!attachmentsEnabled())return result;
+ const rows=(await c.query(`select a.id,a.message_id,a.mime,a.size_bytes,
+   case when m.content_removed_at is not null or m.created_at<=clock_timestamp()-make_interval(days=>i.retention_days)
+     then 'removed' else a.state end as state,
+   a.attempts<5 and (a.state in ('pending','failed') or (a.state='working' and a.lease_until<clock_timestamp())) as retryable
+   from welmity_admin.whatsapp_live_attachments a
+   join welmity_admin.whatsapp_live_messages m on m.id=a.message_id
+   cross join welmity_admin.whatsapp_live_inbox_control i
+   where i.singleton and i.enabled and a.message_id=any($1::uuid[]) order by a.id`,[ids])).rows;
+ for(const a of rows){
+  const list=result.get(a.message_id)??[];
+  list.push({id:a.id,mime:a.mime,size:a.size_bytes,state:a.state,retryable:a.state!=='removed'&&a.retryable});
+  result.set(a.message_id,list);
+ }
+ return result;
+}
+async function downloadLiveAttachment(r:NextRequest){
+ const id=r.nextUrl.searchParams.get('attachmentId');
+ if(!uuid(id)||!attachmentsEnabled())fail(404,'Attachment unavailable.');
+ const row=await transaction(async c=>{
+  await actor(c,r);
+  return (await c.query(`select a.*,m.provider_message_sid as message_sid,m.conversation_id,m.occurred_at
+    from welmity_admin.whatsapp_live_attachments a join welmity_admin.whatsapp_live_messages m on m.id=a.message_id
+    cross join welmity_admin.whatsapp_live_inbox_control i
+    where a.id=$1 and a.state='ready' and i.singleton and i.enabled and m.content_removed_at is null
+    and m.created_at>clock_timestamp()-make_interval(days=>i.retention_days)`,[id])).rows[0];
+ });
+ if(!row||!validMime(row.mime))fail(404,'Attachment unavailable.');
+ const bytes=await readAttachment(row);
+ const allowed=await transaction(async c=>{
+  await actor(c,r);
+  return (await c.query('select welmity_admin.whatsapp_attachment_audit($1) as ok',[id])).rows[0]?.ok;
+ });
+ if(allowed!==true)fail(403,'Attachment unavailable.');
+ const mime=row.mime as keyof typeof ATTACHMENT_TYPES;
+ const inline=mime.startsWith('image/')&&r.nextUrl.searchParams.get('preview')==='1';
+ return new NextResponse(new Uint8Array(bytes),{headers:{
+  'Content-Type':mime,'Content-Disposition':(inline?'inline':'attachment')+'; filename="WA-'+id+'.'+ATTACHMENT_TYPES[mime]+'"',
+  'Cache-Control':'no-store, private','X-Content-Type-Options':'nosniff','X-Robots-Tag':'noindex, nofollow',
+  'Content-Security-Policy':"default-src 'none'; sandbox",'Referrer-Policy':'no-referrer'
+ }});
+}
+async function retryLiveAttachment(r:NextRequest,b:Record<string,unknown>){
+ if(!uuid(b.attachmentId)||!attachmentsEnabled())fail(404,'Attachment unavailable.');
+ const id=String(b.attachmentId);
+ const row=await transaction(async c=>{
+  await actor(c,r);
+  return (await c.query(`select a.id from welmity_admin.whatsapp_live_attachments a
+    join welmity_admin.whatsapp_live_messages m on m.id=a.message_id cross join welmity_admin.whatsapp_live_inbox_control i
+    where a.id=$1 and i.singleton and i.enabled and m.content_removed_at is null
+    and m.created_at>clock_timestamp()-make_interval(days=>i.retention_days)
+    and a.attempts<5 and (a.state in ('pending','failed') or (a.state='working' and a.lease_until<clock_timestamp()))`,[id])).rows[0];
+ });
+ if(!row)fail(409,'Attachment is no longer eligible for retry.');
+ after(()=>storeAttachment(id));
+ return out({ok:true},202);
+}
+
 async function readLiveInbox(r:NextRequest){
 
  const conversationId=r.nextUrl.searchParams.get('conversationId');
@@ -245,6 +310,7 @@ async function readLiveInbox(r:NextRequest){
 
    hasOlder=rows.length>100;
 
+   const attachments=await attachmentLists(c,rows.slice(0,100).map(m=>m.id));
    messages=rows.slice(0,100).reverse().map(m=>{
     let text:string|null=null;
 
@@ -261,6 +327,7 @@ async function readLiveInbox(r:NextRequest){
 
     return {
      id:m.id,
+     attachments:attachments.get(m.id)??[],
      direction:m.direction,
      text,
      contentAvailable:text!==null,
@@ -532,10 +599,11 @@ async function readUnknownContacts(r:NextRequest){
        and m.conversation_id=e.conversation_id and m.direction='inbound'
       where e.unknown_contact_id=$1 order by m.occurred_at desc,m.id desc limit 101`,[unknownId])).rows;
    hasOlder=rows.length>100;
+   const attachments=await attachmentLists(c,rows.slice(0,100).map(m=>m.id));
    messages=rows.slice(0,100).reverse().map(m=>{
     let text:string|null=null;
     if(m.content_removed_at===null)try{text=openInboxText(m.provider_message_sid,m.body_ciphertext,m.key_fingerprint,'inbound');}catch{}
-    return {id:m.id,text,contentAvailable:text!==null,contentRemoved:m.content_removed_at!==null,occurredAt:m.occurred_at};
+    return {id:m.id,attachments:attachments.get(m.id)??[],text,contentAvailable:text!==null,contentRemoved:m.content_removed_at!==null,occurredAt:m.occurred_at};
    });
    const history=(await c.query(`select e.id,e.event_type,e.revision,e.created_at,e.actor_id,r.num_media
       from welmity_admin.whatsapp_live_unknown_contact_events e
@@ -699,6 +767,7 @@ export async function GET(r:NextRequest){
 
 
  try{
+  if(r.nextUrl.searchParams.get('view')==='attachment')return await downloadLiveAttachment(r);
   if(r.nextUrl.searchParams.get('view')==='dispatch_review')return out(await readDispatchReview(r));
   if(r.nextUrl.searchParams.get('view')==='retention')return out(await readLiveRetention(r));
   if(r.nextUrl.searchParams.get('view')==='budget')return out(await readLiveBudget(r));
@@ -749,6 +818,7 @@ export async function POST(r:NextRequest){
   if(b.action==='save_role_permissions')return await saveLiveRolePermissions(r,b);
   if(b.action==='release_staff_read')return await releaseStaffRead(r,b);
   if(b.action==='unknown_contact')return await mutateUnknownContact(r,b);
+  if(b.action==='retry_attachment')return await retryLiveAttachment(r,b);
 
   if(b.action==='activate'){
    return out(await transaction(async c=>{

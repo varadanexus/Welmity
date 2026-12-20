@@ -1,1 +1,2 @@
-# Welmity
+# WELMITY — Simplified top navigation
+Extract into D:\welmity. Run `node scripts/update-admin-header.mjs` and `npm run typecheck`. Hard refresh. Applies to the shared authenticated shell, including the Command Centre, departmental workspaces, security and account pages. Removes the workspace selector from the markup, updates help text, and expands the search space on desktop. No database, API or permission changes. Compatible with the prior vector icon and sidebar-free home updates.

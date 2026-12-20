@@ -1,0 +1,13 @@
+import fs from 'node:fs';
+import {spawnSync} from 'node:child_process';
+const env=Object.fromEntries(Object.entries(process.env).filter(([k])=>!(/WELMITY|TWILIO|SUPABASE|DATABASE_URL|PGPASSWORD|NETLIFY|API_KEY|AUTH_TOKEN|NODE_OPTIONS/i.test(k))));
+const c='supabase_db_welmity-g11-local';
+const port=spawnSync('docker',['port',c,'5432/tcp'],{encoding:'utf8',env,timeout:15000});
+if(port.status!==0||!port.stdout.includes(':55322'))throw Error('Expected local Docker QA container at port 55322');
+let sql=fs.readFileSync('scripts/test-whatsapp-attachments-qa.sql','utf8').replace(/\r\n/g,'\n');
+sql=sql.replace(/^\\ir \.\.\/supabase\/migrations\/([0-9]{14}_welmity_whatsapp_[a-z_]+\.sql)\s*$/gm,(_,name)=>fs.readFileSync('supabase/migrations/'+name,'utf8'));
+if(/\\ir\b/.test(sql)||!sql.includes('rollback;'))throw Error('Invalid local QA script');
+const r=spawnSync('docker',['exec','-i',c,'psql','-X','-U','supabase_admin','-d','welmity_whatsapp_qa','-v','ON_ERROR_STOP=1'],{input:sql,encoding:'utf8',env,timeout:180000,maxBuffer:4*1024*1024});
+console.log(r.stdout??'');console.log(r.stderr??'');
+if(r.status!==0||r.error)throw Error('Local attachment SQL QA requires review.');
+console.log('PASS: no production database, credentials or providers used.');

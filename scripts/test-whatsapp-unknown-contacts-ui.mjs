@@ -28,5 +28,5 @@ check(parent.includes('sendLock.current||managementLock.current||profileLock.cur
 check(ui.includes('busyLock.current=true;readyLock.current=false;onBusyChange(true)')&&ui.includes('invalidate();setCategory(\'\');setReload'),'mutation lock and fresh snapshot required');
 check(ui.includes('confirm:true')&&ui.includes("v.consentState!=='not_recorded'"),'explicit conversion and no-consent response');
 check(!/\b(?:localStorage|sessionStorage|sendLive|send_freeform)\b/.test(ui)&&!ui.includes('phone_ciphertext'),'no browser persistence or outbound operations');
-check(ui.includes("view:'unknown'")&&ui.includes("action:'unknown_contact'")&&ui.includes('ac.abort()'),'API wiring and abort stale read');
+check(ui.includes("view:'unknown'")&&ui.includes("action:'unknown_contact'")&&ui.includes('poll.stop()'),'API wiring and abort stale read');
 console.log('PASS: L6.8C.2 model and static interaction checks. Browser validation pending.');

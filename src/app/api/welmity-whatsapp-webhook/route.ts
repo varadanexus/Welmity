@@ -1,3 +1,4 @@
+import {mediaDescriptors} from '../../../lib/server/whatsapp-attachment-crypto';
 import {verifyLiveInboundTimestamp} from '../../../lib/server/whatsapp-live-inbound-verification';
 import {sealInboxText} from '../../../lib/server/whatsapp-live-inbox-crypto';
 import {livePhoneDigest,liveRecipientKeyFingerprint,sealLivePhone} from '../../../lib/admin/whatsapp-live-recipient-crypto';
@@ -33,6 +34,8 @@ export async function POST(req:Request){
  if(!/^(SM|MM)[0-9A-Fa-f]{32}$/.test(sid)||!/^whatsapp:\+[1-9]\d{7,14}$/.test(from)||
     to!==process.env.WELMITY_WHATSAPP_FROM?.trim()||!Number.isSafeInteger(n)||n<0||n>10)return closed(400);
 
+ const media=process.env.WELMITY_WHATSAPP_ATTACHMENTS_ENABLED==='true' && process.env.WELMITY_GDRIVE_ENABLED==='true' ? mediaDescriptors(body,sid,body.get('AccountSid')??'',n):[];
+ const attachmentIds:string[]=[];
  const captureUnknown=process.env.WELMITY_WHATSAPP_INBOX_CAPTURE==='true' &&
   process.env.WELMITY_WHATSAPP_UNKNOWN_CAPTURE==='true';
 
@@ -44,14 +47,19 @@ export async function POST(req:Request){
   const stored=await transaction(async c=>{
    if(process.env.WELMITY_WHATSAPP_INBOX_CAPTURE==='true'){
     const text=body.get('Body')||'';
-    const sealed=n===0 && text && Buffer.byteLength(text,'utf8')<=16384 ? sealInboxText(sid,text):null;
+    const sealed=n===0 && text && Buffer.byteLength(text,'utf8')<=16384 ? sealInboxText(sid,text):media.length>0?sealInboxText(sid,text&&Buffer.byteLength(text,'utf8')<=16384?text:'Attachment received'):null;
     const ingestion=captureUnknown
      ? await c.query('select welmity_admin.whatsapp_live_ingest_unknown($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) as outcome',
        [sid,digest,blind,phone.slice(-4),n,livePhoneDigest(phone),liveRecipientKeyFingerprint(),sealLivePhone(phone),sealed?.ciphertext??null,sealed?.fingerprint??null])
      : await c.query('select welmity_admin.whatsapp_live_ingest_inbox($1,$2,$3,$4,$5,$6,$7,$8,$9) as outcome',
        [sid,digest,blind,phone.slice(-4),n,livePhoneDigest(phone),liveRecipientKeyFingerprint(),sealed?.ciphertext??null,sealed?.fingerprint??null]);
 
-    return ingestion.rows[0]?.outcome;
+    const outcome=ingestion.rows[0]?.outcome;
+    if(['stored','unknown_stored','duplicate'].includes(outcome))for(const item of media){
+     const row=(await c.query('select welmity_admin.whatsapp_attachment_enqueue($1,$2,$3,$4) as id',[sid,digest,item.sid,item.mime])).rows[0];
+     if(typeof row?.id==='string')attachmentIds.push(row.id);
+    }
+    return outcome;
    }
    await c.query('select welmity_admin.whatsapp_live_ingest_inbound($1,$2,$3,$4,$5)',[
     sid,digest,blind,phone.slice(-4),n
@@ -76,6 +84,12 @@ export async function POST(req:Request){
   }
  }catch{return closed(503)}
 
+ if(attachmentIds.length){
+  // Durable DB queue survives interruption; retry is owner-authorized and never sends WhatsApp messages.
+  const {after}=await import('next/server');
+  const {storeAttachment}=await import('../../../lib/server/whatsapp-attachment-storage');
+  after(async()=>{for(const id of attachmentIds)await storeAttachment(id);});
+ }
  return new Response('<?xml version="1.0" encoding="UTF-8"?><Response></Response>',{
   status:200,headers:{'Content-Type':'text/xml; charset=utf-8','Cache-Control':'no-store, private','X-Robots-Tag':'noindex, nofollow'}
  });

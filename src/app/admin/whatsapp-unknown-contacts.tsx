@@ -1,9 +1,11 @@
 'use client';
+import {AttachmentCards} from './whatsapp-attachment-cards';
 
 import {useEffect,useRef,useState} from 'react';
 import CommandIcon from './command-icons';
 import Link from 'next/link';
 import {whatsappPageHref} from '../../lib/admin/whatsapp-pages';
+import {InboxReadError,startInboxPolling} from '../../lib/admin/inbox-polling';
 import './whatsapp-unknown-contacts.css';
 
 import {eventLabel,record,reviewAvailability,safeError,snapshot,stateLabel,time,uuid} from './whatsapp-unknown-contacts-model';
@@ -25,8 +27,9 @@ export default function WhatsAppUnknownContacts({onBusyChange}:Props){
  const [notice,setNotice]=useState('');
  const busyLock=useRef(false);
  const readyLock=useRef(false);
+ const stopPolling=useRef<(()=>void)|null>(null);
 
- function invalidate(){readyLock.current=false;setData(null);setLoading(true);setError('');}
+ function invalidate(){stopPolling.current?.();readyLock.current=false;setData(null);setLoading(true);setError('');}
  function refresh(){if(busyLock.current)return;invalidate();setReload(n=>n+1);}
  function changeFilter(next:Filter){
   if(busyLock.current||next===filter)return;
@@ -38,20 +41,30 @@ export default function WhatsAppUnknownContacts({onBusyChange}:Props){
  }
 
  useEffect(()=>{
-  const ac=new AbortController();
   readyLock.current=false;setData(null);setLoading(true);setError('');
   const q=new URLSearchParams({view:'unknown',state:filter});
   if(selected)q.set('unknownId',selected);
-  fetch(endpoint+'?'+q.toString(),{credentials:'same-origin',cache:'no-store',signal:ac.signal})
-   .then(async r=>{
+  const poll=startInboxPolling<Snapshot>({
+   canPoll:()=>document.visibilityState==='visible'&&!busyLock.current,
+   read:async signal=>{
+    const r=await fetch(endpoint+'?'+q.toString(),{credentials:'same-origin',cache:'no-store',signal});
+    if(!r.ok)throw new InboxReadError('Unknown contacts unavailable.',r.status);
     const v:unknown=await r.json();
-    if(!r.ok)throw Error(safeError(v,'Unknown contacts unavailable.'));
-    if(!snapshot(v,selected))throw Error('Invalid unknown contacts response.');
-    if(!ac.signal.aborted){setData(v);readyLock.current=true;}
-   }).catch(e=>{
-    if(!ac.signal.aborted){readyLock.current=false;setError(e instanceof Error?e.message:'Unknown contacts unavailable.');}
-   }).finally(()=>{if(!ac.signal.aborted)setLoading(false);});
-  return()=>{ac.abort();readyLock.current=false;};
+    if(!snapshot(v,selected))throw new InboxReadError('Invalid unknown contacts response.',422);
+    return v;
+   },
+   onResult:v=>{setData(v);readyLock.current=true;setError('');},
+   onError:e=>{
+    readyLock.current=false;
+    if(e instanceof InboxReadError&&[401,403,404,409,422].includes(e.status))setData(null);
+    setError('Live updates interrupted. Review actions are paused until a fresh response arrives.');
+   },
+   onSettled:()=>setLoading(false)
+  });
+  stopPolling.current=poll.stop;
+  document.addEventListener('visibilitychange',poll.wake);
+  window.addEventListener('focus',poll.wake);
+  return()=>{poll.stop();if(stopPolling.current===poll.stop)stopPolling.current=null;readyLock.current=false;document.removeEventListener('visibilitychange',poll.wake);window.removeEventListener('focus',poll.wake);};
  },[filter,selected,reload]);
 
  const current=data?.selected??null;
@@ -141,7 +154,7 @@ export default function WhatsAppUnknownContacts({onBusyChange}:Props){
      <div className="wli-stream">
       {data?.hasOlder&&<p className="wli-system">Showing latest 100 stored inbound messages.</p>}
       {!data?.messages.length&&<div className="wli-empty">No stored text. Media content is not collected.</div>}
-      {data?.messages.map(m=><article key={m.id} className="wli-bubble wli-inbound"><p>{m.contentAvailable?m.text:m.contentRemoved===true?'Content removed under retention policy.':'Message content unavailable.'}</p><footer><time>{time(m.occurredAt)}</time><span>Received</span></footer></article>)}
+      {data?.messages.map(m=><article key={m.id} className="wli-bubble wli-inbound"><p>{m.contentAvailable?m.text:m.contentRemoved===true?'Content removed under retention policy.':'Message content unavailable.'}</p><AttachmentCards items={m.attachments} disabled={!!error||loading||busy}/><footer><time>{time(m.occurredAt)}</time><span>Received</span></footer></article>)}
      </div>
      <div className="wli-composer-placeholder"><strong>Outbound messaging unavailable in this view</strong><p>Unknown contacts have no recorded consent or verified reply window. Conversion alone does not authorize messaging.</p></div>
     </>:<div className="wli-empty"><CommandIcon name="whatsapp" size={42}/><h3>Select an unknown contact</h3><p>Receipt-linked inbound history will appear here.</p></div>}

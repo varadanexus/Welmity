@@ -1,9 +1,11 @@
 'use client';
+import {AttachmentCards,type Attachment} from './whatsapp-attachment-cards';
 
-import {useEffect,useState,useRef} from 'react';
+import {useEffect,useLayoutEffect,useState,useRef} from 'react';
 import Link from 'next/link';
 import CommandIcon from './command-icons';
 import {whatsappPageHref} from '../../lib/admin/whatsapp-pages';
+import {InboxReadError,startInboxPolling} from '../../lib/admin/inbox-polling';
 import './whatsapp-live-inbox.css';
 import WhatsAppCustomerProfile from './whatsapp-customer-profile';
 import WhatsAppConversationManager from './whatsapp-conversation-manager';
@@ -34,6 +36,7 @@ type Message={
  text:string|null;
  contentAvailable:boolean;
  contentRemoved?:boolean;
+ attachments?:Attachment[];
  occurredAt:string;
  outcome:string|null;
  providerStatus:string|null;
@@ -113,6 +116,13 @@ export default function WhatsAppLiveInbox(){
  const managementLock=useRef(false);
  const profileLock=useRef(false);
  const [profileActive,setProfileActive]=useState(false);
+ const [detailsOpen,setDetailsOpen]=useState(false);
+ const [lastSynced,setLastSynced]=useState(0);
+ const [showJump,setShowJump]=useState(false);
+ const streamRef=useRef<HTMLDivElement>(null);
+ const followLatest=useRef(true);
+ const lastMessage=useRef('');
+ const stopPolling=useRef<(()=>void)|null>(null);
 
  function profileInteraction(value:boolean){
   profileLock.current=value;
@@ -145,44 +155,57 @@ export default function WhatsAppLiveInbox(){
 
  useEffect(()=>{
   if(view!=='conversations')return;
-  const ac=new AbortController();
   setLoading(true);
-  setData(null);
-  setError('');
 
   const query=new URLSearchParams({view:'inbox'});
   if(selected)query.set('conversationId',selected);
-
-  fetch(endpoint+'?'+query.toString(),{
-   credentials:'same-origin',
-   cache:'no-store',
-   signal:ac.signal
-  }).then(async r=>{
-   const v=await r.json();
-
-   if(!r.ok)
-    throw Error(v.error??'Live inbox unavailable.');
-
-   if(!v.inbox||!v.control||!v.transport||
-      !Array.isArray(v.conversations)||
-      !Array.isArray(v.messages))
-    throw Error('Invalid inbox response.');
-
-   if(!ac.signal.aborted){
-    setData(v);
-    setOffset(Date.parse(v.serverTime)-Date.now());
-   }
-  }).catch(e=>{
-   if(!ac.signal.aborted)
-    setError(e instanceof Error?e.message:'Inbox unavailable.');
-  }).finally(()=>{
-   if(!ac.signal.aborted)setLoading(false);
+  const poll=startInboxPolling<Snapshot>({
+   canPoll:()=>document.visibilityState==='visible'&&!sendLock.current&&!managementLock.current&&!profileLock.current&&!unknownLock.current,
+   read:async signal=>{
+    const r=await fetch(endpoint+'?'+query.toString(),{credentials:'same-origin',cache:'no-store',signal});
+    if(!r.ok)throw new InboxReadError('Inbox refresh unavailable (HTTP '+r.status+').',r.status);
+    const v=await r.json();
+    if(!v.inbox||!v.control||!v.transport||!Array.isArray(v.conversations)||
+       !Array.isArray(v.messages)||v.conversationId!==(selected||null)||!Number.isFinite(Date.parse(v.serverTime)))
+     throw new InboxReadError('Invalid inbox response.',422);
+    return v;
+   },
+   onResult:v=>{setData(v);setError('');setLastSynced(Date.now());setOffset(Date.parse(v.serverTime)-Date.now());},
+   onError:e=>{
+    // Never retain private data after an authorization/identity/disabled-inbox failure.
+    if(e instanceof InboxReadError&&[401,403,404,409,422].includes(e.status))setData(null);
+    setError('Live updates interrupted. Sending is paused until a fresh inbox response arrives.');
+   },
+   onSettled:()=>setLoading(false)
   });
-
-  return()=>ac.abort();
+  document.addEventListener('visibilitychange',poll.wake);
+  window.addEventListener('focus',poll.wake);
+  stopPolling.current=poll.stop;
+  return()=>{poll.stop();if(stopPolling.current===poll.stop)stopPolling.current=null;document.removeEventListener('visibilitychange',poll.wake);window.removeEventListener('focus',poll.wake);};
  },[selected,reload,view]);
 
- const current=data?.conversations.find(c=>c.id===selected);
+ const current=data?.conversationId===selected?data.conversations.find(c=>c.id===selected):undefined;
+ const newest=data?.conversationId===selected?data.messages.at(-1)?.id??'':'';
+ useLayoutEffect(()=>{
+  followLatest.current=true;lastMessage.current='';setShowJump(false);
+ },[selected,view]);
+ useLayoutEffect(()=>{
+  const el=streamRef.current;
+  if(!el||!current)return;
+  if(followLatest.current){el.scrollTop=el.scrollHeight;setShowJump(false);}
+  else if(newest&&lastMessage.current&&newest!==lastMessage.current)setShowJump(true);
+  lastMessage.current=newest;
+ },[current?.id,newest,data?.messages.length]);
+ function handleStreamScroll(){
+  const el=streamRef.current;
+  if(!el)return;
+  followLatest.current=el.scrollHeight-el.scrollTop-el.clientHeight<64;
+  if(followLatest.current)setShowJump(false);
+ }
+ function jumpToLatest(){
+  const el=streamRef.current;
+  if(el){followLatest.current=true;el.scrollTop=el.scrollHeight;setShowJump(false);}
+ }
  const clock=now+offset;
  const left=remaining(current?.last_verified_inbound_at??null,clock);
 
@@ -236,7 +259,7 @@ export default function WhatsAppLiveInbox(){
   canDispatch&&data?.templates.some(t=>t.purpose===purpose)
  );
 
- function refresh(){setReload(n=>n+1);}
+ function refresh(){stopPolling.current?.();setLoading(true);setReload(n=>n+1);}
 
  function unknownInteraction(value:boolean){
   unknownLock.current=value;
@@ -250,6 +273,8 @@ export default function WhatsAppLiveInbox(){
    setDraft('');setPurpose('');setMode('freeform');
   }
   setData(null);setLoading(true);
+  stopPolling.current?.();
+  setDetailsOpen(false);
   setView(next);
  }
 
@@ -265,10 +290,13 @@ export default function WhatsAppLiveInbox(){
      !window.confirm('Discard the unsent message?'))return;
 
   if(id!==selected){
+   stopPolling.current?.();
+   setLoading(true);
    setDraft('');
    setPurpose('');
    setSendNotice('');
    setMode('freeform');
+   setDetailsOpen(false);
   }
 
   setSelected(id);
@@ -358,17 +386,17 @@ export default function WhatsAppLiveInbox(){
  }
 
 
- return <section className="wc-home wk-overview wcom wwa wli">
+ return <section className={'wc-home wk-overview wcom wwa wli '+(view==='conversations'?'wli-known':'wli-unknown')}>
   <div className="wc-page-heading">
    <div>
     <span className="wc-kicker">WELMITY · COMMUNICATIONS</span>
     <h1>WhatsApp Inbox</h1>
-    <p>Live customer conversations and service coordination.</p>
+    <p>Live conversations and service coordination.</p>
    </div>
    <div className="wwa-actions">
     <Link href={whatsappPageHref('whatsapp-operations')}
      className="wa-secondary" prefetch={false} aria-disabled={unknownBusy}
-     onClick={e=>{if(unknownLock.current)e.preventDefault();}}>Operations Control</Link>
+     onClick={e=>{if(unknownLock.current||sendLock.current||managementLock.current||profileLock.current)e.preventDefault();else if((draft.trim()||purpose)&&!window.confirm('Discard the unsent message?'))e.preventDefault();}}>Operations Control</Link>
     {view==='conversations'&&<button type="button" className="wa-secondary"
      disabled={loading||sending||managing||profileActive} onClick={manualRefresh}>Refresh</button>}
    </div>
@@ -379,6 +407,10 @@ export default function WhatsAppLiveInbox(){
     disabled={sending||managing||profileActive||unknownBusy} onClick={()=>switchInboxView('conversations')}>Conversations</button>
    <button type="button" aria-pressed={view==='unknown'}
     disabled={sending||managing||profileActive||unknownBusy} onClick={()=>switchInboxView('unknown')}>Unknown contacts</button>
+   {view==='conversations'&&<span className={'wli-sync '+(error?'wli-sync-error':'')} role="status">
+    <span aria-hidden="true" className="wli-sync-dot"/>
+    {error?'Connection interrupted':sending||managing||profileActive?'Updates paused':lastSynced?'Auto-updates on':'Connecting'}
+   </span>}
   </div>
 
   {view==='unknown'?<WhatsAppUnknownContacts onBusyChange={unknownInteraction}/>:<>
@@ -413,7 +445,7 @@ export default function WhatsAppLiveInbox(){
     messaging remain unavailable until authorized activation.
    </div>}
 
-  <div className="wli-layout">
+  <div className={'wli-layout'+(detailsOpen?' wli-with-details':'')+(current?' wli-has-selection':'')}>
    <aside className="wli-sidebar">
     <div className="wli-sidebar-heading">
      <h2>Conversations</h2>
@@ -469,16 +501,21 @@ export default function WhatsAppLiveInbox(){
     {current?<>
 
      <header className="wli-chat-header">
+      <button type="button" className="wli-back wa-secondary" onClick={()=>selectConversation('')} disabled={sending||managing||profileActive}>Back</button>
       <div>
        <h2>{current.reference}</h2>
        <p>WhatsApp · •••• {current.phone_suffix}</p>
       </div>
       <span className={'wwa-status '+(windowOpen?'wwa-open':'wwa-closed')}>
-       {windowOpen?'Service window open':'Service window closed'}
+       {windowOpen?'Open · '+countdown(left):'Window closed'}
       </span>
+      <button type="button" className="wa-secondary wli-settings-toggle" aria-controls="wli-customer-details" aria-expanded={detailsOpen}
+       disabled={sending||managing||profileActive} onClick={()=>setDetailsOpen(open=>!open)}>
+       {detailsOpen?'Hide details':'Details'}
+      </button>
      </header>
 
-     <div className="wli-stream" aria-label="Messages">
+     <div className="wli-stream" aria-label="Messages" ref={streamRef} onScroll={handleStreamScroll}>
       {data?.hasOlder&&
        <p className="wli-system">Showing the latest 100 messages.</p>}
 
@@ -489,6 +526,7 @@ export default function WhatsAppLiveInbox(){
        <article key={m.id}
         className={'wli-bubble wli-'+m.direction}>
         <p>{m.contentAvailable?m.text:m.contentRemoved===true?'Content removed under retention policy.':'Message content unavailable.'}</p>
+        <AttachmentCards items={m.attachments} disabled={!!error||loading||sending||managing||profileActive}/>
         <footer>
          <time>{time(m.occurredAt)}</time>
          <span className={'wli-delivery wli-status-'+delivery(m)}>
@@ -498,12 +536,9 @@ export default function WhatsAppLiveInbox(){
        </article>
       )}
      </div>
+     {showJump&&<button type="button" className="wli-jump" onClick={jumpToLatest}>Jump to latest ↓</button>}
 
      <div className="wli-composer">
-      <div className="wli-compose-heading">
-       <strong>Message composer</strong>
-       <span>Live delivery</span>
-      </div>
 
       <div className="wli-compose-tabs">
        <button type="button"
@@ -536,8 +571,6 @@ export default function WhatsAppLiveInbox(){
         onChange={e=>setDraft(e.target.value)}
        />
 
-       <small>{draft.length} / 1600 characters</small>
-
       </>:<>
        <select
         aria-label="Approved operational template"
@@ -566,7 +599,7 @@ export default function WhatsAppLiveInbox(){
       </Link>}
 
       <div className="wli-compose-footer">
-       <small>Provider charges may apply.</small>
+       <small>{mode==='freeform'?draft.length+' / 1600 · ':''}Provider charges may apply.</small>
 
        <button type="button"
         className="wli-send"
@@ -589,8 +622,8 @@ export default function WhatsAppLiveInbox(){
     </div>}
    </section>
 
-   <aside className="wli-details">
-    <h2>Customer details</h2>
+   <aside className="wli-details" id="wli-customer-details" hidden={!detailsOpen}>
+    <div className="wli-details-heading"><h2>Customer details</h2><button type="button" className="wa-secondary" disabled={sending||managing||profileActive} onClick={()=>setDetailsOpen(false)} aria-label="Close customer details">Close</button></div>
 
     {current&&data&&<WhatsAppConversationManager
      key={current.id}
