@@ -55,10 +55,10 @@ export async function uploadOutbound(actor:Actor,id:string,conversation:string,m
  });
 }
 
-export async function cleanupOutbound(actor:Actor){
+export async function cleanupOutbound(actor:Actor,metadataOnly=false){
  // Load only on the owner maintenance path; no public/scheduled execution.
  const {outboundTrashEnabled,trashOutboundOrphan}=await import('./whatsapp-attachment-storage');
- const allow=outboundTrashEnabled(),lease=randomUUID();
+ const allow=!metadataOnly&&outboundTrashEnabled(),lease=randomUUID();
  const row=await transaction(async c=>{
   await actor(c);
   return (await c.query('select * from welmity_admin.whatsapp_outbound_cleanup_claim($1,$2)',[lease,allow])).rows[0];

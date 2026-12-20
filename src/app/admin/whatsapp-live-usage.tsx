@@ -40,9 +40,9 @@ export default function WhatsAppLiveUsage({reloadKey}:{reloadKey:number}){
   {error&&<p role="alert" className="wa-error">{error}</p>}
   {loading&&<p role="status">Loading usage ledger…</p>}
   <div className="wusage-kpis">
-   <article><span>Today’s reservations (IST)</span><strong>{count(today?.total)} / {count(data?.dailyLimit)}</strong><small>All outcomes consume a reservation</small></article>
-   <article><span>Today’s remaining policy capacity</span><strong>{data&&today?count(Math.max(0,data.dailyLimit-today.total)):'—'}</strong><small>Not permission to send</small></article>
-   <article><span>Database outbound flags</span><strong>{data?data.outboundEnabled&&data.realContactsEnabled?'Enabled':'OFF':'—'}</strong><small>Recipient cap: {count(data?.recipientDailyLimit)} / day</small></article>
+   <article><span>Today’s reservations (IST)</span><strong>{count(today?.total)}{data?.dailyLimitEnabled?' / '+count(data.dailyLimit):''}</strong><small>All outcomes consume a reservation</small></article>
+   <article><span>Today’s remaining policy capacity</span><strong>{data&&today?data.dailyLimitEnabled?count(Math.max(0,data.dailyLimit-today.total)):'No application limit':'—'}</strong><small>Not permission to send</small></article>
+   <article><span>Database outbound flags</span><strong>{data?data.outboundEnabled&&data.realContactsEnabled?'Enabled':'OFF':'—'}</strong><small>Recipient cap: {data?.recipientLimitEnabled?count(data.recipientDailyLimit)+' / day':data?'No application limit':'—'}</small></article>
    <article><span>Actual provider charges</span><strong>Not connected</strong><small>No invoice or billing lookup</small></article>
   </div>
 

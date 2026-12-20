@@ -4,7 +4,7 @@ import {liveUsageSql} from '../src/lib/admin/whatsapp-live-usage-query.ts';
 import {countKeys,usageFromRows,validUsage,usagePeriod,scenarioCost,parseScenarioRate,shiftDay} from '../src/lib/admin/whatsapp-live-usage-model.ts';
 const pass=t=>console.log('PASS: '+t);
 const today='2026-12-31';
-const rows=Array.from({length:31},(_,i)=>({date:shiftDay(today,i-30),today,as_of:new Date('2026-12-31T12:00:00Z'),daily_limit:25,recipient_daily_limit:3,outbound_enabled:false,real_contacts_enabled:false,...Object.fromEntries(countKeys.map(k=>[k,0]))}));
+const rows=Array.from({length:31},(_,i)=>({date:shiftDay(today,i-30),today,as_of:new Date('2026-12-31T12:00:00Z'),daily_limit:25,recipient_daily_limit:3,daily_limit_enabled:true,recipient_limit_enabled:true,outbound_enabled:false,real_contacts_enabled:false,...Object.fromEntries(countKeys.map(k=>[k,0]))}));
 assert.equal(usagePeriod(usageFromRows(rows),'month').counts.total,0);
 assert.equal(usagePeriod(usageFromRows(rows),'month').days.length,31);
 pass('zero ledger with full 31-day calendar');

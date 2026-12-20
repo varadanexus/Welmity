@@ -27,6 +27,7 @@ function expand(source){
 }
 const inboundSql=expand(inbound.replace(boundary,''));
 const outboundSql=expand(outbound);
+const controlsSql=process.argv.includes('--operations')?expand(read('scripts/test-whatsapp-operations-control-qa.sql')):'';
 if(!included.has(migration))throw Error('Missing L11A migration in QA');
 
 // Compare durable schema metadata and WhatsApp/fixture data across fresh psql
@@ -60,6 +61,7 @@ do $$ begin
  then raise exception 'L11A migration not installed inside QA transaction'; end if;
  raise notice 'ATTACHMENT_QA: outbound complete';
 end $$;
+${controlsSql}
 rollback;
 `);
 const after=snapshot();
@@ -81,3 +83,8 @@ console.log(`Inbound attachment QA: ${inboundPasses.length}/25 passed.`);
 console.log(`Outbound attachment QA: ${outboundPasses.length}/35 passed (L11A migration included).`);
 console.log(`Combined attachment QA: ${inboundPasses.length+outboundPasses.length}/60 passed.`);
 console.log('Rollback verified against pre-run schema and fixture data in a fresh local Docker session.');
+if(controlsSql){
+ const checks=log.split('\n').filter(line=>line.startsWith('NOTICE:  OPERATIONS_QA: '));
+ if(checks.length!==12||new Set(checks).size!==12)throw Error('Incomplete Operations Control SQL QA');
+ console.log('Operations Control SQL QA: 12/12 passed.');
+}

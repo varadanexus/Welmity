@@ -5,14 +5,17 @@ import assert from 'node:assert/strict';
 const container='supabase_db_welmity-g11-local',base='welmity_whatsapp_qa';
 const nonce=randomBytes(6).toString('hex'),db='welmity_waqa_corr_'+nonce;
 const root=process.cwd(),children=new Set();
-const args=d=>['exec','-i',container,'psql','-X','-qAt','-U','supabase_admin','-d',d,'-v','ON_ERROR_STOP=1'];
+const env=Object.fromEntries(Object.entries(process.env).filter(([k])=>/^(path|pathext|systemroot|windir|comspec|temp|tmp|home|userprofile)$/i.test(k)));
+const host=process.platform==='win32'?'npipe:////./pipe/docker_engine':'unix:///var/run/docker.sock';
+const local=['--host',host];
+const args=d=>[...local,'exec','-i',container,'psql','-X','-qAt','-U','supabase_admin','-d',d,'-v','ON_ERROR_STOP=1'];
 function sql(d,q){
- const p=spawnSync('docker',args(d),{input:q,encoding:'utf8',timeout:120000,maxBuffer:1024*1024});
+ const p=spawnSync('docker',args(d),{input:q,env,encoding:'utf8',timeout:120000,maxBuffer:1024*1024});
  if(p.status!==0)throw Error('Local SQL failed: '+String(p.stderr||p.error).slice(0,1000));
  return p.stdout.trim();
 }
 function client(){
- const p=spawn('docker',args(db),{stdio:'pipe'});children.add(p);
+ const p=spawn('docker',args(db),{env,stdio:'pipe'});children.add(p);
  let stdout='',stderr='',closed=false;
  p.stdout.on('data',x=>stdout+=x.toString());p.stderr.on('data',x=>stderr+=x.toString());p.stdin.on('error',()=>{});
  const done=new Promise(resolve=>{p.on('close',code=>{closed=true;children.delete(p);resolve({code,stdout,stderr})});p.on('error',e=>{closed=true;children.delete(p);resolve({code:-1,stdout,stderr:String(e)})})});
@@ -26,6 +29,8 @@ async function waiting(name){
 function migration(suffix){const names=fs.readdirSync(root+'/supabase/migrations').filter(n=>/^\d{14}_/.test(n)&&n.endsWith(suffix));if(names.length!==1)throw Error('Expected one migration: '+suffix);return fs.readFileSync(root+'/supabase/migrations/'+names[0],'utf8')}
 let created=false;
 try{
+ const port=spawnSync('docker',[...local,'port',container,'5432/tcp'],{env,encoding:'utf8',timeout:5000});
+ assert(port.status===0&&port.stdout?.split(/\r?\n/).some(line=>line.endsWith(':55322')),'Expected local Docker QA container at port 55322');
  assert.equal(sql(base,"select (current_database()='welmity_whatsapp_qa' and not exists(select 1 from welmity_admin.whatsapp_live_release_control where outbound_enabled or inbound_enabled or real_contacts_enabled) and not exists(select 1 from welmity_admin.whatsapp_live_callback_control where inbound_enabled or status_enabled) and not exists(select 1 from welmity_admin.whatsapp_live_inbox_control where enabled or freeform_enabled) and not exists(select 1 from welmity_admin.whatsapp_live_dispatch) and not exists(select 1 from welmity_admin.whatsapp_live_recipients) and to_regclass('welmity_admin.whatsapp_live_dispatch_review_events') is null)::text;"),'true','Clean local QA required');
  const review=migration('_welmity_whatsapp_dispatch_review.sql'),correlation=migration('_welmity_whatsapp_dispatch_correlation.sql');
  sql('postgres','create database '+db+' template '+base+';');created=true;
@@ -51,6 +56,38 @@ try{
  assert.equal(sql(db,'select count(*) from welmity_admin.whatsapp_live_dispatch_callback_events;'),'1');
  console.log('PASS: callback and delayed response serialized; authoritative delivery preserved');
  assert.equal(sql(db,"select (not outbound_enabled and not inbound_enabled and not real_contacts_enabled)::text from welmity_admin.whatsapp_live_release_control where singleton;"),'true');
+ if(process.argv.includes('--operations')){
+  const prerequisites=['_welmity_whatsapp_unknown_contacts.sql','_welmity_whatsapp_unknown_capture.sql',
+   '_welmity_whatsapp_retention_plan.sql','_welmity_whatsapp_content_removal.sql','_welmity_whatsapp_inbound_verification_retry.sql',
+   '_welmity_whatsapp_attachments.sql','_welmity_whatsapp_inbox_seen.sql','_welmity_whatsapp_monthly_budget.sql',
+   '_welmity_whatsapp_outbound_media.sql','_welmity_whatsapp_operations_control.sql'];
+  sql(db,'begin;\n'+prerequisites.map(migration).join('\n')+'\ncommit;');
+  sql(db,`update welmity_admin.whatsapp_live_release_control set outbound_enabled=true,real_contacts_enabled=true,daily_limit=2,recipient_daily_limit=2 where singleton;
+   update welmity_admin.whatsapp_live_recipients set consent_state='granted',consent_source='written_consent' where id='${recipient}';
+   select set_config('welmity.whatsapp_actor','${owner}',false);
+   select welmity_admin.whatsapp_live_save_budget(date_trunc('month',now() at time zone 'Asia/Kolkata')::date,0,100,1,1);`);
+  const actor=`select set_config('welmity.whatsapp_actor','${owner}',false);`;
+  async function compete(label,code,count){
+   const winner=randomUUID();
+   const first=client();first.send(actor+'\nbegin;\n'+insert(winner,randomBytes(32).toString('hex'))+"\nselect 'LIMIT_READY';");await first.ready('LIMIT_READY');
+   const last=client(),lastName='qa_limit_'+nonce+'_'+label;
+   last.end("\\set VERBOSITY verbose\nset application_name='"+lastName+"';set statement_timeout='20s';\n"+actor+'\n'+insert(randomUUID(),randomBytes(32).toString('hex')));
+   await waiting(lastName);first.end('commit;');
+   assert.equal((await first.done).code,0);
+   const denied=await last.done;assert.notEqual(denied.code,0);assert.match(denied.stderr,new RegExp(code));
+   assert.equal(sql(db,'select count(*) from welmity_admin.whatsapp_live_dispatch;'),String(count));
+   sql(db,`update welmity_admin.whatsapp_live_dispatch set outcome='failed' where request_id='${winner}';`);
+   console.log('PASS: competing reservation saw the committed '+label+' usage and was denied at the enabled cap');
+  }
+  sql(db,'update welmity_admin.whatsapp_live_release_control set recipient_limit_enabled=false where singleton;');
+  await compete('global','PWO04',2);
+  sql(db,'update welmity_admin.whatsapp_live_release_control set daily_limit_enabled=false,recipient_limit_enabled=true,recipient_daily_limit=3 where singleton;');
+  await compete('recipient','PWO05',3);
+  sql(db,`update welmity_admin.whatsapp_live_release_control set recipient_limit_enabled=false where singleton;
+   ${actor}
+   select welmity_admin.whatsapp_live_save_budget(date_trunc('month',now() at time zone 'Asia/Kolkata')::date,1,4,1,1);`);
+  await compete('monthly','PWB05',4);
+ }
  console.log('PASS: no live dispatch or provider requests');
 }catch(e){console.error('QA stopped: '+String(e?.message??e));process.exitCode=1;}
 finally{

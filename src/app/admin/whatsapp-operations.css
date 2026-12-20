@@ -1,3 +1,18 @@
+.woc{display:grid;gap:16px;color:#12334a}
+.woc-tabs{display:flex;gap:6px;overflow-x:auto;border-bottom:1px solid #dce6ea;padding:4px 0}
+.woc-tabs a{padding:10px 12px;white-space:nowrap;text-decoration:none;color:#23485e;border-radius:8px}
+.woc-tabs a[aria-current]{background:#e2f3f2;color:#075e61;font-weight:700}
+.woc-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));gap:12px}
+.woc-grid h2{font-size:1rem;margin:0 0 8px}.woc small,.woc-grid label{display:block}.woc-grid input{max-width:100%}
+.woc-state{display:inline-block;padding:3px 8px;border-radius:12px;margin-bottom:6px;font-size:.85rem}
+.woc-state.green{background:#ddf5e6;color:#175e37}.woc-state.amber{background:#fff1cb;color:#714900}.woc-state.red{background:#fbe5e5;color:#8f2525}.woc-state.grey{background:#edf1f4;color:#425565}
+.woc .wk-panel label.woc-switch{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 0;border-bottom:1px solid #e4ecef}
+.woc .wk-panel .woc-switch input[role=switch]{appearance:none;box-sizing:border-box;flex:none;width:42px;min-width:42px;height:24px;min-height:24px;margin:0;padding:0;border:1px solid #687f8c;border-radius:16px;background:#8498a4;cursor:pointer}
+.woc-switch input::before{content:'';display:block;width:16px;height:16px;border-radius:50%;margin:3px;background:white}.woc .wk-panel .woc-switch input[role=switch]:checked{background:#087f83}.woc-switch input:checked::before{transform:translateX(17px)}
+.woc .wk-panel .woc-switch input[role=switch]:focus-visible{outline:2px solid #075e61;outline-offset:3px}
+.woc-actions{display:flex;align-items:center;flex-wrap:wrap;gap:10px;margin-top:12px}.woc-actions span{margin-right:auto}
+.woc-dialog{max-width:min(540px,90vw);max-height:85vh;border:1px solid #dce6ea;border-radius:16px;padding:24px}.woc-dialog::backdrop{background:#0b223a80}
+.woc-skeleton{border-radius:12px;padding:24px;background:#edf4f7}.woc-audit{max-height:24rem;overflow:auto}.woc-audit li{padding:8px 0}.woc summary{cursor:pointer;font-weight:650;padding:8px}
 .wwa-operations-banner{display:flex;align-items:center;justify-content:space-between;gap:20px;background:linear-gradient(110deg,#0e344e,#0c6269);color:#fff;border-radius:12px;padding:22px;margin-bottom:16px}
 .wwa-operations-banner h2{color:white;font-size:22px;margin:0 0 8px}
 .wwa-operations-banner p{margin:0;color:#d8edee;font-size:12px;max-width:650px}

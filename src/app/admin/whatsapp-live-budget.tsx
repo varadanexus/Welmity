@@ -6,7 +6,7 @@ import './whatsapp-live-usage.css';
 const money=(n:number|null)=>n===null?'—':(n/10000).toLocaleString('en-IN',{style:'currency',currency:'INR',minimumFractionDigits:2,maximumFractionDigits:4});
 const input=(n:number|null)=>n===null?'':String(n/10000);
 const url='/api/welmity-whatsapp-live';
-export default function WhatsAppLiveBudget({reloadKey}:{reloadKey:number}){
+export default function WhatsAppLiveBudget({reloadKey,enforced=true}:{reloadKey:number;enforced?:boolean}){
  const [data,setData]=useState<BudgetSnapshot|null>(null),[cap,setCap]=useState(''),[template,setTemplate]=useState(''),[freeform,setFreeform]=useState('');
  const [loading,setLoading]=useState(true),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState(''),[reload,setReload]=useState(0);
  const lock=useRef(false),mounted=useRef(false);
@@ -28,7 +28,7 @@ export default function WhatsAppLiveBudget({reloadKey}:{reloadKey:number}){
   if(!window.confirm('Save this estimated reservation budget for '+data.month.slice(0,7)+'? This does not activate messaging or limit actual provider charges.'))return;
   lock.current=true;setBusy(true);setError('');setNotice('');
   try{
-   const r=await fetch(url,{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'save_budget',month:data.month,revision:data.revision,cap:cu,template:tu,freeform:fu})});
+   const r=await fetch(url,{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'save_budget',month:data.month,revision:data.revision,cap:cu,template:tu,freeform:fu,confirm:true})});
    const v=await r.json();
    if(!mounted.current)return;
    if(!r.ok||v.ok!==true||!Number.isInteger(v.revision)){setData(null);setError(typeof v.error==='string'?v.error:'Budget save not confirmed. Refresh first.');return;}
@@ -37,7 +37,7 @@ export default function WhatsAppLiveBudget({reloadKey}:{reloadKey:number}){
   finally{lock.current=false;if(mounted.current)setBusy(false);}
  }
  const disabled=loading||busy||!data;
- const status=data?budgetStatus(data):'—';
+  const status=data?(enforced?budgetStatus(data):'No application limit'):'—';
  return <section className="wk-panel wusage" id="whatsapp-live-budget">
   <div className="wwa-heading-row"><div><h2>Monthly reservation budget</h2><p>Estimated outbound allocation in INR. Actual provider charges are not measured or capped.</p></div><button type="button" className="wa-secondary" disabled={busy||loading} onClick={()=>{setNotice('');setReload(n=>n+1)}}>Refresh budget</button></div>
   {error&&<p className="wa-error" role="alert">{error}</p>}{notice&&<p className="wwa-success" role="status">{notice}</p>}{loading&&<p role="status">Loading budget…</p>}
@@ -45,15 +45,15 @@ export default function WhatsAppLiveBudget({reloadKey}:{reloadKey:number}){
    <article><span>Current IST month</span><strong>{data?.month.slice(0,7)??'—'}</strong><small>{status}</small></article>
    <article><span>Estimated budget</span><strong>{money(data?.cap??null)}</strong></article>
    <article><span>Estimated reserved</span><strong>{money(data?.used??null)}</strong><small>{data?data.templates+data.freeforms:'—'} total attempts</small></article>
-   <article><span>Estimated remaining</span><strong>{money(data&&data.cap!==null&&data.used!==null?Math.max(0,data.cap-data.used):null)}</strong></article>
+    <article><span>Estimated remaining</span><strong>{enforced?money(data&&data.cap!==null&&data.used!==null?Math.max(0,data.cap-data.used):null):'No application limit'}</strong></article>
   </div>
-  {data&&data.cap!==null&&data.used!==null&&data.cap>0&&<div className="wusage-bar-track" role="progressbar" aria-label="Estimated monthly budget consumed" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.min(100,Math.round(data.used/data.cap*100))}><div className="wusage-bar" style={{width:Math.min(100,data.used/data.cap*100)+'%',background:status==='Warning'||status==='Limit reached'?'#ac6c15':undefined}}/></div>}
+   {enforced&&data&&data.cap!==null&&data.used!==null&&data.cap>0&&<div className="wusage-bar-track" role="progressbar" aria-label="Estimated monthly budget consumed" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.min(100,Math.round(data.used/data.cap*100))}><div className="wusage-bar" style={{width:Math.min(100,data.used/data.cap*100)+'%',background:status==='Warning'||status==='Limit reached'?'#ac6c15':undefined}}/></div>}
   {data&&(status==='Warning'||status==='Limit reached'||status==='Paused'||status==='Not configured')&&<p role="status">{status==='Warning'?'At least 80% of the estimated monthly allocation has been reserved.':status==='Limit reached'?'Remaining allocation cannot cover another reservation.':status==='Paused'?'Budget paused. New reservations are blocked.':'Configure this month’s budget before making any new live reservation.'}</p>}
   <form onSubmit={e=>{e.preventDefault();void save()}} className="wwa-operations-form">
    <label>Monthly allocation (₹)<input inputMode="decimal" maxLength={12} value={cap} onChange={e=>setCap(e.target.value)} disabled={disabled} placeholder="0 to pause"/></label>
    <label>Template assumption (₹)<input inputMode="decimal" value={template} maxLength={10} disabled={disabled||rateLocked} onChange={e=>setTemplate(e.target.value)} placeholder="Positive rate"/></label>
    <label>Free-form assumption (₹)<input inputMode="decimal" value={freeform} maxLength={10} disabled={disabled||rateLocked} onChange={e=>setFreeform(e.target.value)} placeholder="Positive rate"/></label>
-   <button type="submit" className="wwa-primary" disabled={disabled||!changed||cu===null||tu===null||fu===null}>Save budget</button>
+    <div><button type="submit" className="wwa-primary" disabled={disabled||!changed||cu===null||tu===null||fu===null}>Save budget</button> <button type="button" className="wa-secondary" disabled={disabled||!changed} onClick={()=>{if(data){setCap(input(data.cap));setTemplate(input(data.template));setFreeform(input(data.freeform));}}}>Cancel</button>{changed&&<small>Unsaved changes</small>}</div>
   </form>
   <p className="wcom-muted">Every new reservation, including failed and uncertain attempts, counts against this monthly allocation. Previous reservations this month are counted using these assumptions. Rates lock after a policy is saved and the month has reservations. A new IST month requires a new policy. Already reserved/in-flight attempts are not cancelled by a budget change. Taxes, inbound traffic, OTP, rental and other charges are excluded.</p>
  </section>

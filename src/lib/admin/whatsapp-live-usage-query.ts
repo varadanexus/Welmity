@@ -17,7 +17,8 @@ export const liveUsageSql=`with bounds as (
  group by d.dispatch_day
 )
 select (b.today-n.day_offset)::text as date,b.today::text as today,
- statement_timestamp() as as_of, c.daily_limit,c.recipient_daily_limit,c.outbound_enabled,c.real_contacts_enabled,
+ statement_timestamp() as as_of, c.daily_limit,c.recipient_daily_limit,c.daily_limit_enabled,c.recipient_limit_enabled,
+ (c.master_enabled and c.outbound_enabled) as outbound_enabled,c.real_contacts_enabled,
  coalesce(g.total,0)::int as total,coalesce(g.template,0)::int as template,coalesce(g.freeform,0)::int as freeform,
  coalesce(g.reserved,0)::int as reserved,coalesce(g.accepted,0)::int as accepted,coalesce(g.failed,0)::int as failed,
  coalesce(g.uncertain,0)::int as uncertain,coalesce(g.provider_linked,0)::int as provider_linked,coalesce(g.delivered_read,0)::int as delivered_read

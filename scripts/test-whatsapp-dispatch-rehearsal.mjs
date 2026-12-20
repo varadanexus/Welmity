@@ -54,5 +54,5 @@ for(const phrase of ["check(provider_requests=0)","check(data_class='rehearsal')
 assert(!/grant update|grant delete|security definer/i.test(sql));
 const src=fs.readFileSync('src/lib/admin/whatsapp-dispatch-db.ts','utf8');assert(!/\bfetch\s*\(|decrypt|sendMessage|api\.twilio|MessagingServiceSid/i.test(src.replace(/\/\/[^\n]*/g,'')));
 const route=fs.readFileSync('src/app/api/welmity-admin/route.ts','utf8');assert(route.includes("if(m==='whatsapp-dispatch-rehearsal'){if(!a.is_owner||a.must_change_password)fail(403,'Owner access required.');"));assert(route.includes("if(result.event)await log(c,a.id,result.event,'whatsapp',result.target);"));
-assert(fs.readFileSync('src/app/admin/whatsapp-operations.tsx','utf8').includes('<WhatsAppDispatchRehearsal reloadKey={reload}/>'));
+assert(fs.readFileSync('src/app/admin/whatsapp-rehearsal-controls.tsx','utf8').includes('<WhatsAppDispatchRehearsal reloadKey={reload}/>'));
 console.log('PASS: owner/development guards, strict fictional dispatch fields, policy and consent revisions, archived/withdrawn denial, key/security prerequisites, daily IST/recipient/lifetime limits, accepted/rejected/unknown all consume capacity, persisted exact replay/conflict, no replay audit write, append-only RLS and no provider transport. Mock database only.');

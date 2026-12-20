@@ -1,84 +1,73 @@
 'use client';
 import {useEffect,useRef,useState} from 'react';
-import Link from 'next/link';
-import {operationalPurposeList,validPlannedLimits,type OperationsSnapshot,type OperationalPurpose,type PreparationMode} from '../../lib/admin/whatsapp-operations-types';
+import {featureNames,messagingKeys,limitKeys,validSettings,budgetRestriction,type Feature,type Release,type Settings} from '../../lib/admin/whatsapp-live-controls';
+import type {BudgetSnapshot} from '../../lib/admin/whatsapp-live-budget-model';
 import {whatsappPageHref} from '../../lib/admin/whatsapp-pages';
-import './whatsapp-operations.css';
-import WhatsAppLiveDispatchReview from './whatsapp-live-dispatch-review';
-import WhatsAppLiveRolePermissions from './whatsapp-live-role-permissions';
-import WhatsAppLiveRetention from './whatsapp-live-retention';
+import WhatsAppRehearsalControls from './whatsapp-rehearsal-controls';
 import WhatsAppLiveBudget from './whatsapp-live-budget';
 import WhatsAppLiveUsage from './whatsapp-live-usage';
-import WhatsAppTemplateChecks from './whatsapp-template-checks';
-import WhatsAppWebhookSecurity from './whatsapp-webhook-security';
-import WhatsAppDispatchRehearsal from './whatsapp-dispatch-rehearsal';
-import WhatsAppReleaseReviewPanel from './whatsapp-release-review';
-const endpoint='/api/welmity-admin';
-const time=(v:string|null)=>v?new Date(v).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'}):'—';
+import WhatsAppLiveRetention from './whatsapp-live-retention';
+import WhatsAppLiveDispatchReview from './whatsapp-live-dispatch-review';
+import WhatsAppLiveRolePermissions from './whatsapp-live-role-permissions';
+import './whatsapp-operations.css';
+
+const tabs={overview:'Overview',messaging:'Messaging Controls',limits:'Limits & Budget',templates:'Templates',attachments:'Attachments & Storage',security:'Security & Compliance',activity:'Activity & Audit',advanced:'Advanced & Diagnostics'};
+type Tab=keyof typeof tabs;
+const labels={master_enabled:'Master live messaging',inbound_enabled:'Inbound messaging',outbound_enabled:'Outbound messaging (turn off to pause)',freeform_enabled:'Free-form messaging',template_enabled:'Approved template messaging',inbound_attachments_enabled:'Inbound attachments',outbound_attachments_enabled:'Outbound attachments',daily_limit_enabled:'Enforce global daily limit',recipient_limit_enabled:'Enforce recipient daily limit',budget_enabled:'Enforce monthly budget'};
+const keyFeatures:Partial<Record<keyof Settings,Feature>>={inbound_enabled:'inbound',outbound_enabled:'outbound',freeform_enabled:'freeform',template_enabled:'template',inbound_attachments_enabled:'inboundMedia',outbound_attachments_enabled:'outboundMedia'};
+const endpoint='/api/welmity-whatsapp-live';
+const time=(v:string|null)=>v?new Date(v).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'})+' IST':'No evidence recorded';
+const cost=(v:number|null)=>v===null?'Not configured':(v/10000).toLocaleString('en-IN',{style:'currency',currency:'INR',maximumFractionDigits:4});
+type State={effective:boolean;enabled:boolean;configured:boolean;deploymentEnabled:boolean;reasons:string[]};
+type Snapshot={control:Release;features:Record<Feature,State>;budget:BudgetSnapshot;dayReset:string;monthReset:string;retentionDays:number;callbackStatus:boolean;callbackConfigured:boolean;providerConfigured:boolean;driveConfigured:boolean;driveEnabled:boolean;trashEnabled:boolean;
+ metrics:{dailyUsed:number;lastInbound:string|null;lastOutbound:string|null;lastFreeform:string|null;lastTemplate:string|null;lastInboundMedia:string|null;lastOutboundMedia:string|null;uploadIssues:number;stagingCandidates:number;pausedToday:number};
+ templates:{purpose:string;mapped:boolean;verified:boolean;verifiedAt:string|null}[];errors:{type:string;status:string;at:string}[]};
+type Entry={id:string;actor:string;setting:string;previous:unknown;value:unknown;at:string;revision:number;outcome:string};
+const selected=():Tab=>{const tab=new URLSearchParams(location.search).get('section');return tab&&Object.hasOwn(tabs,tab)?tab as Tab:'overview'};
+const settings=(c:Release):Settings=>{const {revision,real_contacts_enabled,...rest}=c;return rest;};
+async function request(view:string,signal:AbortSignal){const r=await fetch(endpoint+'?view='+view,{cache:'no-store',signal});const v=await r.json();if(!r.ok)throw Error(v.error??'Live operations unavailable.');return v;}
+
 export default function WhatsAppOperations(){
- const [data,setData]=useState<OperationsSnapshot|null>(null),[loading,setLoading]=useState(true),[busy,setBusy]=useState(false),[reload,setReload]=useState(0),[error,setError]=useState(''),[notice,setNotice]=useState('');
- const [daily,setDaily]=useState('0'),[recipient,setRecipient]=useState('1'),[purpose,setPurpose]=useState<OperationalPurpose>('enquiry_acknowledgement'),[sid,setSid]=useState('');
- const lock=useRef(false),mounted=useRef(false);
- useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;}},[]);
- useEffect(()=>{
-  const ac=new AbortController();setLoading(true);setData(null);
-  fetch(endpoint+'?module=whatsapp-operational-control',{cache:'no-store',credentials:'same-origin',signal:ac.signal}).then(async r=>{
-   if(!r.ok)throw Error();const v=await r.json();
-   if(typeof v.available!=='boolean'||v.liveEnabled!==false||v.incomingEnabled!==false||v.realContactsEnabled!==false||v.transportReady!==false||!Array.isArray(v.templates))throw Error();
-   if(!ac.signal.aborted){setData(v);if(v.policy){setDaily(String(v.policy.planned_daily_limit));setRecipient(String(v.policy.planned_recipient_limit));}}
-  }).catch(()=>{if(!ac.signal.aborted)setError('Operational controls unavailable. No activation is possible.');}).finally(()=>{if(!ac.signal.aborted)setLoading(false);});
-  return()=>ac.abort();
- },[reload]);
- const policy=data?.policy,preparing=policy?.mode==='preparation',blocked=loading||busy||!data?.available||!policy;
- const chosen=data?.templates.find(t=>t.purpose===purpose);
- const validLimit=daily!==''&&recipient!==''&&validPlannedLimits(Number(daily),Number(recipient));
- const changed=Number(daily)!==policy?.planned_daily_limit||Number(recipient)!==policy?.planned_recipient_limit;
- async function act(body:Record<string,unknown>,success:string){
-  if(blocked||lock.current)return;
-  lock.current=true;setBusy(true);setError('');setNotice('');
-  try{
-   const r=await fetch(endpoint,{method:'POST',cache:'no-store',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
-   const v=await r.json();if(!mounted.current)return;
-   if(!r.ok||v.ok!==true){setError(typeof v.error==='string'?v.error:'Request rejected. Refresh first.');setData(null);return;}
-   setNotice(success);setSid('');setData(null);setLoading(true);setReload(n=>n+1);
-  }catch{if(mounted.current){setError('Result not confirmed. Refresh before retrying.');setData(null);}}
-  finally{lock.current=false;if(mounted.current)setBusy(false);}
+ const [tab,setTab]=useState<Tab>('overview'),[data,setData]=useState<Snapshot|null>(null),[draft,setDraft]=useState<Settings|null>(null),[reload,refresh]=useState(0),[error,setError]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false),[audit,setAudit]=useState<Entry[]|null>(null),[auditError,setAuditError]=useState(false),[rehearsal,setRehearsal]=useState(false);
+ const dialog=useRef<HTMLDialogElement>(null);
+ useEffect(()=>{const sync=()=>setTab(selected());sync();window.addEventListener('popstate',sync);return()=>window.removeEventListener('popstate',sync);},[]);
+ useEffect(()=>{const ac=new AbortController();request('operations',ac.signal).then((v:Snapshot)=>{if(!ac.signal.aborted){if(!validSettings(settings(v.control)))throw Error('Invalid live controls snapshot.');setData(v);setDraft(settings(v.control));}}).catch(e=>{if(!ac.signal.aborted)setError(e.message);});return()=>ac.abort();},[reload]);
+ useEffect(()=>{if(tab!=='activity')return;const ac=new AbortController();setAuditError(false);request('configuration_audit',ac.signal).then(v=>{if(!ac.signal.aborted)setAudit(v);}).catch(()=>{if(!ac.signal.aborted)setAuditError(true);});return()=>ac.abort();},[tab,reload]);
+ const dirty=!!(data&&draft&&JSON.stringify(draft)!==JSON.stringify(settings(data.control)));
+ const change=<K extends keyof Settings,>(k:K,v:Settings[K])=>setDraft(s=>s&&({...s,[k]:v}));
+ function readAgain(){setError('');setData(null);refresh(n=>n+1);}
+ async function mutate(action:Record<string,unknown>){
+  if(busy)return;setBusy(true);setError('');setNotice('');
+  try{const r=await fetch(endpoint,{method:'POST',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify(action)});const v=await r.json();if(!r.ok)throw Error(v.error??'Change rejected.');
+   const results:Record<string,string>={empty:'No eligible staged upload.',cleanup_deferred:'Staging key removed. Drive trash disabled.',cleanup_no_file:'Staging cleared; no Drive file was reserved.'};
+   setNotice(action.action==='save_controls'?'Live settings saved.':results[v.result]??'Cleanup not confirmed. Review storage state before retrying.');readAgain();
+  }catch(e){setError(e instanceof Error?e.message:'Result unavailable. Refresh before retrying.');}finally{setBusy(false);}
  }
- function save(mode:PreparationMode,d:number,r:number){if(policy)void act({action:'whatsapp-operational-policy-save',mode,dailyLimit:d,recipientLimit:r,revision:policy.revision},mode==='locked'?'Preparation locked. Planned daily limit reset to zero.':'Preparation policy saved. Live messaging is still OFF.')}
- const mapped=data?.available?data.templates.filter(t=>t.mapped).length:null;
- return <section className="wc-home wk-overview wcom wwa wwa-operations">
-  <div className="wc-page-heading"><div><h1>Operations Control</h1><p>Prepare the operational channel separately from test conversations and authentication OTP.</p></div><button type="button" className="wa-secondary" disabled={busy||loading} onClick={()=>{setError('');setNotice('');setReload(n=>n+1)}}>Refresh</button></div>
-  <section className="wwa-operations-banner"><div><h2>Live messaging</h2><p>Master activation is locked by the application and database until operational safety gates are implemented and approved.</p></div><div className="wwa-operations-off"><span className="wwa-switch" role="switch" aria-checked={false} aria-disabled="true" aria-label="Live messaging master switch"><span/></span><strong>OFF · Locked</strong></div></section>
-  {notice&&<p className="wwa-success" role="status">{notice}</p>}{error&&<p className="wa-error" role="alert">{error}</p>}{loading&&<p role="status">Loading operational controls…</p>}{data?.available===false&&<p role="alert">Operational migration is missing or the interlock is invalid. Live messaging remains unavailable.</p>}
-  <div className="wwa-operations-metrics"><article className="wk-panel"><span>Preparation</span><strong>{policy?(preparing?'Open':'Locked'):'—'}</strong></article><article className="wk-panel"><span>Planned daily send ceiling</span><strong>{policy?.planned_daily_limit??'—'}</strong></article><article className="wk-panel"><span>Mapped operational templates</span><strong>{mapped??'—'} / {operationalPurposeList.length}</strong></article><article className="wk-panel"><span>Live-release verified templates</span><strong>{data?.available?'0':'—'}</strong></article></div>
-  <div className="wwa-operations-grid">
-   <section className="wk-panel"><div className="wwa-heading-row"><h2>Preparation policy</h2><span className="wwa-operations-pill">{preparing?'Preparation open':'Locked'}</span></div>
-    <p>Set proposed manual dispatch limits for a future approved release. These values do not authorize delivery or guarantee a cost ceiling.</p>
-    <div className="wwa-filters"><label>Planned sends per day<input type="number" min={0} max={25} step={1} value={daily} disabled={blocked||!preparing} onChange={e=>setDaily(e.target.value)}/></label><label>Planned sends per recipient / day<input type="number" min={1} max={3} step={1} value={recipient} disabled={blocked||!preparing} onChange={e=>setRecipient(e.target.value)}/></label></div>
-    <div className="wwa-actions">{preparing?<><button type="button" className="wwa-primary" disabled={blocked||!validLimit||!changed} onClick={()=>save('preparation',Number(daily),Number(recipient))}>Save planned limits</button><button type="button" className="wa-secondary" disabled={blocked} onClick={()=>save('locked',0,1)}>Lock preparation</button></>:<button type="button" className="wwa-primary" disabled={blocked} onClick={()=>save('preparation',0,1)}>Open preparation</button>}</div>
-    <p className="wcom-muted">Opening preparation permits metadata configuration only. Locking preparation resets the daily limit to zero and preserves mappings.</p>
-    <small>Last update: {policy?.updated_at?time(policy.updated_at)+' IST':'—'}</small>
-   </section>
-   <section className="wk-panel"><h2>Release requirements</h2><dl className="wcom-readiness"><div><dt>Existing OTP metadata</dt><dd><Link prefetch={false} className="wcom-link" href={whatsappPageHref('whatsapp-settings')}>Twilio Settings →</Link></dd></div><div><dt>Real-recipient directory and consent</dt><dd><Link prefetch={false} className="wcom-link" href={whatsappPageHref('whatsapp-recipients')}>Rehearsal only →</Link></dd></div><div><dt>Operational template approval verification</dt><dd><a href="#operational-template-verification" className="wcom-link">Review metadata ↓</a></dd></div><div><dt>Authenticated inbound webhook</dt><dd><a href="#operational-webhook-security" className="wcom-link">Closed · Security lab ↓</a></dd></div><div><dt>Outbound dispatch and receipt processing</dt><dd><a href="#dispatch-rehearsal" className="wcom-link">OFF · Rehearsal ↓</a></dd></div><div><dt>Billing / activation approval</dt><dd><a href="#whatsapp-release-review" className="wcom-link">Release review ↓</a></dd></div></dl></section>
-  </div>
-  <section className="wk-panel"><div className="wwa-heading-row"><h2>Operational template mappings</h2><Link href={whatsappPageHref('whatsapp-templates')} prefetch={false} className="wcom-link">Test templates →</Link></div>
-   <p>Map an existing provider Content SID to an operational purpose. Mapping is not provider approval. The authentication template and synthetic test catalogue cannot be reused as operational approval evidence.</p>
-   <div className="wwa-operations-table"><table><thead><tr><th>Purpose</th><th>Mapped Content reference</th><th>Provider verification</th><th>Updated (IST)</th><th>Action</th></tr></thead><tbody>{operationalPurposeList.map(p=>{const t=data?.templates.find(x=>x.purpose===p.key);return <tr key={p.key}><td><strong>{p.title}</strong><small>{p.description}</small></td><td>{t?t.mapped?'HX…'+t.sid_suffix:'Not mapped':'—'}</td><td><span className="wwa-operations-pill">{t?.mapped?'See metadata check':'Not checked'}</span></td><td>{time(t?.updated_at??null)}</td><td><button type="button" className="wa-secondary" disabled={blocked||!preparing||!t?.mapped} onClick={()=>t&&void act({action:'whatsapp-operational-template-clear',purpose:p.key,revision:t.revision},'Mapping cleared. No provider changes made.')}>Clear</button></td></tr>})}</tbody></table></div>
-   <form className="wwa-operations-form" onSubmit={e=>{e.preventDefault();if(chosen&&preparing&&data?.otpTemplateSeparated)void act({action:'whatsapp-operational-template-map',purpose,contentSid:sid,revision:chosen.revision},'Template mapped as unverified. No provider changes made.')}}>
-    <label>Operational purpose<select value={purpose} disabled={blocked||!preparing} onChange={e=>{setPurpose(e.target.value as OperationalPurpose);setSid('')}}>{operationalPurposeList.map(p=><option key={p.key} value={p.key}>{p.title}</option>)}</select></label>
-    <label>Existing provider Content SID<input value={sid} disabled={blocked||!preparing} onChange={e=>setSid(e.target.value)} placeholder="HX followed by 32 hexadecimal characters" maxLength={34} autoComplete="off" spellCheck={false}/></label>
-    <button type="submit" className="wwa-primary" disabled={blocked||!preparing||!chosen||!data?.otpTemplateSeparated||!/^HX[0-9a-fA-F]{32}$/.test(sid)}>Save unverified mapping</button>
-   </form>
-   <p className="wcom-muted">Only use an existing intended operational Content SID. Do not create a paid resource or enter an OTP template, credentials, real phone number, clinical information or message text.</p>
-  </section>
-  <WhatsAppLiveUsage reloadKey={reload}/>
-  <WhatsAppLiveBudget reloadKey={reload}/>
-  <WhatsAppLiveRetention reloadKey={reload}/>
-  <WhatsAppLiveDispatchReview reloadKey={reload}/>
-  <WhatsAppLiveRolePermissions reloadKey={reload}/>
-  <WhatsAppTemplateChecks reloadKey={reload}/>
-  <WhatsAppWebhookSecurity reloadKey={reload}/>
-  <WhatsAppDispatchRehearsal reloadKey={reload}/>
-  <WhatsAppReleaseReviewPanel reloadKey={reload}/>
+ function toggle(k:typeof messagingKeys[number]|typeof limitKeys[number]){const f=keyFeatures[k],state=f&&data?.features[f];return <label key={k} className="woc-switch"><span><strong>{labels[k]}</strong>{state&&<small>{state.effective?'Effective now':state.reasons.join(' · ')}</small>}</span><input type="checkbox" role="switch" checked={draft![k]} onChange={e=>change(k,e.target.checked)}/></label>;}
+ const save=<div className="woc-actions"><span>{dirty?'Unsaved changes':'No unsaved changes'}</span><button className="wa-secondary" type="button" disabled={!dirty||busy} onClick={()=>data&&setDraft(settings(data.control))}>Cancel changes</button><button className="wwa-primary" type="button" disabled={!dirty||!validSettings(draft)||busy} onClick={()=>dialog.current?.showModal()}>Review and save</button></div>;
+ const observed=(f:Feature)=>data?.metrics[({inbound:'lastInbound',outbound:'lastOutbound',freeform:'lastFreeform',template:'lastTemplate',inboundMedia:'lastInboundMedia',outboundMedia:'lastOutboundMedia'} as const)[f]]??null;
+ return <section className="wc-home wk-overview wcom wwa woc">
+  <header className="wc-page-heading"><div><span className="wc-kicker">WELMITY · LIVE OPERATIONS</span><h1>WhatsApp Operations Control</h1><p>Production messaging, storage and dispatch policy. Authentication messages are managed separately.</p></div><button className="wa-secondary" disabled={busy} onClick={()=>{if(!dirty||window.confirm('Discard unsaved changes?'))readAgain();}}>Refresh</button></header>
+  <nav aria-label="Operations sections" className="woc-tabs">{(Object.keys(tabs) as Tab[]).map(k=><a key={k} href={whatsappPageHref('whatsapp-operations')+'&section='+k} aria-current={tab===k?'page':undefined} onClick={e=>{if(e.metaKey||e.ctrlKey||e.shiftKey||e.altKey)return;e.preventDefault();history.pushState(null,'',e.currentTarget.href);setTab(k);}}>{tabs[k]}</a>)}</nav>
+  {error&&<p className="wa-error" role="alert">{error}</p>}{notice&&<p className="wwa-success" role="status">{notice}</p>}
+  {!data&&!error&&<div className="woc-skeleton" role="status">Loading live controls…</div>}
+  {data&&draft&&<>
+   {tab==='overview'&&<><div className="woc-grid">
+    <article className="wk-panel"><h2>Live messaging</h2><strong>{!data.control.master_enabled?'Disabled':Object.values(data.features).some(f=>f.effective)?'Enabled · see channel status':'Restricted'}</strong><p>{data.metrics.pausedToday} authenticated inbound deliveries suppressed today</p></article>
+    {(Object.keys(featureNames) as Feature[]).map(f=>{const s=data.features[f],v=observed(f);return <article className="wk-panel" key={f}><h2>{featureNames[f]}</h2><strong className={'woc-state '+(!s.configured?'grey':!s.effective?'red':v?'green':'amber')}>{!s.configured?'Not configured':!s.effective?'Restricted':v?'Operational evidence':'Enabled · unverified'}</strong><small>Last observed: {time(v)}</small>{s.reasons.length>0&&<small>{s.reasons.join(' · ')}</small>}</article>;})}
+    <article className="wk-panel"><h2>Twilio</h2><p>Outbound: {data.providerConfigured?'Configured':'Not configured'} · Webhooks: {data.callbackConfigured?'Configured':'Not configured'}. No live probe.</p></article>
+    <article className="wk-panel"><h2>Google Shared Drive</h2><p>{!data.driveEnabled?'Disabled by deployment configuration':data.driveConfigured?'Configured · no live probe':'Not configured'}</p></article>
+    <article className="wk-panel"><h2>Daily reservations</h2><strong>{data.metrics.dailyUsed} / {data.control.daily_limit_enabled?data.control.daily_limit:'No application limit'}</strong><small>Resets {time(data.dayReset)}</small></article>
+    <article className="wk-panel"><h2>Monthly estimate</h2><strong>{cost(data.budget.used)}</strong><small>Remaining: {!data.control.budget_enabled?'No application limit':cost(data.budget.cap===null||data.budget.used===null?null:Math.max(0,data.budget.cap-data.budget.used))}</small><small>{budgetRestriction(data.budget,data.control.budget_enabled,'freeform')}</small></article>
+   </div><article className="wk-panel"><h2>Recent dispatch issues</h2>{data.errors.length?data.errors.map((e,i)=><p key={i}>{time(e.at)} · {e.type} · {e.status}</p>):<p>No failed or uncertain dispatches found.</p>}</article></>}
+   {tab==='messaging'&&<section className="wk-panel"><h2>Production messaging</h2><p>Turning off the master switch pauses new outbound sends and inbound ingestion. Authenticated inbound events are acknowledged without storing their content and are not replayed. Existing history, status callbacks, provider media grants and OTP are unaffected.</p>{messagingKeys.map(toggle)}{save}</section>}
+   {tab==='limits'&&<><section className="wk-panel"><h2>Application limits</h2>{limitKeys.map(toggle)}<div className="woc-grid"><label>Global dispatches per day<input type="number" min={1} max={100000} value={draft.daily_limit||''} onChange={e=>change('daily_limit',Number(e.target.value))}/></label><label>Dispatches per recipient per day<input type="number" min={1} max={10000} value={draft.recipient_daily_limit||''} onChange={e=>change('recipient_daily_limit',Number(e.target.value))}/></label></div><p>{data.metrics.dailyUsed} used · {data.control.daily_limit_enabled?`${Math.max(0,data.control.daily_limit-data.metrics.dailyUsed)} remaining`:'No application limit'} · Daily reset {time(data.dayReset)}</p><p>Monthly reset {time(data.monthReset)}. All reservations remain priced. With a limit disabled: usage tracking active; provider restrictions still apply. Provider charges can continue without an application budget ceiling.</p>{save}</section><WhatsAppLiveBudget reloadKey={reload} enforced={data.control.budget_enabled}/><details><summary>Reservation usage dashboard</summary><WhatsAppLiveUsage reloadKey={reload}/></details></>}
+   {tab==='templates'&&<section className="wk-panel"><h2>Approved operational templates</h2><p>Stored approval evidence, not a new provider verification. Authentication templates are separate.</p><ul>{data.templates.map(t=><li key={t.purpose}>{t.purpose.replaceAll('_',' ')} · {t.verified&&t.mapped?'Verified':t.mapped?'Mapped, not verified':'Not mapped'} · {time(t.verifiedAt)}</li>)}</ul></section>}
+   {tab==='attachments'&&<section className="wk-panel"><h2>Shared Drive storage</h2><p>Inbound: {data.features.inboundMedia.effective?'Enabled':data.features.inboundMedia.reasons.join(' · ')}. Outbound: {data.features.outboundMedia.effective?'Enabled':data.features.outboundMedia.reasons.join(' · ')}.</p><p>Encrypted at rest. Inbound: WhatsApp / Attachments / year / month / conversation. Outbound: WhatsApp / Attachments / outbound / year / month / conversation.</p><p>Inbound: JPEG, PNG, WebP, PDF up to 4 MiB. Outbound: JPEG, PNG and PDF up to 4 MiB; static transparent 512×512 WebP stickers under 100 KB.</p><p>Retention: {data.retentionDays} days. History access remains permission-checked; provider links are scoped, temporary and not shown here.</p><p>{data.metrics.uploadIssues} working or failed uploads · {data.metrics.stagingCandidates} staging candidates. Drive trash: {data.trashEnabled?'Enabled by deployment; cleanup blocked here':'Disabled'}. Permanent deletion is unavailable.</p><button className="wa-secondary" disabled={busy||data.trashEnabled} onClick={()=>{if(window.confirm('Clear one eligible staging record? Sent history and Drive trash are not changed.'))void mutate({action:'cleanup_outbound_upload',metadataOnly:true});}}>Clean one eligible staging record</button><p>Drive: {data.driveEnabled&&data.driveConfigured?'Configured; last storage evidence '+time(data.metrics.lastInboundMedia??data.metrics.lastOutboundMedia):'Not available'}</p></section>}
+   {tab==='security'&&<><section className="wk-panel"><h2>Production safeguards</h2><ul><li>Active owner session required to change live settings; sign in again within 10 minutes using your normal authentication and MFA policy.</li><li>Twilio signature and Account SID checks required; configuration {data.callbackConfigured?'present':'unavailable'}. Status callback gate: {data.callbackStatus?'enabled':'disabled'}.</li><li>Recipient consent, verified free-form service window, idempotency and unresolved dispatch protection remain enforced.</li><li>Encrypted storage, scoped five-minute provider media grants, {data.retentionDays}-day retention and configuration audit.</li><li>Infrastructure logging: Not verified.</li></ul></section><details><summary>Role permissions</summary><WhatsAppLiveRolePermissions reloadKey={reload}/></details></>}
+   {tab==='activity'&&<><section className="wk-panel"><h2>Configuration audit</h2>{auditError?<p role="alert">Audit unavailable.</p>:!audit?<p role="status">Loading audit…</p>:audit.length===0?<p>No changes recorded yet.</p>:<ul className="woc-audit">{audit.map(a=><li key={a.id}><strong>{a.setting.replaceAll('_',' ')}</strong> · {JSON.stringify(a.previous)} → {JSON.stringify(a.value)}<small>{a.actor} · {time(a.at)} · Revision {a.revision} · {a.outcome}</small></li>)}</ul>}</section><WhatsAppLiveDispatchReview reloadKey={reload}/></>}
+   {tab==='advanced'&&<><section className="wk-panel"><h2>Diagnostics</h2><p>Live configuration revision: {data.control.revision}. Deployment gates, legacy real-contact release and callback authorization remain independent of EMS preferences.</p><p>Inbound gateway checks the signed envelope before pause handling. This view does not issue provider requests.</p></section><details><summary>Retention diagnostics</summary><WhatsAppLiveRetention reloadKey={reload}/></details><details onToggle={e=>setRehearsal(e.currentTarget.open)}><summary>Legacy preparation and rehearsal</summary>{rehearsal&&<WhatsAppRehearsalControls/>}</details></>}
+   <dialog ref={dialog} className="woc-dialog"><h2>Apply live settings?</h2><p>Changes take effect for new admissions. Disabling limits or increasing values can increase charges. Turning off inbound means messages received during the pause will not reach the inbox.</p><ul>{Object.entries(draft).filter(([k,v])=>settings(data.control)[k as keyof Settings]!==v).map(([k,v])=><li key={k}>{k.replaceAll('_',' ')}: {String(settings(data.control)[k as keyof Settings])} → {String(v)}</li>)}</ul><div className="woc-actions"><button className="wa-secondary" onClick={()=>dialog.current?.close()}>Back</button><button className="wwa-primary" onClick={()=>{dialog.current?.close();void mutate({action:'save_controls',revision:data.control.revision,settings:draft,confirm:true});}}>Confirm changes</button></div></dialog>
+  </>}
  </section>;
 }

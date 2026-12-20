@@ -53,6 +53,6 @@ try{
  for(const forbidden of [env.WELMITY_WHATSAPP_RECIPIENT_KEY,actor,recipient,reference,run,dbRows[0].request_id,'configuration_binding','phone_ciphertext','content_sid','sid_suffix']){assert(!JSON.stringify(v).includes(forbidden));assert(!report.includes(forbidden));}
  assert.equal(network,0);
  const route=fs.readFileSync('src/app/api/welmity-admin/route.ts','utf8');assert(route.includes("if(m==='whatsapp-release-review'){if(!a.is_owner||a.must_change_password)fail(403,'Owner access required.');await lock(c);return whatsappReleaseReview(c,a.id);}"));assert(!route.includes("b.action==='whatsapp-release-review'"));
- assert(fs.readFileSync('src/app/admin/whatsapp-operations.tsx','utf8').includes('<WhatsAppReleaseReviewPanel reloadKey={reload}/>'));
+ assert(fs.readFileSync('src/app/admin/whatsapp-rehearsal-controls.tsx','utf8').includes('<WhatsAppReleaseReviewPanel reloadKey={reload}/>'));
  console.log('PASS: owner-only read-only review, real counts vs unavailable schema, persisted webhook replay/audit reconciliation, preparation lock, distinct fictional outcomes, metadata limitations, redaction, immutable live-release denial, no provider network or mutation. Mock DB only.');
 }finally{globalThis.fetch=oldFetch;}

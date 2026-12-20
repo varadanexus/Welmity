@@ -44,10 +44,15 @@ export async function POST(req:Request){
 
  try{
   const stored=await transaction(async c=>{
+    // Preserve lock order with unknown-contact ingestion and review.
+    if(captureUnknown)await c.query('select pg_advisory_xact_lock(28412,0)');
+    const admission=(await c.query('select welmity_admin.whatsapp_live_inbound_admit($1) as admission',[sid])).rows[0]?.admission;
+    if(admission==='paused')return 'paused';
+    if(admission!=='media'&&admission!=='text')throw Error('Inbound admission unavailable');
    if(process.env.WELMITY_WHATSAPP_INBOX_CAPTURE==='true'){
     const text=body.get('Body')||'';
     const sealed=text&&Buffer.byteLength(text,'utf8')<=16384?sealInboxText(sid,text):
-     media.length?sealInboxText(sid,'Attachment received'):null;
+      media.length&&admission==='media'?sealInboxText(sid,'Attachment received'):null;
     const ingestion=captureUnknown
      ? await c.query('select welmity_admin.whatsapp_live_ingest_unknown($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) as outcome',
        [sid,digest,blind,phone.slice(-4),n,livePhoneDigest(phone),liveRecipientKeyFingerprint(),sealLivePhone(phone),sealed?.ciphertext??null,sealed?.fingerprint??null])
@@ -82,6 +87,7 @@ export async function POST(req:Request){
    // The signed message has already committed. A queue failure can trigger an
    // exact webhook retry without rolling back or reinserting the caption.
    const attachmentIds=await transaction(async c=>{
+     if((await c.query('select welmity_admin.whatsapp_live_inbound_admit($1,true) as admission',[sid])).rows[0]?.admission!=='media')return [];
     const ids:string[]=[];
     for(const item of media){
      const row=(await c.query('select welmity_admin.whatsapp_attachment_enqueue($1,$2,$3,$4) as id',[sid,digest,item.sid,item.mime])).rows[0];

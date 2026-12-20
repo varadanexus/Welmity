@@ -65,6 +65,6 @@ const route=read('src/app/api/welmity-admin/route.ts');
 assert(route.includes("if(m==='whatsapp-operational-control'){if(!a.is_owner||a.must_change_password)fail(403,'Owner access required.');return whatsappOperations(c,a.id);}"));
 assert(route.includes("const result=await whatsappOperationsChange(c,a.id,b);if(!result.ok)fail(result.status,result.error);await log(c,a.id,result.event,'whatsapp',result.target)"));
 assert(read('src/app/admin/whatsapp-dashboard.tsx').includes("if(page==='whatsapp-operations')return <WhatsAppOperations/>;"));
-assert(read('src/app/admin/whatsapp-operations.tsx').includes('OFF · Locked'));assert(read('src/app/api/welmity-whatsapp-webhook/route.ts').includes('404'));
+assert(read('src/app/admin/whatsapp-operations.tsx').includes("request('operations'"));assert(read('src/app/admin/whatsapp-rehearsal-controls.tsx').includes('cannot activate or change the production channel'));
 assert(!/fetch\(|api\.twilio\.com|content\.twilio\.com/.test(read('src/lib/admin/whatsapp-operations-db.ts')));
 console.log('PASS: operational master OFF interlock, owner guard, migration fail-closed, planned limits, lock reset, unmapped catalogue, OTP exclusion, duplicate/stale denial, masked references, audit/UI integration and no provider transport.');

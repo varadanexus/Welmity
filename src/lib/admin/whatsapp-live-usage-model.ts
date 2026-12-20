@@ -3,7 +3,7 @@ export type Counts=Record<typeof countKeys[number],number>;
 export type UsageDay=Counts&{date:string};
 export type Period='7'|'30'|'month';
 export type UsageSnapshot={
- ok:true;today:string;asOf:string;dailyLimit:number;recipientDailyLimit:number;outboundEnabled:boolean;realContactsEnabled:boolean;days:UsageDay[];
+ ok:true;today:string;asOf:string;dailyLimit:number;recipientDailyLimit:number;dailyLimitEnabled:boolean;recipientLimitEnabled:boolean;outboundEnabled:boolean;realContactsEnabled:boolean;days:UsageDay[];
 };
 const record=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v);
 const dayDate=(v:unknown):v is string=>typeof v==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(v)&&
@@ -18,8 +18,9 @@ function validDay(v:unknown):v is UsageDay{
 }
 export function validUsage(v:unknown):v is UsageSnapshot{
  if(!record(v)||v.ok!==true||!dayDate(v.today)||typeof v.asOf!=='string'||!Number.isFinite(Date.parse(v.asOf))||
- !natural(v.dailyLimit)||v.dailyLimit<1||v.dailyLimit>25||!natural(v.recipientDailyLimit)||v.recipientDailyLimit<1||v.recipientDailyLimit>3||
- v.recipientDailyLimit>v.dailyLimit||typeof v.outboundEnabled!=='boolean'||typeof v.realContactsEnabled!=='boolean'||
+ !natural(v.dailyLimit)||v.dailyLimit<1||v.dailyLimit>100000||!natural(v.recipientDailyLimit)||v.recipientDailyLimit<1||v.recipientDailyLimit>10000||
+ typeof v.dailyLimitEnabled!=='boolean'||typeof v.recipientLimitEnabled!=='boolean'||
+ (v.dailyLimitEnabled&&v.recipientLimitEnabled&&v.recipientDailyLimit>v.dailyLimit)||typeof v.outboundEnabled!=='boolean'||typeof v.realContactsEnabled!=='boolean'||
  !Array.isArray(v.days)||v.days.length!==31||!v.days.every(validDay))return false;
  const snapshot=v as unknown as UsageSnapshot;
  return snapshot.days.every((d,i)=>d.date===shiftDay(snapshot.today,i-30));
@@ -31,10 +32,10 @@ export function usageFromRows(rows:unknown[]):UsageSnapshot{
  const result={
   ok:true,today:first.today,asOf:first.as_of instanceof Date?first.as_of.toISOString():first.as_of,
   dailyLimit:first.daily_limit,recipientDailyLimit:first.recipient_daily_limit,outboundEnabled:first.outbound_enabled,
-  realContactsEnabled:first.real_contacts_enabled,
+  realContactsEnabled:first.real_contacts_enabled,dailyLimitEnabled:first.daily_limit_enabled,recipientLimitEnabled:first.recipient_limit_enabled,
   days:rows.map(r=>{
    if(!record(r)||r.today!==first.today||r.daily_limit!==first.daily_limit||r.recipient_daily_limit!==first.recipient_daily_limit||
-     r.outbound_enabled!==first.outbound_enabled||r.real_contacts_enabled!==first.real_contacts_enabled)throw Error('Inconsistent usage snapshot.');
+     r.outbound_enabled!==first.outbound_enabled||r.real_contacts_enabled!==first.real_contacts_enabled||r.daily_limit_enabled!==first.daily_limit_enabled||r.recipient_limit_enabled!==first.recipient_limit_enabled)throw Error('Inconsistent usage snapshot.');
    return {date:r.date,...Object.fromEntries(countKeys.map(k=>[k,r[k]]))};
   })
  };

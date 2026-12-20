@@ -36,6 +36,8 @@ const removalServerEnabled=()=>process.env.WELMITY_WHATSAPP_RETENTION_REMOVAL_EN
 import {validRoleSnapshot,validRolePlan,roleId} from '../../../lib/admin/whatsapp-live-role-permissions-model';
 
 import {validDispatchReview} from '../../../lib/admin/whatsapp-live-dispatch-review-model';
+import {budgetRestriction,dailyRestrictions,integer,validSettings} from '../../../lib/admin/whatsapp-live-controls';
+import {environmentStatus,readRelease} from '../../../lib/server/whatsapp-live-controls';
 
 export const runtime='nodejs';
 export const dynamic='force-dynamic';
@@ -243,9 +245,7 @@ async function readLiveInbox(r:NextRequest){
    'select enabled,freeform_enabled,retention_days from welmity_admin.whatsapp_live_inbox_control where singleton'
   )).rows[0];
 
-  const control=(await c.query(
-   'select outbound_enabled,real_contacts_enabled,daily_limit,recipient_daily_limit from welmity_admin.whatsapp_live_release_control where singleton'
-  )).rows[0];
+  const {control,features}=await readRelease(c);
 
   if(!inbox||!control)
    fail(503,'Live inbox unavailable.');
@@ -261,7 +261,8 @@ async function readLiveInbox(r:NextRequest){
       and (${inboxUnread})
     ) as unread_count,
     r.reference,r.category,r.phone_suffix,
-    r.consent_state,r.archived,
+     r.consent_state,r.archived,
+     exists(select 1 from welmity_admin.whatsapp_live_dispatch p where p.recipient_id=r.id and p.outcome in ('reserved','uncertain')) as unresolved_dispatch,
     welmity_admin.whatsapp_service_window_open(
      c.last_verified_inbound_at
     ) as service_window_open,
@@ -280,6 +281,7 @@ async function readLiveInbox(r:NextRequest){
   const dailyUsed=Number((await c.query(
    "select count(*)::int n from welmity_admin.whatsapp_live_dispatch where dispatch_day=(now() at time zone 'Asia/Kolkata')::date"
   )).rows[0].n);
+  const {budget,dayReset}=await liveAccounting(c);
 
   const templates=(await c.query(
    'select purpose,revision from welmity_admin.whatsapp_operational_templates where provider_verified and content_sid is not null order by purpose'
@@ -344,6 +346,7 @@ async function readLiveInbox(r:NextRequest){
      contentRemoved:m.content_removed_at!==null,
      occurredAt:m.occurred_at,
      outcome:m.outcome,
+      dispatchRequestId:m.dispatch_request_id,
      providerStatus:m.provider_status,
      submission:m.submission
     };
@@ -359,15 +362,25 @@ async function readLiveInbox(r:NextRequest){
    hasOlder,
    templates,
    dailyUsed,
+    dayReset,
+    features,
+    budgetReasons:{freeform:budgetRestriction(budget,control.budget_enabled,'freeform'),template:budgetRestriction(budget,control.budget_enabled,'template')},
+    dispatchReceipt:await inboxDispatchReceipt(c,conversationId,r.nextUrl.searchParams.get('dispatchRequestId')),
    serverTime:new Date().toISOString(),
    transport:{
     enabled:process.env.WELMITY_WHATSAPP_ENABLED==='true',
     freeformEnabled:process.env.WELMITY_WHATSAPP_FREEFORM_ENABLED==='true',
-    outboundAttachmentsEnabled:outboundEnabled(),
+     outboundAttachmentsEnabled:features.outboundMedia.effective,
     captureEnabled:process.env.WELMITY_WHATSAPP_INBOX_CAPTURE==='true'
    }
   };
  });
+}
+
+async function inboxDispatchReceipt(c:any,conversationId:string|null,id:string|null){
+ if(!conversationId||!uuid(id))return null;
+ return (await c.query(`select d.request_id as "requestId",d.provider_status as status from welmity_admin.whatsapp_live_dispatch d
+ join welmity_admin.whatsapp_live_conversations c on c.recipient_id=d.recipient_id where c.id=$1 and d.request_id=$2`,[conversationId,id])).rows[0]??null;
 }
 
 
@@ -718,11 +731,59 @@ async function readLiveBudget(r:NextRequest){
  });
 }
 
+async function liveAccounting(c:any){
+ const row=(await c.query(budgetSql)).rows[0];
+ if(!row)fail(503,'Monthly budget unavailable.');
+ const budget={ok:true,month:row.month,revision:row.revision,cap:row.cap,template:row.template,freeform:row.freeform,templates:row.templates,freeforms:row.freeforms,used:row.used===null?null:Number(row.used)};
+ if(!validBudget(budget))fail(503,'Invalid monthly budget snapshot.');
+ const dates=(await c.query(`select ((now() at time zone 'Asia/Kolkata')::date+1)::timestamp at time zone 'Asia/Kolkata' as "dayReset",
+ (date_trunc('month',now() at time zone 'Asia/Kolkata')+interval '1 month') at time zone 'Asia/Kolkata' as "monthReset"`)).rows[0];
+ return {budget,dayReset:dates.dayReset,monthReset:dates.monthReset};
+}
+
+async function recentOwner(c:any,r:NextRequest,id:string){
+ const row=(await c.query(`select exists(select 1 from welmity_admin.sessions where token_hash=$1 and user_id=$2
+ and expires_at>clock_timestamp() and created_at>=clock_timestamp()-interval '10 minutes') as fresh`,[sha(r.cookies.get('welmity_admin_session')?.value??''),id])).rows[0];
+ if(row?.fresh!==true)fail(403,'Sign in again using your normal authentication and MFA policy, then retry within 10 minutes.');
+}
+
+async function readOperations(r:NextRequest){
+ return transaction(async c=>{
+  await c.query('set transaction isolation level repeatable read, read only');
+  await actor(c,r);
+  const release=await readRelease(c), accounting=await liveAccounting(c), env=environmentStatus();
+  const metrics=(await c.query(`select
+   (select count(*)::int from welmity_admin.whatsapp_live_dispatch where dispatch_day=(now() at time zone 'Asia/Kolkata')::date) as "dailyUsed",
+   (select max(occurred_at) from welmity_admin.whatsapp_live_messages where direction='inbound') as "lastInbound",
+   (select max(created_at) from welmity_admin.whatsapp_live_dispatch where provider_message_sid is not null) as "lastOutbound",
+   (select max(created_at) from welmity_admin.whatsapp_live_dispatch where message_type='freeform' and provider_message_sid is not null) as "lastFreeform",
+   (select max(created_at) from welmity_admin.whatsapp_live_dispatch where message_type='template' and provider_message_sid is not null) as "lastTemplate",
+   (select max(m.occurred_at) from welmity_admin.whatsapp_live_attachments a join welmity_admin.whatsapp_live_messages m on a.message_id=m.id where a.drive_id is not null and m.direction='inbound') as "lastInboundMedia",
+   (select max(m.occurred_at) from welmity_admin.whatsapp_live_attachments a join welmity_admin.whatsapp_live_messages m on a.message_id=m.id where a.drive_id is not null and m.direction='outbound') as "lastOutboundMedia",
+   (select count(*)::int from welmity_admin.whatsapp_outbound_uploads where state in ('working','failed')) as "uploadIssues",
+   (select count(*)::int from welmity_admin.whatsapp_outbound_uploads u where u.request_id is null and u.state in ('cancelled','working','ready','failed') and (u.state='cancelled' or u.created_at<=now()-interval '30 minutes')) as "stagingCandidates",
+   welmity_admin.whatsapp_live_inbound_paused_today()::int as "pausedToday"`)).rows[0];
+  const templates=(await c.query(`select purpose,content_sid is not null as mapped,provider_verified as verified,provider_verified_at as "verifiedAt",revision from welmity_admin.whatsapp_operational_templates order by purpose`)).rows;
+  const errors=(await c.query(`select message_type as type,coalesce(provider_status,outcome) as status,updated_at as at from welmity_admin.whatsapp_live_dispatch where outcome in ('failed','uncertain') or provider_status in ('failed','undelivered') order by updated_at desc limit 5`)).rows;
+  return {...release,...accounting,metrics,templates,errors,providerConfigured:env.provider,callbackConfigured:env.callback,driveConfigured:env.driveConfigured,driveEnabled:env.driveEnabled,trashEnabled:env.trash};
+ });
+}
+
+async function saveOperations(r:NextRequest,b:Record<string,unknown>){
+ if(!integer(b.revision,0,2147483646)||!validSettings(b.settings)||b.confirm!==true)fail(400,'Invalid controls or missing confirmation.');
+ return out(await transaction(async c=>{
+  const id=await actor(c,r);
+  await recentOwner(c,r,id);
+  const row=(await c.query('select welmity_admin.whatsapp_live_save_controls($1,$2::jsonb,$3) as revision',[b.revision,JSON.stringify(b.settings),true])).rows[0];
+  return {ok:true,revision:row.revision};
+ }));
+}
+
 async function saveLiveBudget(r:NextRequest,b:Record<string,unknown>){
  const integer=(v:unknown,min:number,max:number):v is number=>typeof v==='number'&&Number.isSafeInteger(v)&&v>=min&&v<=max;
- if(!validMonth(b.month)||!integer(b.revision,0,2147483647)||!integer(b.cap,0,1000000000)||!integer(b.template,1,10000000)||!integer(b.freeform,1,10000000))fail(400,'Invalid budget inputs.');
+ if(b.confirm!==true||!validMonth(b.month)||!integer(b.revision,0,2147483647)||!integer(b.cap,0,1000000000)||!integer(b.template,1,10000000)||!integer(b.freeform,1,10000000))fail(400,'Invalid budget inputs or missing confirmation.');
  return out(await transaction(async c=>{
-  await actor(c,r);
+  await recentOwner(c,r,await actor(c,r));
   const row=(await c.query('select welmity_admin.whatsapp_live_save_budget($1::date,$2::integer,$3::integer,$4::integer,$5::integer) as revision',[b.month,b.revision,b.cap,b.template,b.freeform])).rows[0];
   if(!Number.isInteger(row?.revision))fail(503,'Budget save unavailable.');
   return {ok:true,revision:row.revision};
@@ -783,6 +844,12 @@ export async function GET(r:NextRequest){
   if(r.nextUrl.searchParams.get('view')==='dispatch_review')return out(await readDispatchReview(r));
   if(r.nextUrl.searchParams.get('view')==='retention')return out(await readLiveRetention(r));
   if(r.nextUrl.searchParams.get('view')==='budget')return out(await readLiveBudget(r));
+  if(r.nextUrl.searchParams.get('view')==='operations')return out(await readOperations(r));
+  if(r.nextUrl.searchParams.get('view')==='configuration_audit')return out(await transaction(async c=>{
+   await actor(c,r);
+   return (await c.query(`select e.id::text,u.display_name as actor,e.recorded_at as at,e.revision,e.setting,e.previous_value as previous,e.new_value as value,e.outcome
+    from welmity_admin.whatsapp_live_configuration_events e join welmity_admin.users u on u.id=e.actor_id order by e.id desc limit 50`)).rows;
+  }));
   if(r.nextUrl.searchParams.get('view')==='usage')return out(await readLiveUsage(r));
   if(r.nextUrl.searchParams.get('view')==='unknown')return out(await readUnknownContacts(r));
   if(r.nextUrl.searchParams.get('view')==='inbox')return out(await readLiveInbox(r));
@@ -843,8 +910,7 @@ async function finalizeCorrelatedDispatch(r:NextRequest,requestId:string,result:
 }
 
 async function uploadLiveOutbound(r:NextRequest){
- await transaction(c=>actor(c,r));
- if(!outboundEnabled())fail(409,'Outbound attachments are OFF.');
+ await transaction(async c=>{await actor(c,r); const {features}=await readRelease(c); if(!features.outboundMedia.effective)fail(409,features.outboundMedia.reasons.join(' '));});
  const id=r.nextUrl.searchParams.get('uploadId')?.toLowerCase(),conversation=r.nextUrl.searchParams.get('conversationId')?.toLowerCase();
  const mime=r.headers.get('content-type');
  if(!uuid(id)||!uuid(conversation))return fail(400,'Invalid attachment request.');
@@ -869,7 +935,8 @@ export async function POST(r:NextRequest){
   if(b.action==='review_dispatch')return await saveDispatchReview(r,b);
   if(b.action==='save_budget')return await saveLiveBudget(r,b);
   if(b.action==='plan_retention')return await planLiveRetention(r,b);
-  if(b.action==='cleanup_outbound_upload')return out({ok:true,result:await cleanupOutbound(c=>actor(c,r))});
+  if(b.action==='save_controls')return await saveOperations(r,b);
+  if(b.action==='cleanup_outbound_upload')return out({ok:true,result:await cleanupOutbound(c=>actor(c,r),true)});
   if(b.action==='cancel_outbound_upload'){
    if(!uuid(b.uploadId)||!uuid(b.conversationId))fail(400,'Invalid attachment request.');
    return await transaction(async c=>{
@@ -887,21 +954,7 @@ export async function POST(r:NextRequest){
   if(b.action==='retry_attachment')return await retryLiveAttachment(r,b);
   if(b.action==='ack_inbox')return await acknowledgeInbox(r,b);
 
-  if(b.action==='activate'){
-   return out(await transaction(async c=>{
-    const id=await actor(c,r);
-    await c.query('select welmity_admin.whatsapp_live_activate($1,$2,$3)',[id,25,3]);
-    return {ok:true};
-   }));
-  }
-
-  if(b.action==='deactivate'){
-   return out(await transaction(async c=>{
-    const id=await actor(c,r);
-    await c.query('select welmity_admin.whatsapp_live_deactivate($1)',[id]);
-    return {ok:true};
-   }));
-  }
+   if(b.action==='activate'||b.action==='deactivate')fail(409,'Use Operations Control to change live messaging.');
 
 
 
@@ -1111,11 +1164,6 @@ if(b.action==='enroll'){
       (!media&&!text.trim())||text.length>1600||(media&&!uuid(b.conversationId)))
     fail(400,'Invalid free-form message.');
 
-   if(process.env.WELMITY_WHATSAPP_ENABLED!=='true'||
-      process.env.WELMITY_WHATSAPP_FREEFORM_ENABLED!=='true')
-    fail(409,'Free-form delivery is OFF.');
-   if(media&&!outboundEnabled())fail(409,'Outbound attachments are OFF.');
-
    const correlation=newDispatchCorrelation();
    const mediaProof=media?newMediaProof():null;
    const reservation=await transaction(async c=>{
@@ -1158,17 +1206,9 @@ if(b.action==='enroll'){
      return {replay:true as const,prior};
     }
 
-    const ctl=(await c.query(
-     'select * from welmity_admin.whatsapp_live_release_control where singleton'
-    )).rows[0];
-
-    const inbox=(await c.query(
-     'select enabled,freeform_enabled from welmity_admin.whatsapp_live_inbox_control where singleton'
-    )).rows[0];
-
-    if(!ctl?.outbound_enabled||!ctl.real_contacts_enabled||
-       !inbox?.enabled||!inbox.freeform_enabled)
-     fail(409,'Live free-form messaging is OFF.');
+     const {features}=await readRelease(c);
+     const feature=features[media?'outboundMedia':'freeform'];
+     if(!feature.effective)fail(409,feature.reasons.join(' '));
 
     const rec=(await c.query(
      'select id,phone_ciphertext,consent_state,archived from welmity_admin.whatsapp_live_recipients where id=$1 for update',
@@ -1200,24 +1240,6 @@ if(b.action==='enroll'){
      mediaMime=file.mime;
      outboundMediaUrl(requestId,mediaProof.value);
     }
-
-    const day=(await c.query(
-     "select (now() at time zone 'Asia/Kolkata')::date as d"
-    )).rows[0].d;
-
-    const total=Number((await c.query(
-     'select count(*)::int n from welmity_admin.whatsapp_live_dispatch where dispatch_day=$1',
-     [day]
-    )).rows[0].n);
-
-    const per=Number((await c.query(
-     'select count(*)::int n from welmity_admin.whatsapp_live_dispatch where dispatch_day=$1 and recipient_id=$2',
-     [day,recipientId]
-    )).rows[0].n);
-
-    if(total>=ctl.daily_limit||per>=ctl.recipient_daily_limit)
-     fail(429,'Live WhatsApp dispatch limit reached.');
-
 
     const pending=(await c.query(
      "select request_id from welmity_admin.whatsapp_live_dispatch where recipient_id=$1 and outcome in ('reserved','uncertain') limit 1",
@@ -1270,24 +1292,28 @@ if(b.action==='enroll'){
    let attempting=false;
 
    try{
-    const fresh=await transaction(async c=>{
+    const submission=await transaction(async c=>{
      await actor(c,r);
+      await c.query('select pg_advisory_xact_lock(28410,77)');
+      if(!(await readRelease(c)).features[media?'outboundMedia':'freeform'].effective)return null;
 
      const row=(await c.query(
       "select c.last_verified_inbound_at from welmity_admin.whatsapp_live_dispatch d join welmity_admin.whatsapp_live_recipients r on r.id=d.recipient_id join welmity_admin.whatsapp_live_conversations c on c.recipient_id=r.id cross join welmity_admin.whatsapp_live_release_control ctl cross join welmity_admin.whatsapp_live_inbox_control i where d.request_id=$1 and d.outcome='reserved' and d.message_type='freeform' and r.consent_state='granted' and not r.archived and ctl.singleton and ctl.outbound_enabled and ctl.real_contacts_enabled and i.singleton and i.enabled and i.freeform_enabled and c.status<>'archived' and welmity_admin.whatsapp_service_window_open(c.last_verified_inbound_at)",
       [requestId]
      )).rows[0];
 
-     return row?new Date(row.last_verified_inbound_at).toISOString():null;
+     if(!row||(media&&!outboundEnabled()))return null;
+     attempting=true;
+     // Start the provider request while holding the policy lock, but do not
+     // hold a DB connection or lock while waiting for the network response.
+     const pending=sendLiveFreeform(reservation.phone,text,new Date(row.last_verified_inbound_at).toISOString(),requestId,correlation.value,
+      mediaProof&&reservation.mediaMime?{mime:reservation.mediaMime,proof:mediaProof.value}:undefined);
+     void pending.catch(()=>{});
+     return {pending};
     });
 
-    if(!fresh||(media&&!outboundEnabled())){
-     blocked=true;
-    }else{
-      attempting=true;
-     result=await sendLiveFreeform(reservation.phone,text,fresh,requestId,correlation.value,
-      mediaProof&&reservation.mediaMime?{mime:reservation.mediaMime,proof:mediaProof.value}:undefined);
-    }
+    if(!submission)blocked=true;
+    else result=await submission.pending;
    }catch(e){if(media&&e instanceof DefiniteMediaRejection)rejection=e.reason;else if(media&&!attempting)blocked=true;}
 
    const final=await finalizeCorrelatedDispatch(r,requestId,result,blocked,media,rejection);
@@ -1314,8 +1340,8 @@ if(b.action==='enroll'){
      return {replay:true,...prior};
     }
 
-    const ctl=(await c.query('select * from welmity_admin.whatsapp_live_release_control where singleton')).rows[0];
-    if(!ctl?.outbound_enabled||!ctl.real_contacts_enabled)fail(409,'Live outbound is OFF.');
+     const {features}=await readRelease(c);
+     if(!features.template.effective)fail(409,features.template.reasons.join(' '));
 
     const rec=(await c.query("select id,phone_ciphertext,consent_state,archived from welmity_admin.whatsapp_live_recipients where id=$1 for update",[recipientId])).rows[0];
     if(!rec||rec.archived||rec.consent_state!=='granted')fail(409,'Granted live consent required.');
@@ -1341,11 +1367,6 @@ if(b.action==='enroll'){
     const tpl=(await c.query('select content_sid,provider_verified,revision from welmity_admin.whatsapp_operational_templates where purpose=$1',[purpose])).rows[0];
     if(!tpl?.content_sid||!tpl.provider_verified)fail(409,'Approved operational template required.');
 
-    const day=(await c.query("select (now() at time zone 'Asia/Kolkata')::date as d")).rows[0].d;
-    const total=Number((await c.query('select count(*)::int n from welmity_admin.whatsapp_live_dispatch where dispatch_day=$1',[day])).rows[0].n);
-    const per=Number((await c.query('select count(*)::int n from welmity_admin.whatsapp_live_dispatch where dispatch_day=$1 and recipient_id=$2',[day,recipientId])).rows[0].n);
-    if(total>=ctl.daily_limit||per>=ctl.recipient_daily_limit)fail(429,'Live WhatsApp dispatch limit reached.');
-
     correlatedStatusUrl(requestId,correlation.value);
     await c.query("select welmity_admin.whatsapp_live_budget_check('template')");
     await c.query('insert into welmity_admin.whatsapp_live_dispatch(request_id,recipient_id,purpose,content_sid,template_revision,created_by,callback_correlation_digest) values($1,$2,$3,$4,$5,$6,$7)',[requestId,recipientId,purpose,tpl.content_sid,tpl.revision,id,correlation.digest]);
@@ -1358,10 +1379,12 @@ if(b.action==='enroll'){
    let blocked=false;
 
    try{
-    const fresh=await transaction(async c=>{
+    const submission=await transaction(async c=>{
      await actor(c,r);
+      await c.query('select pg_advisory_xact_lock(28410,77)');
+      if(!(await readRelease(c)).features.template.effective)return null;
 
-     return (await c.query(
+     const row=(await c.query(
       `select d.request_id
        from welmity_admin.whatsapp_live_dispatch d
        join welmity_admin.whatsapp_live_recipients r
@@ -1385,15 +1408,14 @@ if(b.action==='enroll'){
         and t.revision=d.template_revision`,
       [requestId]
      )).rows[0];
+     if(!row||process.env.WELMITY_WHATSAPP_ENABLED!=='true')return null;
+     const pending=sendLiveOperationalTemplate(reservation.phone,reservation.contentSid,requestId,correlation.value);
+     void pending.catch(()=>{});
+     return {pending};
     });
 
-    if(!fresh||process.env.WELMITY_WHATSAPP_ENABLED!=='true'){
-     blocked=true;
-    }else{
-     result=await sendLiveOperationalTemplate(
-      reservation.phone,reservation.contentSid,requestId,correlation.value
-     );
-    }
+    if(!submission)blocked=true;
+    else result=await submission.pending;
    }catch{}
 
    const final=await finalizeCorrelatedDispatch(r,requestId,result,blocked);
@@ -1425,6 +1447,11 @@ function error(e:unknown){
  if(code==='PWB03')return out({error:'Monthly rates are locked after reservations.'},409);
  if(code==='PWB04')return out({error:'Monthly reservation budget is missing or paused.'},409);
  if(code==='PWB05')return out({error:'Estimated monthly reservation budget reached.'},429);
+ if(code==='PWO01'||code==='22P02'||code==='23514')return out({error:'Invalid live configuration or reservation.'},400);
+ if(code==='PWO02')return out({error:'Configuration changed. Refresh before saving.'},409);
+ if(code==='PWO03')return out({error:'Live dispatch is paused.'},409);
+ if(code==='PWO04')return out({error:'Global daily dispatch limit reached.'},429);
+ if(code==='PWO05')return out({error:'Recipient daily dispatch limit reached.'},429);
  console.error('WhatsApp live admin request failed');
  return out({error:'WhatsApp live operation unavailable.'},503);
 }

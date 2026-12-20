@@ -13,6 +13,7 @@ import WhatsAppConversationManager from './whatsapp-conversation-manager';
 import WhatsAppUnknownContacts from './whatsapp-unknown-contacts';
 import {OutboundPicker,OutboundPreview,uploadPendingMedia,type PendingMedia} from './whatsapp-outbound-composer';
 import {canCaption,outboundLimit,outboundMime} from '../../lib/admin/whatsapp-outbound-media';
+import {dailyRestrictions,correlatedReceiptNotice,type Feature,type Release} from '../../lib/admin/whatsapp-live-controls';
 
 type Conversation={
  status:string;
@@ -31,6 +32,7 @@ type Conversation={
  last_verified_inbound_at:string|null;
  service_window_open:boolean;
  daily_used:number;
+ unresolved_dispatch:boolean;
 };
 
 type Message={
@@ -53,12 +55,11 @@ type Snapshot={
   freeform_enabled:boolean;
   retention_days:number;
  };
- control:{
-  outbound_enabled:boolean;
-  real_contacts_enabled:boolean;
-  daily_limit:number;
-  recipient_daily_limit:number;
- };
+ control:Release;
+ features:Record<Feature,{effective:boolean;reasons:string[]}>;
+ budgetReasons:Record<'freeform'|'template',string|null>;
+ dayReset:string;
+ dispatchReceipt:{requestId:string;status:string|null}|null;
  conversations:Conversation[];
  conversationId:string|null;
  messages:Message[];
@@ -119,8 +120,7 @@ export default function WhatsAppLiveInbox(){
  const [draft,setDraft]=useState('');
  const [pendingMedia,setPendingMedia]=useState<PendingMedia|null>(null);
  const [uploadProgress,setUploadProgress]=useState<number|null>(null);
- const [cleanupStatus,setCleanupStatus]=useState('');
- const [cleanupBusy,setCleanupBusy]=useState(false);
+ const receipt=useRef<{requestId:string;conversationId:string;status:string|null}|null>(null);
  const uploadRequest=useRef<XMLHttpRequest|null>(null);
  useEffect(()=>()=>uploadRequest.current?.abort(),[]);
  const [purpose,setPurpose]=useState('');
@@ -192,10 +192,12 @@ export default function WhatsAppLiveInbox(){
      if(!response.ok||(await response.json()).ok!==true)throw Error('Read acknowledgement unavailable.');
     });
     if(signal.aborted||!canPoll())throw Error('Inbox is no longer visible.');
-    const r=await fetch(endpoint+'?'+query.toString(),{credentials:'same-origin',cache:'no-store',signal});
+     const requestQuery=new URLSearchParams(query);
+     if(receipt.current?.conversationId===selected)requestQuery.set('dispatchRequestId',receipt.current.requestId);
+     const r=await fetch(endpoint+'?'+requestQuery.toString(),{credentials:'same-origin',cache:'no-store',signal});
     if(!r.ok)throw new InboxReadError('Inbox refresh unavailable (HTTP '+r.status+').',r.status);
     const v=await r.json();
-    if(!v.inbox||!v.control||!v.transport||!Array.isArray(v.conversations)||
+     if(!v.inbox||!v.control||!v.transport||!v.features||!v.budgetReasons||!Array.isArray(v.conversations)||
        !Array.isArray(v.messages)||v.conversationId!==(selected||null)||!Number.isFinite(Date.parse(v.serverTime)))
      throw new InboxReadError('Invalid inbox response.',422);
     return v;
@@ -302,29 +304,25 @@ export default function WhatsAppLiveInbox(){
  });
 
 
- const canDispatch=!!(
-  view==='conversations'&&data&&current&&!loading&&!error&&
-  data.inbox.enabled&&
-  data.control.outbound_enabled&&
-  data.control.real_contacts_enabled&&
-  data.transport.enabled&&
-  current.consent_state==='granted'&&
-  !current.archived&&
-  current.status!=='archived'&&
-  !managing&&!profileActive&&
-  data.dailyUsed<data.control.daily_limit&&
-  current.daily_used<data.control.recipient_daily_limit
- );
-
- const canFreeform=!!(
-  canDispatch&&windowOpen&&
-  data?.inbox.freeform_enabled&&
-  data?.transport.freeformEnabled
- );
-
- const canTemplate=!!(
-  canDispatch&&data?.templates.some(t=>t.purpose===purpose)
- );
+  const common=data&&current?[
+   ...dailyRestrictions(data.control,data.dailyUsed,current.daily_used),
+   ...(current.archived?['Recipient inactive.']:[]),
+   ...(current.status==='archived'?['Conversation archived. Reopen it before sending.']:[]),
+   ...(current.consent_state!=='granted'?['Recipient consent unavailable.']:[]),
+   ...(current.unresolved_dispatch?['Unresolved dispatch exists. Reconcile before sending again.']:[])
+  ]:[];
+  const reasons=(type:'freeform'|'template')=>data?[...new Set([
+   ...data.features[type].reasons,...common,
+   ...(data.budgetReasons[type]?[data.budgetReasons[type]]:[]),
+   ...(type==='freeform'&&!windowOpen?['WhatsApp service window expired or not verified.']:[]),
+   ...(type==='template'&&!data.templates.length?['No approved operational template is configured.']:[])
+  ])]:[];
+  const freeformReasons=reasons('freeform'),templateReasons=reasons('template');
+  const canDispatch=!!(view==='conversations'&&data&&current&&!loading&&!error&&data.inbox.enabled&&!managing&&!profileActive);
+  const canFreeform=canDispatch&&!freeformReasons.length;
+  const canTemplate=canDispatch&&!templateReasons.length&&!!data?.templates.some(t=>t.purpose===purpose);
+  const currentReceipt=receipt.current?.conversationId===selected?receipt.current:null;
+  const confirmation=currentReceipt?correlatedReceiptNotice(currentReceipt,data?.dispatchReceipt):null;
 
  function refresh(){stopPolling.current?.();setLoading(true);setReload(n=>n+1);}
 
@@ -381,17 +379,6 @@ export default function WhatsAppLiveInbox(){
   if(pendingMedia)cancelMedia(pendingMedia);
   setPendingMedia(null);setUploadProgress(null);
   if(request)setSendNotice('Upload cancelled. No message submitted.');
- }
-
- async function runStagingCleanup(){
-  setCleanupBusy(true);setCleanupStatus('');
-  try{
-   const r=await fetch(endpoint,{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'cleanup_outbound_upload'})});
-   if(!r.ok)throw Error('Cleanup unavailable.');
-   const {result}=await r.json();
-   setCleanupStatus(result==='empty'?'No eligible staged upload.':result==='cleanup_deferred'?'Staging key removed; Drive trash is disabled.':result==='cleanup_no_file'?'Staging cleared; no Drive file was reserved.':result==='cleanup_trashed'?'Staging cleared; verified object moved to Drive trash.':'Cleanup failed; review the audit before retrying.');
-  }catch{setCleanupStatus('Cleanup could not be confirmed.');}
-  finally{setCleanupBusy(false);}
  }
 
  function pickMedia(files:FileList){
@@ -492,7 +479,7 @@ export default function WhatsAppLiveInbox(){
      if(media)setPendingMedia(null);
     setDraft('');
     setPurpose('');
-    setSendNotice('Message accepted by provider. Delivery confirmation pending.');
+     receipt.current={requestId,conversationId:current.id,status:result.providerStatus??null};
    }else{
     setUncertain(true);
     setSendNotice('Unexpected dispatch outcome. Review dispatch history.');
@@ -524,9 +511,9 @@ export default function WhatsAppLiveInbox(){
     <p>Live conversations and service coordination.</p>
    </div>
    <div className="wwa-actions">
-    <Link href={whatsappPageHref('whatsapp-operations')}
+     <Link href={whatsappPageHref('whatsapp-operations')+'&section=messaging'}
      className="wa-secondary" prefetch={false} aria-disabled={unknownBusy}
-     onClick={e=>{if(unknownLock.current||sendLock.current||managementLock.current||profileLock.current)e.preventDefault();else if((draft.trim()||purpose)&&!window.confirm('Discard the unsent message?'))e.preventDefault();}}>Operations Control</Link>
+      onClick={e=>{if(unknownLock.current||sendLock.current||managementLock.current||profileLock.current)e.preventDefault();else if((draft.trim()||purpose||pendingMedia)&&!window.confirm('Discard the unsent message?'))e.preventDefault();}}>Manage Messaging Controls</Link>
     {view==='conversations'&&<button type="button" className="wa-secondary"
      disabled={loading||sending||managing||profileActive} onClick={manualRefresh}>Refresh</button>}
    </div>
@@ -555,14 +542,12 @@ export default function WhatsAppLiveInbox(){
    </article>
    <article>
     <span>Daily dispatch usage</span>
-    <strong>{data?data.dailyUsed+' / '+data.control.daily_limit:'—'}</strong>
+     <strong>{data?data.dailyUsed+' used · '+(data.control.daily_limit_enabled?Math.max(0,data.control.daily_limit-data.dailyUsed)+' remaining':'No application limit'):'—'}</strong>
+     {data&&<small>Daily reset: {time(data.dayReset)} IST</small>}
    </article>
    <article>
     <span>Free-form delivery</span>
-    <strong>{data?data.inbox.freeform_enabled&&
-     data.inbox.enabled&&data.transport.freeformEnabled&&
-     data.transport.enabled&&data.control.outbound_enabled&&
-     data.control.real_contacts_enabled?'Enabled':'OFF':'—'}</strong>
+     <strong>{data?data.features.freeform.effective?'Enabled':'Restricted':'—'}</strong>
    </article>
   </div>
 
@@ -687,11 +672,9 @@ export default function WhatsAppLiveInbox(){
        </button>
       </div>
 
-      {mode==='freeform'?<>
-       {!canFreeform&&<p className="wli-compose-warning">
-        Free-form sending unavailable. Check the service window,
-        consent, activation switches and dispatch limits.
-       </p>}
+       {(mode==='freeform'?freeformReasons:templateReasons).length>0&&<ul className="wli-compose-warning">{(mode==='freeform'?freeformReasons:templateReasons).map(reason=><li key={reason}>{reason}</li>)}</ul>}
+       {mode==='freeform'?<>
+        {data&&!data.features.outboundMedia.effective&&<small>{data.features.outboundMedia.reasons.join(' · ')}</small>}
 
        <textarea
          aria-label={pendingMedia?'WhatsApp attachment caption':'WhatsApp message'}
@@ -707,7 +690,7 @@ export default function WhatsAppLiveInbox(){
        <select
         aria-label="Approved operational template"
         value={purpose}
-        disabled={!canDispatch||sending||uncertain}
+         disabled={!canDispatch||templateReasons.length>0||sending||uncertain}
         onChange={e=>setPurpose(e.target.value)}>
         <option value="">Select an approved template</option>
         {data?.templates.map(t=>
@@ -723,6 +706,7 @@ export default function WhatsAppLiveInbox(){
       {sendNotice&&<p role="status" className="wli-compose-warning">
        {sendNotice}
       </p>}
+       {!sendNotice&&confirmation&&<p role="status">{confirmation}</p>}
 
       {uncertain&&<Link
        href={whatsappPageHref('whatsapp-operations')}
@@ -746,10 +730,6 @@ export default function WhatsAppLiveInbox(){
          {sending?(uploadProgress!==null?'Uploading…':'Sending…'):pendingMedia&&mode==='freeform'?'Send attachment':'Send WhatsApp message'}
        </button>
       </div>
-       {data?.transport.outboundAttachmentsEnabled&&<details><summary>Attachment maintenance</summary>
-        <button className="wa-secondary" type="button" disabled={cleanupBusy||sending} onClick={()=>void runStagingCleanup()}>Clean one expired or cancelled upload</button>
-        {cleanupStatus&&<small role="status">{cleanupStatus}</small>}
-       </details>}
      </div>
 
     </>:<div className="wli-empty">
@@ -806,7 +786,7 @@ export default function WhatsAppLiveInbox(){
 
      <dl>
       <dt>Recipient dispatch usage</dt>
-      <dd>{current.daily_used} / {data?.control.recipient_daily_limit}</dd>
+      <dd>{current.daily_used} used · {data?.control.recipient_limit_enabled?`${Math.max(0,data.control.recipient_daily_limit-current.daily_used)} remaining`:'No application limit'} · Reset {time(data?.dayReset??null)} IST</dd>
       <dt>Planned content retention (not enforced)</dt>
       <dd>{data?.inbox.retention_days} days</dd>
      </dl>
