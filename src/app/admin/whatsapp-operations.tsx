@@ -27,6 +27,41 @@ const selected=():Tab=>{const tab=new URLSearchParams(location.search).get('sect
 const settings=(c:Release):Settings=>{const {revision,real_contacts_enabled,...rest}=c;return rest;};
 async function request(view:string,signal:AbortSignal){const r=await fetch(endpoint+'?view='+view,{cache:'no-store',signal});const v=await r.json();if(!r.ok)throw Error(v.error??'Live operations unavailable.');return v;}
 
+type Management={revision:number;infrastructure:boolean;application:boolean;history:Entry[]};
+const managementEndpoint='/api/welmity-whatsapp-templates';
+function TemplateManagement({blocked,changed}:{blocked:boolean;changed:()=>void}){
+ const [control,set]=useState<Management|null>(null),[busy,wait]=useState(true),[error,fail]=useState('');
+ useEffect(()=>{
+  const ac=new AbortController();
+  fetch(managementEndpoint+'?view=management',{cache:'no-store',signal:ac.signal}).then(async r=>{
+   const v=r.ok?await r.json():null;if(!ac.signal.aborted)set(v);
+  }).catch(()=>{}).finally(()=>{if(!ac.signal.aborted)wait(false)});
+  return ()=>ac.abort();
+ },[]);
+ async function toggle(){
+  if(!control||busy||blocked)return;
+  const enabled=!control.application;
+  if(enabled&&!window.confirm('Enable Template Creation & Approval when infrastructure permits? Each submission still requires owner review. No message will be sent.'))return;
+  wait(true);fail('');
+  try{
+   const r=await fetch(managementEndpoint,{method:'POST',cache:'no-store',headers:{'Content-Type':'application/json','X-Welmity-Action':'template-control'},body:JSON.stringify({revision:control.revision,enabled,confirm:enabled})});
+   if(!r.ok)throw Error(r.status===409?'Settings changed elsewhere. Refresh before continuing.':'Change not verified. Refresh before retrying.');
+   set(await r.json());changed();
+  }catch(e){set(null);fail((e as Error).message)}finally{wait(false)}
+ }
+ const latest=control?.history[0],effective=control?.infrastructure===true&&control.application===true;
+ return <section className="wk-panel" aria-label="Template Management"><h2>Template Management</h2>
+  <p>Allow owner-reviewed business templates to be created in Twilio and submitted for WhatsApp approval. This never authorizes messaging. Disabling stops new writes, not requests already transmitted.</p>
+  <label className="woc-switch"><span><strong>Template Creation &amp; Approval</strong><small>Local drafts, sync and read-only reconciliation stay available.</small></span>
+   <input type="checkbox" role="switch" checked={control?.application===true} disabled={!control||blocked||busy} onChange={toggle}/></label>
+  <p>Infrastructure capability: <b>{!control?'Unverified':control.infrastructure?'Enabled':'Disabled'}</b></p>
+  <strong role="status" className={'woc-state '+(effective&&!busy?'green':'grey')}>{busy?'Verifying settings…':!control?'Unavailable — configuration could not be verified.':!control.infrastructure?'Unavailable — infrastructure capability disabled.':effective?'Template creation and approval enabled.':'Disabled by Operations Control.'}</strong>
+  {blocked&&<p>Save or cancel other control changes first.</p>}{error&&<p role="alert">{error}</p>}
+  {control&&<><p>Last modified: {latest?time(latest.at):'Never'} · By: {latest?.actor??'System default'}</p>
+   <details><summary>Recent changes</summary>{latest?<ul className="woc-audit">{control.history.map(a=><li key={a.id}>{String(a.previous)} → {String(a.value)}<small>{a.actor} · {time(a.at)} · Revision {a.revision} · {a.outcome}</small></li>)}</ul>:<p>No changes recorded yet.</p>}</details></>}
+ </section>;
+}
+
 export default function WhatsAppOperations(){
  const [tab,setTab]=useState<Tab>('overview'),[data,setData]=useState<Snapshot|null>(null),[draft,setDraft]=useState<Settings|null>(null),[reload,refresh]=useState(0),[error,setError]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false),[audit,setAudit]=useState<Entry[]|null>(null),[auditError,setAuditError]=useState(false),[rehearsal,setRehearsal]=useState(false);
  const dialog=useRef<HTMLDialogElement>(null);
@@ -51,6 +86,7 @@ export default function WhatsAppOperations(){
   <nav aria-label="Operations sections" className="woc-tabs">{(Object.keys(tabs) as Tab[]).map(k=><a key={k} href={whatsappPageHref('whatsapp-operations')+'&section='+k} aria-current={tab===k?'page':undefined} onClick={e=>{if(e.metaKey||e.ctrlKey||e.shiftKey||e.altKey)return;e.preventDefault();history.pushState(null,'',e.currentTarget.href);setTab(k);}}>{tabs[k]}</a>)}</nav>
   {error&&<p className="wa-error" role="alert">{error}</p>}{notice&&<p className="wwa-success" role="status">{notice}</p>}
   {!data&&!error&&<div className="woc-skeleton" role="status">Loading live controls…</div>}
+  {tab==='templates'&&(data||error)&&<TemplateManagement key={reload} blocked={dirty||busy||!data} changed={readAgain}/>}
   {data&&draft&&<>
    {tab==='overview'&&<><div className="woc-grid">
     <article className="wk-panel"><h2>Live messaging</h2><strong>{!data.control.master_enabled?'Disabled':Object.values(data.features).some(f=>f.effective)?'Enabled · see channel status':'Restricted'}</strong><p>{data.metrics.pausedToday} authenticated inbound deliveries suppressed today</p></article>

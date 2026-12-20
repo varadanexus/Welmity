@@ -1,0 +1,115 @@
+// Invoked only by the disposable template integration harness. No live HTTP.
+import assert from 'node:assert/strict';
+import {blank,issues,isForm,content} from '../src/lib/admin/whatsapp-template-builder.ts';
+export async function testBuilder({GET,POST,NextRequest,origin,token,pool,tx,account,sid,endpoint,request}){
+ const form={...blank(),name:'demo',body:'Welcome {{1}}, your visit is confirmed.',fields:[{label:'Guest',sample:'Sample guest'}]};
+ const card={...form,kind:'whatsapp/card',header:'Welcome',footer:'Example',body:'Please confirm your upcoming visit.',fields:[],buttons:[{type:'QUICK_REPLY',title:'Confirm',target:''}]};
+ assert.ok(issues({...card,body:form.body,fields:form.fields}).length);
+ assert.deepEqual(issues(card),[]);assert.equal(content(card,'abc').types['whatsapp/card'].header_text,'Welcome');
+ for(const v of [{...card,buttons:[]},{...form,header:'Bad'},{...form,body:'{{1}} {{1}}'},{...form,body:'Welcome {{2}}.'},{...form,fields:[]},{...card,buttons:[...card.buttons,{type:'PHONE',title:'Call',target:'+12025550100'}]}])assert.ok(issues(v).length);
+ assert.equal(isForm({...form,language:'xx'}),false);assert.equal(isForm({...form,category:'AUTHENTICATION'}),false);
+ const send=async(b,user=token,site=origin)=>POST(new NextRequest(origin+'/api/welmity-whatsapp-templates',{method:'POST',headers:{origin:site,cookie:'welmity_admin_session='+user,'x-welmity-action':'draft','content-type':'application/json'},body:JSON.stringify(b)}));
+ const run=async b=>{const r=await send(b),result=await r.json();assert.equal(r.status,200,result.error);return result.draft};
+ const save=name=>run({action:'save',form:{...form,name}});
+ const op=(d,action='submit')=>({action,id:d.id,revision:d.revision,name:d.form.name,confirm:true});
+ const templates=new Map(),approvals=new Map();let creates=0,submits=0,mode='ok';
+ globalThis.fetch=async(url,init)=>{
+  assert.equal(init.redirect,'error');assert.ok(init.signal);assert.ok(url.startsWith('https://content.twilio.com/v1/Content'));
+  if(url===endpoint+'?PageSize=50')return Response.json({contents:[...templates.values()].map(t=>({...t,approval_requests:approvals.get(t.sid)??null})),meta:{next_page_url:null}});
+  const id=url.match(/HX[a-f0-9]{32}/)?.[0];
+  if(init.method==='GET')return Response.json(url.endsWith('/ApprovalRequests')?{account_sid:account,sid:id,whatsapp:approvals.get(id)??null}:templates.get(id));
+  assert.equal(init.method,'POST');const body=JSON.parse(init.body);
+  if(!id){
+   creates++;if(mode==='rate')return new Response(null,{status:429});
+   const created={...body,account_sid:account,sid:sid(100+creates)};templates.set(created.sid,created);
+   if(mode==='interrupt')await toggle(false);
+   if(mode==='timeout')throw new DOMException('timeout','TimeoutError');return Response.json(created,{status:201});
+  }
+  assert.ok(url.endsWith('/ApprovalRequests/WhatsApp'));submits++;
+  if(mode==='refused')return new Response(null,{status:400});
+  approvals.set(id,{...body,status:'received',type:'whatsapp'});
+  if(mode==='lost')throw Error('Lost approval response');return Response.json(approvals.get(id),{status:201});
+ };
+ process.env.WELMITY_WHATSAPP_TEMPLATE_WRITES_ENABLED='false';
+ const original=await save('first');assert.equal((await send(op(original))).status,409);
+ const viewControl=async()=> (await GET(request('GET',token,origin,'?view=management'))).json();
+ const manager=async()=> (await GET(request('GET',token,origin,'?drafts=1'))).json();
+ const update=(revision,enabled,confirm=true,user=token,site=origin)=>POST(new NextRequest(origin+'/api/welmity-whatsapp-templates',{method:'POST',headers:{origin:site,cookie:'welmity_admin_session='+user,'x-welmity-action':'template-control','content-type':'application/json'},body:JSON.stringify({revision,enabled,confirm})}));
+ const toggle=async value=>assert.equal((await update((await viewControl()).revision,value)).status,200);
+ assert.deepEqual(await viewControl(),{revision:0,application:false,infrastructure:false,history:[]});
+ assert.equal((await manager()).enabled,false);
+ for(const user of ['','staff']){
+  assert.equal((await update(0,true,true,user)).status,403);
+  assert.equal((await GET(request('GET',user,origin,'?view=management'))).status,403);
+ }
+ assert.equal((await update(0,true,true,token,'https://other.invalid')).status,403);
+ assert.equal((await update(0,true,false)).status,400);assert.equal((await update(0,'true')).status,400);
+ await assert.rejects(tx(c=>c.query('select welmity_admin.whatsapp_save_template_control(0,true,true)')),{code:'42501'});
+ await assert.rejects(tx(c=>c.query('update welmity_admin.whatsapp_live_release_control set template_creation_enabled=true')),{code:'42501'});
+ assert.deepEqual((await Promise.all([update(0,true),update(0,true)])).map(r=>r.status).sort(),[200,409]);
+ const first=(await viewControl()).history[0];assert.equal(first.actor,'QA Owner');assert.ok(Date.parse(first.at));assert.equal(first.previous,false);assert.equal(first.value,true);
+ assert.equal((await manager()).enabled,false);assert.equal((await send(op(original))).status,409);
+ await toggle(false);
+ process.env.WELMITY_WHATSAPP_TEMPLATE_WRITES_ENABLED='true';
+ assert.equal((await manager()).enabled,false);assert.equal((await send(op(original))).status,409);
+ const {templateControl}=await import('../src/lib/server/whatsapp-template-submission.ts');
+ for(const rows of [[],[{application:'true',revision:1}],[{application:true,revision:null}]])assert.equal(await templateControl({query:async()=>({rows})}),null);
+ const release='welmity_admin.whatsapp_live_release_control';
+ await pool.query(`revoke select on ${release} from welmity_admin_runtime`);
+ const unavailable=await manager();assert.equal(unavailable.infrastructure,null);assert.equal(unavailable.enabled,false);assert.equal(unavailable.drafts[0].id,original.id);
+ assert.equal((await send(op(original))).status,409);
+ await pool.query(`grant select on ${release} to welmity_admin_runtime`);
+ await toggle(true);assert.equal((await manager()).enabled,true);
+ for(const u of ['staff',''])assert.equal((await send(op(original),u)).status,403);
+ assert.equal((await send(op(original),token,'https://invalid.example')).status,403);
+ assert.equal((await send({...op(original),confirm:false})).status,409);
+ for(const f of [{...form,category:'AUTHENTICATION'},{...form,language:'xx'},{...card,kind:'twilio/media'}])assert.equal((await send({action:'save',form:f})).status,400);
+ const edit={...op(original,'save'),form:card};const saved=await run(edit);assert.equal((await send(edit)).status,409);
+ assert.equal((await send({...op(saved,'delete'),confirm:false})).status,409);
+ assert.equal((await run(op(saved,'delete'))).state,'deleted');assert.equal(creates,0);
+ const invalid=await run({action:'save',form:{...form,body:''}});assert.equal((await send(op(invalid))).status,400);
+ const cta={...card,buttons:[{type:'PHONE',title:'Call',target:'+12025550100'},{type:'URL',title:'Visit',target:'https://example.org'}]};
+ assert.deepEqual(content(cta,'abc').types['whatsapp/card'].actions[0],{type:'PHONE',title:'Call',phone:'+12025550100'});
+ const a=await save('parallel');const pair=await Promise.all([send(op(a)),send(op(a))]);assert.deepEqual(pair.map(r=>r.status).sort(),[200,409]);
+ assert.equal(creates,1);assert.equal(submits,1);
+ const submitted=(await pair.find(r=>r.ok).json()).draft;assert.equal(submitted.state,'submitted');assert.equal((await send(op(submitted,'delete'))).status,409);
+ assert.equal((await send(op(await save('parallel')))).status,409);
+ mode='rate';assert.equal((await run(op(await save('limited')))).state,'create_failed');
+ mode='refused';const failed=await run(op(await save('partial')));assert.equal(failed.state,'approval_failed');assert.ok(failed.sid);
+ await toggle(false);assert.equal((await send(op(failed))).status,409);await toggle(true);
+ mode='ok';const count=creates;assert.equal((await run(op(failed))).sid,failed.sid);assert.equal(creates,count);
+ mode='interrupt';const interrupted=await save('interrupt'),approvalCount=submits;
+ assert.equal((await send(op(interrupted))).status,409);
+ const held=(await manager()).drafts.find(d=>d.id===interrupted.id);
+ assert.equal(held.state,'created');assert.ok(held.sid);assert.equal(submits,approvalCount);
+ assert.equal((await send(op(held))).status,409);assert.equal(submits,approvalCount);
+ await toggle(true);mode='ok';const reservedCount=creates;assert.equal((await run(op(held))).sid,held.sid);assert.equal(creates,reservedCount);
+ mode='timeout';const unknown=await run(op(await save('timeout')));assert.equal(unknown.state,'create_unknown');assert.equal((await send(op(unknown))).status,409);
+ assert.equal((await send(op(unknown,'reconcile'))).status,409);
+ assert.equal((await POST(request('POST'))).status,200);
+ await toggle(false);assert.equal((await POST(request('POST'))).status,200);
+ const recovered=await run(op(unknown,'reconcile'));assert.equal(recovered.state,'created');assert.ok(recovered.sid);
+ assert.equal((await send(op(recovered))).status,409);await toggle(true);
+ assert.deepEqual((await pool.query(`select master_enabled,template_enabled,daily_limit from ${release}`)).rows,[{master_enabled:false,template_enabled:false,daily_limit:44}]);
+ console.log('PASS: template control matrix, RLS, confirmation, race, audit, read failure, disabled sync/reconciliation and interrupted creation recovery');
+ mode='lost';const lost=await run(op(recovered));assert.equal(lost.state,'approval_unknown');const before=submits;
+ assert.equal((await send(op(lost))).status,409);assert.equal((await run(op(lost,'reconcile'))).state,'submitted');assert.equal(submits,before);
+ approvals.get(lost.sid).status='rejected';approvals.get(lost.sid).rejection_reason='Mock category review';
+ assert.equal((await POST(request('POST'))).status,200);
+ const view=await (await GET(request('GET',token,origin,'?drafts=1'))).json();assert.equal(view.drafts.find(d=>d.id===lost.id).provider,'rejected');
+ assert.ok(!view.drafts.some(d=>d.id===saved.id));
+ for(const t of ['whatsapp_template_drafts','whatsapp_template_submission_events']){
+  assert.equal((await tx(c=>c.query('select * from welmity_admin.'+t))).rowCount,0);
+  await assert.rejects(tx(c=>c.query('delete from welmity_admin.'+t)),{code:'42501'});
+ }
+ await assert.rejects(tx(c=>c.query('update welmity_admin.whatsapp_template_submission_events set state=state')),{code:'42501'});
+ const log=await pool.query('select state from welmity_admin.whatsapp_template_submission_events where draft_id=$1 order by revision',[lost.id]);
+ assert.deepEqual(log.rows.map(r=>r.state),['draft','creating','create_unknown','created','approving','approval_unknown','submitted']);
+ assert.equal((await pool.query('select * from welmity_admin.whatsapp_operational_templates')).rowCount,5);
+ mode='ok';const liveCard=await run({action:'save',form:{...cta,name:'synthetic_card'}});
+ const approvedCard=await run(op(liveCard));assert.equal(approvedCard.state,'submitted');
+ approvals.get(approvedCard.sid).status='approved';assert.equal((await POST(request('POST'))).status,200);
+ const catalogue=await (await GET(request())).json();assert.equal(catalogue.items.find(t=>t.sid===approvedCard.sid).status,'approved');
+ const mapping=await pool.query('select * from welmity_admin.whatsapp_operational_templates');assert.deepEqual(mapping.rows.map(v=>v.content_sid).sort(),[1,2,3,4,5].map(sid));
+ console.log('PASS: builder validation, draft lifecycle, owner/origin, audit RLS, stale edit, concurrent submit, rate limit, recovery, rejection and sync');
+}

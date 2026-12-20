@@ -47,7 +47,7 @@ function normalize(raw:unknown,identity:ReturnType<typeof catalogueIdentity>){
   if(!/^[a-z0-9_-]+\/[a-z0-9_-]+$/i.test(kind)||kind.length>80)return invalid();
   const c=object(types[kind]);
   for(const match of JSON.stringify(c).matchAll(/\{\{\s*([\w.-]+)\s*\}\}/g))variables.add(match[1]);
-  const supported=['twilio/text','twilio/media','twilio/quick-reply','twilio/call-to-action','twilio/card'].includes(kind);
+  const supported=['twilio/text','twilio/media','twilio/quick-reply','twilio/call-to-action','twilio/card','whatsapp/card'].includes(kind);
   if(!supported)return {kind,supported,header:'',body:'',footer:'',media:0,buttons:[]};
   const body=text(c.body,16384);
   if(kind==='twilio/text'&&!body.trim())return invalid();
@@ -55,7 +55,9 @@ function normalize(raw:unknown,identity:ReturnType<typeof catalogueIdentity>){
    const b=object(value);
    return {type:text(b.type,64)||(kind==='twilio/quick-reply'?'Quick reply':''),title:text(b.title??b.label)};
   });
-  return {kind,supported,header:text(c.header??c.title,1024),body,footer:text(c.footer??c.subtitle,1024),media:list(c.media).length,buttons};
+  const media=list(c.media),path=typeof media[0]==='string'?media[0].split(/[?#]/)[0]:'';
+  const mediaKind=/\.(mp4|3gp)$/i.test(path)?'video':/\.pdf$/i.test(path)?'document':/\.(jpg|jpeg|png)$/i.test(path)?'image':'';
+  return {kind,supported,header:text(c.header_text??c.header??c.title,1024),body,footer:text(c.footer??c.subtitle,1024),media:media.length,...(mediaKind&&{mediaKind}),buttons};
  });
  if([...variables].some(k=>!/^[-\w.]{1,100}$/.test(k)))return invalid();
  const snapshot={name,language,category,status,isolated,whatsappName:text(a.name,512),approvedType:text(a.content_type,80),

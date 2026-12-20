@@ -1,11 +1,13 @@
 'use client';
 import {useEffect,useRef,useState} from 'react';
 import Icon from './command-icons';
+import Editor,{Preview,WriteNotice,type Change,type Gate} from './whatsapp-template-editor';
+import {blank,editable,issues,languages,workflow,type Draft,type Form} from '../../lib/admin/whatsapp-template-builder';
 import './whatsapp-live-templates.css';
 
-type Component={kind:string;supported:boolean;header:string;body:string;footer:string;media:number;buttons:{title:string;type:string}[]};
+type Component={kind:string;supported:boolean;header:string;body:string;footer:string;media:number;mediaKind?:string;buttons:{title:string;type:string}[]};
 type Template={id:string;sid:string;name:string;whatsappName:string;status:string;category:string;language:string;kinds:string[];purpose:string|null;seen:string;revision:number;missing:boolean;
- detail:{variables:string[];components:Component[];reason:string;approvedType:string;created:string;updated:string}|null};
+ mediaKind?:string;detail:{variables:string[];components:Component[];reason:string;approvedType:string;created:string;updated:string}|null};
 type Catalogue={items:Template[];success:string|null;events:{outcome:string;started:string;finished:string;records:number|null}[];history:{revision:number;recorded:string;status:string;category:string}[]};
 const endpoint='/api/welmity-whatsapp-templates';
 const date=(s:string|null)=>s?new Date(s).toLocaleString(undefined,{dateStyle:'medium',timeStyle:'short'}):'Never';
@@ -15,13 +17,28 @@ const outcomes:Record<string,string>={success:'Sync complete',running:'Sync in p
 const state=(s:string)=>outcomes[s]||'Sync failed. Refresh before retrying.';
 const sample=(s:string)=>s.replace(/\{\{\s*([\w.-]+)\s*\}\}/g,(_,key)=>`Sample ${key}`);
 async function read(signal:AbortSignal,id=''):Promise<Catalogue>{
- const r=await fetch(endpoint+(id?'?id='+encodeURIComponent(id):''),{cache:'no-store',signal});
+ const r=await fetch(endpoint+(id?'?id='+encodeURIComponent(id):'?drafts=1'),{cache:'no-store',signal});
  if(!r.ok)throw Error(r.status===403?state('owner_required'):'Could not load templates. Check the catalogue connection.');
  return r.json();
 }
 function Status({value}:{value:string}){return <span className="wlt-status" data-status={value}>{label(value)}</span>}
 
-function Details({id,close}:{id:string;close:()=>void}){
+const title=(s:string)=>label(s.replace(/^welmity_/i,'')).replace(/\b\w/g,c=>c.toUpperCase());
+const nameOf=(t:Template)=>t.whatsappName||t.name;
+const language=(code:string)=>Object.hasOwn(languages,code)?languages[code as keyof typeof languages]:code;
+function duplicate(t:Template):Form{
+ const c=t.detail?.components.find(v=>v.supported)??t.detail?.components[0],body=c?.body.slice(0,1024)||'';
+ const buttons=(c?.buttons??[]).slice(0,3).map(b=>({type:b.type==='URL'?'URL' as const:b.type.startsWith('PHONE')?'PHONE' as const:'QUICK_REPLY' as const,title:b.title.slice(0,20),target:''}));
+ return {...blank(),name:nameOf(t).slice(0,58)+'_copy',body,language:Object.hasOwn(languages,t.language)?t.language:'en',category:t.category.toLowerCase()==='marketing'?'MARKETING':'UTILITY',
+  fields:Array.from({length:Math.min(20,body.match(/\{\{\d+\}\}/g)?.length??0)},()=>({label:'',sample:''})),
+  ...(c&&(buttons.length||c.header||c.footer)?{kind:'whatsapp/card',header:c.header.slice(0,60),footer:c.footer.slice(0,60),buttons}:{})};
+}
+function Copy({sid}:{sid:string}){
+ const [msg,say]=useState('Copy Content SID');
+ return <button onClick={async()=>{try{await navigator.clipboard.writeText(sid);say('Copied')}catch{say(sid)}}}>{msg}</button>;
+}
+function Details({id,close,start,edit}:{id:string;close:()=>void;start:string;edit:(f:Form)=>void}){
+ const [tab,select]=useState(start);
  const dialog=useRef<HTMLDialogElement>(null);
  const [data,set]=useState<Catalogue>(),[error,fail]=useState('');
  useEffect(()=>{
@@ -31,27 +48,32 @@ function Details({id,close}:{id:string;close:()=>void}){
  },[id]);
  const item=data?.items[0],detail=item?.detail;
  return <dialog ref={dialog} className="wlt-drawer" aria-label="Template details" onCancel={close}>
-  <header><strong>Template details</strong><button onClick={close}>Close</button></header>
+  <header><strong>Template details</strong><button aria-label="Close" onClick={close}><Icon name="wa-close"/></button></header>
   {error?<p role="alert">{error}</p>:!item||!detail?<p role="status">Loading details…</p>:<>
-   <h2>{item.whatsappName||item.name}</h2><Status value={item.status}/> · {item.category} · {item.language} · Revision {item.revision}
+   <h2>{title(nameOf(item))}</h2><p>{nameOf(item)}</p><Status value={item.status}/> · {item.category} · {language(item.language)} · Revision {item.revision}
+   <div className="wlt-actions"><Copy sid={item.sid}/><button onClick={()=>edit(duplicate(item))}>Duplicate as draft</button></div>
    {(item.missing||stale(item.seen)||data?.events[0]?.outcome!=='success')&&<p className="wlt-warning">Historical evidence only. Refresh before relying on this status.</p>}
-   <dl>{Object.entries({'Friendly name':item.name,'Content SID':item.sid,'WhatsApp name':item.whatsappName||'Not submitted','Approval type':detail.approvedType||'Not specified','Provider reason':detail.reason||'None supplied',
+   <div className="wlt-tabs">{['Overview','Preview','Variables','Approval','History'].map(v=><button key={v} aria-pressed={tab===v} onClick={()=>select(v)}>{v}</button>)}</div>
+   {tab==='Overview'&&<dl>{Object.entries({'Friendly name':item.name,'Content SID':item.sid,'WhatsApp name':item.whatsappName||'Not submitted',
     'Operational mapping':item.purpose?label(item.purpose):'None','Provider created':item.detail?.created?date(detail.created):'Unavailable','Provider updated':detail.updated?date(detail.updated):'Unavailable','Last observed':date(item.seen),
-    Variables:detail.variables.map(v=>`{{${v}}} → Sample ${v}`).join(' · ')||'None'}).map(([k,v])=><div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
-   <h3>WhatsApp preview</h3><p>Read-only · Sample values only. Approval does not authorize sending.</p>
+    Components:item.kinds.join(', ')}).map(([k,v])=><div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>}
+   {tab==='Approval'&&<><p>{detail.approvedType||'Type not supplied'} · {item.status}</p><p>Provider reason: {detail.reason||'None supplied'}</p><p>Approval does not authorize sending.</p></>}
+   {tab==='Variables'&&<p>{detail.variables.map(v=>`{{${v}}} → Sample ${v}`).join(' · ')||'None'}</p>}
+   {tab==='Preview'&&<>
    {detail.components.map(c=><section key={c.kind}><h4>{c.kind} · {c.supported?'Preview supported':'Unsupported component'}</h4>
-    <div className="wlt-chat"><article>{c.media>0&&<small>Media required · {c.media} attachment(s)</small>}
-     {c.header&&<b>{sample(c.header)}</b>}<p>{sample(c.body)||'No text body'}</p>{c.footer&&<small>{sample(c.footer)}</small>}
-     {c.buttons.map((b,i)=><div key={i}>{sample(b.title)} · {b.type||'Button'}</div>)}</article></div>
-    <small>Header: {sample(c.header)||'None'} · Footer: {sample(c.footer)||'None'} · Media: {c.media||'None'} · Buttons: {c.buttons.length}</small></section>)}
-   <h3>Revision history</h3>{data?.history.map(h=><p key={h.revision}>v{h.revision} · {h.category} · {h.status} · {date(h.recorded)}</p>)}
+    <Preview header={sample(c.header)} body={sample(c.body)} footer={sample(c.footer)} buttons={c.buttons.map(b=>({...b,title:sample(b.title)}))} media={c.media?c.mediaKind||'Media':''}/></section>)}</>}
+   {tab==='History'&&<><h3>Revision history</h3>{data?.history.map(h=><p key={h.revision}>v{h.revision} · {h.category} · {h.status} · {date(h.recorded)}</p>)}
    <h3>Recent account syncs</h3>{data?.events.map(e=><p key={e.started}>{date(e.started)} · {state(e.outcome)}</p>)}
+   </>}
   </>}
  </dialog>;
 }
 
 export default function WhatsAppLiveTemplates(){
- const [data,set]=useState<Catalogue>(),[error,fail]=useState(''),[busy,syncing]=useState(false),[refresh,reload]=useState(0);
+ const [data,set]=useState<Catalogue&Gate&{drafts?:Draft[]}>(),[error,fail]=useState(''),[busy,syncing]=useState(false),[refresh,reload]=useState(0);
+ useEffect(()=>{const focus=()=>reload(n=>n+1);window.addEventListener('focus',focus);return ()=>window.removeEventListener('focus',focus)},[]);
+ const [editor,edit]=useState<{initial:Form;draft?:Draft;copy?:boolean}>(),[tab,switchTo]=useState('total'),[start,section]=useState('Overview');
+ const [sort,order]=useState('Default'),[more,expand]=useState(false),[note,notify]=useState('');
  const [selected,open]=useState(''),[page,go]=useState(0),[query,search]=useState(''),[filters,filter]=useState<Record<string,string>>({});
  const latest=data?.events[0],running=latest?.outcome==='running';
  useEffect(()=>{
@@ -70,29 +92,66 @@ export default function WhatsAppLiveTemplates(){
  }
  const items=data?.items??[],fields={category:'categories',language:'languages',status:'statuses',kinds:'content types'};
  const keys=Object.keys(fields) as (keyof typeof fields)[];
- const results=items.filter(t=>[t.name,t.whatsappName,t.sid,t.purpose].join(' ').toLowerCase().includes(query.trim().toLowerCase())&&keys.every(k=>!filters[k]||[t[k]].flat().includes(filters[k])));
- const pages=Math.max(1,Math.ceil(results.length/10)),current=Math.min(page,pages-1);
  const pending=(s:string)=>['pending','received'].includes(s);
  const missing=items.filter(t=>t.missing).length;
  const recent=items.filter(t=>!t.missing&&!stale(t.seen));
+ const matches=(t:Template,s:string)=>s==='pending'?pending(t.status):t.status===s||(s==='paused'&&t.status==='suspended');
+ const local=tab==='drafts',term=query.trim().toLowerCase();
+ const results=(tab==='total'?items:recent.filter(t=>matches(t,tab))).filter(t=>[title(nameOf(t)),t.name,t.whatsappName,t.sid,t.purpose].join(' ').toLowerCase().includes(term)&&keys.every(k=>!filters[k]||[t[k]].flat().includes(filters[k])));
+ if(sort!=='Default')results.sort((a,b)=>sort==='Latest'?Date.parse(b.seen)-Date.parse(a.seen):sort==='Status'?a.status.localeCompare(b.status):nameOf(a).localeCompare(nameOf(b))*(sort==='Name A–Z'?1:-1));
+ const list=(data?.drafts??[]).filter(d=>[d.form.name,d.sid,d.state].join(' ').toLowerCase().includes(term));
+ const count=local?list.length:results.length,pages=Math.max(1,Math.ceil(count/10)),current=Math.min(page,pages-1),offset=current*10;
+ function choose(s:string){switchTo(s);go(0);search('');filter({});expand(false)}
+ const change:Change=async body=>{
+  const messages:Record<string,string>={owner_required:'Active owner session required.',disabled:'Provider writes are disabled.',conflict:'Revision changed. Close and reopen the draft.',duplicate:'Name or SID already reserved. Sync and review existing content.',identity:'Could not verify the configured account.',busy:'Please wait 90 seconds before reconciling.',unresolved:'Not confirmed. Sync and reconcile again. Do not recreate content.',locked:'Locked. Check the latest workflow state.',invalid:'Invalid draft. Check the fields.'};
+  const unknown='Outcome unavailable. Refresh Drafts before taking any further action.';
+  try{
+   const r=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json','X-Welmity-Action':'draft'},body:JSON.stringify(body),signal:AbortSignal.timeout(28000)});
+   const result=await r.json();if(!r.ok)throw Error(messages[result.error]||unknown);
+   const d:Draft=result.draft;choose('drafts');notify(`${workflow[d.state]||'Draft deleted'} · ${label(d.outcome)}${d.state==='submitted'?'. Sync to check approval.':''}`);return d;
+  }catch(e){throw Error(e instanceof Error&&Object.values(messages).includes(e.message)?e.message:unknown)}finally{reload(n=>n+1)}
+ };
+ function view(t:Template,s='Overview'){section(s);open(t.id)}
+ function asCopy(initial:Form){open('');edit({initial,copy:true})}
+ const active=Object.values(filters).filter(Boolean);
  return <section className="wlt">
-  <header><div><small>WHATSAPP / CONTENT</small><h1>Templates</h1><p>Provider approval is separate from live dispatch authorization.</p></div>
-   <button className="wlt-sync" disabled={!data||busy||running} onClick={synchronize}><Icon name="refresh" size={17}/>{busy||running?'Synchronizing…':'Sync with Twilio'}</button></header>
+  <header><div><small><Icon name="whatsapp" size={17}/> WhatsApp Content / Templates</small><h1>Templates</h1><p>Manage business content. Approval never authorizes live delivery.</p></div>
+   <div className="wlt-actions"><button disabled={!data||busy||running} onClick={synchronize}><Icon name="refresh" size={16}/>{busy||running?'Synchronizing…':'Sync with Twilio'}</button>
+   <button className="wlt-primary" disabled={!data} onClick={()=>edit({initial:blank()})}><Icon name="wa-new" size={16}/>Create Template</button></div></header>
+  {note&&<p role="status" className="wlt-meta">{note} <button onClick={()=>notify('')} aria-label="Dismiss"><Icon name="wa-close" size={14}/></button></p>}
   {error&&<p role="alert" className="wlt-warning">{error} <button onClick={()=>reload(n=>n+1)}>Refresh</button></p>}
   {!data?!error&&<p role="status">Loading catalogue…</p>:<>
-   <div className="wlt-meta" role="status">Last successful sync: {date(data.success)} · {busy?'Sync in progress':latest?state(latest.outcome):'Not synchronized'}</div>
+   <div className="wlt-meta" role="status"><Icon name="schedules" size={15}/> Last successful sync: {date(data.success)} · {busy?'Sync in progress':latest?.outcome==='success'?'Twilio reachable at last sync':latest?state(latest.outcome):'Not synchronized'}</div>
    {((latest&&!running&&latest.outcome!=='success')||(data.success&&stale(data.success))||missing>0)&&<p className="wlt-warning">Stored approval evidence may be stale. {missing>0&&`${missing} not seen in the last successful sync. `}Records retained; no dispatch changes.</p>}
    {recent.length<items.length&&<small>Total includes retained records. Status counts only include templates observed in the last successful sync within 24 hours.</small>}
-   <div className="wlt-metrics">{['total','approved','pending','rejected','paused','disabled'].map(s=><div key={s}>{s}<strong>{s==='total'?items.length:recent.filter(t=>s==='pending'?pending(t.status):t.status===s||(s==='paused'&&t.status==='suspended')).length}</strong></div>)}</div>
-   <div className="wlt-panel"><div className="wlt-filters"><input type="search" placeholder="Search name, SID or mapping" aria-label="Search templates" value={query} onChange={e=>{search(e.target.value);go(0)}}/>
-    {keys.map(k=><select key={k} aria-label={fields[k]} value={filters[k]||''} onChange={e=>{filter({...filters,[k]:e.target.value});go(0)}}><option value="">All {fields[k]}</option>
-     {[...new Set(items.flatMap(t=>t[k]))].sort().map(v=><option key={v} value={v}>{label(v)}</option>)}</select>)}</div>
-    {!results.length?<div className="wlt-empty"><Icon name="cms" size={34}/><h3>{items.length?'No matching templates':'No business templates yet'}</h3>
-     {items.length?<button onClick={()=>{filter({});search('');go(0)}}>Clear filters</button>:'Sync with Twilio to review available content. Authentication templates are excluded.'}</div>:<>
-     {results.slice(current*10,current*10+10).map(t=><button className="wlt-row" key={t.id} onClick={()=>open(t.id)}><span><b>{t.whatsappName||t.name}</b><small>{t.kinds.join(' · ')}</small></span>
-      <span>{t.category} · {t.language}<small>{t.purpose?label(t.purpose):'No operational mapping'}</small></span><span><Status value={t.status}/>{(t.missing||stale(t.seen))&&<small>Stale evidence</small>}</span><span>View ›</span></button>)}
-     <footer><small>{results.length} results · Page {current+1} of {pages}</small><button disabled={!current} onClick={()=>go(current-1)}>Previous</button><button disabled={current+1>=pages} onClick={()=>go(current+1)}>Next</button></footer></>}
-   </div>{selected&&items.some(t=>t.id===selected)&&<Details key={selected+data.success+latest?.outcome} id={selected} close={()=>open('')}/>}
+   <WriteNotice enabled={data.enabled} infrastructure={data.infrastructure}/>
+   <div className="wlt-metrics">{['total','approved','pending','rejected','paused','disabled'].map((s,i)=><button key={s} data-status={s} aria-pressed={tab===s} onClick={()=>choose(s)}><Icon name={['cms','wa-select','schedules','wa-close','wa-muted','wa-stop'][i]} size={17}/>{title(s)}<strong>{s==='total'?items.length:recent.filter(t=>matches(t,s)).length}</strong></button>)}</div>
+   <div className="wlt-panel"><div className="wlt-tabs">{['total','drafts','approved','pending','rejected'].map(s=><button key={s} aria-pressed={tab===s} onClick={()=>choose(s)}>{s==='total'?'All Templates':title(s)}</button>)}</div>
+    <div className="wlt-filters"><label><Icon name="search" size={16}/><input type="search" placeholder={local?'Search drafts':'Name, SID or mapping'} aria-label="Search templates" value={query} onChange={e=>{search(e.target.value);go(0)}}/></label>
+    {!local&&<><button className="wlt-expand" aria-expanded={more} onClick={()=>expand(!more)}>Filters ({active.length})</button><div data-open={more}>
+     {keys.map(k=><select key={k} aria-label={fields[k]} value={filters[k]||''} onChange={e=>{if(k==='status')switchTo('total');filter({...filters,[k]:e.target.value});go(0)}}><option value="">All {fields[k]}</option>
+      {[...new Set(items.flatMap(t=>t[k]))].sort().map(v=><option key={v} value={v}>{label(v)}</option>)}</select>)}
+     <select aria-label="Sort by" value={sort} onChange={e=>{order(e.target.value);go(0)}}>{['Default','Name A–Z','Name Z–A','Latest','Status'].map(v=><option key={v}>{v}</option>)}</select></div></>}
+    </div>
+    {(active.length>0||query||(!local&&tab!=='total'))&&<div className="wlt-meta">{[...active,...(!local&&tab!=='total'?[tab]:[])].join(' · ')} <button onClick={()=>choose(local?'drafts':'total')}>Clear filters</button></div>}
+    {!count?<div className="wlt-empty"><Icon name="cms" size={32}/><h3>{local?'No matching drafts':items.length?'No matching templates':'No business templates yet'}</h3>{!items.length&&!local&&'Sync with Twilio. Authentication templates are excluded.'}</div>:<>
+     {local?<><p className="wlt-meta">Local drafts & submission history · Provider status comes from synchronization.</p>{list.slice(offset,offset+10).map(d=>{
+      const linked=items.find(t=>t.sid===d.sid);
+      return <div className="wlt-draft" key={d.id}><div><b>{d.form.name||'Untitled draft'}</b> · v{d.revision}<small>Created {date(d.created)} · Updated {date(d.updated)}</small><small>{d.sid}</small></div>
+       <div>{workflow[d.state]} · {label(d.outcome)}<small>{editable(d)?issues(d.form).length?'Validation required':'Ready for submission':linked?`Provider: ${linked.status}${linked.missing||stale(linked.seen)?' (historical)':''}`:'Sync to check approval'}</small>{d.reason}</div>
+       <div className="wlt-actions">{(editable(d)||['created','approval_failed'].includes(d.state))&&<button onClick={()=>edit({draft:d,initial:d.form})}>{editable(d)?'Edit draft':'Review approval'}</button>}
+       {editable(d)?<button onClick={()=>{if(confirm('Delete this unpublished local draft? No provider content will change.'))change({action:'delete',id:d.id,revision:d.revision,confirm:true}).catch(e=>notify(e.message))}}>Delete</button>:d.state!=='submitted'&&<button onClick={()=>change({action:'reconcile',id:d.id,revision:d.revision}).catch(e=>notify(e.message))}>Reconcile</button>}
+       {d.state==='submitted'&&<button onClick={()=>asCopy({...d.form,name:d.form.name.slice(0,58)+'_copy'})}>Duplicate as draft</button>}</div></div>})}</>:
+     <table><thead><tr>{['Template name','Category','Language','Content','Approval','Mapping','Last sync','Actions'].map(v=><th key={v}>{v}</th>)}</tr></thead><tbody>{results.slice(offset,offset+10).map(t=>{
+      const kind=t.mediaKind||t.kinds.map(v=>v.split('/').pop()).join(', ');
+      return <tr key={t.id}><td><button className="wlt-row" onClick={()=>view(t)}><b>{title(nameOf(t))}</b><small>{nameOf(t)}</small></button></td><td>{title(t.category)}</td><td>{language(t.language)}</td>
+       <td><Icon name={/video/.test(kind)?'meetings':/media|image/.test(kind)?'media':/document/.test(kind)?'documents':/reply|card|action/.test(kind)?'wa-reply':'communications'} size={15}/> {kind}</td>
+       <td><Status value={t.status}/>{(t.missing||stale(t.seen))&&<small>Stale evidence</small>}</td><td>{t.purpose?title(t.purpose):'Unmapped'}</td><td>{date(t.seen)}</td>
+       <td><button popoverTarget={'menu'+t.id} aria-label={'Actions for '+nameOf(t)} onClick={e=>{const box=e.currentTarget.getBoundingClientRect(),menu=document.getElementById('menu'+t.id)!;menu.style.top=Math.max(4,Math.min(innerHeight-228,box.bottom))+'px';menu.style.right=Math.max(4,innerWidth-box.right)+'px'}}><Icon name="wa-more" size={16}/></button>
+        <div popover="auto" className="wlt-menu" id={'menu'+t.id} onClick={e=>e.currentTarget.hidePopover()}>{['Overview','Preview','History'].map(s=><button key={s} onClick={()=>view(t,s)}>{s==='Overview'?'View details':s==='History'?'View revision history':s}</button>)}<Copy sid={t.sid}/><button onClick={async()=>{try{asCopy(duplicate((await read(AbortSignal.timeout(8000),t.id)).items[0]))}catch{notify('Unable to load content. Refresh and retry.')}}}>Duplicate as draft</button></div></td></tr>})}</tbody></table>}
+     <footer><small>{count} results · Page {current+1} of {pages}</small><button disabled={!current} onClick={()=>go(current-1)}>Previous</button><button disabled={current+1>=pages} onClick={()=>go(current+1)}>Next</button></footer></>}
+   </div>{selected&&items.some(t=>t.id===selected)&&<Details key={selected+data.success+latest?.outcome} start={start} edit={asCopy} id={selected} close={()=>open('')}/>}
   </>}
+  {editor&&<Editor {...editor} enabled={data?.enabled===true&&data.infrastructure===true} infrastructure={data?.infrastructure} change={change} close={()=>edit(undefined)}/>}
  </section>;
 }

@@ -44,6 +44,7 @@ export async function catalogue(c:PoolClient,{binding,otp}:Identity,id:string|nu
   m.purpose, v.snapshot->>'name' as name,v.snapshot->>'whatsappName' as "whatsappName",v.snapshot->>'category' as category,
   v.snapshot->>'language' as language,v.snapshot->>'status' as status,
   array(select part->>'kind' from jsonb_array_elements(v.snapshot->'components') part) as kinds,
+  (select part->>'mediaKind' from jsonb_array_elements(v.snapshot->'components') part where part ? 'mediaKind' limit 1) as "mediaKind",
   case when $4::uuid is not null then v.snapshot-'componentDigest' end as detail
   from welmity_admin.whatsapp_live_templates t join welmity_admin.whatsapp_live_template_versions v
    on v.template_id=t.id and v.revision=t.revision

@@ -6,7 +6,7 @@ import {readFileSync} from 'node:fs';
 import {registerHooks} from 'node:module';
 import {NextRequest} from 'next/server.js';
 import pg from 'pg';
-const docker=(...args)=>execFileSync('docker',args,{encoding:'utf8',timeout:18000}).trim();
+const docker=(...args)=>execFileSync('docker',args,{encoding:'utf8',timeout:60000}).trim();
 const name='welmity-l12b-'+randomBytes(6).toString('hex');
 const password=randomBytes(24).toString('hex');
 const sql=path=>readFileSync(new URL('../supabase/migrations/'+path,import.meta.url),'utf8');
@@ -50,6 +50,16 @@ try{
  const mappings=['enquiry_acknowledgement','callback_coordination','appointment_coordination','travel_coordination','partner_coordination'];
  for(const [i,purpose] of mappings.entries())await pool.query('insert into welmity_admin.whatsapp_operational_templates values($1,$2)',[sid(i+1),purpose]);
  await pool.query(sql('20261220230000_welmity_whatsapp_live_templates.sql'));
+ await pool.query(sql('20261221010000_welmity_whatsapp_template_drafts.sql'));
+ const live=sql('20261218223000_welmity_whatsapp_final_live.sql'),ops=sql('20261220150000_welmity_whatsapp_operations_control.sql');
+ await pool.query(`alter table welmity_admin.users add column display_name text default 'QA Owner';
+  ${live.slice(live.indexOf('create table if not exists welmity_admin.whatsapp_live_release_control'),live.indexOf('create table if not exists welmity_admin.whatsapp_live_recipients'))}
+  alter table welmity_admin.whatsapp_live_release_control enable row level security;
+  grant select on welmity_admin.whatsapp_live_release_control to welmity_admin_runtime;
+  ${live.slice(live.indexOf('create policy whatsapp_live_control_read'),live.indexOf('drop policy if exists whatsapp_live_recipients_read'))}
+  ${ops.slice(0,ops.indexOf('-- Only called after signature'))}
+  update welmity_admin.whatsapp_live_release_control set master_enabled=false,template_enabled=false,daily_limit=44;`);
+ await pool.query(sql('20261221020000_welmity_whatsapp_template_control.sql'));
  globalThis.qaTransaction=async fn=>{
   const c=await pool.connect();try{await c.query('begin;set local role welmity_admin_runtime');const value=await fn(c);await c.query('commit');return value}
   catch(e){await c.query('rollback');throw e}finally{c.release()}
@@ -57,7 +67,7 @@ try{
  registerHooks({resolve(s,context,next){
   if(s.endsWith('/admin/db'))return {shortCircuit:true,url:'data:text/javascript,export const transaction=globalThis.qaTransaction,adminOrigin=()=>new URL("http://localhost")'};
   if(s==='next/server')return next('next/server.js',context);
-  return next(s.startsWith('.')&&!s.endsWith('.ts')?s+'.ts':s,context);
+  return next(s.startsWith('.')&&!/\.(ts|mjs)$/.test(s)?s+'.ts':s,context);
  }});
  const {GET,POST}=await import('../src/app/api/welmity-whatsapp-templates/route.ts');
  const get=async()=>{const r=await GET(request());assert.equal(r.status,200);return r.json()};
@@ -108,6 +118,9 @@ try{
  await pool.query('update welmity_admin.users set active=true where role_id=1');
  assert.ok(!(await get()).items.some(t=>t.sid===sid(10)));
  const tx=globalThis.qaTransaction;
+ // Advance the abandoned lease from the revoked-owner fixture past its normal recovery window.
+ await pool.query("update welmity_admin.whatsapp_live_template_sync_events set started_at=now()-interval '2 minutes' where outcome='running'");
+ await (await import('./test-whatsapp-template-builder.mjs')).testBuilder({GET,POST,NextRequest,origin,token,pool,tx,account,sid,endpoint,request});
  for(const table of ['whatsapp_live_templates','whatsapp_live_template_versions','whatsapp_live_template_sync_events']){
   assert.equal((await tx(c=>c.query('select * from welmity_admin.'+table))).rowCount,0);
   await assert.rejects(tx(c=>c.query('delete from welmity_admin.'+table)),{code:'42501'});

@@ -106,9 +106,13 @@ const paths:Record<string,readonly string[]> = {
 };
 const aliases:Record<string,string>={'whatsapp-inbox':'whatsapp','whatsapp-test-inbox':'whatsapp','whatsapp-live-contacts':'contact-directory','whatsapp-contacts':'contact-directory','whatsapp-history':'audit','whatsapp-templates':'cms','whatsapp-settings':'settings','whatsapp-consent':'security','whatsapp-operations':'settings','whatsapp-recipients':'contact-directory','directory-referrals':'referrals','directory-business':'contact-directory','directory-archived':'audit','email-inbox':'email','email-compose':'email','email-sent':'email','email-drafts':'email','email-scheduled':'schedules','email-starred':'email','email-archive':'audit','email-templates':'cms','email-delivery':'audit','email-accounts':'users','email-settings':'settings','directory-all':'contact-directory','directory-enquiries':'patients','directory-hospitals':'hospitals','directory-doctors':'doctors','directory-staff':'users','directory-duplicates':'affiliations','directory-preferences':'security','directory-settings':'settings',dashboard:'command','hospital-credentials':'credentials','doctor-credentials':'credentials','hospital-commercial':'commercial','doctor-commercial':'commercial','doctor-affiliations':'affiliations','doctor-schedules':'schedules'};
 export const iconKeys=Object.keys(paths).concat('whatsapp',Object.keys(aliases));
-export default function CommandIcon({name,size=20,...props}:{name:string;size?:number}&Omit<SVGProps<SVGSVGElement>,'name'|'width'|'height'>){
+export default function CommandIcon({name,size=20,variant='workspace',...props}:{name:string;size?:number;variant?:'brand'|'workspace'}&Omit<SVGProps<SVGSVGElement>,'name'|'width'|'height'>){
  const key=Object.hasOwn(aliases,name)?aliases[name]:name;
  // Meta Brand Resource Center: Digital_Glyph_Green_RGB_2026.svg, unmodified.
+ if(key==='whatsapp'&&variant==='workspace'){
+  const mask='url(/whatsapp-glyph.svg) center / contain no-repeat';
+  return <svg {...props} className={'wc-vector-icon'+(props.className?' '+props.className:'')} width={size} height={size} aria-hidden="true" focusable="false" style={{...props.style,backgroundColor:'currentColor',WebkitMask:mask,mask}}/>;
+ }
  if(key==='whatsapp')return <svg {...props} className={'wc-vector-icon'+(props.className?' '+props.className:'')} width={size} height={size} viewBox="0 0 24 24" aria-hidden="true" focusable="false"><image width="24" height="24" href="/whatsapp-glyph.svg"/></svg>;
  const glyph=Object.hasOwn(paths,key)?paths[key]:paths.command;
  return <svg {...props} className={'wc-vector-icon'+(props.className?' '+props.className:'')} width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">{glyph.map((d,index)=><path key={index} d={d}/>)}</svg>;
