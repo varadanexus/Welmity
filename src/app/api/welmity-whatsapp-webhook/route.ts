@@ -60,6 +60,9 @@ export async function POST(req:Request){
      : await c.query('select welmity_admin.whatsapp_live_ingest_inbox($1,$2,$3,$4,$5,$6,$7,$8,$9) as outcome',
        [sid,digest,blind,phone.slice(-4),n,livePhoneDigest(phone),liveRecipientKeyFingerprint(),sealed?.ciphertext??null,sealed?.fingerprint??null]);
 
+    const original=body.get('OriginalRepliedMessageSid');
+    if(original&&/^(SM|MM)[0-9a-f]{32}$/i.test(original))
+     await c.query('select welmity_admin.wa_inbound_context($1,$2,$3)',[sid,digest,original]);
     const hint=body.get('ProfileName')?.trim();
     if(ingestion.rows[0]?.outcome==='unknown_stored'&&hint&&hint.length<=100&&!/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/.test(hint)){
      const index=livePhoneDigest(phone);

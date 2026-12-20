@@ -168,17 +168,23 @@ async function readConversationAssignees(r:NextRequest){
 async function attachmentLists(c:PoolClient,ids:string[]){
  const result=new Map<string,unknown[]>();
  if(!ids.length||!attachmentsEnabled())return result;
- const rows=(await c.query(`select a.id,a.message_id,a.mime,a.size_bytes,
+ const rows=(await c.query(`select a.id,a.message_id,a.mime,a.size_bytes,to_jsonb(upload)->>'filename_envelope' as filename,
    case when m.content_removed_at is not null or m.created_at<=clock_timestamp()-make_interval(days=>i.retention_days)
      then 'removed' else a.state end as state,
    a.attempts<5 and (a.state in ('pending','failed') or (a.state='working' and a.lease_until<clock_timestamp())) as retryable
    from welmity_admin.whatsapp_live_attachments a
+   left join welmity_admin.whatsapp_outbound_uploads upload on upload.id=a.id
    join welmity_admin.whatsapp_live_messages m on m.id=a.message_id
    cross join welmity_admin.whatsapp_live_inbox_control i
    where i.singleton and i.enabled and a.message_id=any($1::uuid[]) order by a.id`,[ids])).rows;
  for(const a of rows){
   const list=result.get(a.message_id)??[];
-  list.push({id:a.id,mime:a.mime,size:a.size_bytes,state:a.state,retryable:a.state!=='removed'&&a.retryable});
+  let filename='';
+  if(a.state==='ready'&&validMime(a.mime)){
+   filename='WA-'+a.id+'.'+ATTACHMENT_TYPES[a.mime as keyof typeof ATTACHMENT_TYPES];
+   if(a.filename)try{filename=openContactField('filename/'+a.id,a.filename);}catch{}
+  }
+  list.push({id:a.id,mime:a.mime,filename,size:a.size_bytes,state:a.state,retryable:a.state!=='removed'&&a.retryable});
   result.set(a.message_id,list);
  }
  return result;
@@ -203,7 +209,7 @@ async function downloadLiveAttachment(r:NextRequest){
  });
  if(allowed!==true)fail(403,'Attachment unavailable.');
  const mime=row.mime as keyof typeof ATTACHMENT_TYPES;
- const inline=mime.startsWith('image/')&&r.nextUrl.searchParams.get('preview')==='1';
+ const inline=mime!=='application/pdf'&&r.nextUrl.searchParams.get('preview')==='1';
  return new NextResponse(new Uint8Array(bytes),{headers:{
   'Content-Type':mime,'Content-Disposition':(inline?'inline':'attachment')+'; filename="WA-'+id+'.'+ATTACHMENT_TYPES[mime]+'"',
   'Cache-Control':'no-store, private','X-Content-Type-Options':'nosniff','X-Robots-Tag':'noindex, nofollow',
@@ -252,6 +258,8 @@ async function readLiveInbox(r:NextRequest){
   if(!inbox||!control)
    fail(503,'Live inbox unavailable.');
 
+  const advanced=inbox.enabled&&(await c.query("select to_regclass('welmity_admin.wa_preferences') is not null as ready")).rows[0]?.ready;
+  const preferences=advanced?(await c.query(`select kind,target from welmity_admin.wa_preferences where kind<>'star'`)).rows:[];
   const conversations=(await c.query(
    `select c.id,r.id as recipient_id,c.last_inbound_at,
     c.last_verified_inbound_at,c.created_at,
@@ -284,7 +292,7 @@ async function readLiveInbox(r:NextRequest){
     left join welmity_admin.whatsapp_live_unknown_contacts u on u.id=c.unknown_contact_id and u.conversation_id=c.id and u.state<>'converted'
     left join lateral welmity_admin.wa_removed_phone(c.recipient_id) g on r.id is null
     left join lateral (
-     select m.occurred_at,case when m.content_removed_at is null then m.body_ciphertext end as body_ciphertext,
+     select m.occurred_at,case when m.content_removed_at is null and m.created_at>now()-make_interval(days=>$1) then m.body_ciphertext end as body_ciphertext,
       m.key_fingerprint as message_key,m.direction,case when m.direction='inbound' then m.provider_message_sid else m.dispatch_request_id::text end as bound_id,
       (select a.mime from welmity_admin.whatsapp_live_attachments a where a.message_id=m.id and m.content_removed_at is null and m.created_at>now()-make_interval(days=>$1) order by a.id limit 1) as mime
      from welmity_admin.whatsapp_live_messages m where m.conversation_id=c.id order by m.occurred_at desc,m.id desc limit 1
@@ -335,7 +343,10 @@ async function readLiveInbox(r:NextRequest){
 
    const rows=(await c.query(
     `select m.id,m.direction,m.provider_message_sid,
-     m.dispatch_request_id,m.body_ciphertext,m.content_removed_at,
+     ${advanced?`exists(select from welmity_admin.wa_preferences p where p.kind='star' and p.target=m.id) as starred,
+       (select x.source_id from welmity_admin.wa_context x where x.message_id=m.id and not x.forwarded) as reply_to,
+       exists(select from welmity_admin.wa_context x where x.message_id=m.id and x.forwarded) as forwarded,`:''}
+     m.dispatch_request_id,m.body_ciphertext,case when m.created_at<=now()-make_interval(days=>$2) then now() else m.content_removed_at end as content_removed_at,
       m.key_fingerprint,m.occurred_at,coalesce((${inboxUnread}),false) as unread,
      d.outcome,d.provider_status,
      case when u.id is null then null when d.provider_message_sid is not null then 'linked' when d.outcome in ('reserved','uncertain') then 'ambiguous' else u.submission end as submission
@@ -346,8 +357,8 @@ async function readLiveInbox(r:NextRequest){
      left join welmity_admin.whatsapp_outbound_uploads u on u.request_id=d.request_id
      where m.conversation_id=$1
      order by m.occurred_at desc,m.id desc
-     limit 101`,
-    [conversationId]
+     limit 101 offset $3`,
+    [conversationId,inbox.retention_days,historyOffset(r)]
    )).rows;
 
    hasOlder=rows.length>100;
@@ -369,7 +380,7 @@ async function readLiveInbox(r:NextRequest){
 
     return {
      id:m.id,
-     attachments:attachments.get(m.id)??[],
+     attachments:attachments.get(m.id)??[],starred:!m.content_removed_at&&m.starred,replyTo:m.reply_to,forwarded:m.forwarded,
      direction:m.direction,
      unread:m.unread,
      text,
@@ -388,6 +399,7 @@ async function readLiveInbox(r:NextRequest){
    inbox,
    control,
    conversations:threads,
+   preferences,advanced,unitCost:budget.freeform,
    conversationId,
    messages,
    hasOlder,
@@ -950,7 +962,8 @@ async function uploadLiveOutbound(r:NextRequest){
  try{bytes=await boundedBytes(new Response(r.body,{headers:r.headers}),outboundLimit(mime));}
  catch{return fail(413,'Attachment exceeds the upload limit or could not be read.');}
  if(!validOutboundBytes(mime,bytes))fail(415,'File contents do not match a supported attachment. WebP must be a static transparent 512 × 512 sticker.');
- const state=await uploadOutbound(c=>actor(c,r),id,conversation,mime,bytes);
+ const name=decodeURIComponent(r.headers.get('x-wa-filename')||'').replace(/[\x00-\x1f\x7f/\\\u202a-\u202e\u2066-\u2069]/g,'').slice(0,160);
+ const state=await uploadOutbound(c=>actor(c,r),id,conversation,mime,bytes,null,name?sealContactField('filename/'+id,name):null);
  if(state==='ready')return out({ok:true});
  if(state==='working')return out({error:'Upload is still processing. Retry this same file shortly.'},409);
  if(state==='failed')return out({error:'Storage unavailable. Retry this same file.'},503);
@@ -1194,6 +1207,8 @@ if(b.action==='enroll'){
   }
 
 
+  if(b.action==='experience')return out(await experience(r,b));
+  if(b.action==='prepare_forward')return out(await prepareForward(r,b));
   if(b.action==='send_freeform'||b.action==='send_outbound_attachment'){
    const media=b.action==='send_outbound_attachment';
    const requestId=typeof b.requestId==='string'?b.requestId.toLowerCase():'';
@@ -1271,11 +1286,12 @@ if(b.action==='enroll'){
 
     let mediaMime:string|undefined;
     if(mediaProof){
-     const file=(await c.query(`select u.mime from welmity_admin.whatsapp_outbound_uploads u
+     const file=(await c.query(`select u.mime,u.forwarded_attachment,u.actor_id from welmity_admin.whatsapp_outbound_uploads u
       join welmity_admin.whatsapp_live_conversations c on c.id=u.conversation_id
       where u.id=$1 and u.conversation_id=$2 and c.recipient_id=$3 and u.state='ready'
       and u.created_at>clock_timestamp()-interval '30 minutes' for update of u`,[requestId,b.conversationId,recipientId])).rows[0];
      if(!file||!outboundMime(file.mime))fail(409,'Attachment is not ready for this conversation.');
+     if(file.actor_id!==id||file.forwarded_attachment!==(b.forwardAttachment??null))fail(403,'Invalid attachment context.');
      if(text&&!canCaption(file.mime))fail(400,'Captions are only supported for JPEG and PNG.');
      mediaMime=file.mime;
      outboundMediaUrl(requestId,mediaProof.value);
@@ -1291,6 +1307,7 @@ if(b.action==='enroll'){
 
     correlatedStatusUrl(requestId,correlation.value);
     await c.query("select welmity_admin.whatsapp_live_budget_check('freeform')");
+    const source=await validateContext(c,r,b,id,recipientId,media,text);
     const sealed=sealInboxText(String(requestId),media&&!text?' ':text,'outbound');
 
     await c.query(
@@ -1302,6 +1319,7 @@ if(b.action==='enroll'){
      'select welmity_admin.whatsapp_live_store_outbound($1,$2,$3) as id',
      [requestId,sealed.ciphertext,sealed.fingerprint]
     );
+    if(source)await c.query('insert into welmity_admin.wa_context(message_id,source_id,forwarded) values($1,$2,$3)',[stored.rows[0].id,source,!!b.forwardId]);
     if(mediaProof)await c.query('select welmity_admin.whatsapp_outbound_bind($1,$2,$3)',[requestId,stored.rows[0].id,mediaProof.digest]);
 
     return {
@@ -1502,6 +1520,108 @@ function error(e:unknown){
 
 // L11B. Only called after actor() has established an owner-bound transaction.
 type ContactRow=Record<string,any>;
+function historyOffset(r:NextRequest){
+ const page=Number(r.nextUrl.searchParams.get('historyPage')??0);
+ if(!Number.isSafeInteger(page)||page<0||page>10000)fail(400,'Invalid history page.');
+ return page*100;
+}
+async function experience(r:NextRequest,b:ContactRow){
+ return transaction(async c=>{
+  const owner=await actor(c,r);
+  if(!(await c.query('select 1 from welmity_admin.whatsapp_live_inbox_control where singleton and enabled')).rowCount)fail(409,'Inbox paused.');
+  if(b.op==='gallery'){
+   if(!uuid(b.conversationId)||!Number.isSafeInteger(b.page)||b.page<0||b.page>10000)fail(400,'Invalid gallery.');
+   await allowed(c,'attachments');
+   const rows=(await c.query(`select m.id,m.occurred_at from welmity_admin.whatsapp_live_messages m
+    join welmity_admin.whatsapp_live_conversations t on t.id=m.conversation_id cross join welmity_admin.whatsapp_live_inbox_control i
+    where t.id=$1 and i.singleton and i.enabled and m.content_removed_at is null and m.created_at>now()-make_interval(days=>i.retention_days)
+    and exists(select from welmity_admin.whatsapp_live_attachments a where a.message_id=m.id and a.state='ready')
+    order by m.occurred_at desc,m.id desc limit 101 offset $2`,[b.conversationId,b.page*100])).rows;
+   const files=await attachmentLists(c,rows.slice(0,100).map(m=>m.id));
+   return {ok:true,more:rows.length>100,items:rows.slice(0,100).map(m=>({occurredAt:m.occurred_at,attachments:files.get(m.id)??[]}))};
+  }
+  if(b.op==='preference'){
+   const {kind,enabled}=b;
+   const target=['sound','browser'].includes(kind)?owner:b.target;
+   if(!uuid(target)||!['pin','star','mute','sound','browser'].includes(kind)||typeof enabled!=='boolean')fail(400,'Invalid preference.');
+   if(kind==='star'){
+    if(!uuid(b.conversationId)||!(await c.query(`select 1 from welmity_admin.whatsapp_live_messages m cross join welmity_admin.whatsapp_live_inbox_control i
+     where i.singleton and m.id=$1 and m.conversation_id=$2 and m.content_removed_at is null and m.created_at>now()-make_interval(days=>i.retention_days)`,[target,b.conversationId])).rowCount)fail(404,'Message unavailable.');
+   }else if(['pin','mute'].includes(kind)&&!(await c.query('select 1 from welmity_admin.whatsapp_live_conversations where id=$1',[target])).rowCount)fail(404,'Chat unavailable.');
+   await c.query(enabled?'insert into welmity_admin.wa_preferences(actor,kind,target) values($1,$2,$3) on conflict do nothing':'delete from welmity_admin.wa_preferences where actor=$1 and kind=$2 and target=$3',[owner,kind,target]);
+   return {ok:true};
+  }
+  if(b.op==='list'){
+   const rows=(await c.query('select * from welmity_admin.wa_quick order by id')).rows;
+   return {ok:true,items:rows.map(v=>({...JSON.parse(openContactField('quick/'+v.actor+'/'+v.id,v.envelope)),id:v.id,revision:v.revision,shared:v.shared,mine:v.actor===owner}))};
+  }
+  const id=b.id??crypto.randomUUID();
+  if(!uuid(id)||!['save','delete'].includes(b.op))fail(400,'Invalid quick reply.');
+  if(b.op==='delete'){
+   if(!(await c.query('delete from welmity_admin.wa_quick where id=$1 and actor=$2 and revision=$3',[id,owner,b.revision])).rowCount)fail(409,'Not editable or changed.');
+  }else{
+   const {title,category,shortcut,content,shared}=b;
+   if([title,category,shortcut,content].some((v,i)=>typeof v!=='string'||!v.trim()||v.length>[80,60,32,1600][i])||typeof shared!=='boolean')fail(400,'Complete all quick reply fields.');
+   const raw=JSON.stringify({title,category,shortcut,content});
+   if(Buffer.byteLength(raw)>8192)fail(400,'Quick reply too long.');
+   const sealed=sealContactField('quick/'+owner+'/'+id.toLowerCase(),raw);
+   if(b.id){
+    if(!(await c.query('update welmity_admin.wa_quick set shared=$3,envelope=$4,revision=revision+1 where id=$1 and actor=$2 and revision=$5',[id,owner,shared,sealed,b.revision])).rowCount)fail(409,'Not editable or changed.');
+   }else await c.query('insert into welmity_admin.wa_quick(id,actor,shared,envelope) values($1,$2,$3,$4)',[id,owner,shared,sealed]);
+  }
+  return {ok:true};
+ });
+}
+
+async function validateContext(c:PoolClient,r:NextRequest,b:ContactRow,owner:string,recipient:string,media:boolean,text:string){
+ if(!b.replyTo&&!b.forwardId&&!b.forwardAttachment)return;
+ const source=b.replyTo||b.forwardId;
+ if(!uuid(source)||!uuid(b.sourceChat)||!!b.replyTo===!!b.forwardId||!!b.forwardAttachment!==(media&&!!b.forwardId))fail(400,'Invalid message context.');
+ const m=(await c.query(`select m.*,t.recipient_id from welmity_admin.whatsapp_live_messages m
+  join welmity_admin.whatsapp_live_conversations t on t.id=m.conversation_id cross join welmity_admin.whatsapp_live_inbox_control i
+  where m.id=$1 and t.id=$2 and i.singleton and i.enabled and m.content_removed_at is null
+  and m.created_at>clock_timestamp()-make_interval(days=>i.retention_days)`,[source,b.sourceChat])).rows[0];
+ if(!m||!m.recipient_id||(m.recipient_id===recipient)!==!!b.replyTo)fail(403,'Message context unavailable.');
+ if(b.forwardId){
+  if(media){
+   await forwardFile(c,r,b,owner);
+   if(text)fail(400,'Forward files without a caption.');
+  }else if(openInboxText(m.direction==='inbound'?m.provider_message_sid:m.dispatch_request_id,m.body_ciphertext,m.key_fingerprint,m.direction)!==text)fail(409,'Forward content changed.');
+ }
+ return source;
+}
+async function forwardFile(c:PoolClient,r:NextRequest,b:ContactRow,owner:string){
+ await allowed(c,'attachments');
+ if(!attachmentsEnabled()||![b.forwardId,b.forwardAttachment,b.sourceChat,b.conversationId,b.requestId].every(uuid))fail(400,'Invalid attachment.');
+ const file=(await c.query(`select a.*,m.occurred_at,m.conversation_id,m.provider_message_sid as message_sid from welmity_admin.whatsapp_live_attachments a
+  join welmity_admin.whatsapp_live_messages m on m.id=a.message_id join welmity_admin.whatsapp_live_conversations t on t.id=m.conversation_id
+  cross join welmity_admin.whatsapp_live_inbox_control i where a.id=$1 and m.id=$2 and t.id=$3 and t.id<>$4 and t.recipient_id is not null
+  and a.state='ready' and i.singleton and i.enabled and m.content_removed_at is null and m.created_at>clock_timestamp()-make_interval(days=>i.retention_days)`,[b.forwardAttachment,b.forwardId,b.sourceChat,b.conversationId])).rows[0];
+ if(!file||!outboundMime(file.mime))fail(404,'File unavailable.');
+ if(file.mime==='application/pdf'){
+  if(b.authorizeDocument!==true)fail(403,'Explicit document authorization required.');
+  await recentOwner(c,r,owner);
+ }
+ return file;
+}
+async function prepareForward(r:NextRequest,b:ContactRow){
+ const authorize=async(c:PoolClient)=>{
+  const owner=await actor(c,r);
+  if(!(await readRelease(c)).features.outboundMedia.effective)fail(409,'Outbound media paused.');
+  const file=await forwardFile(c,r,b,owner);
+  return {file,owner};
+ };
+ const {file}=await transaction(async c=>{
+  const result=await authorize(c);
+  if(!(await c.query('select welmity_admin.whatsapp_attachment_audit($1) ok',[result.file.id])).rows[0]?.ok)fail(403,'Attachment unavailable.');
+  return result;
+ });
+ const bytes=await readAttachment(file);
+ if(!validOutboundBytes(file.mime,bytes))fail(415,'Not eligible for forwarding.');
+ const state=await uploadOutbound(async c=>(await authorize(c)).owner,b.requestId,b.conversationId,file.mime,bytes,file.id);
+ if(state!=='ready')fail(409,'File could not be prepared.');
+ return {ok:true};
+}
 function verifiedNumber(row:ContactRow){
  const phone=openLivePhone(row.phone_ciphertext);
  if(row.key_fingerprint!==liveRecipientKeyFingerprint()||livePhoneDigest(phone)!==row.phone_digest||row.phone_suffix!==phone.slice(-4))
@@ -1543,7 +1663,7 @@ const contactSql=`select r.id as recipient_id,r.reference,r.category,r.phone_cip
  left join welmity_admin.whatsapp_live_conversations t on t.recipient_id=r.id`;
 async function projectContact(c:PoolClient,row:ContactRow,full:boolean){
  const {recipient_id:id,category,archived,consent_state:consent,activity,conversation_id:conversationId}=row;
- const base={id,category,archived,consent,activity,conversationId};
+ const base={id,category,archived,consent,activity,conversationId,revision:row.revision};
  const phone=verifiedNumber(row),profile=await contactInfo(c,row);
  const summary={...base,phone,name:profile.displayName,email:profile.email,country:profile.country};
  if(full)return {...summary,...profile,reference:row.reference,revision:row.revision,profileRevision:row.profile_revision,

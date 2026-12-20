@@ -48,8 +48,13 @@ export function startInboxPolling<T>(options:Options<T>){
    }
   }
  }
+ let lastWake=0;
  function wake(){
   if(stopped||active||!options.canPoll())return;
+  // Coalesce the focus + visibilitychange pair without losing a pending refresh.
+  const now=Date.now();
+  if(now-lastWake<Math.min(interval,350)){schedule(Math.min(interval,350));return;}
+  lastWake=now;
   void run();
  }
  function stop(){

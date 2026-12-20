@@ -74,7 +74,7 @@ function pdf(b:Buffer){
 }
 export function validOutboundBytes(mime:unknown,b:Buffer){
  return outboundMime(mime)&&b.length<=outboundLimit(mime)&&validateBytes(mime,b)&&
-  (mime==='image/webp'?sticker(b):mime==='image/png'?png(b):mime==='image/jpeg'?jpeg(b):pdf(b));
+  (mime==='image/webp'?sticker(b):mime==='image/png'?png(b):mime==='image/jpeg'?jpeg(b):mime==='application/pdf'?pdf(b):true);
 }
 export const proofDigest=(proof:string)=>createHash('sha256').update('welmity/whatsapp/media/v1/'+proof).digest('hex');
 export const validMediaProof=(proof:unknown):proof is string=>typeof proof==='string'&&/^[A-Za-z0-9_-]{43}$/.test(proof);

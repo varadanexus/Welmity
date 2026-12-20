@@ -8,7 +8,7 @@ import {fileURLToPath,pathToFileURL} from 'node:url';
 import {tmpdir} from 'node:os';
 const root=fileURLToPath(new URL('../../',import.meta.url)), base='welmity_whatsapp_qa', tag=randomBytes(6).toString('hex');
 assert.equal(process.platform,'win32','This runner uses Windows process-tree and Docker named-pipe isolation');
-const args=process.argv.slice(2);assert(args.length<=1&&args.every(a=>['--api-only','--limits-only','--baseline','--contacts'].includes(a)),'Unexpected arguments');
+const args=process.argv.slice(2);assert(args.length<=1&&args.every(a=>['--api-only','--limits-only','--baseline','--contacts','--experience'].includes(a)),'Unexpected arguments');
 const contacts=args.includes('--contacts');
 const baseline=args.includes('--baseline'), apiOnly=baseline||args.includes('--api-only');
 const dep=process.env.WA_QA_NODE_MODULES;assert(dep&&path.isAbsolute(dep)&&fs.existsSync(path.join(dep,'next/dist/bin/next')),'Set WA_QA_NODE_MODULES to an installed node_modules on the same drive as TEMP');
@@ -90,6 +90,8 @@ try{
   sql(db,'begin;\n'+migrations(['lifecycle'])+'\ncommit;');
   check(sql(db,`select not exists(select from welmity_admin.whatsapp_live_messages where recycled is not null union all select from welmity_admin.whatsapp_live_conversations where recycled is not null union all select from welmity_admin.whatsapp_live_recipients where recycled is not null);`)==='t','No rows initially recycled');
   check(preMigration===sql(db,snapshotSql),'L11B migration preserves existing identities, conversations, receipts, content and release settings');
+  sql(db,migrations(['experience']));
+  check(preMigration===sql(db,snapshotSql),'L11C preserves populated L11B data');
  };
  if(!baseline)applyLifecycle();
  const guard=path.join(tmp,'guard.cjs');
@@ -114,7 +116,8 @@ try{
  const login=await fetch(origin+'/api/welmity-admin',{method:'POST',headers:{origin,'content-type':'application/json'},body:JSON.stringify({action:'login',identifier:email,password:pw})});
  check(login.status===200,'real owner credential login via Next API (HTTP '+login.status+')');
  const cookie=login.headers.get('set-cookie')?.match(/welmity_admin_session=([\w-]+)/)?.[1];assert(cookie&&login.headers.get('set-cookie').toLowerCase().includes('httponly'));
- const api=(view,opts={})=>fetch(origin+'/api/welmity-whatsapp-live'+(view?'?view='+view:''),{...opts,headers:{cookie:'welmity_admin_session='+cookie,origin,'content-type':'application/json',...opts.headers}});
+ // Blocking Docker SQL calls can outlive the dev server's keep-alive timeout.
+ const api=(view,opts={})=>fetch(origin+'/api/welmity-whatsapp-live'+(view?'?view='+view:''),{...opts,headers:{connection:'close',cookie:'welmity_admin_session='+cookie,origin,'content-type':'application/json',...opts.headers}});
  if(baseline){
   const readBaseline=async stage=>{
    const inbox=await api('inbox&conversationId='+convo);const data=await inbox.json();
@@ -190,7 +193,11 @@ try{
  await cdp('Page.enable');await cdp('Network.enable');await cdp('Network.setCookie',{url:origin,name:'welmity_admin_session',value:cookie,httpOnly:true,sameSite:'Lax'});
  const viewport=(width,height)=>cdp('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:false});
  await viewport(1440,1024);
- if(contacts){
+ if(args.includes('--experience')){
+  const {acceptExperience}=await import('./whatsapp-experience.mjs');
+  await acceptExperience({api,check,db,sql,owner,rec,convo,cdp,js,wait,click,button,wa,viewport,text,pause,screenshots,png,pdf,phone,account,auth,sender,origin,twilioSignature});
+  complete='EXPERIENCE_QA_COMPLETE';
+ }else if(contacts){
   const {acceptContacts}=await import('./whatsapp-contacts.mjs');
   await acceptContacts({png,pdf,api,check,db,sql,owner,rec,convo,phone,sender,account,auth,origin,twilioSignature,cdp,js,wait,click,button,wa,viewport,text,pause,screenshots,tmp,sealInboxText});
   complete='CONTACTS_QA_COMPLETE';

@@ -9,6 +9,8 @@ import {whatsappPageHref} from '../../lib/admin/whatsapp-pages';
 import {InboxReadError,startInboxPolling} from '../../lib/admin/inbox-polling';
 import {createInboxAcknowledgements} from '../../lib/admin/inbox-acknowledgements';
 import './whatsapp-live-inbox.css';
+import {Sheet,Picker,Forward,Emoji,Recorder,Gallery,QuickReplies,impact,post} from './whatsapp-experience';
+import './whatsapp-experience.css';
 import {Avatar,ContactDrawer} from './whatsapp-live-directory';
 import WhatsAppConversationManager from './whatsapp-conversation-manager';
 import {OutboundPicker,OutboundPreview,uploadPendingMedia,type PendingMedia} from './whatsapp-outbound-composer';
@@ -38,6 +40,7 @@ type Conversation={
 };
 
 type Message={
+ starred?:boolean;replyTo?:string;forwarded?:boolean;
  id:string;
  direction:'inbound'|'outbound';
  unread:boolean;
@@ -52,6 +55,7 @@ type Message={
 };
 
 type Snapshot={
+ advanced?:boolean;preferences?:{kind:string;target:string}[];unitCost?:number|null;
  inbox:{
   enabled:boolean;
   freeform_enabled:boolean;
@@ -128,6 +132,39 @@ export default function WhatsAppLiveInbox(){
  const [now,setNow]=useState(0);
  const [offset,setOffset]=useState(0);
  const [draft,setDraft]=useState('');
+ const [panel,show]=useState(''),[reply,quote]=useState(''),[forward,setForward]=useState('');
+ const [historyPage,page]=useState(0),[finder,find]=useState(''),[term,queryText]=useState(''),[index,move]=useState(0);
+ const [recent,remember]=useState<string[]>([]),[queue,enqueue]=useState<PendingMedia[]>([]);
+ const editor=useRef<HTMLTextAreaElement>(null),audio=useRef<AudioContext|null>(null);
+ const counts=useRef<Map<string,number>|null>(null);
+ useEffect(()=>()=>{void audio.current?.close();},[]);
+ function insert(s:string){
+  const el=editor.current;if(!el||el.disabled)return;
+  const pos=el.selectionStart,value=draft.slice(0,pos)+s+draft.slice(el.selectionEnd);
+  if(value.length>1600){notify('Message exceeds 1600 characters.');show('');return;}
+  setDraft(value);show('');requestAnimationFrame(()=>{el.focus();el.setSelectionRange(pos+s.length,pos+s.length);});
+ }
+ const pref=(kind:string,target?:string)=>!!data?.preferences?.some(p=>p.kind===kind&&(!target||p.target===target));
+ async function preference(kind:string,enabled:boolean,target?:string){
+  try{
+   if(kind==='browser'&&enabled&&(!window.Notification||await Notification.requestPermission()!=='granted'))throw Error('Browser notifications not permitted.');
+   if(kind==='sound'&&enabled){audio.current??=new AudioContext();await audio.current.resume();}
+   await post({action:'experience',op:'preference',kind,enabled,target,conversationId:selected});refresh();
+  }catch(e){notify((e as Error).message);show('');}
+ }
+ useEffect(()=>{
+  if(!data?.inbox.enabled){counts.current=null;return;}
+  const previous=counts.current;
+  counts.current=new Map(data.conversations.map(c=>[c.id,c.unread_count]));
+  if(!previous||!data.conversations.some(c=>c.unread_count>(previous.get(c.id)??0)&&!pref('mute',c.id)))return;
+  try{
+   if(pref('browser')&&window.Notification?.permission==='granted')new Notification('WELMITY',{body:'New inbox activity',tag:'welmity-inbox',silent:true});
+   if(pref('sound')){
+    const a=audio.current??=new AudioContext(),tone=a.createOscillator(),gain=a.createGain();
+    gain.gain.value=.06;tone.connect(gain).connect(a.destination);tone.start();tone.stop(a.currentTime+.16);
+   }
+  }catch{/* Notification support varies by device. */}
+ },[data]);
  const [pendingMedia,setPendingMedia]=useState<PendingMedia|null>(null);
  const [uploadProgress,setUploadProgress]=useState<number|null>(null);
  const receipt=useRef<{requestId:string;conversationId:string;status:string|null}|null>(null);
@@ -188,6 +225,7 @@ export default function WhatsAppLiveInbox(){
 
   const query=new URLSearchParams({view:'inbox'});
   if(selected)query.set('conversationId',selected);
+  if(historyPage)query.set('historyPage',String(historyPage));
   const pending=forConversation(selected);
   acknowledgements.current=pending;
   const canPoll=()=>document.visibilityState==='visible'&&!sendLock.current&&!managementLock.current&&!profileLock.current;
@@ -228,9 +266,40 @@ export default function WhatsAppLiveInbox(){
    if(stopPolling.current===poll.stop){stopPolling.current=null;wakePolling.current=null;acknowledgements.current=null;}
    document.removeEventListener('visibilitychange',poll.wake);window.removeEventListener('focus',poll.wake);
   };
- },[selected,reload,forConversation]);
+ },[selected,reload,forConversation,historyPage]);
 
  const current=data?.conversationId===selected?data.conversations.find(c=>c.id===selected):undefined;
+ const list=current?data?.messages??[]:[];
+ const original=list.find(m=>m.id===reply&&m.contentAvailable);
+ const forwarded=list.find(m=>m.id===forward&&m.contentAvailable);
+ const q=term.trim().toLowerCase();
+ const matches=(m:Message)=>m.contentAvailable&&(finder!=='stars'||m.starred)&&(!q||m.text?.toLowerCase().includes(q)||m.attachments?.some(a=>a.filename?.toLowerCase().includes(q)));
+ const hits=finder?list.filter(matches):[];
+ const [scanning,scan]=useState(false),searchJob=useRef<AbortController|null>(null);
+ useEffect(()=>()=>searchJob.current?.abort(),[finder,q,selected,error]);
+ async function navigateHit(step:number){
+  if(scanning||loading||!current)return;
+  const next=index+step;
+  if(next>=0&&next<hits.length){move(next);return;}
+  const ac=searchJob.current=new AbortController();scan(true);
+  try{
+   for(let n=historyPage-step;n>=0&&(step>0||n>historyPage+1||data?.hasOlder);n-=step){
+    const r=await fetch(endpoint+'?view=inbox&conversationId='+encodeURIComponent(selected)+'&historyPage='+n,{cache:'no-store',signal:ac.signal});
+    if(!r.ok)throw Error();
+    const snapshot:Snapshot=await r.json();
+    if(ac.signal.aborted||snapshot.conversationId!==selected)return;
+    const found=snapshot.messages.filter(matches);
+    if(found.length){stopPolling.current?.();setData(snapshot);page(n);move(step>0?0:found.length-1);return;}
+    if(step<0&&!snapshot.hasOlder)break;
+   }
+   notify(step<0?'No earlier results.':'No later results.');
+  }catch{if(!ac.signal.aborted){notify('Search interrupted.');refresh();}}
+  finally{if(searchJob.current===ac)scan(false);}
+ }
+ const hit=hits[index%hits.length];
+ useEffect(()=>{if(hit)document.getElementById('wa-'+hit.id)?.scrollIntoView({block:'center'});},[hit?.id,index,q]);
+ function openFinder(kind:string){find(kind);queryText('');move(0);}
+ function history(n:number){page(n);move(0);quote('');setLoading(true);}
  const newest=data?.conversationId===selected?data.messages.at(-1)?.id??'':'';
  useLayoutEffect(()=>{
   followLatest.current=true;lastMessage.current='';setShowJump(false);
@@ -291,7 +360,7 @@ export default function WhatsAppLiveInbox(){
 
  const needle=search.trim().toLowerCase();
 
- const rows=(data?.conversations??[]).filter(c=>{
+ const rows=[...(data?.conversations??[])].sort((a,b)=>Number(pref('pin',b.id))-Number(pref('pin',a.id))).filter(c=>{
    const match=!needle||[c.name,c.phone,c.category,c.tags,c.identifier,c.provider,advanced?c.reference:''].some(v=>v?.toLowerCase().includes(needle))||
     (/^[+() .\d-]+$/.test(needle)&&!!needle.replace(/\D/g,'')&&c.phone.replace(/\D/g,'').includes(needle.replace(/\D/g,'')));
 
@@ -351,6 +420,7 @@ export default function WhatsAppLiveInbox(){
      !window.confirm('Discard the unsent message?'))return;
 
   if(id!==selected){
+   show('');quote('');setForward('');openFinder('');page(0);
    pick(undefined);
    stopPolling.current?.();
    setLoading(true);
@@ -374,20 +444,23 @@ export default function WhatsAppLiveInbox(){
  function removeMedia(){
   const request=uploadRequest.current;uploadRequest.current=null;request?.abort();
   if(pendingMedia)cancelMedia(pendingMedia);
+  enqueue([]);
   setPendingMedia(null);setUploadProgress(null);
   if(request)setSendNotice('Upload cancelled. No message submitted.');
  }
 
- function pickMedia(files:FileList){
+ function pickMedia(files:FileList|File[]){
   if(!canAttach||!current)return;
   const file=files[0];
-  if(files.length!==1||!file||!outboundMime(file.type)||!file.size||file.size>outboundLimit(file.type)){
-   setSendNotice('Choose one PDF, JPEG or PNG up to 4 MiB, or a WebP sticker under 100 KB.');return;
+  const chosen=Array.from(files);
+  if(!file||files.length>10||chosen.some(f=>!outboundMime(f.type)||!f.size||f.size>outboundLimit(f.type))){
+   setSendNotice('Choose up to 10 files: PDF, JPEG, PNG, MP3, Ogg/Opus, H.264/AAC MP4 ≤4 MiB or WebP sticker <100 KB.');return;
   }
-  if(!canCaption(file.type)&&draft.trim()){
-   setSendNotice('PDF and WebP stickers cannot include a caption. Clear or send your draft first.');return;
+  if((!canCaption(file.type)||files.length>1)&&draft.trim()){
+   setSendNotice('Clear your draft first. Captions require a single JPEG or PNG.');return;
   }
   if(pendingMedia)cancelMedia(pendingMedia);
+  enqueue(chosen.slice(1).map(file=>({file,id:crypto.randomUUID(),conversationId:current.id})));
   setPendingMedia({file,id:crypto.randomUUID(),conversationId:current.id});setSendNotice('');
  }
 
@@ -396,7 +469,8 @@ export default function WhatsAppLiveInbox(){
 
   const freeform=mode==='freeform';
 
-   const media=freeform&&pendingMedia?.conversationId===current.id?pendingMedia:null;
+   let media=freeform&&pendingMedia?.conversationId===current.id?pendingMedia:null;
+   if(freeform&&reply&&!original)return;
    if(freeform&&(!canFreeform||(!media&&!draft.trim())||draft.length>1600||
      (media&&(!data?.transport.outboundAttachmentsEnabled||(!canCaption(media.file.type)&&!!draft.trim())))))
    return;
@@ -405,7 +479,7 @@ export default function WhatsAppLiveInbox(){
 
   if(!window.confirm(
    'Send a real WhatsApp message to '+(current.name?current.name+' · ':'')+current.phone+
-   '? Provider charges may apply.'
+   '? Provider charges may apply.'+(media?' '+impact(1+queue.length,data?.unitCost):'')
   ))return;
 
   sendLock.current=true;
@@ -414,6 +488,9 @@ export default function WhatsAppLiveInbox(){
 
    let dispatchStarted=false;
    try{
+    const rest=media?[...queue]:[];
+    do{
+    dispatchStarted=false;
     const requestId=media?.id??crypto.randomUUID();
     if(media){
      const upload=new XMLHttpRequest();uploadRequest.current=upload;setUploadProgress(0);
@@ -428,6 +505,7 @@ export default function WhatsAppLiveInbox(){
       requestId,
       recipientId:current.recipient_id,
        ...(media?{conversationId:media.conversationId}:{}),
+       ...(reply?{replyTo:reply,sourceChat:current.id}:{}),
        text:media&&!draft.trim()?'':draft
      }
     :{
@@ -449,6 +527,7 @@ export default function WhatsAppLiveInbox(){
    const result=await response.json();
 
    if(media&&result.outcome==='failed'&&['not_submitted','rejected','rate_limited'].includes(result.submission)){
+    enqueue([]);
     setPendingMedia(null);
     setSendNotice(result.submission==='rate_limited'
      ?'Twilio did not process this message. Wait before reattaching to send again. A new send uses a new budget reservation.'
@@ -473,14 +552,17 @@ export default function WhatsAppLiveInbox(){
    }
 
    if(result.outcome==='accepted'){
-     if(media)setPendingMedia(null);
+     if(media){media=rest.shift()??null;setPendingMedia(media);enqueue([...rest]);}
     setDraft('');
     setPurpose('');
      receipt.current={requestId,conversationId:current.id,status:result.providerStatus??null};
    }else{
     setUncertain(true);
     setSendNotice('Unexpected dispatch outcome. Review dispatch history.');
+    return;
    }
+   }while(media);
+   quote('');if(historyPage)page(0);
 
    }catch(e){
     if(media&&!dispatchStarted){
@@ -538,7 +620,8 @@ export default function WhatsAppLiveInbox(){
   <div className={'wli-layout'+(detailsOpen?' wli-with-details':'')+(current?' wli-has-selection':'')}>
    <aside className="wli-sidebar">
     <div className="wli-sidebar-heading">
-     <h2>Conversations</h2>
+     <div className="wex-tools"><h2>Conversations</h2>
+     {data?.advanced&&!error&&<><button aria-label="New conversation" title="New conversation" disabled={sending||loading||managing} onClick={()=>show('new')}>＋</button><button aria-label="Notification preferences" title="Notification preferences" onClick={()=>show('alerts')}>🔔</button></>}</div>
      <input aria-label="Search conversations"
       placeholder="Name, number, category or tag"
       maxLength={60} value={search}
@@ -573,9 +656,9 @@ export default function WhatsAppLiveInbox(){
        onClick={()=>selectConversation(c.id)}>
        <Avatar name={c.name}/>
        <span className="wli-contact-text">
-        <strong>{c.name||c.phone}</strong>
+        <strong>{pref('pin',c.id)&&'📌 '}{pref('mute',c.id)&&'🔕 '}{c.name||c.phone}</strong>
         <small>{secondary(c)}</small>
-        <small>{c.mime?(c.mime==='application/pdf'?'PDF · ':'Image · '):''}{c.preview||c.status.replaceAll('_',' ')}</small>
+        <small>{c.mime?(c.mime==='application/pdf'?'PDF':c.mime.split('/')[0])+' · ':''}{c.preview||c.status.replaceAll('_',' ')}</small>
        </span>
        <span className="wli-activity"><time>{(c.activity||c.last_inbound_at)?new Date((c.activity||c.last_inbound_at)!).toLocaleString('en-GB',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit',timeZone:'Asia/Kolkata'}):''}</time>
         {c.unread_count>0&&<b aria-label={c.unread_count+' unread'}>{c.unread_count>99?'99+':c.unread_count}</b>}</span>
@@ -592,12 +675,16 @@ export default function WhatsAppLiveInbox(){
 
      <header className="wli-chat-header">
       {!sending&&!managing&&!loading&&!error&&<More label="Conversation actions">
+       {data?.advanced&&<><button onClick={()=>preference('pin',!pref('pin',selected),selected)}>{pref('pin',selected)?'Unpin':'Pin'} conversation</button>
+       <button onClick={()=>preference('mute',!pref('mute',selected),selected)}>{pref('mute',selected)?'Unmute':'Mute'} conversation</button>
+       <button onClick={()=>openFinder('stars')}>Starred messages</button></>}
        <button onClick={()=>setDetailsOpen(true)}>Contact details</button>{current.recipient_id&&!current.archived&&<button onClick={()=>openProfile(true)}>Edit contact</button>}
        <button onClick={()=>act({op:'export',chat:selected,ids:[]})}>Export chat</button><button onClick={()=>pick([])}>Select messages</button>
        <button onClick={()=>act({op:current.status==='archived'?'open_chat':'archive_chat',ids:[selected],title:current.name||current.phone})}>{current.status==='archived'?'Reopen':'Archive'} conversation</button>
        <button className="wl-danger" onClick={()=>act({op:'clear',ids:[selected],title:current.name||current.phone})}>Clear chat</button>
        <button className="wl-danger" disabled={!!draft||!!pendingMedia} onClick={()=>act({op:'chat',ids:[selected],title:current.name||current.phone})}>Delete conversation</button>
       </More>}
+      <button className="wa-secondary" aria-label="Search messages" title="Search messages" onClick={()=>openFinder('search')}>⌕</button>
       <button type="button" className="wli-back wa-secondary" onClick={()=>selectConversation('')} disabled={sending||managing||profileActive}>Back</button>
       <Avatar name={current.name}/><div className="wli-title">
        <h2>{current.name||current.phone}</h2><p>{secondary(current)}</p>
@@ -612,10 +699,12 @@ export default function WhatsAppLiveInbox(){
       </button>
      </header>
 
+     {finder&&<div className="wex-tools"><input aria-label="Find in conversation" placeholder={finder==='stars'?'★ Starred messages':'Text or filename'} value={term} onChange={e=>{queryText(e.target.value);move(0);}}/>
+      <small>{hit?`${index%hits.length+1}/${hits.length} · ${time(hit.occurredAt)}`:'No matches on page'}</small>
+      <button disabled={scanning||sending||loading} aria-label="Previous result" onClick={()=>navigateHit(-1)}>↑</button><button disabled={scanning||sending||loading} aria-label="Next result" onClick={()=>navigateHit(1)}>↓</button><button aria-label="Close search" onClick={()=>openFinder('')}>×</button>{scanning&&<small>Searching history…</small>}</div>}
+     {(data?.hasOlder||historyPage>0)&&<div className="wex-tools"><button disabled={!data?.hasOlder||loading||sending} onClick={()=>history(historyPage+1)}>Older</button> Page {historyPage+1} <button disabled={!historyPage||loading||sending} onClick={()=>history(historyPage-1)}>Newer</button>{historyPage>0&&<button disabled={sending} onClick={()=>history(0)}>Latest</button>}</div>}
      <div className="wli-stream" aria-label="Messages" ref={streamRef} onScroll={handleStreamScroll}>
       {picked&&<div className="wl-actions"><b>{picked.length} selected</b><button disabled={!picked.length} onClick={()=>act({op:'export',chat:selected,ids:picked})}>Export selected</button><button className="wl-danger" disabled={!picked.length} onClick={()=>act({op:'messages',chat:selected,ids:picked,title:current.name||current.phone})}>Delete selected</button><button onClick={()=>pick(undefined)}>Cancel selection</button></div>}
-      {data?.hasOlder&&
-       <p className="wli-system">Showing the latest 100 messages.</p>}
 
       {!data?.messages.length&&
        <div className="wli-empty">No stored messages.</div>}
@@ -623,11 +712,17 @@ export default function WhatsAppLiveInbox(){
       {data?.messages.map((m,i)=><Fragment key={m.id}>
        {(!i||day(data.messages[i-1].occurredAt)!==day(m.occurredAt))&&<time className="wli-date">{day(m.occurredAt)}</time>}
        <article key={m.id} data-unread-message={m.direction==='inbound'&&m.unread&&(m.contentAvailable||m.contentRemoved===true)?m.id:undefined}
-        className={'wli-bubble wli-'+m.direction}>
+        id={'wa-'+m.id} className={'wli-bubble wli-'+m.direction+(hit?.id===m.id?' wex-hit':'')}>
+        {m.contentAvailable&&m.replyTo&&<blockquote>↪ {list.find(x=>x.id===m.replyTo)?.text?.slice(0,100)||'Original unavailable on this page'}</blockquote>}
+        {m.contentAvailable&&m.forwarded&&<small>Forwarded</small>}
         {picked&&<input className="wl-check" type="checkbox" aria-label="Select message" checked={picked.includes(m.id)} onChange={()=>pick(toggleId(picked,m.id))}/>}
-         {!(m.direction==='outbound'&&m.attachments?.length&&m.contentAvailable&&!m.text?.trim())&&<p>{m.contentAvailable?m.text:m.contentRemoved===true?'Content removed under retention policy.':'Message content unavailable.'}</p>}
+         {!(m.direction==='outbound'&&m.attachments?.length&&m.contentAvailable&&!m.text?.trim())&&<p>{m.contentAvailable?highlight(m.text,finder?q:''):m.contentRemoved===true?'Content removed under retention policy.':'Message content unavailable.'}</p>}
          <AttachmentCards items={m.attachments} conversationId={m.direction==='outbound'?current.id:undefined} disabled={!!error||loading||sending||managing||profileActive} previewBlocked={!!error}/>
         <footer>
+         {m.contentAvailable&&data.advanced&&!picked&&!error&&!loading&&!sending&&<>
+          <button aria-label={m.starred?'Unstar':'Star'} onClick={()=>preference('star',!m.starred,m.id)}>{m.starred?'★':'☆'}</button>
+          {current.recipient_id&&<><button disabled={!canFreeform} onClick={()=>{setMode('freeform');quote(m.id);editor.current?.focus();}}>Reply</button><button onClick={()=>setForward(m.id)}>Forward</button></>}
+         </>}
          <time>{new Date(m.occurredAt).toLocaleTimeString("en-GB",{hour:"2-digit",minute:"2-digit",timeZone:"Asia/Kolkata"})} IST</time>
          <span className={'wli-delivery wli-status-'+delivery(m)}>
           {delivery(m)}
@@ -662,15 +757,18 @@ export default function WhatsAppLiveInbox(){
        {mode==='freeform'?<>
         {data&&!data.features.outboundMedia.effective&&<small>{data.features.outboundMedia.reasons.join(' · ')}</small>}
 
-       <textarea
+       {reply&&<div className="wex-tools"><small>Reply · inbox only — {original?.text?.trim().slice(0,90)||original?.attachments?.[0]?.filename||'Original unavailable'}</small><button disabled={sending} onClick={()=>quote('')}>Cancel reply</button></div>}
+       <textarea ref={editor}
          aria-label={pendingMedia?'WhatsApp attachment caption':'WhatsApp message'}
          placeholder={pendingMedia?'Optional caption…':'Write your message...'}
         value={draft}
         maxLength={1600}
-         disabled={!canFreeform||sending||uncertain||!!(pendingMedia&&!canCaption(pendingMedia.file.type))}
+         disabled={!canFreeform||sending||uncertain||!!queue.length||!!(pendingMedia&&!canCaption(pendingMedia.file.type))}
         onChange={e=>setDraft(e.target.value)}
        />
        {pendingMedia&&<OutboundPreview key={pendingMedia.id} media={pendingMedia} progress={uploadProgress} busy={sending} onRemove={removeMedia}/>}
+       {queue.map(m=><OutboundPreview key={m.id} media={m} progress={null} busy={sending} onRemove={()=>enqueue(queue.filter(x=>x!==m))}/>)}
+       {pendingMedia&&<small>{impact(queue.length+1,data?.unitCost)}</small>}
 
       </>:<>
        <select
@@ -701,6 +799,9 @@ export default function WhatsAppLiveInbox(){
       </Link>}
 
       <div className="wli-compose-footer">
+       {mode==='freeform'&&data?.advanced&&<><button className="wa-secondary" aria-label="Emoji" disabled={!canFreeform||sending||uncertain||!!pendingMedia} onClick={()=>show('emoji')}>🙂</button>
+        <button className="wa-secondary" aria-label="Quick replies" title="Quick replies" disabled={sending||uncertain} onClick={()=>show('quick')}>⚡</button>
+        {canAttach&&!pendingMedia&&!draft&&<Recorder key={current.id} pick={files=>{pickMedia(files);show('');}}/>}</>}
         {mode==='freeform'&&data?.transport.outboundAttachmentsEnabled&&<OutboundPicker disabled={!canAttach} onPick={pickMedia}/>}
        <small>{mode==='freeform'?draft.length+' / 1600 · ':''}Provider charges may apply.</small>
 
@@ -709,7 +810,7 @@ export default function WhatsAppLiveInbox(){
         disabled={
          sending||uncertain||
          (mode==='freeform'
-           ?!canFreeform||(!pendingMedia&&!draft.trim())||!!(pendingMedia&&(!data?.transport.outboundAttachmentsEnabled||(!canCaption(pendingMedia.file.type)&&draft.trim())))
+           ?!canFreeform||!!reply&&!original||(!pendingMedia&&!draft.trim())||!!(pendingMedia&&(!data?.transport.outboundAttachmentsEnabled||(!canCaption(pendingMedia.file.type)&&draft.trim())))
           :!canTemplate)
         }
         onClick={sendMessage}>
@@ -733,7 +834,7 @@ export default function WhatsAppLiveInbox(){
      {current.unknown_state!=='removed'&&current.unknown_state!=='ignored'&&<button type="button" disabled={loading||sending||managing||!!error} className="wa-secondary" onClick={()=>openProfile(!current.archived)}>{current.unknown_id?'Add to Contacts':current.archived?'View Contact':'Edit Contact'}</button>}
      <p>{current.tags||'No tags'}</p>
      {current.recipient_id&&<ContactNotes key={current.recipient_id+reload} id={current.recipient_id} visible={detailsOpen&&!error}/>}
-     <details><summary>Recent attachments</summary>{data?.messages.filter(m=>m.attachments?.length).slice(-3).map(m=><p key={m.id}>{time(m.occurredAt)} · {m.attachments?.map(a=>a.mime).join(', ')}</p>)}</details>
+     {detailsOpen&&!error&&<Gallery key={current.id} revision={lastSynced} chat={current.id}/>}
      <details><summary>Technical details</summary>{current.reference}<br/>{current.id}</details>
     </div>}
     {current&&data&&!!current.recipient_id&&<WhatsAppConversationManager
@@ -741,7 +842,7 @@ export default function WhatsAppLiveInbox(){
      conversation={current}
      messageId={
       data.conversationId===current.id&&
-       !data.hasOlder&&
+       !historyPage&&!data.hasOlder&&
        !data.messages.some(m=>m.direction==='inbound'&&!m.contentAvailable&&m.contentRemoved!==true)
        ?[...data.messages].reverse().find(
         m=>m.direction==='inbound'&&(m.contentAvailable||m.contentRemoved===true)
@@ -792,10 +893,27 @@ export default function WhatsAppLiveInbox(){
     </div>
    </aside>
   </div>
+  {data?.advanced&&!error&&<>
+   {panel==='new'&&<Sheet title="New conversation" close={()=>show('')}><Picker choose={async c=>{
+    const id=c.conversationId||(await post({action:'start_thread',recipientId:c.id,revision:c.revision})).conversationId;
+    setSearch('');setFilter('all');selectConversation(id);show('');
+   }}/></Sheet>}
+   {panel==='alerts'&&<Sheet title="Notification preferences" close={()=>show('')}>
+    <p>Generic alerts while the inbox is updating. No message or contact details.</p>
+    {['sound','browser'].map(k=><label key={k}><input type="checkbox" checked={pref(k)} disabled={loading} onChange={e=>preference(k,e.target.checked)}/>{k==='sound'?' Notification sounds':' Browser notifications'}</label>)}</Sheet>}
+   {panel==='quick'&&<Sheet title="Quick replies" close={()=>show('')}><QuickReplies insert={s=>{if(editor.current?.disabled){show('');notify('Free-form composer unavailable.');}else insert(s);}}/></Sheet>}
+   {panel==='emoji'&&<Sheet title="Emoji" close={()=>show('')}><Emoji recent={recent} insert={s=>{remember([s,...recent.filter(x=>x!==s)].slice(0,8));insert(s);}}/></Sheet>}
+   {forwarded&&current?.recipient_id&&<Forward key={forwarded.id} source={forwarded} chat={selected} recipient={current.recipient_id} price={data.unitCost} close={()=>setForward('')} done={()=>{setForward('');notify('Forward accepted for dispatch.');refresh();}}/>}
+  </>}
   {task&&<Lifecycle task={task} close={()=>act(undefined)} done={m=>{notify(m);act(undefined);pick(undefined);if(task.op==='chat')setSelected('');refresh();}}/>}
   {notice&&<button className="wl-notice" onClick={()=>notify('')}>{notice} ×</button>}
   {profileActive&&current&&<ContactDrawer initial={current.recipient_id??''} sender={current.unknown_id?current:undefined} edit={edit} changed={()=>{setSearch('');setFilter('all');}} close={()=>{profileInteraction(false);refresh();}}/>}
  </section>;
+}
+function highlight(text:string|null,q:string){
+ if(!text||!q)return text;
+ const i=text.toLowerCase().indexOf(q);
+ return i<0?text:<>{text.slice(0,i)}<mark>{text.slice(i,i+q.length)}</mark>{text.slice(i+q.length)}</>;
 }
 function ContactNotes({id,visible}:{id:string;visible:boolean}){
  const [notes,set]=useState('');

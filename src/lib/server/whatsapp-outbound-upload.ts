@@ -8,7 +8,7 @@ import type {OutboundMime} from '../admin/whatsapp-outbound-media';
 type Actor=(c:PoolClient)=>Promise<string>;
 export const outboundEvent=(c:PoolClient,id:string,event:string)=>c.query('insert into welmity_admin.whatsapp_outbound_media_events(upload_id,event) values($1,$2)',[id,event]);
 
-export async function uploadOutbound(actor:Actor,id:string,conversation:string,mime:OutboundMime,bytes:Buffer){
+export async function uploadOutbound(actor:Actor,id:string,conversation:string,mime:OutboundMime,bytes:Buffer,source:string|null=null,filename:string|null=null){
  const lease=randomUUID(),sha=digestBytes(bytes);
  const work=await transaction(async c=>{
   const owner=await actor(c);
@@ -21,7 +21,7 @@ export async function uploadOutbound(actor:Actor,id:string,conversation:string,m
   if(!eligible)return {status:'blocked'} as const;
   const old=(await c.query("select *,created_at<=clock_timestamp()-interval '30 minutes' as expired from welmity_admin.whatsapp_outbound_uploads where id=$1 for update",[id])).rows[0];
   if(old){
-   if(old.expired||old.conversation_id!==conversation||old.source_sha!==sha||old.mime!==mime||old.size_bytes!==bytes.length)return {status:'conflict'} as const;
+   if(old.expired||old.actor_id!==owner||old.forwarded_attachment!==source||old.conversation_id!==conversation||old.source_sha!==sha||old.mime!==mime||old.size_bytes!==bytes.length)return {status:'conflict'} as const;
    if(old.state==='ready')return {status:'ready'} as const;
    if(old.state==='working'&&new Date(old.lease_until)>new Date())return {status:'working'} as const;
    if(!['working','failed'].includes(old.state)||old.attempts>=3)return {status:'conflict'} as const;
@@ -30,8 +30,8 @@ export async function uploadOutbound(actor:Actor,id:string,conversation:string,m
    if(count>=40)return {status:'limited'} as const;
   }
   const row=(old?await c.query(`update welmity_admin.whatsapp_outbound_uploads set state='working',lease=$2,lease_until=clock_timestamp()+interval '90 seconds',attempts=attempts+1
-   where id=$1 returning *,created_at as occurred_at`,[id,lease]):await c.query(`insert into welmity_admin.whatsapp_outbound_uploads(id,conversation_id,actor_id,mime,size_bytes,source_sha,lease,lease_until)
-   values($1,$2,$3,$4,$5,$6,$7,clock_timestamp()+interval '90 seconds') returning *,created_at as occurred_at`,[id,conversation,owner,mime,bytes.length,sha,lease])).rows[0];
+   where id=$1 returning *,created_at as occurred_at`,[id,lease]):await c.query(`insert into welmity_admin.whatsapp_outbound_uploads(id,conversation_id,actor_id,mime,size_bytes,source_sha,lease,lease_until,forwarded_attachment,filename_envelope)
+   values($1,$2,$3,$4,$5,$6,$7,clock_timestamp()+interval '90 seconds',$8,$9) returning *,created_at as occurred_at`,[id,conversation,owner,mime,bytes.length,sha,lease,source,filename])).rows[0];
   await outboundEvent(c,id,'upload_started');
   return {status:'claimed',row} as const;
  });

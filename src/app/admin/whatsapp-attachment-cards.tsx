@@ -2,7 +2,7 @@
 import {useEffect,useState} from 'react';
 import {whatsappAttachmentUrl} from '../../lib/admin/whatsapp-attachment-preview';
 import WhatsAppPdfPreviewModal from './whatsapp-pdf-preview-modal';
-export type Attachment={id:string;mime:string;size:number|null;state:'pending'|'working'|'ready'|'failed'|'unsupported'|'removed';retryable:boolean};
+export type Attachment={id:string;filename?:string;mime:string;size:number|null;state:'pending'|'working'|'ready'|'failed'|'unsupported'|'removed';retryable:boolean};
 const endpoint='/api/welmity-whatsapp-live';
 const imageTypes=['image/jpeg','image/png','image/webp'];
 export function AttachmentCards({items,disabled=false,previewBlocked=false,conversationId}:{items?:Attachment[];disabled?:boolean;previewBlocked?:boolean;conversationId?:string}){
@@ -29,6 +29,9 @@ export function AttachmentCards({items,disabled=false,previewBlocked=false,conve
    <strong>{a.state==='removed'?'Expired or removed attachment':image?'Image attachment':a.mime==='application/pdf'?'PDF document':'File attachment'}</strong>
    {a.size&&a.state!=='removed'?<small>{Math.ceil(a.size/1024)} KB</small>:null}
    {a.state==='ready'?<>
+    <small>{a.filename}</small>
+    {!disabled&&!previewBlocked&&a.mime.startsWith('audio/')&&<audio controls preload="none" src={url+'&preview=1'}/>}
+    {!disabled&&!previewBlocked&&a.mime==='video/mp4'&&<video controls playsInline preload="none" src={url+'&preview=1'}/>}
     {image&&preview===a.id&&
      /* eslint-disable-next-line @next/next/no-img-element */
       <img src={url+'&preview=1'} alt="WhatsApp attachment" loading="lazy" referrerPolicy="no-referrer"/>}

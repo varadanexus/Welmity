@@ -31,7 +31,14 @@ export function Avatar({name}:{name:string}){
 }
 function ContactMenu({c,view,edit,act}:{c:Summary;view:()=>void;edit:()=>void;act:(t:Task)=>void}){
  const run=(op:string)=>act({op,ids:[c.id],title:c.name||c.phone});
- return <More label="Contact actions"><button onClick={view}>View</button><button disabled={c.archived} onClick={edit}>Edit</button>{c.conversationId?<a href={thread(c.conversationId)}>Open conversation</a>:<button disabled>No conversation</button>}<button onClick={()=>run('export')}>Export contact</button><button onClick={()=>run(c.archived?'unarchive':'archive')}>{c.archived?'Restore':'Archive'}</button><button className="wl-danger" onClick={()=>run('remove')}>Delete contact</button></More>;
+ async function start(){
+  try{
+   const profile=await post<Profile>({action:'contact',recipientId:c.id});
+   const id=profile.item.conversationId||(profile.canStart&&(await post<ResponseData>({action:'start_thread',recipientId:c.id,revision:profile.item.revision})).conversationId);
+   if(id)location.assign(thread(id));else alert('No eligible approved template dispatch.');
+  }catch{alert('Cannot start conversation. Refresh and check eligibility.');}
+ }
+ return <More label="Contact actions"><button onClick={view}>View</button><button disabled={c.archived} onClick={edit}>Edit</button>{c.conversationId?<a href={thread(c.conversationId)}>Open conversation</a>:<button disabled={c.archived||c.consent!=='granted'} onClick={start}>Start conversation</button>}<button onClick={()=>run('export')}>Export contact</button><button onClick={()=>run(c.archived?'unarchive':'archive')}>{c.archived?'Restore':'Archive'}</button><button className="wl-danger" onClick={()=>run('remove')}>Delete contact</button></More>;
 }
 export default function WhatsAppLiveDirectory(){
  const [selecting,setSelecting]=useState(false);

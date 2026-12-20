@@ -42,6 +42,7 @@ const tests=[
  'test-whatsapp-unknown-contacts-schema.mjs',
  'test-whatsapp-unknown-contacts-ui.mjs',
  'test-whatsapp-unknown-review.mjs',
+ 'test-whatsapp-experience.mjs',
 ];
 for(const test of tests){
  console.log('\n--- '+test+' ---');

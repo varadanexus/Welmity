@@ -1,0 +1,22 @@
+.wex{width:min(440px,94vw);max-height:82dvh;overflow:auto;overflow-wrap:anywhere;border:1px solid #cddfe3;border-radius:16px;padding:18px;color:#163d55;background:white;box-shadow:0 16px 56px #10283838}
+.wex::backdrop{background:#112f4266}
+.wex header,.wex-tools{display:flex;align-items:center;gap:6px;flex-wrap:wrap;justify-content:space-between}
+.wex header{margin-bottom:12px;font-size:17px}
+.wex :is(input:not([type=checkbox]),textarea),.wex-tools input,.wli-profile details input{box-sizing:border-box;min-width:0;width:100%;border:1px solid #bdd5db;border-radius:8px;padding:9px;margin:5px 0}
+.wex-tools input{flex:1 1 135px}
+.wex button,.wex-tools button,.wli-bubble footer button{border:0;border-radius:7px;background:#edf6f5;color:#125652;cursor:pointer;padding:7px 10px;overflow-wrap:anywhere}
+.wex button{margin:3px;min-height:35px;max-width:100%}
+.wex button[aria-pressed=true],.wex button:hover,.wex-tools button:hover{background:#12695f;color:white}
+.wex button:disabled,.wex-tools button:disabled,.wli-bubble footer button:disabled{opacity:.5;cursor:not-allowed}
+.wex label,.wex-row{display:block;text-align:left;margin:8px 0}
+.wex section{padding:12px 0;border-bottom:1px solid #e4ecef}
+.wex fieldset{min-width:0;border:0;padding:0}
+.wli-chat>.wex-tools{padding:4px 10px;font-size:12px;background:white}
+.wli-bubble footer button{font-size:12px;padding:4px 6px;background:#fff9}
+.wli-bubble blockquote{margin:0 0 7px;border-left:3px solid #25948b;padding:5px 8px;background:#ffffff80;font-size:12px}
+.wli-bubble.wex-hit{outline:3px solid #e8ab39}
+.wli-attachment :is(video,audio){display:block;width:100%;max-height:230px;min-width:0}
+.wli-attachment small,.wli-profile details{overflow-wrap:anywhere;min-width:0}
+.wli-chat-header .wl-menu>span{max-height:48dvh;overflow:auto}
+.wli-known .wli-composer{grid-template-columns:minmax(0,1fr)}
+@media(max-width:760px){.wli-known .wli-compose-footer small:empty{display:none}.wli-known .wli-compose-footer button{padding:6px 8px}.wli-known .wli-compose-footer small{font-size:10px}}
