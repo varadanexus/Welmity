@@ -6,12 +6,22 @@ const LIMIT=2*1024*1024;
 const ASSETS='/welmity-pdf/6.5.438/';
 type Loaded={src:string;doc:PDFDocumentProxy;annotationMode:number};
 
-export default function WelmityPdfPreview({src,name}:{src:string;name:string}){
+export default function WelmityPdfPreview({src,name,limit=LIMIT,expanded=false}:{src:string;name:string;limit?:number;expanded?:boolean}){
  const [loaded,setLoaded]=useState<Loaded|null>(null);
  const [page,setPage]=useState(1);
  const [error,setError]=useState('');
  const [rendering,setRendering]=useState(true);
+ const [zoom,setZoom]=useState<number|null>(null);
+ const [width,setWidth]=useState(0);
  const holder=useRef<HTMLDivElement>(null);
+
+ useEffect(()=>{
+  const target=holder.current;
+  if(!target||!expanded)return;
+  const observer=new ResizeObserver(()=>setWidth(target.clientWidth));
+  observer.observe(target);
+  return()=>observer.disconnect();
+ },[expanded]);
 
  useEffect(()=>{
   let stopped=false,task:PDFDocumentLoadingTask|undefined;
@@ -24,7 +34,7 @@ export default function WelmityPdfPreview({src,name}:{src:string;name:string}){
     const response=await fetch(src,{signal:abort.signal});
     if(!response.ok)throw Error('Preview unavailable.');
     const blob=await response.blob();
-    if(blob.type!=='application/pdf'||blob.size<5||blob.size>LIMIT)throw Error('Invalid PDF size or type.');
+    if(blob.type!=='application/pdf'||blob.size<5||blob.size>limit)throw Error('Invalid PDF size or type.');
     const bytes=new Uint8Array(await blob.arrayBuffer());
     if(String.fromCharCode(...bytes.subarray(0,5))!=='%PDF-')throw Error('Invalid PDF.');
     if(stopped)return;
@@ -44,7 +54,7 @@ export default function WelmityPdfPreview({src,name}:{src:string;name:string}){
   }
   void load();
   return()=>{stopped=true;abort.abort();if(task)void task.destroy().catch(()=>{});};
- },[src]);
+ },[src,limit]);
 
  useEffect(()=>{
   const target=holder.current;
@@ -57,14 +67,16 @@ export default function WelmityPdfPreview({src,name}:{src:string;name:string}){
     if(stopped)return;
     const base=p.getViewport({scale:1});
     if(!Number.isFinite(base.width)||!Number.isFinite(base.height)||base.width<=0||base.height<=0)throw Error('Invalid page dimensions.');
-    const available=Math.max(200,Math.min(1150,target!.clientWidth-24));
+    const available=expanded?Math.max(1,(width||target!.clientWidth)-24):Math.max(200,Math.min(1150,target!.clientWidth-24));
     const density=Math.min(window.devicePixelRatio||1,2);
-    const scale=Math.min(available*density/base.width,2200/base.width,3000/base.height,4);
+    const displayWidth=zoom===null?available:base.width*zoom;
+    const scale=Math.min(displayWidth*density/base.width,2200/base.width,3000/base.height,4);
     const viewport=p.getViewport({scale});
     canvas=document.createElement('canvas');
     canvas.width=Math.max(1,Math.ceil(viewport.width));canvas.height=Math.max(1,Math.ceil(viewport.height));
-    canvas.style.width=Math.min(available,viewport.width/density)+'px';
-    canvas.style.maxWidth='100%';canvas.style.height='auto';canvas.style.display='block';canvas.style.margin='auto';canvas.style.background='white';
+    canvas.style.width=(expanded?displayWidth:Math.min(available,viewport.width/density))+'px';
+    if(!expanded)canvas.style.maxWidth='100%';
+    canvas.style.height='auto';canvas.style.display='block';canvas.style.margin='auto';canvas.style.background='white';
     canvas.setAttribute('role','img');canvas.setAttribute('aria-label',name+', page '+page);
     render=p.render({canvas,viewport,annotationMode:loaded!.annotationMode,background:'#ffffff'});
     await render.promise;
@@ -73,18 +85,24 @@ export default function WelmityPdfPreview({src,name}:{src:string;name:string}){
   }
   void draw();
   return()=>{stopped=true;render?.cancel();target.replaceChildren();if(canvas){canvas.width=0;canvas.height=0;}};
- },[loaded,src,page,name]);
+ },[loaded,src,page,name,expanded,width,zoom]);
 
  const current=loaded?.src===src?loaded:null;
- return <section aria-label={'PDF preview: '+name} style={{width:'100%',minWidth:0,border:'1px solid #dce6ea',borderRadius:6,background:'#f0f3f5',overflow:'hidden'}}>
+ return <section className={expanded?'wli-pdf-viewer':undefined} aria-label={'PDF preview: '+name} style={{width:'100%',minWidth:0,border:'1px solid #dce6ea',borderRadius:6,background:'#f0f3f5',overflow:'hidden'}}>
   <div style={{display:'flex',alignItems:'center',justifyContent:'center',gap:10,flexWrap:'wrap',padding:8,background:'#fff',borderBottom:'1px solid #dce6ea'}}>
    <button type="button" className="wa-secondary" disabled={!current||page<=1||rendering} onClick={()=>setPage(v=>Math.max(1,v-1))}>Previous</button>
    <span aria-live="polite">{current?'Page '+page+' of '+current.doc.numPages:'PDF preview'}</span>
    <button type="button" className="wa-secondary" disabled={!current||page>=current.doc.numPages||rendering} onClick={()=>setPage(v=>Math.min(current?.doc.numPages??1,v+1))}>Next</button>
-   <a href={src} download={name}>Download PDF</a>
+   {expanded?<>
+    <button type="button" className="wa-secondary" disabled={!current||zoom===0.5} aria-label="Zoom out" onClick={()=>setZoom(v=>Math.max(0.5,(v??1)-0.25))}>−</button>
+    <span aria-live="polite">{zoom===null?'Fit width':Math.round(zoom*100)+'%'}</span>
+    <button type="button" className="wa-secondary" disabled={!current||zoom===3} aria-label="Zoom in" onClick={()=>setZoom(v=>Math.min(3,(v??1)+0.25))}>+</button>
+    <button type="button" className="wa-secondary" disabled={!current||zoom===null} onClick={()=>setZoom(null)}>Fit to width</button>
+   </>:<a href={src} download={name}>Download PDF</a>}
   </div>
   {error?<p role="alert" style={{padding:12}}>{error}</p>:rendering?<p role="status" style={{textAlign:'center',padding:12}}>Rendering PDF…</p>:null}
-  <div ref={holder} style={{maxHeight:'65vh',minHeight:error?0:120,overflow:'auto',padding:error?0:12}}/>
+  <div ref={holder} tabIndex={expanded?0:undefined} role={expanded?'region':undefined} aria-label={expanded?'PDF page':undefined}
+   style={{maxHeight:expanded?undefined:'65vh',minHeight:error||expanded?0:120,overflow:'auto',padding:error?0:12}}/>
   <small style={{display:'block',padding:'8px 12px',background:'#fff'}}>Read-only preview. Download the original to view annotations, form fields or signatures.</small>
  </section>;
 }

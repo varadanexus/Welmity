@@ -35,7 +35,6 @@ export async function POST(req:Request){
     to!==process.env.WELMITY_WHATSAPP_FROM?.trim()||!Number.isSafeInteger(n)||n<0||n>10)return closed(400);
 
  const media=process.env.WELMITY_WHATSAPP_ATTACHMENTS_ENABLED==='true' && process.env.WELMITY_GDRIVE_ENABLED==='true' ? mediaDescriptors(body,sid,body.get('AccountSid')??'',n):[];
- const attachmentIds:string[]=[];
  const captureUnknown=process.env.WELMITY_WHATSAPP_INBOX_CAPTURE==='true' &&
   process.env.WELMITY_WHATSAPP_UNKNOWN_CAPTURE==='true';
 
@@ -47,19 +46,15 @@ export async function POST(req:Request){
   const stored=await transaction(async c=>{
    if(process.env.WELMITY_WHATSAPP_INBOX_CAPTURE==='true'){
     const text=body.get('Body')||'';
-    const sealed=n===0 && text && Buffer.byteLength(text,'utf8')<=16384 ? sealInboxText(sid,text):media.length>0?sealInboxText(sid,text&&Buffer.byteLength(text,'utf8')<=16384?text:'Attachment received'):null;
+    const sealed=text&&Buffer.byteLength(text,'utf8')<=16384?sealInboxText(sid,text):
+     media.length?sealInboxText(sid,'Attachment received'):null;
     const ingestion=captureUnknown
      ? await c.query('select welmity_admin.whatsapp_live_ingest_unknown($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) as outcome',
        [sid,digest,blind,phone.slice(-4),n,livePhoneDigest(phone),liveRecipientKeyFingerprint(),sealLivePhone(phone),sealed?.ciphertext??null,sealed?.fingerprint??null])
      : await c.query('select welmity_admin.whatsapp_live_ingest_inbox($1,$2,$3,$4,$5,$6,$7,$8,$9) as outcome',
        [sid,digest,blind,phone.slice(-4),n,livePhoneDigest(phone),liveRecipientKeyFingerprint(),sealed?.ciphertext??null,sealed?.fingerprint??null]);
 
-    const outcome=ingestion.rows[0]?.outcome;
-    if(['stored','unknown_stored','duplicate'].includes(outcome))for(const item of media){
-     const row=(await c.query('select welmity_admin.whatsapp_attachment_enqueue($1,$2,$3,$4) as id',[sid,digest,item.sid,item.mime])).rows[0];
-     if(typeof row?.id==='string')attachmentIds.push(row.id);
-    }
-    return outcome;
+    return ingestion.rows[0]?.outcome;
    }
    await c.query('select welmity_admin.whatsapp_live_ingest_inbound($1,$2,$3,$4,$5)',[
     sid,digest,blind,phone.slice(-4),n
@@ -82,14 +77,26 @@ export async function POST(req:Request){
     }
    }
   }
- }catch{return closed(503)}
 
- if(attachmentIds.length){
-  // Durable DB queue survives interruption; retry is owner-authorized and never sends WhatsApp messages.
-  const {after}=await import('next/server');
-  const {storeAttachment}=await import('../../../lib/server/whatsapp-attachment-storage');
-  after(async()=>{for(const id of attachmentIds)await storeAttachment(id);});
- }
+  if(media.length&&['stored','verification_retry','unknown_stored','duplicate'].includes(stored)){
+   // The signed message has already committed. A queue failure can trigger an
+   // exact webhook retry without rolling back or reinserting the caption.
+   const attachmentIds=await transaction(async c=>{
+    const ids:string[]=[];
+    for(const item of media){
+     const row=(await c.query('select welmity_admin.whatsapp_attachment_enqueue($1,$2,$3,$4) as id',[sid,digest,item.sid,item.mime])).rows[0];
+     if(typeof row?.id==='string')ids.push(row.id);
+    }
+    return ids;
+   });
+   if(attachmentIds.length){
+    // Durable DB queue survives interruption; each worker is independent.
+    const {after}=await import('next/server');
+    const {storeAttachment}=await import('../../../lib/server/whatsapp-attachment-storage');
+    after(async()=>{for(const id of attachmentIds)await storeAttachment(id).catch(()=>{});});
+   }
+  }
+ }catch{return closed(503)}
  return new Response('<?xml version="1.0" encoding="UTF-8"?><Response></Response>',{
   status:200,headers:{'Content-Type':'text/xml; charset=utf-8','Cache-Control':'no-store, private','X-Robots-Tag':'noindex, nofollow'}
  });

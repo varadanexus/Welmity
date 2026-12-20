@@ -6,6 +6,7 @@ import Link from 'next/link';
 import CommandIcon from './command-icons';
 import {whatsappPageHref} from '../../lib/admin/whatsapp-pages';
 import {InboxReadError,startInboxPolling} from '../../lib/admin/inbox-polling';
+import {createInboxAcknowledgements} from '../../lib/admin/inbox-acknowledgements';
 import './whatsapp-live-inbox.css';
 import WhatsAppCustomerProfile from './whatsapp-customer-profile';
 import WhatsAppConversationManager from './whatsapp-conversation-manager';
@@ -33,6 +34,7 @@ type Conversation={
 type Message={
  id:string;
  direction:'inbound'|'outbound';
+ unread:boolean;
  text:string|null;
  contentAvailable:boolean;
  contentRemoved?:boolean;
@@ -123,6 +125,10 @@ export default function WhatsAppLiveInbox(){
  const followLatest=useRef(true);
  const lastMessage=useRef('');
  const stopPolling=useRef<(()=>void)|null>(null);
+ const wakePolling=useRef<(()=>void)|null>(null);
+ const [forConversation]=useState(createInboxAcknowledgements);
+ const acknowledgements=useRef<ReturnType<typeof forConversation>|null>(null);
+ const readCovered=useRef(false);
 
  function profileInteraction(value:boolean){
   profileLock.current=value;
@@ -159,9 +165,19 @@ export default function WhatsAppLiveInbox(){
 
   const query=new URLSearchParams({view:'inbox'});
   if(selected)query.set('conversationId',selected);
+  const pending=forConversation(selected);
+  acknowledgements.current=pending;
+  const canPoll=()=>document.visibilityState==='visible'&&!sendLock.current&&!managementLock.current&&!profileLock.current&&!unknownLock.current;
   const poll=startInboxPolling<Snapshot>({
-   canPoll:()=>document.visibilityState==='visible'&&!sendLock.current&&!managementLock.current&&!profileLock.current&&!unknownLock.current,
+   canPoll,
    read:async signal=>{
+    await pending.flush(()=>!signal.aborted&&canPoll()&&!readCovered.current&&!document.querySelector('dialog[open]'),async(conversationId,messageIds)=>{
+     const response=await fetch(endpoint,{method:'POST',credentials:'same-origin',cache:'no-store',
+      signal:AbortSignal.timeout(10000),headers:{'Content-Type':'application/json'},
+      body:JSON.stringify({action:'ack_inbox',conversationId,messageIds})});
+     if(!response.ok||(await response.json()).ok!==true)throw Error('Read acknowledgement unavailable.');
+    });
+    if(signal.aborted||!canPoll())throw Error('Inbox is no longer visible.');
     const r=await fetch(endpoint+'?'+query.toString(),{credentials:'same-origin',cache:'no-store',signal});
     if(!r.ok)throw new InboxReadError('Inbox refresh unavailable (HTTP '+r.status+').',r.status);
     const v=await r.json();
@@ -181,8 +197,13 @@ export default function WhatsAppLiveInbox(){
   document.addEventListener('visibilitychange',poll.wake);
   window.addEventListener('focus',poll.wake);
   stopPolling.current=poll.stop;
-  return()=>{poll.stop();if(stopPolling.current===poll.stop)stopPolling.current=null;document.removeEventListener('visibilitychange',poll.wake);window.removeEventListener('focus',poll.wake);};
- },[selected,reload,view]);
+  wakePolling.current=poll.wake;
+  return()=>{
+   poll.stop();
+   if(stopPolling.current===poll.stop){stopPolling.current=null;wakePolling.current=null;acknowledgements.current=null;}
+   document.removeEventListener('visibilitychange',poll.wake);window.removeEventListener('focus',poll.wake);
+  };
+ },[selected,reload,view,forConversation]);
 
  const current=data?.conversationId===selected?data.conversations.find(c=>c.id===selected):undefined;
  const newest=data?.conversationId===selected?data.messages.at(-1)?.id??'':'';
@@ -196,6 +217,38 @@ export default function WhatsAppLiveInbox(){
   else if(newest&&lastMessage.current&&newest!==lastMessage.current)setShowJump(true);
   lastMessage.current=newest;
  },[current?.id,newest,data?.messages.length]);
+ useLayoutEffect(()=>{
+  // Details can cover the stream at narrow widths; a native modal makes the inbox inert.
+  readCovered.current=detailsOpen;
+ },[detailsOpen]);
+ useEffect(()=>{
+  const stream=streamRef.current;
+  const pending=acknowledgements.current;
+  if(!stream||!pending||!current||loading||error||detailsOpen||view!=='conversations')return;
+  const nodes=stream.querySelectorAll<HTMLElement>('[data-unread-message]');
+  if(!nodes.length)return;
+  // Start a fresh observation after visibility changes. An entry queued while
+  // hidden (or from a previous conversation) must not authorize a write.
+  let observer:IntersectionObserver|undefined;
+  function observe(){
+   observer?.disconnect();
+   if(document.visibilityState!=='visible')return;
+   const next=new IntersectionObserver(entries=>{
+    if(observer!==next||document.visibilityState!=='visible'||acknowledgements.current!==pending||document.querySelector('dialog[open]'))return;
+    let seen=false;
+    for(const entry of entries){
+     const id=(entry.target as HTMLElement).dataset.unreadMessage;
+     if(id&&entry.isIntersecting&&entry.intersectionRect.height>0&&entry.intersectionRect.width>0&&pending!.observe(id))seen=true;
+    }
+    if(seen)wakePolling.current?.();
+   });
+   observer=next;
+   for(const node of nodes)next.observe(node);
+  }
+  observe();
+  document.addEventListener('visibilitychange',observe);
+  return()=>{observer?.disconnect();observer=undefined;document.removeEventListener('visibilitychange',observe);};
+ },[data,current,detailsOpen,error,loading,view]);
  function handleStreamScroll(){
   const el=streamRef.current;
   if(!el)return;
@@ -523,10 +576,10 @@ export default function WhatsAppLiveInbox(){
        <div className="wli-empty">No stored messages.</div>}
 
       {data?.messages.map(m=>
-       <article key={m.id}
+       <article key={m.id} data-unread-message={m.direction==='inbound'&&m.unread&&(m.contentAvailable||m.contentRemoved===true)?m.id:undefined}
         className={'wli-bubble wli-'+m.direction}>
         <p>{m.contentAvailable?m.text:m.contentRemoved===true?'Content removed under retention policy.':'Message content unavailable.'}</p>
-        <AttachmentCards items={m.attachments} disabled={!!error||loading||sending||managing||profileActive}/>
+        <AttachmentCards items={m.attachments} disabled={!!error||loading||sending||managing||profileActive} previewBlocked={!!error}/>
         <footer>
          <time>{time(m.occurredAt)}</time>
          <span className={'wli-delivery wli-status-'+delivery(m)}>

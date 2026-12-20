@@ -38,7 +38,10 @@ export const runtime='nodejs';
 export const dynamic='force-dynamic';
 
 const out=(data:unknown,status=200)=>NextResponse.json(data,{status,headers:{'Cache-Control':'no-store, private','X-Robots-Tag':'noindex, nofollow'}});
-class RequestError extends Error{constructor(readonly status:number,message:string){super(message)}}
+class RequestError extends Error{
+ readonly status:number;
+ constructor(status:number,message:string){super(message);this.status=status;}
+}
 const fail=(status:number,message:string):never=>{throw new RequestError(status,message)};
 const uuid=(v:unknown):v is string=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
 const purposes=['enquiry_acknowledgement','callback_coordination','appointment_coordination','travel_coordination','partner_coordination'] as const;
@@ -214,6 +217,12 @@ async function retryLiveAttachment(r:NextRequest,b:Record<string,unknown>){
  return out({ok:true},202);
 }
 
+// Keep the per-message UI flags and sidebar count on the same read predicate.
+const inboxUnread=`m.direction='inbound' and not m.inbox_seen and (
+ c.last_read_at is null or m.occurred_at>c.last_read_at
+ or (m.occurred_at=c.last_read_at and c.last_read_message_id is not null and m.id>c.last_read_message_id)
+)`;
+
 async function readLiveInbox(r:NextRequest){
 
  const conversationId=r.nextUrl.searchParams.get('conversationId');
@@ -222,6 +231,7 @@ async function readLiveInbox(r:NextRequest){
   fail(400,'Invalid conversation.');
 
  return transaction(async c=>{
+   await c.query('set transaction isolation level repeatable read, read only');
   await actor(c,r);
 
   const inbox=(await c.query(
@@ -243,16 +253,7 @@ async function readLiveInbox(r:NextRequest){
      select count(*)::int
      from welmity_admin.whatsapp_live_messages m
      where m.conversation_id=c.id
-     and m.direction='inbound'
-     and (
-      c.last_read_at is null
-      or m.occurred_at>c.last_read_at
-       or (
-        m.occurred_at=c.last_read_at
-        and c.last_read_message_id is not null
-        and m.id>c.last_read_message_id
-       )
-     )
+      and (${inboxUnread})
     ) as unread_count,
     r.reference,r.category,r.phone_suffix,
     r.consent_state,r.archived,
@@ -297,9 +298,10 @@ async function readLiveInbox(r:NextRequest){
    const rows=(await c.query(
     `select m.id,m.direction,m.provider_message_sid,
      m.dispatch_request_id,m.body_ciphertext,m.content_removed_at,
-     m.key_fingerprint,m.occurred_at,
+      m.key_fingerprint,m.occurred_at,coalesce((${inboxUnread}),false) as unread,
      d.outcome,d.provider_status
      from welmity_admin.whatsapp_live_messages m
+      join welmity_admin.whatsapp_live_conversations c on c.id=m.conversation_id
      left join welmity_admin.whatsapp_live_dispatch d
       on d.request_id=m.dispatch_request_id
      where m.conversation_id=$1
@@ -329,6 +331,7 @@ async function readLiveInbox(r:NextRequest){
      id:m.id,
      attachments:attachments.get(m.id)??[],
      direction:m.direction,
+     unread:m.unread,
      text,
      contentAvailable:text!==null,
      contentRemoved:m.content_removed_at!==null,
@@ -790,6 +793,23 @@ export async function GET(r:NextRequest){
  }catch(e){return error(e)}
 }
 
+async function acknowledgeInbox(r:NextRequest,b:Record<string,unknown>){
+ const {conversationId,messageIds}=b;
+ if(!uuid(conversationId)||!Array.isArray(messageIds)||messageIds.length<1||messageIds.length>100||!messageIds.every(uuid))
+  fail(400,'Invalid inbox acknowledgement.');
+ try{
+  return out(await transaction(async c=>{
+   await actor(c,r);
+   const row=(await c.query('select welmity_admin.whatsapp_live_ack_inbox($1,$2) as changed',[conversationId,messageIds])).rows[0];
+   return {ok:true,changed:row.changed};
+  }));
+ }catch(e){
+  if((e as {code?:string})?.code==='P0002')fail(404,'Conversation not found.');
+  if((e as {code?:string})?.code==='22023')fail(409,'Inbox acknowledgement unavailable.');
+  throw e;
+ }
+}
+
 async function finalizeCorrelatedDispatch(r:NextRequest,requestId:string,result:{messageSid:string;status:string}|null,blocked:boolean){
  return transaction(async c=>{
   await actor(c,r);
@@ -819,6 +839,7 @@ export async function POST(r:NextRequest){
   if(b.action==='release_staff_read')return await releaseStaffRead(r,b);
   if(b.action==='unknown_contact')return await mutateUnknownContact(r,b);
   if(b.action==='retry_attachment')return await retryLiveAttachment(r,b);
+  if(b.action==='ack_inbox')return await acknowledgeInbox(r,b);
 
   if(b.action==='activate'){
    return out(await transaction(async c=>{
