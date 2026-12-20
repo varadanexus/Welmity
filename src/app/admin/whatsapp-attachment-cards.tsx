@@ -5,7 +5,7 @@ import WhatsAppPdfPreviewModal from './whatsapp-pdf-preview-modal';
 export type Attachment={id:string;mime:string;size:number|null;state:'pending'|'working'|'ready'|'failed'|'unsupported'|'removed';retryable:boolean};
 const endpoint='/api/welmity-whatsapp-live';
 const imageTypes=['image/jpeg','image/png','image/webp'];
-export function AttachmentCards({items,disabled=false,previewBlocked=false}:{items?:Attachment[];disabled?:boolean;previewBlocked?:boolean}){
+export function AttachmentCards({items,disabled=false,previewBlocked=false,conversationId}:{items?:Attachment[];disabled?:boolean;previewBlocked?:boolean;conversationId?:string}){
  const [preview,setPreview]=useState<string|null>(null);
  const [pdf,setPdf]=useState<string|null>(null);
  const [retrying,setRetrying]=useState<string|null>(null);
@@ -23,7 +23,7 @@ export function AttachmentCards({items,disabled=false,previewBlocked=false}:{ite
  }
  if(!items?.length)return null;
  return <div className="wli-attachments">{items.map(a=>{
-  const url=whatsappAttachmentUrl(a.id);
+   const url=whatsappAttachmentUrl(a.id,conversationId);
   const image=imageTypes.includes(a.mime);
   return <section key={a.id} className="wli-attachment">
    <strong>{a.state==='removed'?'Expired or removed attachment':image?'Image attachment':a.mime==='application/pdf'?'PDF document':'File attachment'}</strong>
@@ -31,13 +31,13 @@ export function AttachmentCards({items,disabled=false,previewBlocked=false}:{ite
    {a.state==='ready'?<>
     {image&&preview===a.id&&
      /* eslint-disable-next-line @next/next/no-img-element */
-     <img src={url+'&preview=1'} alt="Incoming WhatsApp attachment" loading="lazy" referrerPolicy="no-referrer"/>}
+      <img src={url+'&preview=1'} alt="WhatsApp attachment" loading="lazy" referrerPolicy="no-referrer"/>}
     <div className="wli-attachment-actions">
      {image&&<button type="button" disabled={disabled} onClick={()=>setPreview(preview===a.id?null:a.id)}>{preview===a.id?'Hide image':'View image'}</button>}
      {a.mime==='application/pdf'&&<button type="button" disabled={disabled} onClick={()=>setPdf(a.id)}>Preview</button>}
      {!disabled&&<a href={url} download>Download</a>}
     </div>
-    {a.mime==='application/pdf'&&pdf===a.id&&pdfAvailable&&<WhatsAppPdfPreviewModal id={a.id} onClose={()=>setPdf(null)}/>}
+     {a.mime==='application/pdf'&&pdf===a.id&&pdfAvailable&&<WhatsAppPdfPreviewModal id={a.id} conversationId={conversationId} onClose={()=>setPdf(null)}/>}
    </>:<small>{a.state==='unsupported'?'Unsupported file type or size':a.state==='removed'?'Content unavailable under retention policy':a.state==='failed'?'Storage interrupted':a.state==='working'?'Storing securely…':'Waiting for secure storage'}</small>}
    {a.state!=='removed'&&a.retryable&&a.state!=='ready'&&<button type="button" disabled={disabled||!!retrying} onClick={()=>void retry(a.id)}>{retrying===a.id?'Requesting…':'Retry storage'}</button>}
   </section>;

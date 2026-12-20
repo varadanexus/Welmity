@@ -18,6 +18,6 @@ assert.match(sql,/grant select on welmity_admin.whatsapp_live_retention_events t
 assert.doesNotMatch(sql,/delete from|truncate|update welmity_admin.whatsapp_live_messages|cron\./i);
 const api=fs.readFileSync('src/app/api/welmity-whatsapp-live/route.ts','utf8');
 assert.match(api,/await actor\(c,r\);\s*const row=\(await c.query\(retentionSql\)\)/);
-assert.match(api,/sameOrigin\(r\);\s*const b=await readBody\(r\);\s*if\(b.action==='review_dispatch'\)return await saveDispatchReview\(r,b\);\s*if\(b.action==='save_budget'\)return await saveLiveBudget\(r,b\);\s*if\(b.action==='plan_retention'\)return await planLiveRetention\(r,b\);/);
+assert.match(api,/sameOrigin\(r\);[^]*?const b=await readBody\(r\);\s*if\(b.action==='review_dispatch'\)return await saveDispatchReview\(r,b\);\s*if\(b.action==='save_budget'\)return await saveLiveBudget\(r,b\);\s*if\(b.action==='plan_retention'\)return await planLiveRetention\(r,b\);/);
 assert.match(api,/enforced:false/);
 console.log('PASS: aggregate-only read, owner mutation, audit, no purge, no provider request');

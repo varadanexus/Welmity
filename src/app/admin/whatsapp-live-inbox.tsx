@@ -11,6 +11,8 @@ import './whatsapp-live-inbox.css';
 import WhatsAppCustomerProfile from './whatsapp-customer-profile';
 import WhatsAppConversationManager from './whatsapp-conversation-manager';
 import WhatsAppUnknownContacts from './whatsapp-unknown-contacts';
+import {OutboundPicker,OutboundPreview,uploadPendingMedia,type PendingMedia} from './whatsapp-outbound-composer';
+import {canCaption,outboundLimit,outboundMime} from '../../lib/admin/whatsapp-outbound-media';
 
 type Conversation={
  status:string;
@@ -42,6 +44,7 @@ type Message={
  occurredAt:string;
  outcome:string|null;
  providerStatus:string|null;
+ submission?:'not_submitted'|'rejected'|'rate_limited'|'ambiguous'|'linked'|null;
 };
 
 type Snapshot={
@@ -66,6 +69,7 @@ type Snapshot={
  transport:{
   enabled:boolean;
   freeformEnabled:boolean;
+  outboundAttachmentsEnabled?:boolean;
   captureEnabled:boolean;
  };
 };
@@ -92,6 +96,10 @@ function countdown(ms:number){
 
 function delivery(m:Message){
  if(m.direction==='inbound')return 'Received';
+ if(m.submission==='ambiguous')return 'Needs reconciliation · do not resend';
+ if(m.submission==='rate_limited')return 'Provider rate limit · no message created';
+ if(m.submission==='rejected')return 'Provider rejected · no message created';
+ if(m.submission==='not_submitted')return 'Not submitted';
  return m.providerStatus??m.outcome??'Pending';
 }
 
@@ -109,6 +117,12 @@ export default function WhatsAppLiveInbox(){
  const [now,setNow]=useState(0);
  const [offset,setOffset]=useState(0);
  const [draft,setDraft]=useState('');
+ const [pendingMedia,setPendingMedia]=useState<PendingMedia|null>(null);
+ const [uploadProgress,setUploadProgress]=useState<number|null>(null);
+ const [cleanupStatus,setCleanupStatus]=useState('');
+ const [cleanupBusy,setCleanupBusy]=useState(false);
+ const uploadRequest=useRef<XMLHttpRequest|null>(null);
+ useEffect(()=>()=>uploadRequest.current?.abort(),[]);
  const [purpose,setPurpose]=useState('');
  const [mode,setMode]=useState<'freeform'|'template'>('freeform');
  const [sending,setSending]=useState(false);
@@ -323,7 +337,7 @@ export default function WhatsAppLiveInbox(){
   if(next===view||sendLock.current||managementLock.current||profileLock.current||unknownLock.current)return;
   if(next==='unknown'&&(draft.trim()||purpose)){
    if(!window.confirm('Discard the unsent message before opening unknown contacts?'))return;
-   setDraft('');setPurpose('');setMode('freeform');
+   removeMedia();setDraft('');setPurpose('');setMode('freeform');
   }
   setData(null);setLoading(true);
   stopPolling.current?.();
@@ -345,7 +359,7 @@ export default function WhatsAppLiveInbox(){
   if(id!==selected){
    stopPolling.current?.();
    setLoading(true);
-   setDraft('');
+   removeMedia();setDraft('');
    setPurpose('');
    setSendNotice('');
    setMode('freeform');
@@ -355,12 +369,52 @@ export default function WhatsAppLiveInbox(){
   setSelected(id);
  }
 
+ const canAttach=mode==='freeform'&&canFreeform&&!!data?.transport.outboundAttachmentsEnabled&&!sending&&!uncertain;
+
+ function cancelMedia(media:PendingMedia){
+  void fetch(endpoint,{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json'},
+   body:JSON.stringify({action:'cancel_outbound_upload',uploadId:media.id,conversationId:media.conversationId})}).catch(()=>{});
+ }
+
+ function removeMedia(){
+  const request=uploadRequest.current;uploadRequest.current=null;request?.abort();
+  if(pendingMedia)cancelMedia(pendingMedia);
+  setPendingMedia(null);setUploadProgress(null);
+  if(request)setSendNotice('Upload cancelled. No message submitted.');
+ }
+
+ async function runStagingCleanup(){
+  setCleanupBusy(true);setCleanupStatus('');
+  try{
+   const r=await fetch(endpoint,{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'cleanup_outbound_upload'})});
+   if(!r.ok)throw Error('Cleanup unavailable.');
+   const {result}=await r.json();
+   setCleanupStatus(result==='empty'?'No eligible staged upload.':result==='cleanup_deferred'?'Staging key removed; Drive trash is disabled.':result==='cleanup_no_file'?'Staging cleared; no Drive file was reserved.':result==='cleanup_trashed'?'Staging cleared; verified object moved to Drive trash.':'Cleanup failed; review the audit before retrying.');
+  }catch{setCleanupStatus('Cleanup could not be confirmed.');}
+  finally{setCleanupBusy(false);}
+ }
+
+ function pickMedia(files:FileList){
+  if(!canAttach||!current)return;
+  const file=files[0];
+  if(files.length!==1||!file||!outboundMime(file.type)||!file.size||file.size>outboundLimit(file.type)){
+   setSendNotice('Choose one PDF, JPEG or PNG up to 4 MiB, or a WebP sticker under 100 KB.');return;
+  }
+  if(!canCaption(file.type)&&draft.trim()){
+   setSendNotice('PDF and WebP stickers cannot include a caption. Clear or send your draft first.');return;
+  }
+  if(pendingMedia)cancelMedia(pendingMedia);
+  setPendingMedia({file,id:crypto.randomUUID(),conversationId:current.id});setSendNotice('');
+ }
+
  async function sendMessage(){
   if(view!=='conversations'||unknownLock.current||!current||sendLock.current||managementLock.current||profileLock.current||uncertain)return;
 
   const freeform=mode==='freeform';
 
-  if(freeform&&(!canFreeform||!draft.trim()||draft.length>1600))
+   const media=freeform&&pendingMedia?.conversationId===current.id?pendingMedia:null;
+   if(freeform&&(!canFreeform||(!media&&!draft.trim())||draft.length>1600||
+     (media&&(!data?.transport.outboundAttachmentsEnabled||(!canCaption(media.file.type)&&!!draft.trim())))))
    return;
 
   if(!freeform&&!canTemplate)return;
@@ -374,15 +428,23 @@ export default function WhatsAppLiveInbox(){
   setSending(true);
   setSendNotice('');
 
-  try{
-   const requestId=crypto.randomUUID();
+   let dispatchStarted=false;
+   try{
+    const requestId=media?.id??crypto.randomUUID();
+    if(media){
+     const upload=new XMLHttpRequest();uploadRequest.current=upload;setUploadProgress(0);
+     await uploadPendingMedia(media,upload,setUploadProgress);
+     if(uploadRequest.current!==upload)return;
+     uploadRequest.current=null;setUploadProgress(null);
+    }
 
    const payload=freeform
     ?{
-      action:'send_freeform',
+       action:media?'send_outbound_attachment':'send_freeform',
       requestId,
       recipientId:current.recipient_id,
-      text:draft
+       ...(media?{conversationId:media.conversationId}:{}),
+       text:media&&!draft.trim()?'':draft
      }
     :{
       action:'send',
@@ -391,7 +453,8 @@ export default function WhatsAppLiveInbox(){
       purpose
      };
 
-   const response=await fetch(endpoint,{
+    dispatchStarted=true;
+    const response=await fetch(endpoint,{
     method:'POST',
     credentials:'same-origin',
     cache:'no-store',
@@ -400,6 +463,14 @@ export default function WhatsAppLiveInbox(){
    });
 
    const result=await response.json();
+
+   if(media&&result.outcome==='failed'&&['not_submitted','rejected','rate_limited'].includes(result.submission)){
+    setPendingMedia(null);
+    setSendNotice(result.submission==='rate_limited'
+     ?'Twilio did not process this message. Wait before reattaching to send again. A new send uses a new budget reservation.'
+     :'No provider message was created. Resolve the send issue before reattaching. A new send uses a new budget reservation.');
+    return;
+   }
 
    if(response.status>=500||
       result.outcome==='uncertain'||
@@ -418,6 +489,7 @@ export default function WhatsAppLiveInbox(){
    }
 
    if(result.outcome==='accepted'){
+     if(media)setPendingMedia(null);
     setDraft('');
     setPurpose('');
     setSendNotice('Message accepted by provider. Delivery confirmation pending.');
@@ -426,12 +498,17 @@ export default function WhatsAppLiveInbox(){
     setSendNotice('Unexpected dispatch outcome. Review dispatch history.');
    }
 
-  }catch{
+   }catch(e){
+    if(media&&!dispatchStarted){
+     if(uploadRequest.current)setSendNotice(e instanceof Error?e.message:'Upload unavailable.');
+     return;
+    }
    setUncertain(true);
    setSendNotice(
     'Dispatch outcome unknown. Do not resend until dispatch history is reviewed.'
    );
   }finally{
+    uploadRequest.current=null;setUploadProgress(null);
    sendLock.current=false;
    setSending(false);
    refresh();
@@ -550,7 +627,7 @@ export default function WhatsAppLiveInbox(){
     </div>
    </aside>
 
-   <section className="wli-chat" aria-label="Live message history">
+    <section className="wli-chat" aria-label="Live message history">
     {current?<>
 
      <header className="wli-chat-header">
@@ -578,8 +655,8 @@ export default function WhatsAppLiveInbox(){
       {data?.messages.map(m=>
        <article key={m.id} data-unread-message={m.direction==='inbound'&&m.unread&&(m.contentAvailable||m.contentRemoved===true)?m.id:undefined}
         className={'wli-bubble wli-'+m.direction}>
-        <p>{m.contentAvailable?m.text:m.contentRemoved===true?'Content removed under retention policy.':'Message content unavailable.'}</p>
-        <AttachmentCards items={m.attachments} disabled={!!error||loading||sending||managing||profileActive} previewBlocked={!!error}/>
+         {!(m.direction==='outbound'&&m.attachments?.length&&m.contentAvailable&&!m.text?.trim())&&<p>{m.contentAvailable?m.text:m.contentRemoved===true?'Content removed under retention policy.':'Message content unavailable.'}</p>}
+         <AttachmentCards items={m.attachments} conversationId={m.direction==='outbound'?current.id:undefined} disabled={!!error||loading||sending||managing||profileActive} previewBlocked={!!error}/>
         <footer>
          <time>{time(m.occurredAt)}</time>
          <span className={'wli-delivery wli-status-'+delivery(m)}>
@@ -591,7 +668,8 @@ export default function WhatsAppLiveInbox(){
      </div>
      {showJump&&<button type="button" className="wli-jump" onClick={jumpToLatest}>Jump to latest ↓</button>}
 
-     <div className="wli-composer">
+      <div className="wli-composer" onDragOver={e=>{if(canAttach&&e.dataTransfer.types.includes('Files'))e.preventDefault();}}
+       onDrop={e=>{if(e.dataTransfer.files.length){e.preventDefault();if(canAttach)pickMedia(e.dataTransfer.files);}}}>
 
       <div className="wli-compose-tabs">
        <button type="button"
@@ -616,13 +694,14 @@ export default function WhatsAppLiveInbox(){
        </p>}
 
        <textarea
-        aria-label="WhatsApp message"
-        placeholder="Write your message..."
+         aria-label={pendingMedia?'WhatsApp attachment caption':'WhatsApp message'}
+         placeholder={pendingMedia?'Optional caption…':'Write your message...'}
         value={draft}
         maxLength={1600}
-        disabled={!canFreeform||sending||uncertain}
+         disabled={!canFreeform||sending||uncertain||!!(pendingMedia&&!canCaption(pendingMedia.file.type))}
         onChange={e=>setDraft(e.target.value)}
        />
+       {pendingMedia&&<OutboundPreview key={pendingMedia.id} media={pendingMedia} progress={uploadProgress} busy={sending} onRemove={removeMedia}/>}
 
       </>:<>
        <select
@@ -652,6 +731,7 @@ export default function WhatsAppLiveInbox(){
       </Link>}
 
       <div className="wli-compose-footer">
+        {mode==='freeform'&&data?.transport.outboundAttachmentsEnabled&&<OutboundPicker disabled={!canAttach} onPick={pickMedia}/>}
        <small>{mode==='freeform'?draft.length+' / 1600 · ':''}Provider charges may apply.</small>
 
        <button type="button"
@@ -659,13 +739,17 @@ export default function WhatsAppLiveInbox(){
         disabled={
          sending||uncertain||
          (mode==='freeform'
-          ?!canFreeform||!draft.trim()
+           ?!canFreeform||(!pendingMedia&&!draft.trim())||!!(pendingMedia&&(!data?.transport.outboundAttachmentsEnabled||(!canCaption(pendingMedia.file.type)&&draft.trim())))
           :!canTemplate)
         }
         onClick={sendMessage}>
-        {sending?'Submitting...':'Send WhatsApp message'}
+         {sending?(uploadProgress!==null?'Uploading…':'Sending…'):pendingMedia&&mode==='freeform'?'Send attachment':'Send WhatsApp message'}
        </button>
       </div>
+       {data?.transport.outboundAttachmentsEnabled&&<details><summary>Attachment maintenance</summary>
+        <button className="wa-secondary" type="button" disabled={cleanupBusy||sending} onClick={()=>void runStagingCleanup()}>Clean one expired or cancelled upload</button>
+        {cleanupStatus&&<small role="status">{cleanupStatus}</small>}
+       </details>}
      </div>
 
     </>:<div className="wli-empty">

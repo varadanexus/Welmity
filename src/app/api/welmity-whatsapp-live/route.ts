@@ -1,6 +1,9 @@
 import {after} from 'next/server';
-import {attachmentsEnabled,readAttachment,storeAttachment} from '../../../lib/server/whatsapp-attachment-storage';
-import {ATTACHMENT_TYPES,validMime} from '../../../lib/server/whatsapp-attachment-crypto';
+import {attachmentsEnabled,outboundStorageEnabled,readAttachment,storeAttachment} from '../../../lib/server/whatsapp-attachment-storage';
+import {ATTACHMENT_TYPES,boundedBytes,validMime} from '../../../lib/server/whatsapp-attachment-crypto';
+import {canCaption,outboundLimit,outboundMime} from '../../../lib/admin/whatsapp-outbound-media';
+import {newMediaProof,outboundMediaUrl,validOutboundBytes} from '../../../lib/server/whatsapp-outbound-media';
+import {cleanupOutbound,outboundEvent,uploadOutbound} from '../../../lib/server/whatsapp-outbound-upload';
 import type {PoolClient} from 'pg';
 import {newDispatchCorrelation,correlatedStatusUrl} from '../../../lib/server/whatsapp-live-callback-security';
 
@@ -14,7 +17,7 @@ import {randomBytes} from 'node:crypto';
 import {transaction,adminOrigin} from '../../../lib/admin/db';
 import {sha} from '../../../lib/admin/security';
 import {sealLivePhone,openLivePhone,livePhoneDigest,liveRecipientKeyFingerprint} from '../../../lib/admin/whatsapp-live-recipient-crypto';
-import {sendLiveOperationalTemplate,sendLiveFreeform} from '../../../lib/server/whatsapp-live-transport';
+import {DefiniteMediaRejection,sendLiveOperationalTemplate,sendLiveFreeform} from '../../../lib/server/whatsapp-live-transport';
 import {sealInboxText,openInboxText} from '../../../lib/server/whatsapp-live-inbox-crypto';
 
 import {liveUsageSql} from '../../../lib/admin/whatsapp-live-usage-query';
@@ -43,6 +46,7 @@ class RequestError extends Error{
  constructor(status:number,message:string){super(message);this.status=status;}
 }
 const fail=(status:number,message:string):never=>{throw new RequestError(status,message)};
+const outboundEnabled=()=>outboundStorageEnabled()&&process.env.WELMITY_WHATSAPP_ENABLED==='true'&&process.env.WELMITY_WHATSAPP_FREEFORM_ENABLED==='true';
 const uuid=(v:unknown):v is string=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
 const purposes=['enquiry_acknowledgement','callback_coordination','appointment_coordination','travel_coordination','partner_coordination'] as const;
 const sources=['direct_whatsapp_opt_in','web_form_opt_in','written_consent','partner_business_contact'] as const;
@@ -180,11 +184,12 @@ async function downloadLiveAttachment(r:NextRequest){
  if(!uuid(id)||!attachmentsEnabled())fail(404,'Attachment unavailable.');
  const row=await transaction(async c=>{
   await actor(c,r);
-  return (await c.query(`select a.*,m.provider_message_sid as message_sid,m.conversation_id,m.occurred_at
+   return (await c.query(`select a.*,m.provider_message_sid as message_sid,m.conversation_id,m.occurred_at
     from welmity_admin.whatsapp_live_attachments a join welmity_admin.whatsapp_live_messages m on m.id=a.message_id
     cross join welmity_admin.whatsapp_live_inbox_control i
     where a.id=$1 and a.state='ready' and i.singleton and i.enabled and m.content_removed_at is null
-    and m.created_at>clock_timestamp()-make_interval(days=>i.retention_days)`,[id])).rows[0];
+     and m.created_at>clock_timestamp()-make_interval(days=>i.retention_days)
+     and (m.direction='inbound' or m.conversation_id::text=$2)`,[id,r.nextUrl.searchParams.get('conversationId')])).rows[0];
  });
  if(!row||!validMime(row.mime))fail(404,'Attachment unavailable.');
  const bytes=await readAttachment(row);
@@ -299,11 +304,13 @@ async function readLiveInbox(r:NextRequest){
     `select m.id,m.direction,m.provider_message_sid,
      m.dispatch_request_id,m.body_ciphertext,m.content_removed_at,
       m.key_fingerprint,m.occurred_at,coalesce((${inboxUnread}),false) as unread,
-     d.outcome,d.provider_status
+     d.outcome,d.provider_status,
+     case when u.id is null then null when d.provider_message_sid is not null then 'linked' when d.outcome in ('reserved','uncertain') then 'ambiguous' else u.submission end as submission
      from welmity_admin.whatsapp_live_messages m
       join welmity_admin.whatsapp_live_conversations c on c.id=m.conversation_id
      left join welmity_admin.whatsapp_live_dispatch d
       on d.request_id=m.dispatch_request_id
+     left join welmity_admin.whatsapp_outbound_uploads u on u.request_id=d.request_id
      where m.conversation_id=$1
      order by m.occurred_at desc,m.id desc
      limit 101`,
@@ -337,7 +344,8 @@ async function readLiveInbox(r:NextRequest){
      contentRemoved:m.content_removed_at!==null,
      occurredAt:m.occurred_at,
      outcome:m.outcome,
-     providerStatus:m.provider_status
+     providerStatus:m.provider_status,
+     submission:m.submission
     };
    });
   }
@@ -355,6 +363,7 @@ async function readLiveInbox(r:NextRequest){
    transport:{
     enabled:process.env.WELMITY_WHATSAPP_ENABLED==='true',
     freeformEnabled:process.env.WELMITY_WHATSAPP_FREEFORM_ENABLED==='true',
+    outboundAttachmentsEnabled:outboundEnabled(),
     captureEnabled:process.env.WELMITY_WHATSAPP_INBOX_CAPTURE==='true'
    }
   };
@@ -810,7 +819,7 @@ async function acknowledgeInbox(r:NextRequest,b:Record<string,unknown>){
  }
 }
 
-async function finalizeCorrelatedDispatch(r:NextRequest,requestId:string,result:{messageSid:string;status:string}|null,blocked:boolean){
+async function finalizeCorrelatedDispatch(r:NextRequest,requestId:string,result:{messageSid:string;status:string}|null,blocked:boolean,media=false,rejection?:'rate_limited'|'rejected'){
  return transaction(async c=>{
   await actor(c,r);
   await c.query('select pg_advisory_xact_lock(28410,77)');
@@ -818,22 +827,59 @@ async function finalizeCorrelatedDispatch(r:NextRequest,requestId:string,result:
   if(!current)fail(503,'Dispatch result unavailable.');
   if(result&&current.provider_message_sid&&current.provider_message_sid!==result.messageSid)fail(409,'Provider reference conflict. Dispatch was not overwritten.');
   if(current.outcome==='reserved'){
-   const outcome=blocked?'failed':result?'accepted':'uncertain';
+    const outcome=blocked||rejection?'failed':result?'accepted':'uncertain';
    await c.query('update welmity_admin.whatsapp_live_dispatch set outcome=$2,provider_message_sid=$3,provider_status=$4,updated_at=clock_timestamp() where request_id=$1 and outcome=$5',[requestId,outcome,result?.messageSid??null,result?.status??null,'reserved']);
   }
   const row=(await c.query('select outcome,provider_message_sid,provider_status from welmity_admin.whatsapp_live_dispatch where request_id=$1',[requestId])).rows[0];
   if(!row)fail(503,'Dispatch result unavailable.');
+   if(media){
+    row.submission=row.provider_message_sid?'linked':row.outcome==='failed'?(rejection??'not_submitted'):'ambiguous';
+    await c.query(`update welmity_admin.whatsapp_outbound_uploads set submission=$2,
+     proof_until=case when $2 in ('not_submitted','rejected','rate_limited') then clock_timestamp() else proof_until end where request_id=$1`,[requestId,row.submission]);
+    await outboundEvent(c,requestId,row.outcome==='accepted'?'send_accepted':row.outcome==='failed'?'send_failed':'send_uncertain');
+   }
   return row;
  });
+}
+
+async function uploadLiveOutbound(r:NextRequest){
+ await transaction(c=>actor(c,r));
+ if(!outboundEnabled())fail(409,'Outbound attachments are OFF.');
+ const id=r.nextUrl.searchParams.get('uploadId')?.toLowerCase(),conversation=r.nextUrl.searchParams.get('conversationId')?.toLowerCase();
+ const mime=r.headers.get('content-type');
+ if(!uuid(id)||!uuid(conversation))return fail(400,'Invalid attachment request.');
+ if(!outboundMime(mime)||!r.body||r.headers.has('content-encoding'))return fail(415,'Unsupported attachment type.');
+ let bytes:Buffer;
+ try{bytes=await boundedBytes(new Response(r.body,{headers:r.headers}),outboundLimit(mime));}
+ catch{return fail(413,'Attachment exceeds the upload limit or could not be read.');}
+ if(!validOutboundBytes(mime,bytes))fail(415,'File contents do not match a supported attachment. WebP must be a static transparent 512 × 512 sticker.');
+ const state=await uploadOutbound(c=>actor(c,r),id,conversation,mime,bytes);
+ if(state==='ready')return out({ok:true});
+ if(state==='working')return out({error:'Upload is still processing. Retry this same file shortly.'},409);
+ if(state==='failed')return out({error:'Storage unavailable. Retry this same file.'},503);
+ if(state==='limited')return out({error:'Upload limit reached.'},429);
+ return out({error:'Attachment expired, conflicted, or is unavailable for this conversation.'},409);
 }
 
 export async function POST(r:NextRequest){
  try{
   sameOrigin(r);
+  if(r.nextUrl.searchParams.get('view')==='outbound_upload')return await uploadLiveOutbound(r);
   const b=await readBody(r);
   if(b.action==='review_dispatch')return await saveDispatchReview(r,b);
   if(b.action==='save_budget')return await saveLiveBudget(r,b);
   if(b.action==='plan_retention')return await planLiveRetention(r,b);
+  if(b.action==='cleanup_outbound_upload')return out({ok:true,result:await cleanupOutbound(c=>actor(c,r))});
+  if(b.action==='cancel_outbound_upload'){
+   if(!uuid(b.uploadId)||!uuid(b.conversationId))fail(400,'Invalid attachment request.');
+   return await transaction(async c=>{
+    await actor(c,r);
+    const changed=await c.query(`update welmity_admin.whatsapp_outbound_uploads set state='cancelled',wrapped_key=null,key_fingerprint=null,source_sha=repeat('0',64),lease=null
+     where id=$1 and conversation_id=$2 and state in ('working','ready','failed')`,[b.uploadId,b.conversationId]);
+    if(changed.rowCount)await outboundEvent(c,String(b.uploadId),'cancelled');
+    return out({ok:true});
+   });
+  }
   if(b.action==='execute_retention')return await executeLiveRetention(r,b);
   if(b.action==='save_role_permissions')return await saveLiveRolePermissions(r,b);
   if(b.action==='release_staff_read')return await releaseStaffRead(r,b);
@@ -1055,20 +1101,23 @@ if(b.action==='enroll'){
   }
 
 
-  if(b.action==='send_freeform'){
+  if(b.action==='send_freeform'||b.action==='send_outbound_attachment'){
+   const media=b.action==='send_outbound_attachment';
    const requestId=typeof b.requestId==='string'?b.requestId.toLowerCase():'';
    const recipientId=typeof b.recipientId==='string'?b.recipientId.toLowerCase():'';
    const text=typeof b.text==='string'?b.text:'';
 
    if(!uuid(requestId)||!uuid(recipientId)||
-      !text.trim()||text.length>1600)
+      (!media&&!text.trim())||text.length>1600||(media&&!uuid(b.conversationId)))
     fail(400,'Invalid free-form message.');
 
    if(process.env.WELMITY_WHATSAPP_ENABLED!=='true'||
       process.env.WELMITY_WHATSAPP_FREEFORM_ENABLED!=='true')
     fail(409,'Free-form delivery is OFF.');
+   if(media&&!outboundEnabled())fail(409,'Outbound attachments are OFF.');
 
    const correlation=newDispatchCorrelation();
+   const mediaProof=media?newMediaProof():null;
    const reservation=await transaction(async c=>{
     const id=await actor(c,r);
 
@@ -1085,12 +1134,15 @@ if(b.action==='enroll'){
       fail(409,'Dispatch request ID already used.');
 
      const stored=(await c.query(
-      "select body_ciphertext,key_fingerprint,content_removed_at from welmity_admin.whatsapp_live_messages where dispatch_request_id=$1 and direction='outbound'",
+      `select m.body_ciphertext,m.key_fingerprint,m.content_removed_at,m.conversation_id,
+       exists(select 1 from welmity_admin.whatsapp_live_attachments a where a.message_id=m.id and a.media_sid is null) as media
+       from welmity_admin.whatsapp_live_messages m where dispatch_request_id=$1 and direction='outbound'`,
       [requestId]
      )).rows[0];
 
      if(!stored)
       fail(409,'Original dispatch content unavailable.');
+     if(stored.media!==media||(media&&stored.conversation_id!==String(b.conversationId).toLowerCase()))fail(409,'Dispatch request ID already used.');
 
      if(stored.content_removed_at!==null)fail(409,'Original dispatch content was removed. Request cannot be replayed.');
      const original=openInboxText(
@@ -1100,7 +1152,7 @@ if(b.action==='enroll'){
       'outbound'
      );
 
-     if(original!==text)
+     if(original!==(media&&!text?' ':text))
       fail(409,'Request ID already used with different content.');
 
      return {replay:true as const,prior};
@@ -1137,6 +1189,18 @@ if(b.action==='enroll'){
     if(!window?.eligible)
      fail(409,'Service window closed. Use an approved template.');
 
+    let mediaMime:string|undefined;
+    if(mediaProof){
+     const file=(await c.query(`select u.mime from welmity_admin.whatsapp_outbound_uploads u
+      join welmity_admin.whatsapp_live_conversations c on c.id=u.conversation_id
+      where u.id=$1 and u.conversation_id=$2 and c.recipient_id=$3 and u.state='ready'
+      and u.created_at>clock_timestamp()-interval '30 minutes' for update of u`,[requestId,b.conversationId,recipientId])).rows[0];
+     if(!file||!outboundMime(file.mime))fail(409,'Attachment is not ready for this conversation.');
+     if(text&&!canCaption(file.mime))fail(400,'Captions are only supported for JPEG and PNG.');
+     mediaMime=file.mime;
+     outboundMediaUrl(requestId,mediaProof.value);
+    }
+
     const day=(await c.query(
      "select (now() at time zone 'Asia/Kolkata')::date as d"
     )).rows[0].d;
@@ -1165,37 +1229,45 @@ if(b.action==='enroll'){
 
     correlatedStatusUrl(requestId,correlation.value);
     await c.query("select welmity_admin.whatsapp_live_budget_check('freeform')");
-    const sealed=sealInboxText(String(requestId),text,'outbound');
+    const sealed=sealInboxText(String(requestId),media&&!text?' ':text,'outbound');
 
     await c.query(
      "insert into welmity_admin.whatsapp_live_dispatch(request_id,recipient_id,purpose,content_sid,template_revision,created_by,message_type,service_window_verified_at,callback_correlation_digest) values($1,$2,'customer_service',null,null,$3,'freeform',$4,$5)",
      [requestId,recipientId,id,window.last_verified_inbound_at,correlation.digest]
     );
 
-    await c.query(
-     'select welmity_admin.whatsapp_live_store_outbound($1,$2,$3)',
+    const stored=await c.query(
+     'select welmity_admin.whatsapp_live_store_outbound($1,$2,$3) as id',
      [requestId,sealed.ciphertext,sealed.fingerprint]
     );
+    if(mediaProof)await c.query('select welmity_admin.whatsapp_outbound_bind($1,$2,$3)',[requestId,stored.rows[0].id,mediaProof.digest]);
 
     return {
      replay:false as const,
-     phone:openLivePhone(rec.phone_ciphertext)
+     phone:openLivePhone(rec.phone_ciphertext),mediaMime
     };
    });
 
    if(reservation.replay){
     const prior=reservation.prior;
+    const submission=media?await transaction(async c=>{
+     await actor(c,r);
+     return (await c.query('select submission from welmity_admin.whatsapp_outbound_uploads where request_id=$1',[requestId])).rows[0]?.submission;
+    }):undefined;
     return out({
      ok:true,
      replayed:true,
      outcome:prior.outcome,
      providerMessageSid:prior.provider_message_sid,
-     providerStatus:prior.provider_status
+     providerStatus:prior.provider_status,
+     submission
     });
    }
 
    let result:{messageSid:string,status:string}|null=null;
    let blocked=false;
+   let rejection:'rate_limited'|'rejected'|undefined;
+   let attempting=false;
 
    try{
     const fresh=await transaction(async c=>{
@@ -1209,16 +1281,18 @@ if(b.action==='enroll'){
      return row?new Date(row.last_verified_inbound_at).toISOString():null;
     });
 
-    if(!fresh){
+    if(!fresh||(media&&!outboundEnabled())){
      blocked=true;
     }else{
-     result=await sendLiveFreeform(reservation.phone,text,fresh,requestId,correlation.value);
+      attempting=true;
+     result=await sendLiveFreeform(reservation.phone,text,fresh,requestId,correlation.value,
+      mediaProof&&reservation.mediaMime?{mime:reservation.mediaMime,proof:mediaProof.value}:undefined);
     }
-   }catch{}
+   }catch(e){if(media&&e instanceof DefiniteMediaRejection)rejection=e.reason;else if(media&&!attempting)blocked=true;}
 
-   const final=await finalizeCorrelatedDispatch(r,requestId,result,blocked);
+   const final=await finalizeCorrelatedDispatch(r,requestId,result,blocked,media,rejection);
    const denied=blocked&&final.outcome==='failed'&&!final.provider_message_sid;
-   return out({ok:!denied,replayed:false,outcome:final.outcome,providerMessageSid:final.provider_message_sid,providerStatus:final.provider_status},denied?409:final.outcome==='uncertain'||final.outcome==='reserved'?202:200);
+   return out({ok:!denied,replayed:false,outcome:final.outcome,providerMessageSid:final.provider_message_sid,providerStatus:final.provider_status,submission:final.submission},denied?409:final.outcome==='uncertain'||final.outcome==='reserved'?202:200);
   }
 
   if(b.action==='send'){

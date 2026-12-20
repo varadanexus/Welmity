@@ -28,8 +28,8 @@ registerHooks({resolve(specifier,context,next){
  if(specifier==='next/server')return mod('export const after=()=>{},NextRequest=Request,NextResponse=globalThis.fakeNextResponse;');
  if(specifier.endsWith('/admin/db'))return mod('export const transaction=globalThis.fakeDb,adminOrigin=()=>new URL("https://preview.test.invalid");');
  if(specifier.endsWith('/admin/security'))return mod('export const sha=()=>"synthetic";');
- if(specifier.endsWith('/whatsapp-attachment-storage'))return mod('export const attachmentsEnabled=()=>true,readAttachment=globalThis.fakeStorage,storeAttachment=()=>{throw Error("Unexpected write")};');
- if(specifier.endsWith('/whatsapp-live-transport'))return mod('export const sendLiveOperationalTemplate=()=>{},sendLiveFreeform=()=>{};');
+  if(specifier.endsWith('/whatsapp-attachment-storage'))return mod('export const attachmentsEnabled=()=>true,outboundStorageEnabled=()=>false,readAttachment=globalThis.fakeStorage,storeAttachment=()=>{throw Error("Unexpected write")},storeOutboundAttachment=storeAttachment;');
+  if(specifier.endsWith('/whatsapp-live-transport'))return mod('export const sendLiveOperationalTemplate=()=>{},sendLiveFreeform=()=>{},DefiniteMediaRejection=class extends Error{};');
  if(specifier.startsWith('.')&&!/\.[a-z]+$/i.test(specifier))return next(specifier+'.ts',context);
  return next(specifier,context);
 }});

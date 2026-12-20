@@ -19,5 +19,5 @@ assert.match(sql,/b.cap_units=0/);
 assert.match(sql,/whatsapp_live_budget_check\(new.message_type\)/);
 assert.equal((api.match(/select welmity_admin.whatsapp_live_budget_check\(/g)||[]).length,2);
 assert.match(api,/await actor\(c,r\);\s*const row=\(await c.query\(budgetSql\)\)/);
-assert.match(api,/sameOrigin\(r\);\s*const b=await readBody\(r\);\s*if\(b.action==='review_dispatch'\)return await saveDispatchReview\(r,b\);\s*if\(b.action==='save_budget'\)return await saveLiveBudget\(r,b\);/);
+assert.match(api,/sameOrigin\(r\);[^]*?const b=await readBody\(r\);\s*if\(b.action==='review_dispatch'\)return await saveDispatchReview\(r,b\);\s*if\(b.action==='save_budget'\)return await saveLiveBudget\(r,b\);/);
 console.log('PASS: owner access, database trigger, shared dispatch lock, revision, both API checks and fail-closed schema dependency');

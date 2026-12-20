@@ -1,3 +1,7 @@
+.wli-outbound-preview{max-height:35vh;overflow:auto;overscroll-behavior:contain}
+.wli-outbound-preview strong{overflow-wrap:anywhere}
+.wli-outbound-preview img{display:block;max-width:100%;max-height:100px;object-fit:contain}
+.wli-outbound-preview progress{max-width:100%;accent-color:currentColor}
 .wli{gap:18px}
 .wli-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px}
 .wli-metrics article{background:#fff;border:1px solid #dce6ea;border-radius:14px;padding:18px;display:grid;gap:10px}

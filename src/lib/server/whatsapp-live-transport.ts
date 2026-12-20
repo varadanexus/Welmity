@@ -1,5 +1,13 @@
 import {correlatedStatusUrl} from './whatsapp-live-callback-security';
 import {Buffer} from 'node:buffer';
+import {canCaption,outboundMime} from '../admin/whatsapp-outbound-media';
+import {outboundMediaUrl} from './whatsapp-outbound-media';
+import {boundedBytes} from './whatsapp-attachment-crypto';
+
+export class DefiniteMediaRejection extends Error {
+ readonly reason:'rate_limited'|'rejected';
+ constructor(reason:'rate_limited'|'rejected'){super('Provider did not create a message.');this.reason=reason;}
+}
 
 function env(name:string){const v=process.env[name]?.trim();if(!v)throw Error(`Missing configuration: ${name}`);return v;}
 function sid(name:string,prefix:string){const v=env(name);if(!new RegExp(`^${prefix}[a-fA-F0-9]{32}$`).test(v))throw Error(`Invalid configuration: ${name}`);return v;}
@@ -34,7 +42,8 @@ export async function sendLiveFreeform(
  text:string,
  verifiedInboundAt:string,
  requestId:string,
- proof:string
+ proof:string,
+ media?:{mime:string;proof:string}
 ){
  if(process.env.WELMITY_WHATSAPP_ENABLED!=='true')
   throw Error('WhatsApp delivery disabled.');
@@ -45,7 +54,8 @@ export async function sendLiveFreeform(
  if(!/^\+[1-9]\d{7,14}$/.test(to))
   throw Error('Invalid recipient.');
 
- if(typeof text!=='string'||!text.trim()||text.length>1600)
+ if(typeof text!=='string'||(!media&&!text.trim())||text.length>1600||
+    (media&&(!outboundMime(media.mime)||process.env.WELMITY_WHATSAPP_OUTBOUND_ATTACHMENTS_ENABLED!=='true'||(!!text&&!canCaption(media.mime)))))
   throw Error('Invalid message length.');
 
  const verified=Date.parse(verifiedInboundAt);
@@ -67,10 +77,11 @@ export async function sendLiveFreeform(
  const body=new URLSearchParams({
   From:from,
   To:`whatsapp:${to}`,
-  Body:text,
   StatusCallback:correlatedStatusUrl(requestId,proof),
   ContentRetention:'discard'
  });
+ if(text)body.set('Body',text);
+ if(media){body.set('MediaUrl',outboundMediaUrl(requestId,media.proof));body.set('ValidityPeriod','60');}
 
  const auth='Basic '+Buffer.from(`${key}:${secret}`).toString('base64');
 
@@ -89,8 +100,11 @@ export async function sendLiveFreeform(
   }
  );
 
- const data=await r.json().catch(()=>null);
-
+ const data=media?await boundedBytes(new Response(r.body,{headers:r.headers}),16384).then(b=>JSON.parse(b.toString())).catch(()=>null):await r.json().catch(()=>null);
+ if(media&&!r.ok&&!data?.sid&&data?.status===r.status){
+  if(r.status===429&&data.code===20429)throw new DefiniteMediaRejection('rate_limited');
+  if((r.status===401||r.status===403)&&data.code===20003)throw new DefiniteMediaRejection('rejected');
+ }
  if(!r.ok)
   throw Error(`Twilio rejected free-form dispatch (HTTP ${r.status}).`);
 
