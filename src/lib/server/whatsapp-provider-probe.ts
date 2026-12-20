@@ -17,12 +17,12 @@ function object(v:unknown):Record<string,unknown>|null{return v!==null&&typeof v
 const equalSid=(a:unknown,b:string)=>typeof a==='string'&&a.toLowerCase()===b.toLowerCase();
 type ResponseResult={ok:true;value:Record<string,unknown>}|{ok:false;status:Failure};
 // No redirect following, untrusted URLs, provider response logging, or raw error exposure.
-export async function getMetadata(url:string,authorization:string,request:Fetcher):Promise<ResponseResult>{
+export async function getMetadata(url:string,authorization:string,request:Fetcher,options?:{max:1048576;complete:true}):Promise<ResponseResult>{
+ const max=options?.max??262144;
  try{
   const r=await request(url,{method:'GET',headers:{Authorization:authorization,Accept:'application/json'},cache:'no-store',redirect:'error',signal:AbortSignal.timeout(5000)});
   if(!r.ok){try{await r.body?.cancel()}catch{}return {ok:false,status:r.status===401||r.status===403?'unauthorized':r.status===404?'not_found':r.status===429?'rate_limited':r.status>=500?'provider_error':'unavailable'};}
-  const max=256*1024;
-  if(!r.body||Number(r.headers.get('content-length')??0)>max){try{await r.body?.cancel()}catch{}return {ok:false,status:'invalid_response'};}
+  if((options?.complete&&(r.status!==200||r.headers.has('content-range')))||!r.body||Number(r.headers.get('content-length')??0)>max){try{await r.body?.cancel()}catch{}return {ok:false,status:'invalid_response'};}
   const reader=r.body.getReader(),decoder=new TextDecoder();let size=0,raw='';
   try{while(true){const x=await reader.read();if(x.done)break;size+=x.value.byteLength;if(size>max){await reader.cancel();return {ok:false,status:'invalid_response'};}raw+=decoder.decode(x.value,{stream:true});}raw+=decoder.decode();}
   finally{reader.releaseLock();}
