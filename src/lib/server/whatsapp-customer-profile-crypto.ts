@@ -34,6 +34,24 @@ function fingerprint(){
  return createHash('sha256').update(key()).digest('hex');
 }
 
+// Independent authenticated contexts; keep v1 profiles readable on application rollback.
+export function sealContactField(context:string,value:string){
+ const iv=randomBytes(12);
+ const c=createCipheriv('aes-256-gcm',key(),iv);
+ c.setAAD(Buffer.from('welmity/contact/v1/'+context));
+ const bytes=Buffer.concat([c.update(value,'utf8'),c.final()]);
+ return ['v1',iv.toString('hex'),bytes.toString('hex'),c.getAuthTag().toString('hex')].join('.');
+}
+
+export function openContactField(context:string,value:string){
+ const parts=/^v1\.([0-9a-f]{24})\.((?:[0-9a-f]{2}){1,8192})\.([0-9a-f]{32})$/.exec(value);
+ if(!parts)throw Error('Invalid contact envelope.');
+ const d=createDecipheriv('aes-256-gcm',key(),Buffer.from(parts[1],'hex'));
+ d.setAAD(Buffer.from('welmity/contact/v1/'+context));
+ d.setAuthTag(Buffer.from(parts[3],'hex'));
+ return Buffer.concat([d.update(Buffer.from(parts[2],'hex')),d.final()]).toString('utf8');
+}
+
 function aad(id:string){
  if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id))
   throw Error('Invalid recipient identifier.');

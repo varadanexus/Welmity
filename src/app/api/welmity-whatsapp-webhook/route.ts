@@ -1,6 +1,7 @@
 import {mediaDescriptors} from '../../../lib/server/whatsapp-attachment-crypto';
 import {verifyLiveInboundTimestamp} from '../../../lib/server/whatsapp-live-inbound-verification';
 import {sealInboxText} from '../../../lib/server/whatsapp-live-inbox-crypto';
+import {sealContactField} from '../../../lib/server/whatsapp-customer-profile-crypto';
 import {livePhoneDigest,liveRecipientKeyFingerprint,sealLivePhone} from '../../../lib/admin/whatsapp-live-recipient-crypto';
 import {transaction} from '../../../lib/admin/db';
 import {eventDigest,liveCallbackConfigured,readTwilioFormRequest,senderDigest,twilioAccountMatches,validateTwilioFormSignature} from '../../../lib/server/whatsapp-live-callback-security';
@@ -59,6 +60,11 @@ export async function POST(req:Request){
      : await c.query('select welmity_admin.whatsapp_live_ingest_inbox($1,$2,$3,$4,$5,$6,$7,$8,$9) as outcome',
        [sid,digest,blind,phone.slice(-4),n,livePhoneDigest(phone),liveRecipientKeyFingerprint(),sealed?.ciphertext??null,sealed?.fingerprint??null]);
 
+    const hint=body.get('ProfileName')?.trim();
+    if(ingestion.rows[0]?.outcome==='unknown_stored'&&hint&&hint.length<=100&&!/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/.test(hint)){
+     const index=livePhoneDigest(phone);
+     await c.query('select welmity_admin.whatsapp_unknown_hint($1,$2,$3)',[sid,index,sealContactField('provider/'+index,hint)]);
+    }
     return ingestion.rows[0]?.outcome;
    }
    await c.query('select welmity_admin.whatsapp_live_ingest_inbound($1,$2,$3,$4,$5)',[

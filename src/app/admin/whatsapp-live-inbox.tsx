@@ -1,16 +1,16 @@
 'use client';
+import {Lifecycle,More,toggleId,type Task} from './whatsapp-lifecycle';
 import {AttachmentCards,type Attachment} from './whatsapp-attachment-cards';
 
-import {useEffect,useLayoutEffect,useState,useRef} from 'react';
+import {Fragment,useEffect,useLayoutEffect,useState,useRef} from 'react';
 import Link from 'next/link';
 import CommandIcon from './command-icons';
 import {whatsappPageHref} from '../../lib/admin/whatsapp-pages';
 import {InboxReadError,startInboxPolling} from '../../lib/admin/inbox-polling';
 import {createInboxAcknowledgements} from '../../lib/admin/inbox-acknowledgements';
 import './whatsapp-live-inbox.css';
-import WhatsAppCustomerProfile from './whatsapp-customer-profile';
+import {Avatar,ContactDrawer} from './whatsapp-live-directory';
 import WhatsAppConversationManager from './whatsapp-conversation-manager';
-import WhatsAppUnknownContacts from './whatsapp-unknown-contacts';
 import {OutboundPicker,OutboundPreview,uploadPendingMedia,type PendingMedia} from './whatsapp-outbound-composer';
 import {canCaption,outboundLimit,outboundMime} from '../../lib/admin/whatsapp-outbound-media';
 import {dailyRestrictions,correlatedReceiptNotice,type Feature,type Release} from '../../lib/admin/whatsapp-live-controls';
@@ -22,7 +22,9 @@ type Conversation={
  last_read_at:string|null;
  unread_count:number;
  id:string;
- recipient_id:string;
+ recipient_id:string|null;
+ name:string;phone:string;tags:string;identifier:string;preview:string;activity:string|null;mime:string|null;
+ unknown_id:string|null;unknown_revision:number;unknown_state:string|null;provider:string;
  reference:string;
  category:string;
  phone_suffix:string;
@@ -104,11 +106,19 @@ function delivery(m:Message){
  return m.providerStatus??m.outcome??'Pending';
 }
 
+function day(value:string){return new Date(value).toLocaleDateString('en-GB',{dateStyle:'medium',timeZone:'Asia/Kolkata'});}
+function secondary(c:Conversation){
+ return c.unknown_id?'Unsaved'+(c.provider?' · '+c.provider+' (unverified)':''):(c.name?c.phone+' · ':'')+c.category;
+}
 export default function WhatsAppLiveInbox(){
- const [view,setView]=useState<'conversations'|'unknown'>('conversations');
- const unknownLock=useRef(false);
- const [unknownBusy,setUnknownBusy]=useState(false);
+ const [advanced,setAdvanced]=useState(false);
+ const [edit,setEdit]=useState(false);
+ useEffect(()=>{
+  const id=new URLSearchParams(location.search).get('conversationId');
+  if(id&&/^[a-f0-9-]{36}$/.test(id))setSelected(id);
+ },[]);
  const [data,setData]=useState<Snapshot|null>(null);
+ const [task,act]=useState<Task>(),[picked,pick]=useState<string[]>(),[notice,notify]=useState('');
  const [selected,setSelected]=useState('');
  const [search,setSearch]=useState('');
  const [filter,setFilter]=useState('all');
@@ -157,7 +167,7 @@ export default function WhatsAppLiveInbox(){
 
  useEffect(()=>{
   function protectDraft(e:BeforeUnloadEvent){
-   if(draft.trim()||purpose||sending||managing||profileLock.current||unknownLock.current){
+   if(draft.trim()||purpose||sending||managing||profileLock.current){
     e.preventDefault();
     e.returnValue='';
    }
@@ -174,14 +184,13 @@ export default function WhatsAppLiveInbox(){
  },[]);
 
  useEffect(()=>{
-  if(view!=='conversations')return;
   setLoading(true);
 
   const query=new URLSearchParams({view:'inbox'});
   if(selected)query.set('conversationId',selected);
   const pending=forConversation(selected);
   acknowledgements.current=pending;
-  const canPoll=()=>document.visibilityState==='visible'&&!sendLock.current&&!managementLock.current&&!profileLock.current&&!unknownLock.current;
+  const canPoll=()=>document.visibilityState==='visible'&&!sendLock.current&&!managementLock.current&&!profileLock.current;
   const poll=startInboxPolling<Snapshot>({
    canPoll,
    read:async signal=>{
@@ -219,13 +228,13 @@ export default function WhatsAppLiveInbox(){
    if(stopPolling.current===poll.stop){stopPolling.current=null;wakePolling.current=null;acknowledgements.current=null;}
    document.removeEventListener('visibilitychange',poll.wake);window.removeEventListener('focus',poll.wake);
   };
- },[selected,reload,view,forConversation]);
+ },[selected,reload,forConversation]);
 
  const current=data?.conversationId===selected?data.conversations.find(c=>c.id===selected):undefined;
  const newest=data?.conversationId===selected?data.messages.at(-1)?.id??'':'';
  useLayoutEffect(()=>{
   followLatest.current=true;lastMessage.current='';setShowJump(false);
- },[selected,view]);
+ },[selected]);
  useLayoutEffect(()=>{
   const el=streamRef.current;
   if(!el||!current)return;
@@ -240,7 +249,7 @@ export default function WhatsAppLiveInbox(){
  useEffect(()=>{
   const stream=streamRef.current;
   const pending=acknowledgements.current;
-  if(!stream||!pending||!current||loading||error||detailsOpen||view!=='conversations')return;
+  if(!stream||!pending||!current||loading||error||detailsOpen)return;
   const nodes=stream.querySelectorAll<HTMLElement>('[data-unread-message]');
   if(!nodes.length)return;
   // Start a fresh observation after visibility changes. An entry queued while
@@ -264,7 +273,7 @@ export default function WhatsAppLiveInbox(){
   observe();
   document.addEventListener('visibilitychange',observe);
   return()=>{observer?.disconnect();observer=undefined;document.removeEventListener('visibilitychange',observe);};
- },[data,current,detailsOpen,error,loading,view]);
+ },[data,current,detailsOpen,error,loading]);
  function handleStreamScroll(){
   const el=streamRef.current;
   if(!el)return;
@@ -283,12 +292,12 @@ export default function WhatsAppLiveInbox(){
  const needle=search.trim().toLowerCase();
 
  const rows=(data?.conversations??[]).filter(c=>{
-  const match=!needle||
-   c.reference.toLowerCase().includes(needle)||
-   c.phone_suffix.includes(needle);
+   const match=!needle||[c.name,c.phone,c.category,c.tags,c.identifier,c.provider,advanced?c.reference:''].some(v=>v?.toLowerCase().includes(needle))||
+    (/^[+() .\d-]+$/.test(needle)&&!!needle.replace(/\D/g,'')&&c.phone.replace(/\D/g,'').includes(needle.replace(/\D/g,'')));
 
   return match&&(
    filter==='all'||
+   (filter==='unsaved'&&!!c.unknown_id)||
    (filter==='active'&&!c.archived)||
    (filter==='window'&&!c.archived&&c.service_window_open&&
     remaining(c.last_verified_inbound_at,clock)>0)||
@@ -318,7 +327,7 @@ export default function WhatsAppLiveInbox(){
    ...(type==='template'&&!data.templates.length?['No approved operational template is configured.']:[])
   ])]:[];
   const freeformReasons=reasons('freeform'),templateReasons=reasons('template');
-  const canDispatch=!!(view==='conversations'&&data&&current&&!loading&&!error&&data.inbox.enabled&&!managing&&!profileActive);
+  const canDispatch=!!(data&&current?.recipient_id&&!current.unknown_id&&!loading&&!error&&data.inbox.enabled&&!managing&&!profileActive);
   const canFreeform=canDispatch&&!freeformReasons.length;
   const canTemplate=canDispatch&&!templateReasons.length&&!!data?.templates.some(t=>t.purpose===purpose);
   const currentReceipt=receipt.current?.conversationId===selected?receipt.current:null;
@@ -326,35 +335,23 @@ export default function WhatsAppLiveInbox(){
 
  function refresh(){stopPolling.current?.();setLoading(true);setReload(n=>n+1);}
 
- function unknownInteraction(value:boolean){
-  unknownLock.current=value;
-  setUnknownBusy(value);
+ function openProfile(editing=false){
+  if(!current||sendLock.current||managementLock.current||profileLock.current||loading||error)return;
+  stopPolling.current?.();setEdit(editing);profileInteraction(true);
  }
-
- function switchInboxView(next:'conversations'|'unknown'){
-  if(next===view||sendLock.current||managementLock.current||profileLock.current||unknownLock.current)return;
-  if(next==='unknown'&&(draft.trim()||purpose)){
-   if(!window.confirm('Discard the unsent message before opening unknown contacts?'))return;
-   removeMedia();setDraft('');setPurpose('');setMode('freeform');
-  }
-  setData(null);setLoading(true);
-  stopPolling.current?.();
-  setDetailsOpen(false);
-  setView(next);
- }
-
  function manualRefresh(){
-  if(view!=='conversations'||unknownLock.current||sendLock.current||managementLock.current||profileLock.current)return;
+  if(sendLock.current||managementLock.current||profileLock.current)return;
   refresh();
  }
 
  function selectConversation(id:string){
   if(sendLock.current||managementLock.current||profileLock.current)return;
 
-  if((draft.trim()||purpose)&&id!==selected&&
+  if((draft.trim()||purpose||pendingMedia)&&id!==selected&&
      !window.confirm('Discard the unsent message?'))return;
 
   if(id!==selected){
+   pick(undefined);
    stopPolling.current?.();
    setLoading(true);
    removeMedia();setDraft('');
@@ -395,7 +392,7 @@ export default function WhatsAppLiveInbox(){
  }
 
  async function sendMessage(){
-  if(view!=='conversations'||unknownLock.current||!current||sendLock.current||managementLock.current||profileLock.current||uncertain)return;
+  if(!current?.recipient_id||current.unknown_id||sendLock.current||managementLock.current||profileLock.current||uncertain)return;
 
   const freeform=mode==='freeform';
 
@@ -407,7 +404,7 @@ export default function WhatsAppLiveInbox(){
   if(!freeform&&!canTemplate)return;
 
   if(!window.confirm(
-   'Send a real WhatsApp message to '+current.reference+
+   'Send a real WhatsApp message to '+(current.name?current.name+' · ':'')+current.phone+
    '? Provider charges may apply.'
   ))return;
 
@@ -503,7 +500,7 @@ export default function WhatsAppLiveInbox(){
  }
 
 
- return <section className={'wc-home wk-overview wcom wwa wli '+(view==='conversations'?'wli-known':'wli-unknown')}>
+ return <section className="wc-home wk-overview wcom wwa wli wli-known">
   <div className="wc-page-heading">
    <div>
     <span className="wc-kicker">WELMITY · COMMUNICATIONS</span>
@@ -512,44 +509,22 @@ export default function WhatsAppLiveInbox(){
    </div>
    <div className="wwa-actions">
      <Link href={whatsappPageHref('whatsapp-operations')+'&section=messaging'}
-     className="wa-secondary" prefetch={false} aria-disabled={unknownBusy}
-      onClick={e=>{if(unknownLock.current||sendLock.current||managementLock.current||profileLock.current)e.preventDefault();else if((draft.trim()||purpose||pendingMedia)&&!window.confirm('Discard the unsent message?'))e.preventDefault();}}>Manage Messaging Controls</Link>
-    {view==='conversations'&&<button type="button" className="wa-secondary"
-     disabled={loading||sending||managing||profileActive} onClick={manualRefresh}>Refresh</button>}
+     className="wa-secondary" prefetch={false}
+      onClick={e=>{if(sendLock.current||managementLock.current||profileLock.current)e.preventDefault();else if((draft.trim()||purpose||pendingMedia)&&!window.confirm('Discard the unsent message?'))e.preventDefault();}}>Manage Messaging Controls</Link>
+    <button type="button" className="wa-secondary"
+     disabled={loading||sending||managing||profileActive} onClick={manualRefresh}>Refresh</button>
    </div>
   </div>
 
-  <div className="wli-view-tabs" role="group" aria-label="Inbox view">
-   <button type="button" aria-pressed={view==='conversations'}
-    disabled={sending||managing||profileActive||unknownBusy} onClick={()=>switchInboxView('conversations')}>Conversations</button>
-   <button type="button" aria-pressed={view==='unknown'}
-    disabled={sending||managing||profileActive||unknownBusy} onClick={()=>switchInboxView('unknown')}>Unknown contacts</button>
-   {view==='conversations'&&<span className={'wli-sync '+(error?'wli-sync-error':'')} role="status">
+   <div className="wli-view-tabs" aria-label="Inbox status">
+    <span>{data?.inbox.enabled?'Inbox enabled':'Inbox paused'}</span>
+    {data&&<span title={'Reset '+time(data.dayReset)+' IST'}>{data.dailyUsed} used · {data.control.daily_limit_enabled?Math.max(0,data.control.daily_limit-data.dailyUsed)+' remaining':'No application limit'}</span>}
+    <span className={'wli-sync '+(error?'wli-sync-error':'')} role="status">
     <span aria-hidden="true" className="wli-sync-dot"/>
     {error?'Connection interrupted':sending||managing||profileActive?'Updates paused':lastSynced?'Auto-updates on':'Connecting'}
-   </span>}
+    </span>
   </div>
 
-  {view==='unknown'?<WhatsAppUnknownContacts onBusyChange={unknownInteraction}/>:<>
-  <div className="wli-metrics">
-   <article>
-    <span>Inbox status</span>
-    <strong>{data?data.inbox.enabled?'Enabled':'OFF':'—'}</strong>
-   </article>
-   <article>
-    <span>Conversations loaded</span>
-    <strong>{data?data.conversations.length:'—'}</strong>
-   </article>
-   <article>
-    <span>Daily dispatch usage</span>
-     <strong>{data?data.dailyUsed+' used · '+(data.control.daily_limit_enabled?Math.max(0,data.control.daily_limit-data.dailyUsed)+' remaining':'No application limit'):'—'}</strong>
-     {data&&<small>Daily reset: {time(data.dayReset)} IST</small>}
-   </article>
-   <article>
-    <span>Free-form delivery</span>
-     <strong>{data?data.features.freeform.effective?'Enabled':'Restricted':'—'}</strong>
-   </article>
-  </div>
 
   {error&&<p className="wa-error" role="alert">{error}</p>}
   {loading&&<p role="status">Loading live inbox…</p>}
@@ -562,15 +537,17 @@ export default function WhatsAppLiveInbox(){
 
   <div className={'wli-layout'+(detailsOpen?' wli-with-details':'')+(current?' wli-has-selection':'')}>
    <aside className="wli-sidebar">
-    <div className="wli-sidebar-heading">
+    <div className="wli-sidebar-heading"><button className="wl-bin" onClick={()=>act({op:'bin',ids:[]})}>Recycle Bin</button>
      <h2>Conversations</h2>
      <input aria-label="Search conversations"
-      placeholder="Search reference or last 4 digits"
+      placeholder="Name, number, category or tag"
       maxLength={60} value={search}
       onChange={e=>setSearch(e.target.value)}/>
+     <label className="wli-advanced"><input type="checkbox" checked={advanced} onChange={e=>setAdvanced(e.target.checked)}/> Include technical references</label>
      <select aria-label="Conversation filter"
       value={filter} onChange={e=>setFilter(e.target.value)}>
       <option value="all">All conversations</option>
+      <option value="unsaved">Unsaved contacts</option>
       <option value="active">Active contacts</option>
       <option value="window">Open service window</option>
       <option value="unread">Unread messages</option>
@@ -594,19 +571,14 @@ export default function WhatsAppLiveInbox(){
        aria-pressed={selected===c.id}
        className={'wli-contact '+(selected===c.id?'wli-active':'')}
        onClick={()=>selectConversation(c.id)}>
-       <span className="wwa-thread-icon">
-        <CommandIcon name="whatsapp" size={20}/>
-       </span>
+       <Avatar name={c.name}/>
        <span className="wli-contact-text">
-        <strong>{c.reference}</strong>
-        <small>{c.status.replaceAll('_',' ')}</small>
-        {c.unread_count>0&&
-         <span className="wcm-badge">
-          {c.unread_count>99?'99+':c.unread_count} unread
-         </span>}
-        <small>•••• {c.phone_suffix} · {c.category}</small>
-        <small>{time(c.last_inbound_at)}</small>
+        <strong>{c.name||c.phone}</strong>
+        <small>{secondary(c)}</small>
+        <small>{c.mime?(c.mime==='application/pdf'?'PDF · ':'Image · '):''}{c.preview||c.status.replaceAll('_',' ')}</small>
        </span>
+       <span className="wli-activity"><time>{(c.activity||c.last_inbound_at)?new Date((c.activity||c.last_inbound_at)!).toLocaleString('en-GB',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit',timeZone:'Asia/Kolkata'}):''}</time>
+        {c.unread_count>0&&<b aria-label={c.unread_count+' unread'}>{c.unread_count>99?'99+':c.unread_count}</b>}</span>
       </button>
      )}
     </div>
@@ -616,11 +588,18 @@ export default function WhatsAppLiveInbox(){
     {current?<>
 
      <header className="wli-chat-header">
+      {!sending&&!managing&&!loading&&!error&&<More label="Conversation actions">
+       <button onClick={()=>setDetailsOpen(true)}>Contact details</button>{current.recipient_id&&!current.archived&&<button onClick={()=>openProfile(true)}>Edit contact</button>}
+       <button onClick={()=>act({op:'export',chat:selected,ids:[]})}>Export chat</button><button onClick={()=>pick([])}>Select messages</button>
+       <button onClick={()=>act({op:current.status==='archived'?'open_chat':'archive_chat',ids:[selected],title:current.name||current.phone})}>{current.status==='archived'?'Reopen':'Archive'} conversation</button>
+       <button className="wl-danger" onClick={()=>act({op:'clear',ids:[selected],title:current.name||current.phone})}>Clear chat</button>
+       <button className="wl-danger" disabled={!!draft||!!pendingMedia} onClick={()=>act({op:'chat',ids:[selected],title:current.name||current.phone})}>Delete conversation</button>
+      </More>}
       <button type="button" className="wli-back wa-secondary" onClick={()=>selectConversation('')} disabled={sending||managing||profileActive}>Back</button>
-      <div>
-       <h2>{current.reference}</h2>
-       <p>WhatsApp · •••• {current.phone_suffix}</p>
+      <Avatar name={current.name}/><div className="wli-title">
+       <h2>{current.name||current.phone}</h2><p>{secondary(current)}</p>
       </div>
+      {current.unknown_state!=='removed'&&current.unknown_state!=='ignored'&&<button className="wa-secondary" disabled={loading||!!error||sending||managing||profileActive} onClick={()=>openProfile()}>{current.unknown_id?'Add to Contacts':'View Contact'}</button>}
       <span className={'wwa-status '+(windowOpen?'wwa-open':'wwa-closed')}>
        {windowOpen?'Open · '+countdown(left):'Window closed'}
       </span>
@@ -631,28 +610,32 @@ export default function WhatsAppLiveInbox(){
      </header>
 
      <div className="wli-stream" aria-label="Messages" ref={streamRef} onScroll={handleStreamScroll}>
+      {picked&&<div className="wl-actions"><b>{picked.length} selected</b><button disabled={!picked.length} onClick={()=>act({op:'export',chat:selected,ids:picked})}>Export selected</button><button className="wl-danger" disabled={!picked.length} onClick={()=>act({op:'messages',chat:selected,ids:picked,title:current.name||current.phone})}>Delete selected</button><button onClick={()=>pick(undefined)}>Cancel selection</button></div>}
       {data?.hasOlder&&
        <p className="wli-system">Showing the latest 100 messages.</p>}
 
       {!data?.messages.length&&
        <div className="wli-empty">No stored messages.</div>}
 
-      {data?.messages.map(m=>
+      {data?.messages.map((m,i)=><Fragment key={m.id}>
+       {(!i||day(data.messages[i-1].occurredAt)!==day(m.occurredAt))&&<time className="wli-date">{day(m.occurredAt)}</time>}
        <article key={m.id} data-unread-message={m.direction==='inbound'&&m.unread&&(m.contentAvailable||m.contentRemoved===true)?m.id:undefined}
         className={'wli-bubble wli-'+m.direction}>
+        {picked&&<input className="wl-check" type="checkbox" aria-label="Select message" checked={picked.includes(m.id)} onChange={()=>pick(toggleId(picked,m.id))}/>}
          {!(m.direction==='outbound'&&m.attachments?.length&&m.contentAvailable&&!m.text?.trim())&&<p>{m.contentAvailable?m.text:m.contentRemoved===true?'Content removed under retention policy.':'Message content unavailable.'}</p>}
          <AttachmentCards items={m.attachments} conversationId={m.direction==='outbound'?current.id:undefined} disabled={!!error||loading||sending||managing||profileActive} previewBlocked={!!error}/>
         <footer>
-         <time>{time(m.occurredAt)}</time>
+         <time>{new Date(m.occurredAt).toLocaleTimeString("en-GB",{hour:"2-digit",minute:"2-digit",timeZone:"Asia/Kolkata"})} IST</time>
          <span className={'wli-delivery wli-status-'+delivery(m)}>
           {delivery(m)}
          </span>
         </footer>
        </article>
-      )}
+      </Fragment>)}
      </div>
      {showJump&&<button type="button" className="wli-jump" onClick={jumpToLatest}>Jump to latest ↓</button>}
 
+     {current.unknown_id?<div className="wli-composer-placeholder">Unsaved sender · Replies unavailable. Saving does not grant consent or establish a service window.{current.unknown_state==="ignored"&&" Previously ignored; review required."}</div>:
       <div className="wli-composer" onDragOver={e=>{if(canAttach&&e.dataTransfer.types.includes('Files'))e.preventDefault();}}
        onDrop={e=>{if(e.dataTransfer.files.length){e.preventDefault();if(canAttach)pickMedia(e.dataTransfer.files);}}}>
 
@@ -730,7 +713,7 @@ export default function WhatsAppLiveInbox(){
          {sending?(uploadProgress!==null?'Uploading…':'Sending…'):pendingMedia&&mode==='freeform'?'Send attachment':'Send WhatsApp message'}
        </button>
       </div>
-     </div>
+      </div>}
 
     </>:<div className="wli-empty">
      <CommandIcon name="whatsapp" size={48}/>
@@ -740,9 +723,17 @@ export default function WhatsAppLiveInbox(){
    </section>
 
    <aside className="wli-details" id="wli-customer-details" hidden={!detailsOpen}>
-    <div className="wli-details-heading"><h2>Customer details</h2><button type="button" className="wa-secondary" disabled={sending||managing||profileActive} onClick={()=>setDetailsOpen(false)} aria-label="Close customer details">Close</button></div>
+    <div className="wli-details-heading"><h2>Contact details</h2><button type="button" className="wa-secondary" disabled={sending||managing||profileActive} onClick={()=>setDetailsOpen(false)} aria-label="Close customer details">Close</button></div>
 
-    {current&&data&&<WhatsAppConversationManager
+    {current&&<div className="wli-profile">
+     <Avatar name={current.name}/><h2>{current.name||current.phone}</h2><small>{secondary(current)}</small>
+     {current.unknown_state!=='removed'&&current.unknown_state!=='ignored'&&<button type="button" disabled={loading||sending||managing||!!error} className="wa-secondary" onClick={()=>openProfile(!current.archived)}>{current.unknown_id?'Add to Contacts':current.archived?'View Contact':'Edit Contact'}</button>}
+     <p>{current.tags||'No tags'}</p>
+     {current.recipient_id&&<ContactNotes key={current.recipient_id+reload} id={current.recipient_id} visible={detailsOpen&&!error}/>}
+     <details><summary>Recent attachments</summary>{data?.messages.filter(m=>m.attachments?.length).slice(-3).map(m=><p key={m.id}>{time(m.occurredAt)} · {m.attachments?.map(a=>a.mime).join(', ')}</p>)}</details>
+     <details><summary>Technical details</summary>{current.reference}<br/>{current.id}</details>
+    </div>}
+    {current&&data&&!!current.recipient_id&&<WhatsAppConversationManager
      key={current.id}
      conversation={current}
      messageId={
@@ -759,21 +750,14 @@ export default function WhatsAppLiveInbox(){
      onChanged={refresh}/>}
 
 
-    {current&&<WhatsAppCustomerProfile
-     key={current.recipient_id}
-     recipientId={current.recipient_id}
-     archived={current.archived}
-     disabled={loading||sending||managing||!!error}
-     onInteractionChange={profileInteraction}/>}
 
 
     {current?<>
      <dl>
-      <dt>Contact reference</dt><dd>{current.reference}</dd>
-      <dt>WhatsApp number</dt><dd>•••• {current.phone_suffix}</dd>
+      <dt>WhatsApp number</dt><dd>{current.phone}</dd>
       <dt>Category</dt><dd>{current.category}</dd>
-      <dt>Consent</dt><dd>{current.consent_state}</dd>
-      <dt>Contact status</dt><dd>{current.archived?'Archived':'Active'}</dd>
+      <dt>Consent</dt><dd>{current.consent_state??"Not recorded"}</dd>
+      <dt>Contact status</dt><dd>{current.unknown_id?"Unsaved":current.archived?"Archived":"Active"}</dd>
       <dt>Last verified inbound</dt>
       <dd>{time(current.last_verified_inbound_at)}</dd>
      </dl>
@@ -792,7 +776,7 @@ export default function WhatsAppLiveInbox(){
      </dl>
 
      <Link href={whatsappPageHref('whatsapp-live-contacts')}
-      prefetch={false} className="wcom-link">Manage recipient →</Link>
+      prefetch={false} className="wcom-link">Contacts →</Link>
     </>:<p className="wwa-empty">No customer selected.</p>}
 
     <div className="wli-privacy">
@@ -800,11 +784,25 @@ export default function WhatsAppLiveInbox(){
      <div>
       <strong>Restricted workspace</strong>
       <p>Owner access. Encrypted message storage.
-      Contact numbers are masked.</p>
+      Full numbers require owner access.</p>
      </div>
     </div>
    </aside>
   </div>
-  </>}
+  {task&&<Lifecycle task={task} close={()=>act(undefined)} done={m=>{notify(m);act(undefined);pick(undefined);if(task.op==='chat')setSelected('');refresh();}}/>}
+  {notice&&<button className="wl-notice" onClick={()=>notify('')}>{notice} ×</button>}
+  {profileActive&&current&&<ContactDrawer initial={current.recipient_id??''} sender={current.unknown_id?current:undefined} edit={edit} changed={()=>{setSearch('');setFilter('all');}} close={()=>{profileInteraction(false);refresh();}}/>}
  </section>;
+}
+function ContactNotes({id,visible}:{id:string;visible:boolean}){
+ const [notes,set]=useState('');
+ useEffect(()=>{
+  set('');if(!visible)return;
+  const a=new AbortController();
+  fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},cache:'no-store',signal:a.signal,body:JSON.stringify({action:'contact',recipientId:id})}).then(async r=>{
+   if(!r.ok)return;const data=await r.json();if(!a.signal.aborted&&data.item.id===id)set(data.item.notes||'No internal notes');
+  }).catch(()=>{});
+  return()=>a.abort();
+ },[id,visible]);
+ return <p>Notes · {notes||'—'}</p>;
 }

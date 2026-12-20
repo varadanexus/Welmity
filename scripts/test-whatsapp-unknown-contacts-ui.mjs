@@ -23,10 +23,15 @@ check(!reviewAvailability({...reviewed,control:{...base.control,conversionEnable
 check(!reviewAvailability({...reviewed,selected:{...contact,state:'ignored'}},false,false,'','general').canReview,'ignored state terminal');
 const parent=fs.readFileSync('src/app/admin/whatsapp-live-inbox.tsx','utf8');
 const ui=fs.readFileSync('src/app/admin/whatsapp-unknown-contacts.tsx','utf8');
-check(parent.includes("view==='unknown'?<WhatsAppUnknownContacts")&&parent.includes("view==='conversations'&&data&&current"),'unknown view separate from dispatch composer');
-check(parent.includes('sendLock.current||managementLock.current||profileLock.current||unknownLock.current')&&parent.includes('Discard the unsent message before opening unknown contacts?'),'switch respects existing locks and draft confirmation');
+check(!parent.includes('switchInboxView')&&parent.includes('current.unknown_id?<div className="wli-composer-placeholder"')&&parent.includes('!current?.recipient_id||current.unknown_id'),'single inbox excludes unknown dispatch');
+check(parent.includes('sendLock.current||managementLock.current||profileLock.current')&&parent.includes('Discard the unsent message?')&&parent.includes('purpose||pendingMedia'),'unified switch respects locks and attachment drafts');
 check(ui.includes('busyLock.current=true;readyLock.current=false;onBusyChange(true)')&&ui.includes('invalidate();setCategory(\'\');setReload'),'mutation lock and fresh snapshot required');
 check(ui.includes('confirm:true')&&ui.includes("v.consentState!=='not_recorded'"),'explicit conversion and no-consent response');
 check(!/\b(?:localStorage|sessionStorage|sendLive|send_freeform)\b/.test(ui)&&!ui.includes('phone_ciphertext'),'no browser persistence or outbound operations');
 check(ui.includes("view:'unknown'")&&ui.includes("action:'unknown_contact'")&&ui.includes('poll.stop()'),'API wiring and abort stale read');
-console.log('PASS: L6.8C.2 model and static interaction checks. Browser validation pending.');
+const drawer=fs.readFileSync('src/app/admin/whatsapp-live-directory.tsx','utf8');
+check(parent.includes('current.name||current.phone')&&parent.includes('secondary(current)')&&!parent.includes('<h2>{current.reference}'),'human identity with number fallback');
+check(parent.includes('profileActive&&current&&<ContactDrawer')&&parent.includes('profileInteraction(false);refresh()'),'shared profile and fresh conversation after close');
+check(drawer.includes('unknownRevision:sender?.unknown_revision')&&drawer.includes("confirm:v.review==='on'")&&drawer.includes('readOnly={key===\'phone\'&&!!(sender||item)}'),'reviewed immutable sender binding');
+check(drawer.includes('name="evidence"')&&drawer.includes('name="obtained"')&&drawer.includes("confirm:v.confirm==='on'")&&!/\b(?:localStorage|sessionStorage|sendLive|send_freeform)\b/.test(drawer),'evidence, explicit confirmation and no outbound shortcut');
+console.log('PASS: L11B unified model and static interaction checks.');

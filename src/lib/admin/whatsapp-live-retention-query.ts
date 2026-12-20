@@ -13,7 +13,7 @@ export const retentionSql=`with policy as (
  count(*) filter(where m.content_removed_at is null and m.created_at<p.cutoff and m.direction='inbound')::int as inbound_candidates,
  count(*) filter(where m.content_removed_at is null and m.created_at<p.cutoff and m.direction='outbound'
   and (d.outcome='failed' or (d.outcome='accepted' and d.provider_status in ('delivered','read','failed','undelivered'))))::int as outbound_candidates
- from policy p cross join welmity_admin.whatsapp_live_messages m
+ from policy p cross join welmity_admin.wa_retention_inventory() m
  left join welmity_admin.whatsapp_live_dispatch d on d.request_id=m.dispatch_request_id
 )
 select p.days,p.revision,p.as_of,p.cutoff,p.manual_allowed,
