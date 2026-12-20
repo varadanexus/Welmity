@@ -34,6 +34,7 @@ function ContactMenu({c,view,edit,act}:{c:Summary;view:()=>void;edit:()=>void;ac
  return <More label="Contact actions"><button onClick={view}>View</button><button disabled={c.archived} onClick={edit}>Edit</button>{c.conversationId?<a href={thread(c.conversationId)}>Open conversation</a>:<button disabled>No conversation</button>}<button onClick={()=>run('export')}>Export contact</button><button onClick={()=>run(c.archived?'unarchive':'archive')}>{c.archived?'Restore':'Archive'}</button><button className="wl-danger" onClick={()=>run('remove')}>Delete contact</button></More>;
 }
 export default function WhatsAppLiveDirectory(){
+ const [selecting,setSelecting]=useState(false);
  const [ids,pick]=useState<string[]>([]),[task,act]=useState<Task>(),[edit,editing]=useState(false),[notice,notify]=useState('');
  const [data,set]=useState<Page>(),[query,search]=useState(''),[filter,select]=useState('all'),[page,go]=useState(0);
  const [selected,open]=useState<string>(),[nonce,refresh]=useState(0),[error,report]=useState(false);
@@ -52,12 +53,16 @@ export default function WhatsAppLiveDirectory(){
   </div>
   <div className="wl-actions">
   {!!ids.length&&<b>{ids.length} selected</b>}<button onClick={()=>act({op:'export',ids,filter,query})}>Export</button>
+  <button type="button" onClick={()=>{if(selecting)pick([]);setSelecting(!selecting);}}>{selecting?'Cancel Selection':'Select'}</button>
   {ids.length?<><button onClick={()=>act({op:'archive',ids})}>Archive</button><button onClick={()=>act({op:'unarchive',ids})}>Restore</button><button className="wl-danger" onClick={()=>act({op:'remove',ids})}>Delete</button><button onClick={()=>pick([])}>Clear selection</button></>:<button className="wcd-primary" onClick={()=>open('')}>＋ Add Contact</button>}
   </div>{notice&&<div role="status" className="wl-notice">{notice}</div>}
   {task&&<Lifecycle task={task} close={()=>act(undefined)} done={m=>{notify(m);act(undefined);pick([]);refresh(n=>n+1);}}/>}
   {error?<button onClick={()=>refresh(n=>n+1)}>Directory unavailable · Retry</button>:!data?<p role="status">Loading contacts…</p>:!data.items.length?<p>No contacts found. Try another search or add a contact.</p>:
   <table><thead><tr>{['Contact','WhatsApp','Email','Category','Country','Consent','Last contact','Status','Actions'].map(h=><th key={h}>{h}</th>)}</tr></thead>
-   <tbody>{data.items.map(c=><tr key={c.id}><td><input type="checkbox" className="wl-check" aria-label={'Select '+(c.name||c.phone)} checked={ids.includes(c.id)} onChange={()=>pick(toggleId(ids,c.id))}/><button className="wcd-person" onClick={()=>open(c.id)}><Avatar name={c.name}/>{c.name||c.phone}</button></td>
+   <tbody>{data.items.map(c=><tr key={c.id}><td><div className="wcd-contact-row">
+    {selecting&&<input type="checkbox" className="wl-check" aria-label={'Select '+(c.name||c.phone)} checked={ids.includes(c.id)} onChange={()=>pick(toggleId(ids,c.id))}/>}
+    <button className="wcd-person" onClick={()=>open(c.id)}><Avatar name={c.name}/>{c.name||c.phone}</button>
+   </div></td>
     <td>{c.phone}</td><td>{c.email||'—'}</td><td>{c.category}</td><td>{c.country||'—'}</td><td><span className={'wcd-pill '+c.consent}>{label(c.consent)}</span></td><td>{date(c.activity)}</td><td>{c.archived?'Archived':'Active'}</td><td><ContactMenu c={c} view={()=>open(c.id)} edit={()=>{editing(true);open(c.id);}} act={act}/></td></tr>)}</tbody></table>}
   <div className="wcd-tools"><button disabled={!page} onClick={()=>go(page-1)}>Previous</button> Page {page+1} <button disabled={!data?.more} onClick={()=>go(page+1)}>Next</button></div></div>
   {selected!==undefined&&<ContactDrawer edit={edit} initial={selected} close={()=>{editing(false);open(undefined);}} changed={()=>refresh(n=>n+1)}/>}

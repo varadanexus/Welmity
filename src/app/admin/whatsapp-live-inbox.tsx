@@ -537,7 +537,7 @@ export default function WhatsAppLiveInbox(){
 
   <div className={'wli-layout'+(detailsOpen?' wli-with-details':'')+(current?' wli-has-selection':'')}>
    <aside className="wli-sidebar">
-    <div className="wli-sidebar-heading"><button className="wl-bin" onClick={()=>act({op:'bin',ids:[]})}>Recycle Bin</button>
+    <div className="wli-sidebar-heading">
      <h2>Conversations</h2>
      <input aria-label="Search conversations"
       placeholder="Name, number, category or tag"
@@ -581,6 +581,9 @@ export default function WhatsAppLiveInbox(){
         {c.unread_count>0&&<b aria-label={c.unread_count+' unread'}>{c.unread_count>99?'99+':c.unread_count}</b>}</span>
       </button>
      )}
+    </div>
+    <div className="wli-sidebar-footer">
+     <button className="wl-bin" onClick={()=>act({op:'bin',ids:[]})}>Recycle Bin</button>
     </div>
    </aside>
 

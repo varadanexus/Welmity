@@ -11,6 +11,9 @@
 :is(.wcd,.wcd-drawer) :is(button,a):hover,.wcd-drawer button[aria-pressed=true]{background:#e5f6f2}
 :is(.wcd,.wcd-drawer) button.wcd-primary{background:#08796f;border-color:#08796f;color:white;padding:11px 18px}
 .wcd table{border-collapse:collapse;table-layout:fixed;width:100%;font-size:12px;text-align:left}.wcd th{background:#f4f8fa;color:#4c6878;font-size:11px}.wcd :is(td,th){padding:12px 8px;border-block:1px solid #e6eef2}.wcd th:first-child{width:18%}.wcd th:nth-child(3){width:16%}.wcd th:nth-child(9){width:72px}
+.wcd-contact-row{display:flex;align-items:center;gap:8px}
+.wcd .wcd-contact-row input.wl-check{width:16px;height:16px;min-width:16px;min-height:16px;padding:0;margin:0;flex:none;cursor:pointer}
+.wcd-contact-row .wcd-person{min-width:0}
 .wcd button.wcd-person{display:flex;align-items:center;gap:9px;padding:0;border:none;text-align:left;color:#15384b;overflow-wrap:anywhere}
 .wcd-pill{border-radius:12px;background:#f0f3f7;padding:4px 8px;display:inline-block}.wcd-pill.granted{color:#086658;background:#def5ec}
 @container(max-width:1050px){.wcd tr>:is(:nth-child(3),:nth-child(5)){display:none}.wcd th:first-child{width:24%}}

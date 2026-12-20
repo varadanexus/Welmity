@@ -137,6 +137,7 @@
 .wli-known .wli-layout.wli-with-details{grid-template-columns:minmax(170px,23%) minmax(0,1fr) minmax(260px,28%)}
 .wli-known .wli-sidebar{display:flex;flex-direction:column;min-height:0;overflow:hidden}
 .wli-known .wli-sidebar-heading{padding:12px;gap:8px;flex-shrink:0}
+.wli-known .wli-sidebar-footer{display:grid;flex:none;margin-top:auto;padding:10px 12px;border-top:1px solid #e2eaee}
 .wli-known .wli-sidebar-heading input,.wli-known .wli-sidebar-heading select{min-height:34px;padding:6px 8px;font-size:12px}
 .wli-known .wli-list{flex:1;min-height:0;max-height:none;overflow:auto;overscroll-behavior:contain}
 .wli-known .wli-contact{padding:10px 8px;gap:8px}
