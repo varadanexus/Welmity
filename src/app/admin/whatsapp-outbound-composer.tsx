@@ -1,4 +1,5 @@
 'use client';
+import CommandIcon from './command-icons';
 import {useEffect,useRef,useState} from 'react';
 import {OUTBOUND_MIME,OUTBOUND_UPLOAD,canCaption} from '../../lib/admin/whatsapp-outbound-media';
 import WelmityPdfPreview from './welmity-pdf-preview';
@@ -31,7 +32,7 @@ export function OutboundPicker({disabled,onPick}:{disabled:boolean;onPick:(files
   <input type="file" multiple hidden ref={input} accept={OUTBOUND_MIME.join(',')} onChange={e=>{
    if(e.target.files?.length)onPick(e.target.files);e.target.value='';
   }}/>
-  <button type="button" className="wa-secondary" disabled={disabled} onClick={()=>input.current?.click()}>📎 Attach file</button>
+  <button type="button" className="wa-secondary" aria-label="Attach file" title="Attach file" disabled={disabled} onClick={()=>input.current?.click()}><CommandIcon name="wa-clip"/></button>
  </>;
 }
 
@@ -44,10 +45,10 @@ export function OutboundPreview({media,progress,busy,onRemove}:{media:PendingMed
  return <div className="wli-attachment wli-outbound-preview">
   <strong>{file.name}</strong><small>{Math.ceil(file.size/1024)} KB</small>
   {src&&(file.type.startsWith('audio/')?<audio controls src={src}/>:file.type==='video/mp4'?<video controls playsInline src={src}/>:file.type==='application/pdf'?<>
-   <button type="button" className="wa-secondary" disabled={busy} onClick={()=>setPdf(v=>!v)}>{pdf?'Hide PDF':'Preview PDF'}</button>
+   <button type="button" className="wa-secondary" aria-expanded={pdf} disabled={busy} onClick={()=>setPdf(v=>!v)}><CommandIcon name="wa-view" size={16}/>{pdf?'Hide PDF':'Preview PDF'}</button>
    {pdf&&<WelmityPdfPreview src={src} name={file.name} limit={file.size}/>}
   </>:<>
-   <button type="button" className="wa-secondary" disabled={busy} onClick={()=>setImage(v=>!v)}>{image?'Hide image':'Preview image'}</button>
+   <button type="button" className="wa-secondary" aria-expanded={image} disabled={busy} onClick={()=>setImage(v=>!v)}><CommandIcon name="wa-view" size={16}/>{image?'Hide image':'Preview image'}</button>
    {image&&<img src={src} alt="Selected attachment preview"/>}</>)}
   {!canCaption(file.type)&&<small>{file.type} · Captions are not supported.</small>}
   {progress!==null&&<label> {progress<100?'Uploading':'Securing in Drive…'} <progress max={100} value={progress}/></label>}

@@ -1,4 +1,5 @@
 'use client';
+import CommandIcon from './command-icons';
 import {Lifecycle,More,toggleId,type Task} from './whatsapp-lifecycle';
 import {useEffect,useRef,useState,type FormEvent} from 'react';
 import {whatsappPageHref} from '../../lib/admin/whatsapp-pages';
@@ -27,7 +28,7 @@ async function post<T>(body:object,signal?:AbortSignal):Promise<T>{
  return data;
 }
 export function Avatar({name}:{name:string}){
- return <span className="wcd-avatar" aria-hidden="true">{name?name.split(/\s+/).slice(0,2).map(s=>Array.from(s)[0]).join('').toUpperCase():<svg width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.7" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></svg>}</span>;
+ return <span className="wcd-avatar" aria-hidden="true">{name?name.split(/\s+/).slice(0,2).map(s=>Array.from(s)[0]).join('').toUpperCase():<CommandIcon name="account"/>}</span>;
 }
 function ContactMenu({c,view,edit,act}:{c:Summary;view:()=>void;edit:()=>void;act:(t:Task)=>void}){
  const run=(op:string)=>act({op,ids:[c.id],title:c.name||c.phone});
@@ -52,7 +53,7 @@ export default function WhatsAppLiveDirectory(){
  },[query,filter,page,nonce]);
  return <section className="wc-home wk-overview wcom wwa wcd">
   <div className="wc-page-heading"><div><span className="wc-kicker">WHATSAPP · DIRECTORY</span><h1>Contacts</h1></div>
-   <button className="wl-bin" onClick={()=>act({op:'bin',ids:[]})}>Recycle Bin</button></div>
+   <button className="wl-bin" onClick={()=>act({op:'bin',ids:[]})}><CommandIcon name="wa-bin" size={16}/>Recycle Bin</button></div>
   <div className="wcd-overview"><span><b>{data?.metrics.total??'—'}</b> contacts</span><span><b>{data?.metrics.active??'—'}</b> active</span><span><b>{data?.metrics.granted??'—'}</b> with consent</span></div>
   <div className="wcd-card"><div className="wcd-tools">
    <input type="search" aria-label="Search contacts" placeholder="Search name, number, email, tag or reference" value={query} maxLength={100} onChange={e=>{search(e.target.value);go(0);}}/>
@@ -61,7 +62,7 @@ export default function WhatsAppLiveDirectory(){
   <div className="wl-actions">
   {!!ids.length&&<b>{ids.length} selected</b>}<button onClick={()=>act({op:'export',ids,filter,query})}>Export</button>
   <button type="button" onClick={()=>{if(selecting)pick([]);setSelecting(!selecting);}}>{selecting?'Cancel Selection':'Select'}</button>
-  {ids.length?<><button onClick={()=>act({op:'archive',ids})}>Archive</button><button onClick={()=>act({op:'unarchive',ids})}>Restore</button><button className="wl-danger" onClick={()=>act({op:'remove',ids})}>Delete</button><button onClick={()=>pick([])}>Clear selection</button></>:<button className="wcd-primary" onClick={()=>open('')}>＋ Add Contact</button>}
+  {ids.length?<><button onClick={()=>act({op:'archive',ids})}>Archive</button><button onClick={()=>act({op:'unarchive',ids})}>Restore</button><button className="wl-danger" onClick={()=>act({op:'remove',ids})}>Delete</button><button onClick={()=>pick([])}>Clear selection</button></>:<button className="wcd-primary" onClick={()=>open('')}><CommandIcon name="wa-new" size={16}/> Add Contact</button>}
   </div>{notice&&<div role="status" className="wl-notice">{notice}</div>}
   {task&&<Lifecycle task={task} close={()=>act(undefined)} done={m=>{notify(m);act(undefined);pick([]);refresh(n=>n+1);}}/>}
   {error?<button onClick={()=>refresh(n=>n+1)}>Directory unavailable · Retry</button>:!data?<p role="status">Loading contacts…</p>:!data.items.length?<p>No contacts found. Try another search or add a contact.</p>:
@@ -148,7 +149,7 @@ export function ContactDrawer({initial,sender,close,changed,edit=false}:{initial
    {editing&&(!id||item)?<form onSubmit={submit} autoComplete="off"><ContactForm item={item} sender={sender} matches={result?.matches??data?.matches??[]}/></form>:item&&data&&<>
     <div className="wcd-identity"><Avatar name={item.name}/><div><h3>{item.name||item.phone}</h3>{item.name&&item.phone} · {item.category}</div></div>
     {task&&<Lifecycle task={task} close={()=>act(undefined)} done={()=>{act(undefined);changed();close();}}/>}<div className="wcd-tools"><ContactMenu c={item} view={()=>tab(0)} edit={()=>toggle(true)} act={act}/>{!item.archived&&<button onClick={()=>{reset();toggle(true);}}>Edit Contact</button>}
-     {item.conversationId?<a href={thread(item.conversationId)}>Open Conversation →</a>:data.canStart&&<button onClick={()=>mutate('start_thread')}>Start Conversation</button>}</div>
+     {item.conversationId?<a href={thread(item.conversationId)}>Open Conversation <CommandIcon name="arrow" size={16}/></a>:data.canStart&&<button onClick={()=>mutate('start_thread')}>Start Conversation</button>}</div>
     <nav>{sections.map((s,i)=><button key={s} aria-pressed={section===i} onClick={()=>{reset();tab(i);}}>{s}</button>)}</nav>
     {section===0&&<><dl>{Object.entries({'Record status':item.archived?'Archived':'Active',Consent:label(item.consent),'Service window':item.windowOpen?'Open':'Closed','Last communication':date(item.activity),Tags:item.tags,Directory:item.linkedName||(item.directoryKey?'Link inactive':'Not linked'),Created:date(item.created)}).map(([k,v])=><div key={k}><dt>{k}</dt><dd>{v||'—'}</dd></div>)}</dl>
      <details><summary>Technical details</summary>{item.reference}<br/>{item.id}<br/>{item.directoryKey}</details>
@@ -170,7 +171,7 @@ export function ContactDrawer({initial,sender,close,changed,edit=false}:{initial
    </>}
    {error&&<p role="alert">{error}</p>}
    {result?.existing&&<button onClick={()=>{select(result.existing!);toggle(false);reset();}}>Review existing contact</button>}
-   {result?.conversationId&&<a href={thread(result.conversationId)}>Review original conversation →</a>}
+   {result?.conversationId&&<a href={thread(result.conversationId)}>Review original conversation <CommandIcon name="arrow" size={16}/></a>}
   </fieldset>
  </dialog>;
 }

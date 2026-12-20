@@ -59,18 +59,46 @@ export async function acceptExperience({api,check,db,sql,owner,rec,convo,cdp,js,
  check((await post({action:'send_outbound_attachment',requestId:copy.requestId,recipientId:rid,conversationId:dest,text:''})).status===403,'cannot strip forward authorization');
  await call({...copy,action:'send_outbound_attachment',authorizeDocument:true,text:''});
  check(Number((await (await api('budget')).json()).used)===6000,'four distinct reservations including encrypted file forward');
- await cdp('Page.navigate',{url:wa+'whatsapp-inbox'});await wait(`!!document.querySelector('[aria-label="New conversation"]:not(:disabled)')`);
- await click('[aria-label="New conversation"]');await wait(text('Sample Recipient'));await wait(`document.querySelectorAll('.wex-row').length===2`);await shot('01-picker');
+ const sizes=[[1440,1024],[1280,800],[768,960],[390,844],[360,740]];
+ const key=async (key,code)=>{
+  const event={key,code:key,windowsVirtualKeyCode:code,nativeVirtualKeyCode:code};
+  await cdp('Input.dispatchKeyEvent',{...event,type:'keyDown',...(key==='Enter'?{text:'\r',unmodifiedText:'\r'}:{})});
+  await cdp('Input.dispatchKeyEvent',{...event,type:'keyUp'});
+ };
+ const actions='[aria-label="Conversation actions"][aria-expanded]';
+ await cdp('Page.navigate',{url:wa+'whatsapp-inbox'});await wait(`!!document.querySelector('.wli-new:enabled')`);
+ for(const [w,h] of sizes){
+  await viewport(w,h);await shot('list-'+w);
+  check(await js(`(()=>{
+   const get=s=>document.querySelector(s),list=get('.wli-list'),fab=get('.wli-new'),box=fab.getBoundingClientRect(),bin=get('.wli-sidebar-footer').getBoundingClientRect();
+   if(!list.firstElementChild||!get('[aria-label="Search conversations"]')||fab.textContent!=='New Chat'||box.width===0||list.getBoundingClientRect().bottom>box.top||box.bottom>bin.top||bin.bottom>innerHeight||Math.abs(bin.right-box.right)>20)return false;
+   const extra=Array.from({length:20},()=>list.firstElementChild.cloneNode(true));list.append(...extra);
+   try{list.scrollTop=list.scrollHeight;return list.scrollTop>0&&fab.getBoundingClientRect().top===box.top;}finally{extra.forEach(e=>e.remove());list.scrollTop=0;}
+  })()`),'fixed New Chat above bin '+w);
+ }
+ await viewport(...sizes[0]);await click('.wli-new');await wait(text('Sample Recipient'));await wait(`document.querySelectorAll('.wex-row').length===2`);await shot('01-picker');
  await js(`[...document.querySelectorAll('.wex-row')].find(e=>e.innerText.includes('9998')).click()`);await wait(text('Synthetic reply'));
- await click('[aria-label="Search messages"]');await input('[aria-label="Find in conversation"]','Synthetic');await wait(`!!document.querySelector('mark')`);await click('[aria-label="Next result"]');await click('[aria-label="Previous result"]');await shot('02-search');await click('[aria-label="Close search"]');
- await button('Reply');await wait(text('Cancel reply'));await shot('03-reply');await button('Cancel reply');
+ await click(actions);await button('Search in chat');await wait(`document.activeElement.getAttribute('aria-label')==='Find in conversation'`);await input('[aria-label="Find in conversation"]','Synthetic');await wait(`!!document.querySelector('mark')`);await click('[aria-label="Next result"]');await click('[aria-label="Previous result"]');await shot('02-search');await click('[aria-label="Close search"]');
+ await click('[aria-label="Reply"]');await wait(text('Cancel reply'));await shot('03-reply');await button('Cancel reply');
  await click('[aria-label="Quick replies"]');await wait(text('Insert'));await shot('04-quick');await button('Insert');await wait(`document.querySelector('.wli-composer textarea').value==='How can we help?'`);
  await js(`document.querySelector('.wli-composer textarea').setSelectionRange(3,3)`);await click('[aria-label="Emoji"]');await wait(text('Emoji'));await shot('05-emoji');await click('[aria-label="🙂 smile"]');await wait(`document.querySelector('.wli-composer textarea').value.startsWith('How🙂')`);
- await input('.wli-composer textarea','');await button('Forward');await wait(`!!document.querySelector('.wex-row')`);await click('.wex-row');await wait(text('Confirm forward'));await shot('06-forward');await click('dialog.wex header button');
- await click('.wli-settings-toggle');await wait(text('Media & Documents'));await js(`[...document.querySelectorAll('summary')].find(e=>e.innerText==='Media & Documents').click()`);await wait(`document.querySelector('.wli-details').innerText.includes('Sample.pdf')`);await shot('07-gallery');await click('[aria-label="Close customer details"]');
+ await input('.wli-composer textarea','');await click('[aria-label="Forward"]');await wait(`!!document.querySelector('.wex-row')`);await click('.wex-row');await wait(text('Confirm forward'));await shot('06-forward');await click('dialog.wex header button');
+ await click(actions);await click('.wli-settings-toggle');await wait(text('Media & Documents'));await js(`[...document.querySelectorAll('summary')].find(e=>e.innerText==='Media & Documents').click()`);await wait(`document.querySelector('.wli-details').innerText.includes('Sample.pdf')`);await shot('07-gallery');await click('[aria-label="Close customer details"]');
  await js(`(()=>{const d=new DataTransfer();for(const n of [1,2])d.items.add(new File([Uint8Array.from(${JSON.stringify([...png])})],n+'.png',{type:'image/png'}));document.querySelector('.wli-composer').dispatchEvent(new DragEvent('drop',{bubbles:true,dataTransfer:d}));})()`);
  await wait(text('2 dispatches'));await shot('08-batch');await button('Remove attachment');
- for(const [w,h] of [[768,960],[390,844],[360,740]]){await viewport(w,h);await shot('09-chat-'+w);}
+ for(const [w,h] of sizes){
+  await viewport(w,h);await shot('09-chat-'+w);
+  check(await js(`(()=>{
+   const get=s=>document.querySelector(s),stream=get('.wli-stream'),composer=get('.wli-composer'),box=composer.getBoundingClientRect();
+   const top=stream.scrollTop;stream.scrollTop=0;const fixed=box.top===composer.getBoundingClientRect().top;stream.scrollTop=top;
+   return fixed&&innerWidth===${w}&&devicePixelRatio===1&&visualViewport.scale===1&&document.querySelectorAll('.wli-chat-header button').length===1&&box.bottom<=innerHeight&&box.width>0&&composer.scrollWidth<=composer.clientWidth+1&&[...composer.querySelectorAll('.wli-compose-footer button,textarea')].every(el=>{const r=el.getBoundingClientRect();return r.width>0&&r.bottom<=box.bottom&&r.top>=box.top});
+  })()`),'100% zoom and composer '+w);
+  await js(`document.querySelector('${actions}').focus()`);await key('Enter',13);await wait(`!!document.querySelector('.wl-menu>span')`);
+  await key('ArrowDown',40);await wait(`document.activeElement.textContent==='Search in chat'`);await shot('menu-'+w);
+  check(await js(`(()=>{const r=document.querySelector('.wl-menu>span').getBoundingClientRect(),c=document.querySelector('.wli-chat').getBoundingClientRect();return r.left>=c.left&&r.right<=c.right&&r.top>=c.top&&r.bottom<=c.bottom&&r.height>100;})()`),'menu bounds '+w);
+  await key('End',35);await wait(`document.activeElement.textContent==='Delete conversation'`);await key('Escape',27);
+  await wait(`document.activeElement.matches('${actions}')&&!document.querySelector('.wl-menu>span')`);
+ }
  check(sql(db,'select count(*) from welmity_admin.whatsapp_live_dispatch')==='4','drafts, emoji, drag/drop, previews and cancellation never send');
  await experience('delete',shared);assert.equal((await experience('list')).items.length,0);
 }

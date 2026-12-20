@@ -3,10 +3,23 @@ import {useEffect,useRef,useState} from 'react';
 import {fields,type Field} from '../../lib/admin/whatsapp-export';
 import {protect,renderFile} from '../../lib/admin/whatsapp-report';
 import './whatsapp-lifecycle.css';
+import CommandIcon from './command-icons';
 export type Task={op:string;ids:string[];chat?:string;title?:string;filter?:string;query?:string};
 export function More({children,label}:{children:React.ReactNode;label:string}){
  const [show,set]=useState(false);
- return <span className="wl-menu" onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget))set(false);}} onKeyDown={e=>{if(e.key==='Escape')set(false);}}><button type="button" aria-expanded={show} aria-label={label} onClick={()=>set(!show)}>•••</button>{show&&<span onClick={()=>set(false)}>{children}</span>}</span>;
+ const trigger=useRef<HTMLButtonElement>(null);
+ return <span className="wl-menu" onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget))set(false);}} onKeyDown={e=>{
+  if(e.key==='Escape'&&show){e.stopPropagation();set(false);trigger.current?.focus();return;}
+  if(!['ArrowUp','ArrowDown','Home','End'].includes(e.key))return;
+  e.preventDefault();const root=e.currentTarget;const key=e.key;set(true);
+  requestAnimationFrame(()=>{
+   const items=Array.from(root.querySelectorAll<HTMLElement>(':scope > span > :is(button:enabled,a[href])'));
+   const i=items.indexOf(document.activeElement as HTMLElement),n=items.length;
+   const next=key==='Home'?0:key==='End'?n-1:key==='ArrowUp'?(i<=0?n-1:i-1):(i+1)%n;
+   items[next]?.focus();
+  });
+ }}><button ref={trigger} type="button" aria-expanded={show} aria-label={label} title={label} onClick={()=>set(!show)}><CommandIcon name="wa-more"/></button>
+ {show&&<span role="group" aria-label={label} onClick={()=>{set(false);trigger.current?.focus();}}>{children}</span>}</span>;
 }
 export function toggleId(ids:string[],id:string){return ids.includes(id)?ids.filter(x=>x!==id):[...ids,id];}
 function save(data:Uint8Array,name:string){

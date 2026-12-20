@@ -1,4 +1,5 @@
 'use client';
+import CommandIcon from './command-icons';
 import {useEffect,useRef,useState,type ReactNode} from 'react';
 import {AttachmentCards,type Attachment} from './whatsapp-attachment-cards';
 
@@ -114,7 +115,7 @@ export function Recorder({pick}:{pick:(f:File[])=>void}){
    recorder.start(500);set('Recording');
   }catch{stream?.getTracks().forEach(t=>t.stop());set('Microphone unavailable.');}
  }
- return <>{status==='Recording'?<button onClick={()=>rec.current?.stop()}>Stop recording</button>:<button className="wa-secondary" disabled={status.startsWith('Requesting')} onClick={start} aria-label="Record voice message">🎙</button>}<small role="status">{status}</small></>;
+ return <>{status==='Recording'?<button className="wa-secondary" title="Stop recording" aria-label="Stop recording" onClick={()=>rec.current?.stop()}><CommandIcon name="wa-stop"/></button>:<button className="wa-secondary" disabled={status.startsWith('Requesting')} onClick={start} title="Record voice message" aria-label="Record voice message"><CommandIcon name="wa-mic"/></button>}<small role="status">{status}</small></>;
 }
 export function Gallery({chat,revision}:{chat:string;revision:number}){
  const [open,toggle]=useState(false),[messages,load]=useState<{occurredAt:string;attachments:Attachment[]}[]>([]),[status,setStatus]=useState('');

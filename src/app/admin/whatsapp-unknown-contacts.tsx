@@ -182,7 +182,7 @@ export default function WhatsAppUnknownContacts({onBusyChange}:Props){
      <button type="button" className="wa-secondary wuc-ignore" disabled={!canReview} onClick={()=>act('ignore')}>Ignore contact</button>
     </div>}
     {current.state==='ignored'&&<p className="wuc-terminal">Ignored. New text is not captured; historical records remain.</p>}
-    {current.state==='converted'&&<div className="wuc-terminal">Converted {time(current.converted_at)}. <Link href={whatsappPageHref('whatsapp-live-contacts')} prefetch={false} className="wcom-link">Manage recipient →</Link></div>}
+    {current.state==='converted'&&<div className="wuc-terminal">Converted {time(current.converted_at)}. <Link href={whatsappPageHref('whatsapp-live-contacts')} prefetch={false} className="wcom-link">Manage recipient <CommandIcon name="arrow" size={16}/></Link></div>}
     <div className="wuc-audit"><h3>Contact activity</h3>
      {data?.hasOlderEvents&&<p className="wli-system">Latest 100 events.</p>}
      <ol>{data?.events.map(e=><li key={e.id}><strong>{eventLabel[e.event_type]}</strong>

@@ -1,4 +1,5 @@
 'use client';
+import CommandIcon from './command-icons';
 import {useEffect,useState,useRef} from 'react';
 import Link from 'next/link';
 import {consentStates,consentLabels,consentTransitions,type ConsentSnapshot,type ConsentContact,type RecordedConsent} from '../../lib/admin/whatsapp-consent-types';
@@ -37,7 +38,7 @@ export default function WhatsAppConsent(){
   <div className="wwa-notice">Test consent only — not actual patient consent or WhatsApp opt-in. Real contact details, evidence uploads, marketing and live messaging remain disabled.</div>
   {s.notice&&<p className="wwa-success" role="status">{s.notice}</p>}{s.error&&<p className="wa-error" role="alert">{s.error}</p>}{s.loading&&<p role="status">Loading consent register…</p>}{s.data?.available===false&&<p role="alert">Apply the reviewed test consent migration. Draft creation and new simulated delivery remain blocked.</p>}
   <div className="wwa-consent-metrics">{consentStates.map(k=><article className="wk-panel" key={k}><span>{consentLabels[k]}</span><strong>{s.data?.counts?.[k]??'—'}</strong></article>)}</div>
-  <section className="wk-panel wwa-consent-policy"><div><h2>Coordination permission</h2><p>New drafts and simulated outbound queueing or acceptance require granted test consent. Withdrawal blocks new activity but preserves historical records and permits completing already accepted simulations.</p></div><Link href={whatsappPageHref('whatsapp-contacts')} prefetch={false} className="wcom-link">Manage test contacts →</Link></section>
+  <section className="wk-panel wwa-consent-policy"><div><h2>Coordination permission</h2><p>New drafts and simulated outbound queueing or acceptance require granted test consent. Withdrawal blocks new activity but preserves historical records and permits completing already accepted simulations.</p></div><Link href={whatsappPageHref('whatsapp-contacts')} prefetch={false} className="wcom-link">Manage test contacts <CommandIcon name="arrow" size={16}/></Link></section>
   <div className="wwa-consent-tabs" aria-label="Consent views"><button type="button" aria-pressed={tab==='contacts'} onClick={()=>setTab('contacts')}>Contact consent</button><button type="button" aria-pressed={tab==='events'} onClick={()=>setTab('events')}>Consent history</button></div>
   <section className="wk-panel"><div className="wwa-heading-row"><h2>{tab==='contacts'?'Contact consent register':'Consent event history'}</h2><span className="wcom-muted">{tab==='contacts'?rows.length:events.length} matching</span></div>
   <div className="wwa-filters"><label>Contact reference<input value={search} onChange={e=>setSearch(e.target.value)} placeholder="WA-CT…" maxLength={40}/></label><label>Consent state<select value={filter} onChange={e=>setFilter(e.target.value)}><option value="all">All states</option>{consentStates.map(k=><option key={k} value={k}>{consentLabels[k]}</option>)}</select></label></div>

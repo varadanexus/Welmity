@@ -586,7 +586,7 @@ export default function WhatsAppLiveInbox(){
   <div className="wc-page-heading">
    <div>
     <span className="wc-kicker">WELMITY · COMMUNICATIONS</span>
-    <h1>WhatsApp Inbox</h1>
+    <h1><CommandIcon name="whatsapp" size={24}/> WhatsApp Inbox</h1>
     <p>Live conversations and service coordination.</p>
    </div>
    <div className="wwa-actions">
@@ -594,11 +594,12 @@ export default function WhatsAppLiveInbox(){
      className="wa-secondary" prefetch={false}
       onClick={e=>{if(sendLock.current||managementLock.current||profileLock.current)e.preventDefault();else if((draft.trim()||purpose||pendingMedia)&&!window.confirm('Discard the unsent message?'))e.preventDefault();}}>Manage Messaging Controls</Link>
     <button type="button" className="wa-secondary"
-     disabled={loading||sending||managing||profileActive} onClick={manualRefresh}>Refresh</button>
+     disabled={loading||sending||managing||profileActive} onClick={manualRefresh} title="Refresh inbox"><CommandIcon name="refresh" size={16}/> Refresh</button>
    </div>
   </div>
 
    <div className="wli-view-tabs" aria-label="Inbox status">
+    {current&&<button type="button" className="wli-back" aria-label="Back to conversations" title="Back to conversations" onClick={()=>selectConversation('')} disabled={sending||managing||profileActive}><CommandIcon name="wa-back" size={17}/></button>}
     <span>{data?.inbox.enabled?'Inbox enabled':'Inbox paused'}</span>
     {data&&<span title={'Reset '+time(data.dayReset)+' IST'}>{data.dailyUsed} used · {data.control.daily_limit_enabled?Math.max(0,data.control.daily_limit-data.dailyUsed)+' remaining':'No application limit'}</span>}
     <span className={'wli-sync '+(error?'wli-sync-error':'')} role="status">
@@ -621,7 +622,7 @@ export default function WhatsAppLiveInbox(){
    <aside className="wli-sidebar">
     <div className="wli-sidebar-heading">
      <div className="wex-tools"><h2>Conversations</h2>
-     {data?.advanced&&!error&&<><button aria-label="New conversation" title="New conversation" disabled={sending||loading||managing} onClick={()=>show('new')}>＋</button><button aria-label="Notification preferences" title="Notification preferences" onClick={()=>show('alerts')}>🔔</button></>}</div>
+     {data?.advanced&&!error&&<button aria-label="Notification preferences" aria-haspopup="dialog" data-active={!!(pref('browser')||pref('sound'))} title="Notification preferences" onClick={()=>show('alerts')}><CommandIcon name="alerts"/></button>}</div>
      <input aria-label="Search conversations"
       placeholder="Name, number, category or tag"
       maxLength={60} value={search}
@@ -656,7 +657,7 @@ export default function WhatsAppLiveInbox(){
        onClick={()=>selectConversation(c.id)}>
        <Avatar name={c.name}/>
        <span className="wli-contact-text">
-        <strong>{pref('pin',c.id)&&'📌 '}{pref('mute',c.id)&&'🔕 '}{c.name||c.phone}</strong>
+        <strong>{pref('pin',c.id)&&<span role="img" aria-label="Pinned" title="Pinned"><CommandIcon name="wa-pin" size={15}/></span>}{pref('mute',c.id)&&<span role="img" aria-label="Muted" title="Muted"><CommandIcon name="wa-muted" size={15}/></span>}{c.name||c.phone}</strong>
         <small>{secondary(c)}</small>
         <small>{c.mime?(c.mime==='application/pdf'?'PDF':c.mime.split('/')[0])+' · ':''}{c.preview||c.status.replaceAll('_',' ')}</small>
        </span>
@@ -665,43 +666,44 @@ export default function WhatsAppLiveInbox(){
       </button>
      )}
     </div>
+    {data?.advanced&&!error&&<button type="button" className="wli-new" aria-haspopup="dialog" title="Start a new chat" disabled={sending||loading||managing} onClick={()=>show('new')}><CommandIcon name="wa-new"/>New Chat</button>}
     <div className="wli-sidebar-footer">
-     <button className="wl-bin" onClick={()=>act({op:'bin',ids:[]})}>Recycle Bin</button>
+     <button className="wl-bin" onClick={()=>act({op:'bin',ids:[]})}><CommandIcon name="wa-bin" size={16}/>Recycle Bin</button>
     </div>
    </aside>
 
     <section className="wli-chat" aria-label="Live message history">
-    {current?<>
-
+     {current?<>
      <header className="wli-chat-header">
-      {!sending&&!managing&&!loading&&!error&&<More label="Conversation actions">
-       {data?.advanced&&<><button onClick={()=>preference('pin',!pref('pin',selected),selected)}>{pref('pin',selected)?'Unpin':'Pin'} conversation</button>
-       <button onClick={()=>preference('mute',!pref('mute',selected),selected)}>{pref('mute',selected)?'Unmute':'Mute'} conversation</button>
-       <button onClick={()=>openFinder('stars')}>Starred messages</button></>}
-       <button onClick={()=>setDetailsOpen(true)}>Contact details</button>{current.recipient_id&&!current.archived&&<button onClick={()=>openProfile(true)}>Edit contact</button>}
-       <button onClick={()=>act({op:'export',chat:selected,ids:[]})}>Export chat</button><button onClick={()=>pick([])}>Select messages</button>
-       <button onClick={()=>act({op:current.status==='archived'?'open_chat':'archive_chat',ids:[selected],title:current.name||current.phone})}>{current.status==='archived'?'Reopen':'Archive'} conversation</button>
-       <button className="wl-danger" onClick={()=>act({op:'clear',ids:[selected],title:current.name||current.phone})}>Clear chat</button>
-       <button className="wl-danger" disabled={!!draft||!!pendingMedia} onClick={()=>act({op:'chat',ids:[selected],title:current.name||current.phone})}>Delete conversation</button>
-      </More>}
-      <button className="wa-secondary" aria-label="Search messages" title="Search messages" onClick={()=>openFinder('search')}>⌕</button>
-      <button type="button" className="wli-back wa-secondary" onClick={()=>selectConversation('')} disabled={sending||managing||profileActive}>Back</button>
       <Avatar name={current.name}/><div className="wli-title">
        <h2>{current.name||current.phone}</h2><p>{secondary(current)}</p>
       </div>
-      {current.unknown_state!=='removed'&&current.unknown_state!=='ignored'&&<button className="wa-secondary" disabled={loading||!!error||sending||managing||profileActive} onClick={()=>openProfile()}>{current.unknown_id?'Add to Contacts':'View Contact'}</button>}
       <span className={'wwa-status '+(windowOpen?'wwa-open':'wwa-closed')}>
        {windowOpen?'Open · '+countdown(left):'Window closed'}
       </span>
-      <button type="button" className="wa-secondary wli-settings-toggle" aria-controls="wli-customer-details" aria-expanded={detailsOpen}
-       disabled={sending||managing||profileActive} onClick={()=>setDetailsOpen(open=>!open)}>
-       {detailsOpen?'Hide details':'Details'}
-      </button>
+      <More key={current.id} label="Conversation actions">
+       <button onClick={()=>openFinder('search')}><CommandIcon name="search"/>Search in chat</button>
+       {current.unknown_state!=='removed'&&current.unknown_state!=='ignored'&&<button disabled={loading||!!error||sending||managing||profileActive} onClick={()=>openProfile()}><CommandIcon name="account"/>{current.unknown_id?'Add to Contacts':'View contact'}</button>}
+       <button className="wli-settings-toggle" aria-controls="wli-customer-details" aria-expanded={detailsOpen} disabled={sending||managing||profileActive} onClick={()=>setDetailsOpen(open=>!open)}><CommandIcon name="wa-info"/>{detailsOpen?'Hide details':'Details'}</button>
+       {!sending&&!managing&&!loading&&!error&&<>
+        {data?.advanced&&<>
+         <button aria-pressed={!!pref('pin',selected)} onClick={()=>preference('pin',!pref('pin',selected),selected)}><CommandIcon name="wa-pin"/>{pref('pin',selected)?'Unpin':'Pin'} conversation</button>
+         <button aria-pressed={!!pref('mute',selected)} onClick={()=>preference('mute',!pref('mute',selected),selected)}><CommandIcon name={pref('mute',selected)?'alerts':'wa-muted'}/>{pref('mute',selected)?'Unmute':'Mute'} conversation</button>
+         <button onClick={()=>openFinder('stars')}><CommandIcon name="wa-star"/>Starred messages</button>
+        </>}
+        {current.recipient_id&&!current.archived&&<button onClick={()=>openProfile(true)}><CommandIcon name="wa-new"/>Edit contact</button>}
+        <button onClick={()=>act({op:'export',chat:selected,ids:[]})}><CommandIcon name="wa-download"/>Export chat</button>
+        <button onClick={()=>pick([])}><CommandIcon name="wa-select"/>Select messages</button>
+        <button onClick={()=>act({op:current.status==='archived'?'open_chat':'archive_chat',ids:[selected],title:current.name||current.phone})}><CommandIcon name="wa-archive"/>{current.status==='archived'?'Reopen':'Archive'} conversation</button>
+        <button className="wl-danger" onClick={()=>act({op:'clear',ids:[selected],title:current.name||current.phone})}><CommandIcon name="wa-close"/>Clear chat</button>
+        <button className="wl-danger" disabled={!!draft||!!pendingMedia} onClick={()=>act({op:'chat',ids:[selected],title:current.name||current.phone})}><CommandIcon name="wa-bin"/>Delete conversation</button>
+       </>}
+      </More>
      </header>
 
-     {finder&&<div className="wex-tools"><input aria-label="Find in conversation" placeholder={finder==='stars'?'★ Starred messages':'Text or filename'} value={term} onChange={e=>{queryText(e.target.value);move(0);}}/>
+     {finder&&<div className="wex-tools"><input key={finder} autoFocus aria-label="Find in conversation" placeholder={finder==='stars'?'Starred messages':'Text or filename'} value={term} onChange={e=>{queryText(e.target.value);move(0);}}/>
       <small>{hit?`${index%hits.length+1}/${hits.length} · ${time(hit.occurredAt)}`:'No matches on page'}</small>
-      <button disabled={scanning||sending||loading} aria-label="Previous result" onClick={()=>navigateHit(-1)}>↑</button><button disabled={scanning||sending||loading} aria-label="Next result" onClick={()=>navigateHit(1)}>↓</button><button aria-label="Close search" onClick={()=>openFinder('')}>×</button>{scanning&&<small>Searching history…</small>}</div>}
+      <button disabled={scanning||sending||loading} title="Previous result" aria-label="Previous result" onClick={()=>navigateHit(-1)}><CommandIcon name="wa-up" size={16}/></button><button disabled={scanning||sending||loading} title="Next result" aria-label="Next result" onClick={()=>navigateHit(1)}><CommandIcon name="wa-down" size={16}/></button><button title="Close search" aria-label="Close search" onClick={()=>openFinder('')}><CommandIcon name="wa-close" size={16}/></button>{scanning&&<small>Searching history…</small>}</div>}
      {(data?.hasOlder||historyPage>0)&&<div className="wex-tools"><button disabled={!data?.hasOlder||loading||sending} onClick={()=>history(historyPage+1)}>Older</button> Page {historyPage+1} <button disabled={!historyPage||loading||sending} onClick={()=>history(historyPage-1)}>Newer</button>{historyPage>0&&<button disabled={sending} onClick={()=>history(0)}>Latest</button>}</div>}
      <div className="wli-stream" aria-label="Messages" ref={streamRef} onScroll={handleStreamScroll}>
       {picked&&<div className="wl-actions"><b>{picked.length} selected</b><button disabled={!picked.length} onClick={()=>act({op:'export',chat:selected,ids:picked})}>Export selected</button><button className="wl-danger" disabled={!picked.length} onClick={()=>act({op:'messages',chat:selected,ids:picked,title:current.name||current.phone})}>Delete selected</button><button onClick={()=>pick(undefined)}>Cancel selection</button></div>}
@@ -713,15 +715,15 @@ export default function WhatsAppLiveInbox(){
        {(!i||day(data.messages[i-1].occurredAt)!==day(m.occurredAt))&&<time className="wli-date">{day(m.occurredAt)}</time>}
        <article key={m.id} data-unread-message={m.direction==='inbound'&&m.unread&&(m.contentAvailable||m.contentRemoved===true)?m.id:undefined}
         id={'wa-'+m.id} className={'wli-bubble wli-'+m.direction+(hit?.id===m.id?' wex-hit':'')}>
-        {m.contentAvailable&&m.replyTo&&<blockquote>↪ {list.find(x=>x.id===m.replyTo)?.text?.slice(0,100)||'Original unavailable on this page'}</blockquote>}
+        {m.contentAvailable&&m.replyTo&&<blockquote><CommandIcon name="wa-reply" size={15}/> {list.find(x=>x.id===m.replyTo)?.text?.slice(0,100)||'Original unavailable on this page'}</blockquote>}
         {m.contentAvailable&&m.forwarded&&<small>Forwarded</small>}
         {picked&&<input className="wl-check" type="checkbox" aria-label="Select message" checked={picked.includes(m.id)} onChange={()=>pick(toggleId(picked,m.id))}/>}
          {!(m.direction==='outbound'&&m.attachments?.length&&m.contentAvailable&&!m.text?.trim())&&<p>{m.contentAvailable?highlight(m.text,finder?q:''):m.contentRemoved===true?'Content removed under retention policy.':'Message content unavailable.'}</p>}
          <AttachmentCards items={m.attachments} conversationId={m.direction==='outbound'?current.id:undefined} disabled={!!error||loading||sending||managing||profileActive} previewBlocked={!!error}/>
         <footer>
          {m.contentAvailable&&data.advanced&&!picked&&!error&&!loading&&!sending&&<>
-          <button aria-label={m.starred?'Unstar':'Star'} onClick={()=>preference('star',!m.starred,m.id)}>{m.starred?'★':'☆'}</button>
-          {current.recipient_id&&<><button disabled={!canFreeform} onClick={()=>{setMode('freeform');quote(m.id);editor.current?.focus();}}>Reply</button><button onClick={()=>setForward(m.id)}>Forward</button></>}
+          <button title={m.starred?'Unstar':'Star'} aria-label={m.starred?'Unstar':'Star'} aria-pressed={!!m.starred} onClick={()=>preference('star',!m.starred,m.id)}><CommandIcon name="wa-star" size={16}/></button>
+          {current.recipient_id&&<><button title="Reply" aria-label="Reply" disabled={!canFreeform} onClick={()=>{setMode('freeform');quote(m.id);editor.current?.focus();}}><CommandIcon name="wa-reply" size={16}/></button><button title="Forward" aria-label="Forward" onClick={()=>setForward(m.id)}><CommandIcon name="wa-forward" size={16}/></button></>}
          </>}
          <time>{new Date(m.occurredAt).toLocaleTimeString("en-GB",{hour:"2-digit",minute:"2-digit",timeZone:"Asia/Kolkata"})} IST</time>
          <span className={'wli-delivery wli-status-'+delivery(m)}>
@@ -731,7 +733,7 @@ export default function WhatsAppLiveInbox(){
        </article>
       </Fragment>)}
      </div>
-     {showJump&&<button type="button" className="wli-jump" onClick={jumpToLatest}>Jump to latest ↓</button>}
+     {showJump&&<button type="button" className="wli-jump" onClick={jumpToLatest}>Jump to latest <CommandIcon name="wa-down" size={15}/></button>}
 
      {current.unknown_id?<div className="wli-composer-placeholder">Unsaved sender · Replies unavailable. Saving does not grant consent or establish a service window.{current.unknown_state==="ignored"&&" Previously ignored; review required."}</div>:
       <div className="wli-composer" onDragOver={e=>{if(canAttach&&e.dataTransfer.types.includes('Files'))e.preventDefault();}}
@@ -799,8 +801,8 @@ export default function WhatsAppLiveInbox(){
       </Link>}
 
       <div className="wli-compose-footer">
-       {mode==='freeform'&&data?.advanced&&<><button className="wa-secondary" aria-label="Emoji" disabled={!canFreeform||sending||uncertain||!!pendingMedia} onClick={()=>show('emoji')}>🙂</button>
-        <button className="wa-secondary" aria-label="Quick replies" title="Quick replies" disabled={sending||uncertain} onClick={()=>show('quick')}>⚡</button>
+       {mode==='freeform'&&data?.advanced&&<><button className="wa-secondary" aria-label="Emoji" title="Emoji" disabled={!canFreeform||sending||uncertain||!!pendingMedia} onClick={()=>show('emoji')}><CommandIcon name="wa-smile"/></button>
+        <button className="wa-secondary" aria-label="Quick replies" title="Quick replies" disabled={sending||uncertain} onClick={()=>show('quick')}><CommandIcon name="auto-alerts"/></button>
         {canAttach&&!pendingMedia&&!draft&&<Recorder key={current.id} pick={files=>{pickMedia(files);show('');}}/>}</>}
         {mode==='freeform'&&data?.transport.outboundAttachmentsEnabled&&<OutboundPicker disabled={!canAttach} onPick={pickMedia}/>}
        <small>{mode==='freeform'?draft.length+' / 1600 · ':''}Provider charges may apply.</small>
@@ -813,8 +815,8 @@ export default function WhatsAppLiveInbox(){
            ?!canFreeform||!!reply&&!original||(!pendingMedia&&!draft.trim())||!!(pendingMedia&&(!data?.transport.outboundAttachmentsEnabled||(!canCaption(pendingMedia.file.type)&&draft.trim())))
           :!canTemplate)
         }
-        onClick={sendMessage}>
-         {sending?(uploadProgress!==null?'Uploading…':'Sending…'):pendingMedia&&mode==='freeform'?'Send attachment':'Send WhatsApp message'}
+        title={pendingMedia&&mode==='freeform'?'Send attachment':'Send WhatsApp message'} onClick={sendMessage}>
+         <CommandIcon name="wa-send" size={18}/><span>{sending?(uploadProgress!==null?'Uploading…':'Sending…'):pendingMedia&&mode==='freeform'?'Send attachment':'Send WhatsApp message'}</span>
        </button>
       </div>
       </div>}
@@ -880,7 +882,7 @@ export default function WhatsAppLiveInbox(){
      </dl>
 
      <Link href={whatsappPageHref('whatsapp-live-contacts')}
-      prefetch={false} className="wcom-link">Contacts →</Link>
+      prefetch={false} className="wcom-link">Contacts <CommandIcon name="arrow" size={16}/></Link>
     </>:<p className="wwa-empty">No customer selected.</p>}
 
     <div className="wli-privacy">
@@ -906,7 +908,7 @@ export default function WhatsAppLiveInbox(){
    {forwarded&&current?.recipient_id&&<Forward key={forwarded.id} source={forwarded} chat={selected} recipient={current.recipient_id} price={data.unitCost} close={()=>setForward('')} done={()=>{setForward('');notify('Forward accepted for dispatch.');refresh();}}/>}
   </>}
   {task&&<Lifecycle task={task} close={()=>act(undefined)} done={m=>{notify(m);act(undefined);pick(undefined);if(task.op==='chat')setSelected('');refresh();}}/>}
-  {notice&&<button className="wl-notice" onClick={()=>notify('')}>{notice} ×</button>}
+  {notice&&<button className="wl-notice" title="Dismiss" onClick={()=>notify('')}>{notice} <CommandIcon name="wa-close" size={16}/></button>}
   {profileActive&&current&&<ContactDrawer initial={current.recipient_id??''} sender={current.unknown_id?current:undefined} edit={edit} changed={()=>{setSearch('');setFilter('all');}} close={()=>{profileInteraction(false);refresh();}}/>}
  </section>;
 }

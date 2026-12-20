@@ -1,4 +1,5 @@
 'use client';
+import CommandIcon from './command-icons';
 import {useEffect,useState} from 'react';
 import {whatsappAttachmentUrl} from '../../lib/admin/whatsapp-attachment-preview';
 import WhatsAppPdfPreviewModal from './whatsapp-pdf-preview-modal';
@@ -36,9 +37,9 @@ export function AttachmentCards({items,disabled=false,previewBlocked=false,conve
      /* eslint-disable-next-line @next/next/no-img-element */
       <img src={url+'&preview=1'} alt="WhatsApp attachment" loading="lazy" referrerPolicy="no-referrer"/>}
     <div className="wli-attachment-actions">
-     {image&&<button type="button" disabled={disabled} onClick={()=>setPreview(preview===a.id?null:a.id)}>{preview===a.id?'Hide image':'View image'}</button>}
-     {a.mime==='application/pdf'&&<button type="button" disabled={disabled} onClick={()=>setPdf(a.id)}>Preview</button>}
-     {!disabled&&<a href={url} download>Download</a>}
+     {image&&<button type="button" title="Image preview" aria-expanded={preview===a.id} disabled={disabled} onClick={()=>setPreview(preview===a.id?null:a.id)}><CommandIcon name="wa-view" size={16}/>{preview===a.id?'Hide image':'View image'}</button>}
+     {a.mime==='application/pdf'&&<button type="button" title="Preview PDF" disabled={disabled} onClick={()=>setPdf(a.id)}><CommandIcon name="wa-view" size={16}/>Preview</button>}
+     {!disabled&&<a href={url} title="Download attachment" download><CommandIcon name="wa-download" size={16}/>Download</a>}
     </div>
      {a.mime==='application/pdf'&&pdf===a.id&&pdfAvailable&&<WhatsAppPdfPreviewModal id={a.id} conversationId={conversationId} onClose={()=>setPdf(null)}/>}
    </>:<small>{a.state==='unsupported'?'Unsupported file type or size':a.state==='removed'?'Content unavailable under retention policy':a.state==='failed'?'Storage interrupted':a.state==='working'?'Storing securely…':'Waiting for secure storage'}</small>}

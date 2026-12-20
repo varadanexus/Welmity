@@ -5,7 +5,28 @@ import type {SVGProps} from 'react';
 const paths:Record<string,readonly string[]> = {
  documents:['M3 7V5h7l2 2h9v13H3z','M7 11h10M7 15h7'], 'document-management':['M3 7V5h7l2 2h9v13H3z','M7 11h10M7 15h7'], 'documents-folders':['M3 7V5h7l2 2h9v13H3z','M7 11h10M7 15h7'], 'documents-settings':['M4 4h16v16H4z','M8 9h8M8 15h8'],
  email:['M3 5h18v14H3z','m3 6 9 7 9-7'],
- whatsapp:['M3 20l1.5-5A9 9 0 1 1 8 20z','M8 8c0 4 4 8 8 8'],
+ 'wa-new':['M12 4H5a2 2 0 0 0-2 2v15l5-4h10a2 2 0 0 0 2-2v-3','m10 13 1-4 8-8 3 3-8 8zM17 3l3 3'],
+ 'wa-more':['M12 4a1 1 0 1 0 0 2 1 1 0 0 0 0-2zM12 11a1 1 0 1 0 0 2 1 1 0 0 0 0-2zM12 18a1 1 0 1 0 0 2 1 1 0 0 0 0-2z'],
+ 'wa-pin':['M14 3l7 7-2 1-4 4-1 4-9-9 4-1 4-4zM9.5 14.5 3 21'],
+ 'wa-muted':['M3 3l18 18M6 6c-1 4 0 7-3 10l1 1h13M10 3a6 6 0 0 1 8 6l1 4M10 20a2.5 2.5 0 0 0 4 0'],
+ 'wa-mic':['M9 5a3 3 0 0 1 6 0v6a3 3 0 0 1-6 0zM5 10v1a7 7 0 0 0 14 0v-1M12 18v4M9 22h6'],
+ 'wa-stop':['M5 5h14v14H5z'],
+ 'wa-smile':['M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zM8 14q4 5 8 0M9 9h.1M15 9h.1'],
+ 'wa-clip':['m20 11-9 9a5.7 5.7 0 1 1-8-8l9-9a4 4 0 0 1 6 6l-9 9a2 2 0 0 1-3-3l9-9'],
+ 'wa-send':['M22 2 2 10l8 4 4 8zM10 14 22 2'],
+ 'wa-reply':['M10 5 3 12l7 7v-5c5 0 8 1 11 5-1-7-4-10-11-10z'],
+ 'wa-forward':['M14 5l7 7-7 7v-5c-5 0-8 1-11 5 1-7 4-10 11-10z'],
+ 'wa-star':['m12 2 3.1 6.5 7.1 1-5.1 5 1.2 7-6.3-3.3-6.3 3.3 1.2-7-5.1-5 7.1-1z'],
+ 'wa-download':['M12 3v12m-5-5 5 5 5-5M4 16v4h16v-4'],
+ 'wa-view':['M2 12q10-16 20 0-10 16-20 0zM15 12a3 3 0 1 1-6 0 3 3 0 1 1 6 0z'],
+ 'wa-bin':['M3 6h18M9 6V3h6v3M5 6l1 15h12l1-15M10 10v7m4-7v7'],
+ 'wa-archive':['M3 4h18v5H3zM5 9v11h14V9M10 13h4'],
+ 'wa-select':['M20 12v8H4V4h11M8 11l4 4 9-10'],
+ 'wa-close':['M6 6l12 12M18 6 6 18'],
+ 'wa-info':['M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zM12 11v5M12 7.5h.01'],
+ 'wa-back':['M20 12H4l6-6m-6 6 6 6'],
+ 'wa-up':['M12 20V4l-6 6m6-6 6 6'],
+ 'wa-down':['M12 4v16l-6-6m6 6 6-6'],
  'call-management':['M6 3h4l2 5-3 2a12 12 0 0 0 5 5l2-3 5 2v4c0 2-2 3-4 3A17 17 0 0 1 3 7c0-2 1-4 3-4z'],
  'contact-directory':['M5 3h15v18H5z','M3 7h4M3 12h4M3 17h4','M13 7a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5z','M9 17a4 4 0 0 1 8 0'],
  meetings:['M3 6h12v12H3z','m15 10 6-4v12l-6-4'],
@@ -84,9 +105,11 @@ const paths:Record<string,readonly string[]> = {
  support:['M3 12a9 9 0 0 1 18 0v5h-4v-6h4M3 11h4v6H3zM17 17v3h-5'],
 };
 const aliases:Record<string,string>={'whatsapp-inbox':'whatsapp','whatsapp-test-inbox':'whatsapp','whatsapp-live-contacts':'contact-directory','whatsapp-contacts':'contact-directory','whatsapp-history':'audit','whatsapp-templates':'cms','whatsapp-settings':'settings','whatsapp-consent':'security','whatsapp-operations':'settings','whatsapp-recipients':'contact-directory','directory-referrals':'referrals','directory-business':'contact-directory','directory-archived':'audit','email-inbox':'email','email-compose':'email','email-sent':'email','email-drafts':'email','email-scheduled':'schedules','email-starred':'email','email-archive':'audit','email-templates':'cms','email-delivery':'audit','email-accounts':'users','email-settings':'settings','directory-all':'contact-directory','directory-enquiries':'patients','directory-hospitals':'hospitals','directory-doctors':'doctors','directory-staff':'users','directory-duplicates':'affiliations','directory-preferences':'security','directory-settings':'settings',dashboard:'command','hospital-credentials':'credentials','doctor-credentials':'credentials','hospital-commercial':'commercial','doctor-commercial':'commercial','doctor-affiliations':'affiliations','doctor-schedules':'schedules'};
-export const iconKeys=Object.keys(paths).concat(Object.keys(aliases));
+export const iconKeys=Object.keys(paths).concat('whatsapp',Object.keys(aliases));
 export default function CommandIcon({name,size=20,...props}:{name:string;size?:number}&Omit<SVGProps<SVGSVGElement>,'name'|'width'|'height'>){
  const key=Object.hasOwn(aliases,name)?aliases[name]:name;
+ // Meta Brand Resource Center: Digital_Glyph_Green_RGB_2026.svg, unmodified.
+ if(key==='whatsapp')return <svg {...props} className={'wc-vector-icon'+(props.className?' '+props.className:'')} width={size} height={size} viewBox="0 0 24 24" aria-hidden="true" focusable="false"><image width="24" height="24" href="/whatsapp-glyph.svg"/></svg>;
  const glyph=Object.hasOwn(paths,key)?paths[key]:paths.command;
  return <svg {...props} className={'wc-vector-icon'+(props.className?' '+props.className:'')} width={size} height={size} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">{glyph.map((d,index)=><path key={index} d={d}/>)}</svg>;
 }

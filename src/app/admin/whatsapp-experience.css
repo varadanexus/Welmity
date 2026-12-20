@@ -17,6 +17,45 @@
 .wli-bubble.wex-hit{outline:3px solid #e8ab39}
 .wli-attachment :is(video,audio){display:block;width:100%;max-height:230px;min-width:0}
 .wli-attachment small,.wli-profile details{overflow-wrap:anywhere;min-width:0}
-.wli-chat-header .wl-menu>span{max-height:48dvh;overflow:auto}
+.wli-known .wli-chat-header .wl-menu>span{left:auto;right:0;top:calc(100% + 6px);width:min(234px,78vw);box-sizing:border-box;max-height:min(56dvh,calc(100dvh - 290px));overflow:auto;overscroll-behavior:contain;gap:2px;border:1px solid #d6e4e8}
 .wli-known .wli-composer{grid-template-columns:minmax(0,1fr)}
-@media(max-width:760px){.wli-known .wli-compose-footer small:empty{display:none}.wli-known .wli-compose-footer button{padding:6px 8px}.wli-known .wli-compose-footer small{font-size:10px}}
+.wli-known .wc-vector-icon,.wl-menu .wc-vector-icon,.wl-bin svg{vertical-align:middle;flex:none}
+.wli-known .wc-page-heading h1,.wli-known :is(.wli-send,.wli-new,.wli-back,.wli-attachment-actions a,.wli-attachment-actions button,.wex-tools button,.wli-compose-footer button),.wl-bin,.wl-menu button:has(svg){align-items:center;justify-content:center;gap:7px}
+.wli-known .wc-page-heading h1,.wli-known :is(.wli-send,.wli-new,.wli-attachment-actions a,.wli-attachment-actions button,.wex-tools button,.wli-compose-footer button),.wl-bin,.wl-menu button:has(svg){display:inline-flex}
+.wli-known .wli-new{align-self:flex-end;flex:none;margin:10px 14px 14px;padding:0 17px;height:44px;border:0;border-radius:15px;background:#07766d;color:white;font:600 14px system-ui;cursor:pointer;box-shadow:0 4px 11px #095c5536,0 1px 2px #102c4026}
+.wli-known .wli-new:hover:enabled{background:#055e57;box-shadow:0 5px 14px #095c5545}
+.wli-new:disabled,.wl-menu button:disabled{opacity:.52;cursor:not-allowed}
+.wli-known .wli-chat-header{flex-wrap:nowrap}
+.wli-known .wli-title{min-width:0}
+.wli-known .wli-title :is(h2,p){white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
+.wli-known .wli-chat-header .wwa-status{white-space:nowrap;flex:none;font-variant-numeric:tabular-nums}
+.wli-known .wli-chat-header .wl-menu{margin-left:auto}
+.wli-known .wl-menu>span>button{justify-content:flex-start;gap:10px;min-height:38px;padding:7px 10px;font-weight:500}
+.wli-known .wl-menu>span svg{width:18px;height:18px}
+.wli-known .wli-back,.wl-menu>button:has(svg),.wli-known .wli-compose-footer button.wa-secondary,.wli-known .wli-sidebar-heading .wex-tools button{width:36px;height:36px;min-width:36px;padding:0;border:0;border-radius:10px;background:#eff6f7;color:#245365;cursor:pointer}
+.wli-known .wli-contact-text strong span{display:inline-flex;margin-right:5px;color:#08756e;vertical-align:middle}
+.wli-known .wli-contact-text strong [aria-label=Muted]{color:#5a687c}
+.wli-known .wli-bubble footer{gap:3px;font-size:11px;color:#456173;font-variant-numeric:tabular-nums}
+.wli-known .wli-bubble footer time{margin-left:5px;white-space:nowrap}
+.wli-known .wli-bubble footer button{display:inline-grid;place-items:center;color:#355d69;background:transparent;width:30px;height:30px;padding:0}
+.wli-known .wli-bubble footer button[aria-pressed=true] svg{fill:currentColor}
+.wli-known .wli-compose-footer{justify-content:flex-start;gap:6px}
+.wli-known .wli-compose-footer small:empty{display:none}
+.wli-known .wli-compose-footer small:not(:empty){min-width:0;flex:1 1 85px;overflow-wrap:anywhere}
+.wli-known .wli-compose-footer small[role=status]:not(:empty){display:block;flex-basis:100%;order:2;color:#16534f}
+.wli-known .wli-send{margin-left:auto;min-height:38px;font-size:13px}
+.wli-known .wli-compose-footer button[aria-label="Stop recording"]{color:#a42624;background:#ffefef}
+.wli-known :is(.wli-bubble footer button,.wli-compose-footer button.wa-secondary,.wli-attachment-actions a,.wli-attachment-actions button,.wli-back,.wl-bin):hover:not(:disabled),.wl-menu>button:has(svg):is(:hover,[aria-expanded=true]),.wli-known .wl-menu button[aria-pressed=true],.wli-known .wli-bubble footer button[aria-pressed=true],.wli-known .wex-tools button[data-active=true]:not(:hover){color:#05665d;background:#c6ebe3}
+.wli-known :is(button,a):focus-visible,.wl-menu :is(button,a):focus-visible,.wex button:focus-visible{outline:2px solid #05756b;outline-offset:-2px;box-shadow:0 0 0 2px #fff}
+@media(max-width:1000px){
+ .wli-known .wli-compose-footer .wli-send span{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+ .wli-known .wli-compose-footer .wli-send{width:42px;padding:0}
+}
+@media(max-width:760px){
+ .wli-known .wli-chat-header .wwa-status{padding:5px 6px;font-size:10px}
+ .wli-known .wli-chat-header .wli-title p{font-size:11px}
+ .wli-known .wli-stream{padding:10px}
+ .wli-known .wli-compose-footer .wa-secondary{min-height:40px}
+ .wli-known .wli-bubble footer{gap:2px}
+ .wli-known .wli-view-tabs .wli-back{width:30px;height:30px;min-width:30px}
+}
