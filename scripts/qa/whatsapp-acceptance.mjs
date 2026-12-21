@@ -210,6 +210,11 @@ try{
  let id=0;const pending=new Map();
  let confirmations=0,expectedConfirm=false;
  let decision;
+ const confirmFixed=async(accept,purpose,name)=>{
+  const contact=`${name} · ${phone}`;
+  decision={message:`Send a real WhatsApp message to ${contact}? Provider charges may apply. Template: ${purpose.replaceAll('_',' ')}`,accept,seen:false};
+  await click('.wtp-fixed');assert(decision.seen,'Expected fixed confirmation');decision=undefined;
+ };
  const confirmGrant=async(accept,name,revision)=>{
   const message=`Enable ${name} revision ${revision} for individual Inbox messaging with these fields? This does not send a message.`;
   decision={message,accept,seen:false};await button('Enable for messaging');assert(decision.seen,'Expected native messaging confirmation');decision=undefined;
@@ -237,7 +242,7 @@ try{
  if(messaging){
   const {acceptMessaging}=await import('./whatsapp-template-messaging.mjs');
   const manager=(action,b)=>fetch(origin+'/api/welmity-whatsapp-templates',{method:action?'POST':'GET',headers:{connection:'close',cookie:'welmity_admin_session='+cookie,origin,'content-type':'application/json','x-welmity-action':action||''},body:JSON.stringify(b)});
-  await acceptMessaging({api,manager,check,db,sql,owner,rec,convo,cdp,js,wait,click,button,wa,viewport,text,pause,screenshots,tmp,phone,account,auth,sender,origin,twilioSignature,confirmGrant,png});
+  await acceptMessaging({api,manager,check,db,sql,owner,rec,convo,cdp,js,wait,click,button,wa,viewport,text,pause,screenshots,tmp,phone,account,auth,sender,origin,twilioSignature,confirmGrant,confirmFixed,png});
   complete='TEMPLATE_MESSAGING_QA_COMPLETE';
  }else if(args.includes('--experience')){
   const {acceptExperience}=await import('./whatsapp-experience.mjs');

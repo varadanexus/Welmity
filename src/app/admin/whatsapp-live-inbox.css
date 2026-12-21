@@ -55,9 +55,6 @@
 .wli-compose-heading,.wli-compose-footer{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
 .wli-compose-heading strong{color:#173e52;font-size:14px}
 .wli-compose-heading span{font-size:11px;color:#087b70}
-.wli-compose-tabs{display:flex;gap:8px;flex-wrap:wrap}
-.wli-compose-tabs button{border:1px solid #dce6ea;background:#f5f8fa;color:#456575;border-radius:8px;padding:9px 12px;font-size:12px;cursor:pointer}
-.wli-compose-tabs button[aria-pressed=true]{background:#e4f5ef;border-color:#80c4b2;color:#087b70;font-weight:700}
 .wli-composer textarea{width:100%;box-sizing:border-box;min-height:105px;resize:vertical;border:1px solid #ccdce3;border-radius:10px;padding:12px;font:inherit;font-size:13px;color:#173e52}
 .wli-composer textarea:focus{outline:2px solid #80c4b2;outline-offset:1px}
 .wli-composer small{font-size:11px;color:#607b89}
@@ -148,8 +145,6 @@
 .wli-known .wli-bubble{flex:none;padding:9px 12px}
 .wli-known .wli-bubble footer{margin-top:5px}
 .wli-known .wli-composer{flex:none;padding:8px 12px;gap:6px;max-height:65%;overflow:auto}
-.wli-known .wli-compose-tabs{gap:5px}
-.wli-known .wli-compose-tabs button{padding:5px 9px}
 .wli-known .wli-composer textarea{height:58px;min-height:48px;max-height:100px;padding:8px}
 .wli-known .wli-compose-footer{gap:6px}
 .wli-known .wli-compose-warning{padding:6px 8px}

@@ -2,7 +2,7 @@
 import {useEffect,useRef,useState} from 'react';
 import {post,Sheet} from './whatsapp-experience';
 import {Preview} from './whatsapp-template-editor';
-import {estimate,personalize,validValue,type Choice} from '../../lib/admin/whatsapp-template-messaging';
+import {displayTemplate,estimate,personalize,validValue,type Choice} from '../../lib/admin/whatsapp-template-messaging';
 import './whatsapp-live-templates.css';
 import './whatsapp-template-picker.css';
 
@@ -10,7 +10,10 @@ type Options={items:Choice[];name:string;phone:string;price:number};
 type Review={ticket:string;requestId:string;expires:number;rendered:string};
 const usable=(t:Choice)=>t.enabled&&!t.reason;
 const filters={category:'Category',language:'Language',kind:'Content type'};
-export function TemplatePicker({conversationId,recipientId,close,done}:{conversationId:string;recipientId:string;close:()=>void;done:(s:string)=>void}){
+type Mapping={purpose:string;revision:number};
+type Props={conversationId:string;recipientId:string;close:()=>void;done:(s:string)=>void;
+ mappings:Mapping[];blocked:string;contact:string;sendFixed:(mapping:Mapping)=>void};
+export function TemplatePicker({conversationId,recipientId,close,done,mappings,blocked,contact,sendFixed}:Props){
  const [options,load]=useState<Options>(),[error,warn]=useState(''),[search,find]=useState('');
  const [filter,setFilter]=useState({category:'',language:'',kind:''}),[item,select]=useState<Choice>();
  const [values,set]=useState<Record<string,string>>({}),[review,confirm]=useState<Review>(),[busy,lock]=useState(false);
@@ -22,7 +25,18 @@ export function TemplatePicker({conversationId,recipientId,close,done}:{conversa
  },[conversationId,recipientId]);
  useEffect(()=>{panel.current?.focus();panel.current?.closest('dialog')?.scrollTo(0,0)},[item,review]);
  const keys=Object.keys(filters) as (keyof typeof filters)[];
- const list=options?.items.filter(t=>keys.every(k=>!filter[k]||filter[k]===t[k])&&`${t.name} ${t.body}`.toLowerCase().includes(search.trim().toLowerCase()))
+ // Only the verified Inbox mappings authorize fixed sends, never a catalogue purpose alone.
+ const catalogue=options?.items??[];
+ const fixed=mappings.map(mapping=>{
+  const match=catalogue.find(t=>t.purpose===mapping.purpose);
+  return {mapping,name:displayTemplate(mapping.purpose),category:match?.category??'Operational',
+   language:match?.language??'—',kind:match?.kind??'Fixed',alias:match?.name??''};
+ });
+ const matches=(t:Pick<Choice,'category'|'language'|'kind'|'name'>,extra:string)=>
+  keys.every(k=>!filter[k]||filter[k]===t[k])&&`${t.name} ${extra}`.toLowerCase().includes(search.trim().toLowerCase());
+ const operational=fixed.filter(t=>matches(t,t.alias));
+ const dynamic=catalogue.filter(t=>!mappings.some(m=>m.purpose===t.purpose));
+ const list=dynamic.filter(t=>matches(t,t.body))
   .sort((a,b)=>Number(usable(b))-Number(usable(a))||(b.lastUsed??'').localeCompare(a.lastUsed??'')||a.name.localeCompare(b.name));
  const message=item&&personalize(item.body,item.fields,values);
  async function submit(){
@@ -47,12 +61,14 @@ export function TemplatePicker({conversationId,recipientId,close,done}:{conversa
   <div className="wtp" ref={panel} tabIndex={-1}>
    {error&&<p role="alert">{error}</p>}
    {!options&&!error&&<p role="status">Checking messaging availability…</p>}
-   {options&&<><div className="wtp-recipient"><strong>{options.name||'Saved contact'} · {options.phone}</strong><span>Consent granted · {estimate(options.price)}</span></div>
+   {(options||error)&&<><div className="wtp-recipient"><strong>{options?`${options.name||'Saved contact'} · ${options.phone}`:contact}</strong>{options&&<span>Consent granted · {estimate(options.price)}</span>}</div>
    {!item?<>
     <input type="search" aria-label="Search templates" placeholder="Search templates" value={search} onChange={e=>find(e.target.value)}/>
-    <div className="wtp-filters">{keys.map(k=><label key={k}>{filters[k]}<select value={filter[k]} onChange={e=>setFilter({...filter,[k]:e.target.value})}><option value="">All</option>{[...new Set(options.items.map(t=>t[k]))].map(v=><option key={v}>{v}</option>)}</select></label>)}</div>
-    {!list?.length&&<p>No matching templates.</p>}
-    {list?.map(t=><button className="wtp-choice" key={t.id} disabled={!usable(t)} onClick={()=>{
+    <div className="wtp-filters">{keys.map(k=><label key={k}>{filters[k]}<select value={filter[k]} onChange={e=>setFilter({...filter,[k]:e.target.value})}><option value="">All</option>{[...new Set([...fixed,...dynamic].map(t=>t[k]))].map(v=><option key={v}>{v}</option>)}</select></label>)}</div>
+    {!list.length&&!operational.length&&<p>No matching templates.</p>}
+    {operational.map(t=><button key={t.mapping.purpose} className="wtp-choice wtp-fixed" disabled={!!blocked} onClick={()=>sendFixed(t.mapping)}>
+     <strong>{t.name}</strong><span>Verified operational template · No variables</span><small>{blocked||'Confirm before sending'}</small></button>)}
+    {options&&list.map(t=><button className="wtp-choice" key={t.id} disabled={!usable(t)} onClick={()=>{
      set(Object.fromEntries(t.fields.map(f=>[f.key,f.type==='contact'?options.name||'':''])));select(t);warn('');
     }}><strong>{t.name}</strong><span>{t.category} · {t.language} · {t.kind} · Variables: {t.fields.length}</span>
      <span>{t.body.slice(0,100)}{t.body.length>100?'…':''}</span>

@@ -1513,6 +1513,7 @@ if(b.action==='enroll'){
 
     const tpl=(await c.query('select content_sid,provider_verified,revision from welmity_admin.whatsapp_operational_templates where purpose=$1',[purpose])).rows[0];
     if(!tpl?.content_sid||!tpl.provider_verified)fail(409,'Approved operational template required.');
+    if(b.mappingRevision!==undefined&&tpl.revision!==b.mappingRevision)fail(409,'Operational template changed. Reopen Templates.');
 
     correlatedStatusUrl(requestId,correlation.value);
     await c.query("select welmity_admin.whatsapp_live_budget_check('template')");

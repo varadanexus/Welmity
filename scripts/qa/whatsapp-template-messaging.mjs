@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import {personalize,validValue,schemaKeys} from '../../src/lib/admin/whatsapp-template-messaging.ts';
 
-export async function acceptMessaging({api,manager,check,db,sql,owner,rec,convo,cdp,js,wait,click,button,wa,viewport,text,pause,screenshots,tmp,phone,account,auth,sender,origin,twilioSignature,confirmGrant,png}){
+export async function acceptMessaging({api,manager,check,db,sql,owner,rec,convo,cdp,js,wait,click,button,wa,viewport,text,pause,screenshots,tmp,phone,account,auth,sender,origin,twilioSignature,confirmGrant,confirmFixed,png}){
  assert(/^waqa_ui_[0-9a-f]{12}$/.test(db)&&origin==='http://localhost:33172');
  const query=s=>sql(db,'set search_path=welmity_admin,public;'+s);
  const post=(b,headers)=>api('',{method:'POST',body:JSON.stringify(b),headers});
@@ -112,6 +112,8 @@ export async function acceptMessaging({api,manager,check,db,sql,owner,rec,convo,
  await click('.wli-new');await wait(`!!document.querySelector('.wex-row')`);await click('dialog.wex header button');
  await click('[aria-label="Quick replies"]');await wait(text('Insert'));await button('Insert');await wait(`document.querySelector('.wli-composer textarea').value==='How can we help?'`);
  await click('[aria-label="Emoji"]');await wait(`!!document.querySelector('[aria-label="🙂 smile"]')`);await click('[aria-label="🙂 smile"]');await wait(`document.querySelector('.wli-composer textarea').value.includes('🙂')`);
+ const unified=`document.querySelectorAll('.wli-composer .wtp-open:enabled').length===1&&document.querySelector('.wtp-open').innerText.trim()==='Templates'&&!document.querySelector('.wli-compose-tabs,.wli-composer select')&&[...document.querySelectorAll('.wli-composer button')].filter(b=>/template|free-form message/i.test(b.innerText+' '+b.title+' '+b.ariaLabel)).length===1`;
+ check(await js(`${unified}&&!!document.querySelector('.wli-send:enabled')`),'free-form draft and single Templates action');
  await input('.wli-composer textarea','');
  await js(`(()=>{const d=new DataTransfer();d.items.add(new File([Uint8Array.from(${JSON.stringify([...png])})],'Test.png',{type:'image/png'}));document.querySelector('.wli-composer').dispatchEvent(new DragEvent('drop',{bubbles:true,dataTransfer:d}));})()`);
  await wait(text('Remove attachment'));await button('Remove attachment');
@@ -119,10 +121,12 @@ export async function acceptMessaging({api,manager,check,db,sql,owner,rec,convo,
  query(`update whatsapp_live_conversations set last_verified_inbound_at=now()-interval '2 days' where id='${convo}'`);
  await cdp('Page.navigate',{url:wa+'whatsapp-inbox&conversationId='+convo});
  await wait(`!!document.querySelector('.wtp-open:enabled')`);
- assert(await js(`document.querySelector('.wtp-open').innerText.includes('Choose an approved template')&&document.querySelector('.wli-composer textarea').disabled`));
  for(const width of [1920,1440,1280,1262,1024,768,390,360]){
-  await viewport(width,width<=390?844:960);await shot('composer-'+width);await click('.wtp-open');
+  await viewport(width,width<=390?844:960);await shot('composer-'+width);
+  check(await js(`${unified}&&document.querySelector('.wli-composer textarea').disabled&&document.querySelector('.wli-send').disabled`),'single Templates outside service window '+width);
+  await click('.wtp-open');
   await wait(`document.querySelectorAll('.wtp-choice').length===6`);
+  assert.equal(await js(`document.querySelectorAll('.wtp-fixed:enabled').length`),5);await shot('combined-'+width);
   await input('.wtp input[type=search]','Appointment Confirmation');await input('.wtp select','utility');
   await wait(`document.querySelectorAll('.wtp-choice').length===1`);await shot('picker-'+width);await click('.wtp-choice');
   await wait(`document.querySelectorAll('.wtp fieldset input').length===5`);
@@ -182,6 +186,15 @@ export async function acceptMessaging({api,manager,check,db,sql,owner,rec,convo,
  contents[0].approval_requests.category=contents[1].approval_requests.category='UTILITY';fixture();await json(await manager('sync'));
  for(const [i,purpose] of purposes.entries()){
   const legacy={action:'send',requestId:randomUUID(),recipientId:rec,purpose};
+  if(i===0){
+   assert.equal((await post({...legacy,mappingRevision:-1})).status,409);
+   await wait(`!!document.querySelector('.wtp-open:enabled')`);await click('.wtp-open');
+   await wait(`document.querySelectorAll('.wtp-fixed:enabled').length===5`);
+   await confirmFixed(false,purpose,values[1]);assert.equal(records().length,5);
+   await confirmFixed(true,purpose,values[1]);await wait(`!document.querySelector('.wtp')&&!!document.querySelector('.wtp-open:enabled')`);
+   legacy.requestId=query(`select request_id from whatsapp_live_dispatch where purpose='${purpose}' and provider_status='queued'`);
+   assert.match(legacy.requestId,/^[a-f0-9-]{36}$/);check(true,'fixed browser cancellation, stale revision denial and confirmed dispatch');
+  }
   assert.equal((await call(legacy)).providerStatus,'queued');assert.equal((await call(legacy)).replayed,true);
   assert.equal(records().length,6+i);assert.equal(records()[5+i].b.ContentSid,contents[i].sid);
   assert.equal(records()[5+i].b.ContentVariables,undefined);

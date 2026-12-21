@@ -13,4 +13,4 @@
 .wtp .wlt-chat{padding:16px;border-radius:15px;background:#e5f1ed}
 .wtp .wlt-chat article{background:white;padding:12px;border-radius:12px;margin:8px 0}
 .wtp .wlt-chat p{white-space:pre-wrap;margin:0;overflow-wrap:anywhere}
-.wli-compose-tabs .wtp-open{display:inline-flex;align-items:center;gap:6px;color:#075e52}
+.wli-composer .wtp-open{display:inline-flex;align-items:center;gap:6px;color:#075e52;width:fit-content;border:1px solid #dce6ea;background:#f5f8fa;border-radius:8px;padding:6px 10px;font-size:12px;cursor:pointer}

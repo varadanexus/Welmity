@@ -172,8 +172,6 @@ export default function WhatsAppLiveInbox(){
  const receipt=useRef<{requestId:string;conversationId:string;status:string|null}|null>(null);
  const uploadRequest=useRef<XMLHttpRequest|null>(null);
  useEffect(()=>()=>uploadRequest.current?.abort(),[]);
- const [purpose,setPurpose]=useState('');
- const [mode,setMode]=useState<'freeform'|'template'>('freeform');
  const [sending,setSending]=useState(false);
  const [sendNotice,setSendNotice]=useState('');
  const [uncertain,setUncertain]=useState(false);
@@ -206,7 +204,7 @@ export default function WhatsAppLiveInbox(){
 
  useEffect(()=>{
   function protectDraft(e:BeforeUnloadEvent){
-   if(draft.trim()||purpose||sending||managing||profileLock.current){
+   if(draft.trim()||sending||managing||profileLock.current){
     e.preventDefault();
     e.returnValue='';
    }
@@ -214,7 +212,7 @@ export default function WhatsAppLiveInbox(){
 
   window.addEventListener('beforeunload',protectDraft);
   return()=>window.removeEventListener('beforeunload',protectDraft);
- },[draft,purpose,sending,managing]);
+ },[draft,sending,managing]);
 
  useEffect(()=>{
   const timer=setInterval(()=>setNow(Date.now()),1000);
@@ -400,7 +398,6 @@ export default function WhatsAppLiveInbox(){
   const freeformReasons=reasons('freeform'),templateReasons=reasons('template');
   const canDispatch=!!(data&&current?.recipient_id&&!current.unknown_id&&!loading&&!error&&data.inbox.enabled&&!managing&&!profileActive);
   const canFreeform=canDispatch&&!freeformReasons.length;
-  const canTemplate=canDispatch&&!templateReasons.length&&!!data?.templates.some(t=>t.purpose===purpose);
   const currentReceipt=receipt.current?.conversationId===selected?receipt.current:null;
   const confirmation=currentReceipt?correlatedReceiptNotice(currentReceipt,data?.dispatchReceipt):null;
 
@@ -418,7 +415,7 @@ export default function WhatsAppLiveInbox(){
  function selectConversation(id:string){
   if(sendLock.current||managementLock.current||profileLock.current)return;
 
-  if((draft.trim()||purpose||pendingMedia)&&id!==selected&&
+  if((draft.trim()||pendingMedia)&&id!==selected&&
      !window.confirm('Discard the unsent message?'))return;
 
   if(id!==selected){
@@ -427,16 +424,14 @@ export default function WhatsAppLiveInbox(){
    stopPolling.current?.();
    setLoading(true);
    removeMedia();setDraft('');
-   setPurpose('');
    setSendNotice('');
-   setMode('freeform');
    setDetailsOpen(false);
   }
 
   setSelected(id);
  }
 
- const canAttach=mode==='freeform'&&canFreeform&&!!data?.transport.outboundAttachmentsEnabled&&!sending&&!uncertain;
+ const canAttach=canFreeform&&!!data?.transport.outboundAttachmentsEnabled&&!sending&&!uncertain;
 
  function cancelMedia(media:PendingMedia){
   void fetch(endpoint,{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json'},
@@ -466,10 +461,10 @@ export default function WhatsAppLiveInbox(){
   setPendingMedia({file,id:crypto.randomUUID(),conversationId:current.id});setSendNotice('');
  }
 
- async function sendMessage(){
+ async function sendMessage(fixed?:{purpose:string;revision:number}){
   if(!current?.recipient_id||current.unknown_id||sendLock.current||managementLock.current||profileLock.current||uncertain)return;
 
-  const freeform=mode==='freeform';
+  const freeform=!fixed;
 
    let media=freeform&&pendingMedia?.conversationId===current.id?pendingMedia:null;
    if(freeform&&reply&&!original)return;
@@ -477,13 +472,14 @@ export default function WhatsAppLiveInbox(){
      (media&&(!data?.transport.outboundAttachmentsEnabled||(!canCaption(media.file.type)&&!!draft.trim())))))
    return;
 
-  if(!freeform&&!canTemplate)return;
+  if(fixed&&(!canDispatch||templateReasons.length||!data?.templates.some(t=>t.purpose===fixed.purpose&&t.revision===fixed.revision)))return;
 
   if(!window.confirm(
    'Send a real WhatsApp message to '+(current.name?current.name+' · ':'')+current.phone+
-   '? Provider charges may apply.'+(media?' '+impact(1+queue.length,data?.unitCost):'')
+   '? Provider charges may apply.'+(fixed?' Template: '+fixed.purpose.replaceAll('_',' '):'')+(media?' '+impact(1+queue.length,data?.unitCost):'')
   ))return;
 
+  if(fixed)show('');
   sendLock.current=true;
   setSending(true);
   setSendNotice('');
@@ -514,7 +510,8 @@ export default function WhatsAppLiveInbox(){
       action:'send',
       requestId,
       recipientId:current.recipient_id,
-      purpose
+      purpose:fixed.purpose,
+      mappingRevision:fixed.revision
      };
 
     dispatchStarted=true;
@@ -555,8 +552,7 @@ export default function WhatsAppLiveInbox(){
 
    if(result.outcome==='accepted'){
      if(media){media=rest.shift()??null;setPendingMedia(media);enqueue([...rest]);}
-    setDraft('');
-    setPurpose('');
+    if(freeform)setDraft('');
      receipt.current={requestId,conversationId:current.id,status:result.providerStatus??null};
    }else{
     setUncertain(true);
@@ -564,7 +560,8 @@ export default function WhatsAppLiveInbox(){
     return;
    }
    }while(media);
-   quote('');if(historyPage)page(0);
+   if(freeform)quote('');
+   if(historyPage)page(0);
 
    }catch(e){
     if(media&&!dispatchStarted){
@@ -594,7 +591,7 @@ export default function WhatsAppLiveInbox(){
    <div className="wwa-actions">
      <Link href={whatsappPageHref('whatsapp-operations')+'&section=messaging'}
      className="wa-secondary" prefetch={false}
-      onClick={e=>{if(sendLock.current||managementLock.current||profileLock.current)e.preventDefault();else if((draft.trim()||purpose||pendingMedia)&&!window.confirm('Discard the unsent message?'))e.preventDefault();}}>Manage Messaging Controls</Link>
+      onClick={e=>{if(sendLock.current||managementLock.current||profileLock.current)e.preventDefault();else if((draft.trim()||pendingMedia)&&!window.confirm('Discard the unsent message?'))e.preventDefault();}}>Manage Messaging Controls</Link>
     <button type="button" className="wa-secondary"
      disabled={loading||sending||managing||profileActive} onClick={manualRefresh} title="Refresh inbox"><CommandIcon name="refresh" size={16}/> Refresh</button>
    </div>
@@ -726,7 +723,7 @@ export default function WhatsAppLiveInbox(){
         <footer>
          {m.contentAvailable&&data.advanced&&!picked&&!error&&!loading&&!sending&&<>
           <button title={m.starred?'Unstar':'Star'} aria-label={m.starred?'Unstar':'Star'} aria-pressed={!!m.starred} onClick={()=>preference('star',!m.starred,m.id)}><CommandIcon name="wa-star" size={16}/></button>
-          {current.recipient_id&&<><button title="Reply" aria-label="Reply" disabled={!canFreeform} onClick={()=>{setMode('freeform');quote(m.id);editor.current?.focus();}}><CommandIcon name="wa-reply" size={16}/></button><button title="Forward" aria-label="Forward" onClick={()=>setForward(m.id)}><CommandIcon name="wa-forward" size={16}/></button></>}
+          {current.recipient_id&&<><button title="Reply" aria-label="Reply" disabled={!canFreeform} onClick={()=>{quote(m.id);editor.current?.focus();}}><CommandIcon name="wa-reply" size={16}/></button><button title="Forward" aria-label="Forward" onClick={()=>setForward(m.id)}><CommandIcon name="wa-forward" size={16}/></button></>}
          </>}
          <time>{new Date(m.occurredAt).toLocaleTimeString("en-GB",{hour:"2-digit",minute:"2-digit",timeZone:"Asia/Kolkata"})} IST</time>
          <span className={'wli-delivery wli-status-'+delivery(m)}>
@@ -741,28 +738,10 @@ export default function WhatsAppLiveInbox(){
      {current.unknown_id?<div className="wli-composer-placeholder">Unsaved sender · Replies unavailable. Saving does not grant consent or establish a service window.{current.unknown_state==="ignored"&&" Previously ignored; review required."}</div>:
       <div className="wli-composer" onDragOver={e=>{if(canAttach&&e.dataTransfer.types.includes('Files'))e.preventDefault();}}
        onDrop={e=>{if(e.dataTransfer.files.length){e.preventDefault();if(canAttach)pickMedia(e.dataTransfer.files);}}}>
-
-      <div className="wli-compose-tabs">
-       <button type="button"
-        aria-pressed={mode==='freeform'}
-        disabled={sending}
-        onClick={()=>setMode('freeform')}>
-        Free-form message
+       <button className="wtp-open" type="button" title="Templates" aria-haspopup="dialog" disabled={!canDispatch||sending||uncertain} onClick={()=>show('templates')}>
+        <CommandIcon name="documents-settings" size={17}/>Templates
        </button>
-
-       <button type="button"
-        aria-pressed={mode==='template'}
-        disabled={sending}
-        onClick={()=>setMode('template')}>
-        Approved template
-       </button>
-       <button className="wtp-open" type="button" title="Send template" aria-label="Send template" aria-haspopup="dialog" disabled={!canDispatch||sending||uncertain} onClick={()=>show('templates')}>
-        <CommandIcon name="documents-settings" size={17}/>{!windowOpen&&'Choose an approved template'}
-       </button>
-      </div>
-
-       {(mode==='freeform'?freeformReasons:templateReasons).length>0&&<ul className="wli-compose-warning">{(mode==='freeform'?freeformReasons:templateReasons).map(reason=><li key={reason}>{reason}</li>)}</ul>}
-       {mode==='freeform'?<>
+       {freeformReasons.length>0&&<ul className="wli-compose-warning">{freeformReasons.map(reason=><li key={reason}>{reason}</li>)}</ul>}
         {data&&!data.features.outboundMedia.effective&&<small>{data.features.outboundMedia.reasons.join(' · ')}</small>}
 
        {reply&&<div className="wex-tools"><small>Reply · inbox only — {original?.text?.trim().slice(0,90)||original?.attachments?.[0]?.filename||'Original unavailable'}</small><button disabled={sending} onClick={()=>quote('')}>Cancel reply</button></div>}
@@ -778,22 +757,6 @@ export default function WhatsAppLiveInbox(){
        {queue.map(m=><OutboundPreview key={m.id} media={m} progress={null} busy={sending} onRemove={()=>enqueue(queue.filter(x=>x!==m))}/>)}
        {pendingMedia&&<small>{impact(queue.length+1,data?.unitCost)}</small>}
 
-      </>:<>
-       <select
-        aria-label="Approved operational template"
-        value={purpose}
-         disabled={!canDispatch||templateReasons.length>0||sending||uncertain}
-        onChange={e=>setPurpose(e.target.value)}>
-        <option value="">Select an approved template</option>
-        {data?.templates.map(t=>
-         <option key={t.purpose} value={t.purpose}>
-          {t.purpose.replace(/_/g,' ')}
-         </option>
-        )}
-       </select>
-
-       <small>Only provider-verified operational templates are listed.</small>
-      </>}
 
       {sendNotice&&<p role="status" className="wli-compose-warning">
        {sendNotice}
@@ -807,22 +770,20 @@ export default function WhatsAppLiveInbox(){
       </Link>}
 
       <div className="wli-compose-footer">
-       {mode==='freeform'&&data?.advanced&&<><button className="wa-secondary" aria-label="Emoji" title="Emoji" disabled={!canFreeform||sending||uncertain||!!pendingMedia} onClick={()=>show('emoji')}><CommandIcon name="wa-smile"/></button>
+       {data?.advanced&&<><button className="wa-secondary" aria-label="Emoji" title="Emoji" disabled={!canFreeform||sending||uncertain||!!pendingMedia} onClick={()=>show('emoji')}><CommandIcon name="wa-smile"/></button>
         <button className="wa-secondary" aria-label="Quick replies" title="Quick replies" disabled={sending||uncertain} onClick={()=>show('quick')}><CommandIcon name="auto-alerts"/></button>
         {canAttach&&!pendingMedia&&!draft&&<Recorder key={current.id} pick={files=>{pickMedia(files);show('');}}/>}</>}
-        {mode==='freeform'&&data?.transport.outboundAttachmentsEnabled&&<OutboundPicker disabled={!canAttach} onPick={pickMedia}/>}
-       <small>{mode==='freeform'?draft.length+' / 1600 · ':''}Provider charges may apply.</small>
+        {data?.transport.outboundAttachmentsEnabled&&<OutboundPicker disabled={!canAttach} onPick={pickMedia}/>}
+       <small>{draft.length} / 1600 · Provider charges may apply.</small>
 
        <button type="button"
         className="wli-send"
         disabled={
          sending||uncertain||
-         (mode==='freeform'
-           ?!canFreeform||!!reply&&!original||(!pendingMedia&&!draft.trim())||!!(pendingMedia&&(!data?.transport.outboundAttachmentsEnabled||(!canCaption(pendingMedia.file.type)&&draft.trim())))
-          :!canTemplate)
+           !canFreeform||!!reply&&!original||(!pendingMedia&&!draft.trim())||!!(pendingMedia&&(!data?.transport.outboundAttachmentsEnabled||(!canCaption(pendingMedia.file.type)&&draft.trim())))
         }
-        title={pendingMedia&&mode==='freeform'?'Send attachment':'Send WhatsApp message'} onClick={sendMessage}>
-         <CommandIcon name="wa-send" size={18}/><span>{sending?(uploadProgress!==null?'Uploading…':'Sending…'):pendingMedia&&mode==='freeform'?'Send attachment':'Send WhatsApp message'}</span>
+        title={pendingMedia?'Send attachment':'Send WhatsApp message'} onClick={()=>sendMessage()}>
+         <CommandIcon name="wa-send" size={18}/><span>{sending?(uploadProgress!==null?'Uploading…':'Sending…'):pendingMedia?'Send attachment':'Send WhatsApp message'}</span>
        </button>
       </div>
       </div>}
@@ -901,7 +862,8 @@ export default function WhatsAppLiveInbox(){
     </div>
    </aside>
   </div>
-  {panel==='templates'&&current?.recipient_id&&!error&&<TemplatePicker key={selected+current.recipient_id} conversationId={selected} recipientId={current.recipient_id} close={()=>show('')} done={s=>{show('');notify(s);refresh()}}/>}
+  {panel==='templates'&&current?.recipient_id&&!error&&<TemplatePicker mappings={data?.templates??[]} blocked={!canDispatch||sending||uncertain?'Dispatch unavailable.':templateReasons.join(' ')} sendFixed={sendMessage} contact={[current.name,current.phone].filter(Boolean).join(' · ')}
+    key={selected+current.recipient_id} conversationId={selected} recipientId={current.recipient_id} close={()=>show('')} done={s=>{show('');notify(s);refresh()}}/>}
   {data?.advanced&&!error&&<>
    {panel==='new'&&<Sheet title="New conversation" close={()=>show('')}><Picker choose={async c=>{
     const id=c.conversationId||(await post({action:'start_thread',recipientId:c.id,revision:c.revision})).conversationId;
