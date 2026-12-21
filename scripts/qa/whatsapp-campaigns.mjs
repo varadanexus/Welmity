@@ -71,6 +71,10 @@ export async function acceptCampaigns({manager,check,db,sql,owner,rec,cdp,js,wai
  assert.deepEqual([sum.selected,sum.unique,sum.duplicates,sum.excluded],[9,7,2,5]);
  for(const label of ['Consent missing','Consent withdrawn','Consent declined','Recipient unavailable','Unverified recipient'])assert.equal(sum.reasons[label],1);
  check(true,'overlap, deduplication, verified destinations, unavailable and consent classifications');
+ const totalsOnly=await call({op:'audience',draft:base,group:false,filters:{...filters,scope:'selected'},page:0,all:false,totals:true});
+ assert.deepEqual(totalsOnly.summary,await report(base));assert.deepEqual(totalsOnly.items,[]);
+ assert.deepEqual(new Set(totalsOnly.sourceIds),new Set([...first.manual,...second.manual]));
+ check(true,'Background totals match full audience and preserve overlapping source membership');
  const market=await save({...blank,name:'International Enquiries',manual:[rec],category:'MARKETING',template:ref(marketing)});
  assert.equal((await report(market)).reasons['Marketing consent verification required'],1);
  const read=async id=>(await call({op:'read',group:false,id})).draft;
@@ -289,6 +293,38 @@ async function browser({cdp,js,wait,click,button,wa,viewport,text,pause,screensh
  };
  const widths=[1920,1440,1280,1262,1024,768,390,360];
  const shots=async name=>{for(const width of widths){await viewport(width,width<=390?844:960);await shot(name,width)}await viewport(1440,960)};
+ // Hold a real response past a newer one, even if the client aborts the first request.
+ const rapidSelection=async()=>{
+  await wait(`document.querySelectorAll('.wcm-line input').length===20&&${text('Unique recipients: 0')}`);
+  await js(`(()=>{
+   const nodes=[...document.querySelectorAll('.wcm-line input')],box=document.querySelector('.wcm-body'),root=document.querySelector('.wcm-contacts');
+   nodes[3].scrollIntoView({block:'center'});nodes[3].focus({preventScroll:true});
+   const q=window.selectionQA={nodes,box,root,top:box.scrollTop,original:window.fetch.bind(window),requests:[],directory:0,flash:false};
+   q.watch=new MutationObserver(records=>{if(!nodes.every(n=>n.isConnected)||root.innerText.includes('Loading…')||records.some(r=>[...r.addedNodes].some(n=>n.textContent==='Loading…')))q.flash=true});
+   q.watch.observe(root,{subtree:true,childList:true});
+   window.fetch=async(url,init)=>{
+    if(typeof url!=='string'||!url.endsWith('/api/welmity-whatsapp-campaigns')||!init?.body)return q.original(url,init);
+    const b=JSON.parse(init.body);if(b.op==='contactDirectory')q.directory++;
+    if(b.op!=='audience'||!b.totals)return q.original(url,init);
+    q.requests.push({n:b.draft.manual.length,at:performance.now()-q.last});
+    if(q.requests.length!==1)return q.original(url,init);
+    const response=await q.original(url,{...init,signal:undefined});await new Promise(resolve=>q.release=resolve);q.late=true;return response;
+   };
+   for(const node of nodes)node.click();q.last=performance.now();
+  })()`);
+  assert(await js('selectionQA.nodes.every(n=>n.checked)'));
+  await wait('!!selectionQA.release||!!selectionQA.root.querySelector("[role=alert]")');
+  assert(await js('!!selectionQA.release'),await js('selectionQA.root.querySelector("[role=alert]")?.innerText'));
+  await js(`(()=>{const q=selectionQA;for(const n of q.nodes)n.click();q.cleared=q.nodes.every(n=>!n.checked);q.nodes[3].click();q.nodes[5].click();q.last=performance.now()})()`);
+  await wait(text('Unique recipients: 2'));await js('selectionQA.release()');await wait('selectionQA.late');await pause(400);
+  const stats=await js(`(()=>{const q=selectionQA;q.watch.disconnect();window.fetch=q.original;
+   return {counts:q.requests.map(r=>r.n),delay:q.requests.map(r=>r.at),cleared:q.cleared,stable:!q.flash&&q.top>0&&q.box.scrollTop===q.top&&document.activeElement===q.nodes[3]&&q.nodes.every((n,i)=>n.isConnected&&n.checked===(i===3||i===5)),directory:q.directory}})()`);
+  assert.deepEqual(stats.counts,[20,2]);assert(stats.delay.every(ms=>ms>=240));assert.equal(stats.directory,0);assert(stats.stable&&stats.cleared,JSON.stringify(stats));
+  assert(await js(text('Unique recipients: 2')));
+  await confirmAction('Clear all selections and group sources?',()=>button('Clear selection'));
+  await wait(text('Unique recipients: 0'));assert(await js('selectionQA.nodes.every(n=>n.isConnected&&!n.checked)'));await js('delete window.selectionQA');
+  check(true,'Rapid 20-contact select/deselect, debounce, late response ignored, no directory reload, loading flash, focus or scroll loss');
+ };
  await cdp('Page.navigate',{url:wa+'whatsapp-live-templates'});
  await wait(`!!document.querySelector('a[href*="whatsapp-campaigns"]')`);await click('a[href*="whatsapp-campaigns"]');
  await wait(`document.querySelectorAll('.wcm tbody tr').length===2`);
@@ -299,18 +335,22 @@ async function browser({cdp,js,wait,click,button,wa,viewport,text,pause,screensh
  await button('Create Group');await wait(`document.querySelectorAll('.wcm-line input').length===20`);
  await input('.wcm-editor input[required]','Partner Review');
  await wait(`[...document.querySelectorAll('.wcm-contacts button:enabled')].some(e=>e.textContent.trim()==='Select current page')`);
+ await rapidSelection();
  await button('Select current page');await wait(text('Unique recipients: 20'));
  await click('.wcm-contacts footer button:last-child');await wait(`document.querySelectorAll('.wcm-line input').length===5`);
  await click('.wcm-line input');await wait(text('Unique recipients: 21'));
+ assert(await js(`document.querySelector('.wcm-contacts footer').innerText.includes('Page 2')&&document.querySelectorAll('.wcm-line input:checked').length===1`));
+ await click('.wcm-contacts footer button:first-of-type');await wait(`document.querySelectorAll('.wcm-line input:checked').length===20`);
  await input('.wcm-contacts input[type=search]','AAAABBBBCCCC');await wait(text('Select all matching contacts (1)'));
  await button('Select current page');await wait(`!!document.querySelector('.wcm-line input:checked')`);
  await input('.wcm-contacts input[type=search]','WA-LIVE-1000');await wait(text('Select all matching contacts (24)'));
  await confirmAction('Select all 24 matching contacts across every page?',()=>button('Select all matching contacts (24)'));
- await wait(text('Unique recipients: 25'));await click('.wcm-line input');await wait(text('Unique recipients: 24'));await shots('members');
+ await wait(text('Unique recipients: 25'));await click('.wcm-line input');await wait(text('Unique recipients: 24'));
+ check(await js(`document.querySelector('.wcm-contacts input[type=search]').value==='WA-LIVE-1000'&&document.querySelectorAll('.wcm-line input:checked').length===19`),'Cross-page selection, search and matching list preserved');await shots('members');
  assert(await js(`(()=>{const e=document.querySelector('.wcm-body');e.scrollTop=500;return e.scrollTop>0})()`));
  await button('Save Group');await wait(text('Group saved.'));await wait(text('Partner Review'));await button('Campaigns');await wait(text('Create Campaign'));
  await button('Create Campaign');await wait(`!!document.querySelector('.wcm-editor input[required]')`);await input('.wcm-editor input[required]','Synthetic reminder');await shots('wizard');
- await button('Save & Continue');await wait(text('Select current page'));await wait(text('Unique recipients: 0'));await click('.wcm-line input');await wait(text('Unique recipients: 1'));
+ await button('Save & Continue');await wait(text('Select current page'));await rapidSelection();await click('.wcm-line input');await wait(text('Unique recipients: 1'));
  await shots('audience');await button('Next');await wait(text('Appointment Confirmation'));
  await js(`[...document.querySelectorAll('.wcm-option')].find(e=>e.innerText.includes('Appointment Confirmation')).click()`);
  await wait(`!!document.querySelector('.wcm .wlt-chat')`);await shots('preview');

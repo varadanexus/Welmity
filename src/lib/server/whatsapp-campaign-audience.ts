@@ -45,7 +45,7 @@ function reason(row:Record<string,unknown>,verified:boolean,category:string){
  if(row.pending)return 'Suppressed: unresolved dispatch';
  return category==='MARKETING'?'Marketing consent verification required':'Potentially eligible';
 }
-export async function audience(c:PoolClient,members:Member[],category:string,f:typeof filters,page:number,all:boolean){
+export async function audience(c:PoolClient,members:Member[],category:string,f:typeof filters,page:number,all:boolean,mode:'page'|'directory'|'totals'='page'){
  keys(f,Object.keys(filters));
  for(const k of Object.keys(filters) as (keyof typeof filters)[])check(typeof f[k]==='string'&&f[k].length<=100);
  check(['','patient','partner','general'].includes(f.type)&&['','active','inactive'].includes(f.active)&&['','yes','no'].includes(f.verified)&&
@@ -74,6 +74,7 @@ export async function audience(c:PoolClient,members:Member[],category:string,f:t
     if(seen.has(identity))why='Duplicate';else{seen.add(identity);summary.ids.push(id);if(why!=='Potentially eligible')summary.excluded++}
     summary.reasons[why]=(summary.reasons[why]??0)+1;
    }
+   if(mode==='totals')continue;
    if((f.scope==='excluded'&&why==='Potentially eligible')||(f.verified&&!!phone!==(f.verified==='yes'))||
     (f.prefix&&!phone.startsWith('+'+f.prefix.replace('+','')))||(f.type&&row.category!==f.type)||(f.consent&&row.consent_state!==f.consent)||(f.active&&row.archived!==(f.active==='inactive')))continue;
    const display=!all&&count>=page*20&&items.length<20;
@@ -84,12 +85,12 @@ export async function audience(c:PoolClient,members:Member[],category:string,f:t
     if(f.tag&&!profile.tags.toLowerCase().includes(f.tag.trim().toLowerCase()))continue;
     if(query&&![name,phone,row.reference,profile.organization,profile.email,profile.tags,profile.country].some(v=>v?.toLowerCase().includes(query)))continue;
    }else if(f.country||f.tag||(query&&!name.toLowerCase().includes(query)))continue;
-   count++;if(all&&count<=limit)matching.push(id);
+   count++;if((all||mode==='directory'||f.scope)&&count<=limit)matching.push(id);
    if(display)items.push({id,name,category:row.category,consent:row.consent_state,suffix:phone?row.phone_suffix:'',reason:why});
   }
   if(rows.length<256)break;
  }while(true);
  summary.unique=seen.size;summary.duplicates=summary.selected-summary.unique;
  if(all)check(count<=limit,'Narrow filters to at most 5,000 contacts.');
- return {summary,count,items,matching};
+ return {summary,count,items,matching:count<=limit?matching:[]};
 }

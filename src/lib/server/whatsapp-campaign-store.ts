@@ -62,6 +62,12 @@ export async function campaignRequest(c:PoolClient,owner:string,b:Record<string,
  const {op,group,page=0}=b;
  check(typeof group==='boolean'&&Number.isSafeInteger(page)&&page>=0&&page<=100000);
  if(op==='list')return directory(c,group,{...b,page});
+ if(op==='contactDirectory'){
+  keys(b,['op','group','category','filters','page']);
+  check(['UTILITY','MARKETING'].includes(b.category)&&b.filters?.scope==='');
+  const {items,count,matching}=await audience(c,[],b.category,b.filters,page,false,'directory');
+  return {items,count,matching};
+ }
  if(op==='report'||op==='export')return campaignReport(c,owner,b);
  if(['controls','saveControls','emergency','launch','pause','resume','cancel'].includes(op))return lifecycle(c,owner,b);
  if(['map','assess','confirmReview'].includes(op))return reviewRequest(c,owner,b);
@@ -107,7 +113,7 @@ export async function campaignRequest(c:PoolClient,owner:string,b:Record<string,
   if(d.local&&+row.intended_at<=Date.now())d.local='';
  }else{
   check(op==='save'||op==='audience','Draft operations only.');
-  keys(b,op==='save'?['op','group','draft']:['op','group','draft','filters','page','all','expected']);
+  keys(b,op==='save'?['op','group','draft']:['op','group','draft','filters','page','all','expected','totals']);
   keys(d,Object.keys(blank));check((d.id===''&&d.revision===0)||(uuid(d.id)&&Number.isSafeInteger(d.revision)&&d.revision>0));
   if(d.id){
    const row=(await c.query(`select * from ${table} where id=$1 and revision=$2${op==='save'?' for update':''}`,[d.id,d.revision])).rows[0];
@@ -117,8 +123,11 @@ export async function campaignRequest(c:PoolClient,owner:string,b:Record<string,
  check(['UTILITY','MARKETING'].includes(d.category),'Unsupported category.');
  const members=await snapshot(c,d,group);
  if(op==='audience'){
-  check(typeof b.all==='boolean');const result=await audience(c,members,d.category,b.filters,page,b.all);
-  if(b.all&&result.count!==b.expected)fail(409,'Matching count changed. Review again.');return result;
+  check(typeof b.all==='boolean'&&(b.totals===undefined||b.totals===true&&!b.all&&b.filters?.scope==='selected'));
+  const result=await audience(c,members,d.category,b.filters,page,b.all,b.totals?'totals':'page');
+  if(b.all&&result.count!==b.expected)fail(409,'Matching count changed. Review again.');
+  // Group membership is independent of manual overrides and destination deduplication.
+  return {...result,sourceIds:members.filter(m=>m.occurrences>Number(m.manual)).map(m=>m.id)};
  }
  check(nameOK(d.name)&&text(d.description,400)&&text(d.reference,64)&&text(d.tags,160),'Check the name and internal fields.');
  check(Number.isInteger(d.step)&&d.step>=0&&d.step<=5&&zones.includes(d.zone)&&text(d.local,16),'Invalid step or timezone.');

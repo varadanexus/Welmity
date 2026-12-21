@@ -27,8 +27,8 @@
 .wcm .wcm-line input{width:18px;min-height:18px;flex:none;accent-color:var(--accent)}.wcm .wcm-line>span:first-of-type{flex:1}
 .wcm button.wcm-option{width:100%;display:block;text-align:left;padding:12px;margin:8px 0}
 .wcm .wcm-option[aria-pressed=true]{border-color:var(--accent);background:#eefaf7}
-.wcm .wcm-summary{display:flex;flex-wrap:wrap;gap:8px 20px;background:#eaf7f4;padding:12px;color:#086761;border-radius:10px;margin:12px 0}
-.wcm .wcm-summary small{flex:1 0 100%}.wcm .wcm-body h3{margin-top:15px}
+.wcm .wcm-summary{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));gap:8px 16px;background:#eaf7f4;padding:12px;color:#086761;border-radius:10px;margin:12px 0;font-size:14px;font-variant-numeric:tabular-nums}
+.wcm .wcm-summary small{grid-column:1/-1;height:2.8em;line-height:1.4;overflow:auto}.wcm .wcm-body h3{margin-top:15px}
 .wcm details{border:1px solid var(--line);border-radius:9px;margin:10px 0;padding:12px}.wcm summary{cursor:pointer;color:var(--accent);font-weight:600}
 .wcm .wcm-editor footer [role=alert]{margin:0;flex:1 1 230px;max-height:80px;overflow:auto}
 @media(max-width:1024px){.wc-home.wlt.wcm{padding:20px}}
