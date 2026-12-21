@@ -2,7 +2,7 @@
 import {useEffect,useRef,useState} from 'react';
 import Icon from './command-icons';
 import Editor,{Preview,WriteNotice,type Change,type Gate} from './whatsapp-template-editor';
-import {blank,editable,fieldsForBody,issues,languages,workflow,type Draft,type Form} from '../../lib/admin/whatsapp-template-builder';
+import {blank,diagnosticText,editable,fieldsForBody,issues,languages,workflow,type Draft,type Form} from '../../lib/admin/whatsapp-template-builder';
 import './whatsapp-live-templates.css';
 
 type Component={kind:string;supported:boolean;header:string;body:string;footer:string;media:number;mediaKind?:string;buttons:{title:string;type:string}[]};
@@ -24,7 +24,20 @@ async function read(signal:AbortSignal,id=''):Promise<Catalogue>{
 function Status({value}:{value:string}){return <span className="wlt-status" data-status={value}>{label(value)}</span>}
 
 const title=(s:string)=>label(s.replace(/^welmity_/i,'')).replace(/\b\w/g,c=>c.toUpperCase());
-const nameOf=(t:Template)=>t.whatsappName||t.name;
+const nameOf=(t:Template)=>t.whatsappName||t.name.replace(/_w[a-f0-9]{32}$/,'');
+function headline(d:Draft,linked?:Template){
+ if(d.state!=='submitted')return workflow[d.state];
+ const status=linked&&!linked.missing&&Date.parse(linked.seen)>Date.parse(d.updated)&&!['unknown','unsubmitted'].includes(linked.status)?linked.status:d.diagnostic?.status??d.history?.[0]?.diagnostic?.status;
+ return !status?workflow.submitted:['pending','received'].includes(status)?'Awaiting WhatsApp approval':title(status);
+}
+function History({draft:d}:{draft:Draft}){
+ return <details className="wlt-history"><summary>View submission history</summary>{d.history?.map(e=>{
+  const x=e.diagnostic;
+  return <section key={e.revision}><strong>v{e.revision} · {workflow[e.state]}</strong><small>{date(e.at)}</small>
+   {x?<><span>{title(x.stage)} · {diagnosticText[x.kind]} {x.status&&title(x.status)}</span>
+    <small>{[x.http&&`HTTP ${x.http}`,x.code&&`Twilio ${x.code}`,x.request].filter(Boolean).join(' · ')}</small></>:<small>{label(e.outcome)}</small>}</section>
+ })}</details>;
+}
 const language=(code:string)=>Object.hasOwn(languages,code)?languages[code as keyof typeof languages]:code;
 function duplicate(t:Template):Form{
  const c=t.detail?.components.find(v=>v.supported)??t.detail?.components[0],body=c?.body.slice(0,1024)||'';
@@ -104,11 +117,13 @@ export default function WhatsAppLiveTemplates(){
  function choose(s:string){switchTo(s);go(0);search('');filter({});expand(false)}
  const change:Change=async body=>{
   const messages:Record<string,string>={owner_required:'Active owner session required.',disabled:'Provider writes are disabled.',conflict:'Revision changed. Close and reopen the draft.',duplicate:'Name or SID already reserved. Sync and review existing content.',identity:'Could not verify the configured account.',busy:'Please wait 90 seconds before reconciling.',unresolved:'Not confirmed. Sync and reconcile again. Do not recreate content.',locked:'Locked. Check the latest workflow state.',invalid:'Invalid draft. Check the fields.'};
+  messages.contradiction='Prior submission evidence conflicts with the provider. Do not retry. Verify the SID with Twilio support.';
+  messages.unresolved='Could not verify account, content, samples or approval status. Sync and check again. Do not recreate content.';
   const unknown='Outcome unavailable. Refresh Drafts before taking any further action.';
   try{
    const r=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json','X-Welmity-Action':'draft'},body:JSON.stringify(body),signal:AbortSignal.timeout(28000)});
    const result=await r.json();if(!r.ok)throw Error(messages[result.error]||unknown);
-   const d:Draft=result.draft;choose('drafts');notify(`${workflow[d.state]||'Draft deleted'} · ${label(d.outcome)}${d.state==='submitted'?'. Sync to check approval.':''}`);return d;
+   const d:Draft=result.draft;choose('drafts');notify([headline(d),d.diagnostic&&diagnosticText[d.diagnostic.kind],d.state==='submitted'?'Sync for updates.':''].filter(Boolean).join(' · '));return d;
   }catch(e){throw Error(e instanceof Error&&Object.values(messages).includes(e.message)?e.message:unknown)}finally{reload(n=>n+1)}
  };
  function view(t:Template,s='Overview'){section(s);open(t.id)}
@@ -146,10 +161,12 @@ export default function WhatsAppLiveTemplates(){
     {!count?<div className="wlt-empty"><Icon name="cms" size={32}/><h3>{local?'No matching drafts':items.length?'No matching templates':'No business templates yet'}</h3>{!items.length&&!local&&'Sync with Twilio. Authentication templates are excluded.'}</div>:<>
      {local?<><p className="wlt-meta">Local drafts & submission history · Provider status comes from synchronization.</p>{list.slice(offset,offset+10).map(d=>{
       const linked=items.find(t=>t.sid===d.sid);
-      return <div className="wlt-draft" key={d.id}><div><b>{d.form.name||'Untitled draft'}</b> · v{d.revision}<small>Created {date(d.created)} · Updated {date(d.updated)}</small><small>{d.sid}</small></div>
-       <div>{workflow[d.state]} · {label(d.outcome)}<small>{editable(d)?issues(d.form).length?'Validation required':'Ready for submission':linked?`Provider: ${linked.status}${linked.missing||stale(linked.seen)?' (historical)':''}`:'Sync to check approval'}</small>{d.reason}</div>
-       <div className="wlt-actions">{(editable(d)||['created','approval_failed'].includes(d.state))&&<button onClick={()=>edit({draft:d,initial:d.form})}>{editable(d)?'Edit draft':'Review approval'}</button>}
-       {editable(d)?<button onClick={()=>{if(confirm('Delete this unpublished local draft? No provider content will change.'))change({action:'delete',id:d.id,revision:d.revision,confirm:true}).catch(e=>notify(e.message))}}>Delete</button>:d.state!=='submitted'&&<button onClick={()=>change({action:'reconcile',id:d.id,revision:d.revision}).catch(e=>notify(e.message))}>Reconcile</button>}
+      const x=d.history?.[0]?.diagnostic;
+      return <div className="wlt-draft" key={d.id}><div><b>{title(d.form.name)||'Untitled draft'}</b> · v{d.revision}<small>Created {date(d.created)} · Updated {date(d.updated)}</small><small>{d.sid}</small>{d.history&&<History draft={d}/>}</div>
+       <div className="wlt-recovery"><strong>{headline(d,linked)}</strong><small>{editable(d)?issues(d.form).length?'Validation required':'Ready for submission':d.state==='submitted'?'Sync to refresh WhatsApp status.':d.retryEligible?'Verified. Review the existing SID before submitting.':d.state==='approval_unknown'&&d.outcome==='reconciled'?'First check complete. Check again after 90 seconds.':'Check provider status before proceeding.'}</small>{x&&x.kind!=='confirmed'&&<small>{diagnosticText[x.kind]}</small>}</div>
+       <div className="wlt-actions">{(editable(d)||(d.retryEligible&&data?.enabled))&&<button onClick={()=>edit({draft:d,initial:d.form})}>{editable(d)?'Edit draft':'Retry approval'}</button>}
+       {linked&&<button onClick={()=>view(linked)}>Open template details</button>}
+       {editable(d)?<button onClick={()=>{if(confirm('Delete this unpublished local draft? No provider content will change.'))change({action:'delete',id:d.id,revision:d.revision,confirm:true}).catch(e=>notify(e.message))}}>Delete</button>:d.state!=='submitted'&&<button onClick={()=>change({action:'reconcile',id:d.id,revision:d.revision}).catch(e=>notify(e.message))}>Check provider status</button>}
        {(editable(d)||d.state==='submitted')&&<button onClick={()=>asCopy({...d.form,name:d.form.name.slice(0,58)+'_copy'},true)}>Duplicate as draft</button>}</div></div>})}</>:
      <table><thead><tr>{['Template name','Category','Language','Content','Approval','Mapping','Last sync','Actions'].map(v=><th key={v}>{v}</th>)}</tr></thead><tbody>{results.slice(offset,offset+10).map(t=>{
       const kind=t.mediaKind||t.kinds.map(v=>v.split('/').pop()).join(', ');

@@ -17,7 +17,7 @@ export async function testBuilder({GET,POST,NextRequest,origin,token,pool,tx,acc
   assert.equal(init.redirect,'error');assert.ok(init.signal);assert.ok(url.startsWith('https://content.twilio.com/v1/Content'));
   if(url===endpoint+'?PageSize=50')return Response.json({contents:[...templates.values()].map(t=>({...t,approval_requests:approvals.get(t.sid)??null})),meta:{next_page_url:null}});
   const id=url.match(/HX[a-f0-9]{32}/)?.[0];
-  if(init.method==='GET')return Response.json(url.endsWith('/ApprovalRequests')?{account_sid:account,sid:id,whatsapp:approvals.get(id)??null}:templates.get(id));
+  if(init.method==='GET')return Response.json(url.endsWith('/ApprovalRequests')?{account_sid:account,sid:id,whatsapp:approvals.has(id)?approvals.get(id):{status:'unsubmitted',name:'',category:'',content_type:''}}:templates.get(id));
   assert.equal(init.method,'POST');const body=JSON.parse(init.body);
   if(!id){
    creates++;if(mode==='rate')return new Response(null,{status:429});
@@ -25,7 +25,13 @@ export async function testBuilder({GET,POST,NextRequest,origin,token,pool,tx,acc
    if(mode==='interrupt')await toggle(false);
    if(mode==='timeout')throw new DOMException('timeout','TimeoutError');return Response.json(created,{status:201});
   }
-  assert.ok(url.endsWith('/ApprovalRequests/WhatsApp'));submits++;
+  assert.ok(url.endsWith('/ApprovalRequests/whatsapp'));submits++;
+  assert.equal(init.headers['Content-Type'],'application/json');
+  assert.deepEqual(body,{name:templates.get(id).friendly_name.slice(0,-34),category:'UTILITY'});
+  if(mode==='unclear')return Response.json({...body,status:'unsubmitted'},{status:201});
+  if(mode==='late')throw new DOMException('private','TimeoutError');
+  if(mode==='malformed')return Response.json({secret:'private'},{status:201});
+  if(typeof mode==='number')return Response.json({message:'private',code:mode===409?92009:12345},{status:mode,headers:{'Twilio-Request-Id':'RQ'+'a'.repeat(32)}});
   if(mode==='refused')return new Response(null,{status:400});
   approvals.set(id,{...body,status:'received',type:'whatsapp'});
   if(mode==='lost')throw Error('Lost approval response');return Response.json(approvals.get(id),{status:201});
@@ -77,7 +83,7 @@ export async function testBuilder({GET,POST,NextRequest,origin,token,pool,tx,acc
  mode='rate';assert.equal((await run(op(await save('limited')))).state,'create_failed');
  mode='refused';const failed=await run(op(await save('partial')));assert.equal(failed.state,'approval_failed');assert.ok(failed.sid);
  await toggle(false);assert.equal((await send(op(failed))).status,409);await toggle(true);
- mode='ok';const count=creates;assert.equal((await run(op(failed))).sid,failed.sid);assert.equal(creates,count);
+ mode='ok';const count=creates;assert.equal((await run(op(await run(op(failed,'reconcile'))))).sid,failed.sid);assert.equal(creates,count);
  const body='Hello {{1}},\n\nYour appointment with {{2}} at {{3}} has been confirmed for {{4}} at {{5}}.\n\nPlease arrive 15 minutes before your scheduled appointment.\n\nThank you,\nTeam WELMITY';
  const variables={'1':'Alex Morgan','2':'Dr. James','3':'Example Hospital','4':'15 January 2027','5':'10:30 AM'};
  const fields=['Patient name','Doctor name','Hospital name','Appointment date','Appointment time'].map((label,i)=>({label,sample:variables[i+1]}));
@@ -102,7 +108,7 @@ export async function testBuilder({GET,POST,NextRequest,origin,token,pool,tx,acc
  assert.deepEqual(templates.get(held.sid),{account_sid:account,sid:held.sid,friendly_name:'interrupt_w'+held.id.replaceAll('-',''),language:'en',variables,types:{'twilio/text':{body}}});
  assert.equal(held.state,'created');assert.ok(held.sid);assert.equal(submits,approvalCount);
  assert.equal((await send(op(held))).status,409);assert.equal(submits,approvalCount);
- await toggle(true);mode='ok';const reservedCount=creates;assert.equal((await run(op(held))).sid,held.sid);assert.equal(creates,reservedCount);
+ await toggle(true);mode='ok';const reservedCount=creates;assert.equal((await run(op(await run(op(held,'reconcile'))))).sid,held.sid);assert.equal(creates,reservedCount);
  assert.deepEqual(approvals.get(held.sid),{name:'interrupt',category:'UTILITY',status:'received',type:'whatsapp'});
  console.log('PASS: exact five-sample Content payload, saved revision, SID and approval recovery');
  mode='timeout';const unknown=await run(op(await save('timeout')));assert.equal(unknown.state,'create_unknown');assert.equal((await send(op(unknown))).status,409);
@@ -133,4 +139,46 @@ export async function testBuilder({GET,POST,NextRequest,origin,token,pool,tx,acc
  const catalogue=await (await GET(request())).json();assert.equal(catalogue.items.find(t=>t.sid===approvedCard.sid).status,'approved');
  const mapping=await pool.query('select * from welmity_admin.whatsapp_operational_templates');assert.deepEqual(mapping.rows.map(v=>v.content_sid).sort(),[1,2,3,4,5].map(sid));
  console.log('PASS: builder validation, draft lifecycle, owner/origin, audit RLS, stale edit, concurrent submit, rate limit, recovery, rejection and sync');
+ // Advance only the isolated fixture clock, keeping actual transition and audit guards on all API calls.
+ const age=async d=>{
+  const c=await pool.connect();try{
+   await c.query('begin;set local session_replication_role=replica');
+   await c.query(`update welmity_admin.whatsapp_template_drafts set updated_at=now()-interval '91 seconds' where id=$1`,[d.id]);
+   await c.query('commit');
+  }finally{c.release()}
+ };
+ const check=d=>run(op(d,'reconcile'));
+ mode='unclear';const incident=await run(op(await run({action:'save',form:{...visit,name:'welmity_appointment_confirmation'}})));
+ assert.equal(incident.revision,5);assert.equal(incident.state,'approval_unknown');assert.equal(incident.diagnostic.kind,'inconclusive');
+ const start=creates,posts=submits,originalContent=templates.get(incident.sid);
+ assert.deepEqual(originalContent.variables,variables);assert.equal((await send(op(incident,'reconcile'))).status,409);
+ await age(incident);
+ for(const bad of [{account_sid:'AC'+'b'.repeat(32)},{types:{}},{variables:{}},{variables:{...variables,3:'changed'}}]){
+  templates.set(incident.sid,{...originalContent,...bad});assert.equal((await send(op(incident,'reconcile'))).status,409);
+ }
+ templates.set(incident.sid,originalContent);
+ for(const bad of [null,undefined,{}, {status:'unsubmitted',name:'conflict'}]){
+  approvals.set(incident.sid,bad);assert.equal((await send(op(incident,'reconcile'))).status,409);
+ }
+ approvals.delete(incident.sid);await toggle(false);
+ const firstCheck=await check(incident);assert.equal(firstCheck.state,'approval_unknown');assert.equal((await send(op(firstCheck,'reconcile'))).status,409);
+ await age(firstCheck);const ready=await check(firstCheck);assert.equal(ready.state,'created');assert.equal(ready.sid,incident.sid);
+ assert.equal((await send(op(ready))).status,409);await toggle(true);mode='ok';
+ assert.equal((await send(op(ready),'staff')).status,403);assert.equal((await send({...op(ready),confirm:false})).status,409);
+ assert.equal(submits,posts);const retries=await Promise.all([send(op(ready)),send(op(ready))]);
+ assert.deepEqual(retries.map(r=>r.status).sort(),[200,409]);assert.equal(submits,posts+1);assert.equal(creates,start);
+ assert.equal(approvals.get(incident.sid).name,incident.form.name);
+ assert.deepEqual((await manager()).drafts.find(d=>d.id===incident.id).history.map(e=>e.state).reverse(),['draft','creating','created','approving','approval_unknown','approval_unknown','created','approving','submitted']);
+ for(const status of ['pending','approved','rejected']){
+  mode='late';const delayed=await run(op(await save('delay_'+status)));const n=submits;
+  await age(delayed);const first=await check(delayed);approvals.set(first.sid,{status,name:first.form.name,category:'UTILITY'});
+  const final=await check(first);assert.equal(final.state,'submitted');assert.equal(final.diagnostic.status,status);assert.equal(n,submits);
+ }
+ for(const [response,kind] of [[400,'validation'],[403,'permission'],[429,'rate_limited'],[409,'duplicate'],['malformed','unexpected'],['late','timeout']]){
+  mode=response;const d=await run(op(await save('failure_'+kind)));assert.equal(d.diagnostic.kind,kind);
+  const event=(await manager()).drafts.find(v=>v.id===d.id).history[0];assert.ok(!JSON.stringify(event).includes('private'));
+  if(typeof response==='number'){assert.equal(event.diagnostic.http,response);assert.equal(event.diagnostic.request,'RQ'+'a'.repeat(32));assert.ok(event.diagnostic.code)}
+  if(response===409){await age(d);assert.equal((await send(op(d,'reconcile'))).status,409)}
+ }
+ console.log('PASS: five-sample incident, visibility fence, mismatches, duplicate lock, sanitized diagnostics, delayed statuses and one concurrent approval-only retry');
 }

@@ -1,3 +1,9 @@
+.wlt .wlt-history{margin-top:9px;overflow-wrap:anywhere;font-size:13px}
+.wlt .wlt-history summary{cursor:pointer;font-weight:600;color:inherit}
+.wlt .wlt-history section{padding:10px 0;border-bottom:1px solid var(--line)}
+.wlt .wlt-history small,.wlt .wlt-recovery small{display:block;margin-top:4px;line-height:1.5}
+.wlt .wlt-recovery,.wlt p.wlt-meta[role=status]{padding:12px 14px;background:rgba(12,154,123,.07);border-inline-start:3px solid #13876f;border-radius:8px;overflow-wrap:anywhere}
+.wlt p.wlt-meta[role=status] button{margin-inline-start:auto}
 .wlt{--ink:var(--wc-navy,#0b2d4a);--accent:var(--wc-teal,#007a78);--line:var(--wc-line,#dbe7e9);--muted:#516878;--wash:#f3f8f8;color:var(--ink);font-size:14px;line-height:1.5;min-width:0;container-type:inline-size}
 .wlt *{box-sizing:border-box;overflow-wrap:anywhere;min-width:0}
 .wlt :is(h1,h2,h3,p,h4){margin:0 0 6px;color:inherit;line-height:1.4}

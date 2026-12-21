@@ -1,6 +1,6 @@
 import {isDeepStrictEqual} from 'node:util';
 import type {PoolClient} from 'pg';
-import {content,type Draft} from '../admin/whatsapp-template-builder';
+import {content,type Draft,type Diagnostic} from '../admin/whatsapp-template-builder';
 import {catalogueIdentity} from './whatsapp-content-api';
 import {contentSid} from './whatsapp-operational-template-probe';
 import {getMetadata,whatsappProviderProbeConfigured} from './whatsapp-provider-probe';
@@ -39,6 +39,16 @@ function matches(d:Draft,obj:Record<string,unknown>){
  return obj.friendly_name===expected.friendly_name&&obj.language===expected.language&&
   isDeepStrictEqual(obj.types,expected.types)&&isDeepStrictEqual(obj.variables??{},expected.variables);
 }
+function approvalState(wa:unknown,d:Draft){
+ if(!wa||typeof wa!=='object'||Array.isArray(wa))return null;
+ const a=wa as Record<string,unknown>;
+ const status=typeof a.status==='string'?a.status.toLowerCase():'';
+ if(status==='unsubmitted')return [a.name,a.category,a.content_type,a.rejection_reason].every(x=>x==null||x==='')&&
+  (!a.type||a.type==='whatsapp')?'unsubmitted':null;
+ return a.name===d.form.name&&(!a.type||a.type==='whatsapp')&&(!a.content_type||a.content_type===d.form.kind)&&
+  typeof a.category==='string'&&['UTILITY','MARKETING'].includes(a.category.toUpperCase())&&
+  ['approved','received','pending','paused','disabled','rejected','suspended'].includes(status)?status:null;
+}
 // Never bind content on friendly name alone. Verify exact reviewed components on recovery.
 export async function inspectSubmission(d:Draft,sid:string){
  if(sid===catalogueIdentity().otp)return null;
@@ -46,36 +56,55 @@ export async function inspectSubmission(d:Draft,sid:string){
  if(!obj||!matches(d,obj))return null;
  const result=await read(sid,true);
  if(!result)return null;
- if(result.whatsapp===null)return 'unsubmitted';
- const wa=result.whatsapp as Record<string,unknown>|undefined;
- return wa&&wa.name===d.form.name&&typeof wa.status==='string'&&
-  ['approved','received','pending','paused','disabled','rejected'].includes(wa.status.toLowerCase())&&
-  ['UTILITY','MARKETING'].includes(String(wa.category).toUpperCase())?'submitted':null;
+ // Missing/null/empty metadata is not affirmative evidence that a retry is safe.
+ return approvalState(result.whatsapp,d);
 }
-type Result={outcome:'created'|'accepted'|'refused'|'rate_limited'|'uncertain';sid?:string};
+type Result={outcome:'created'|'accepted'|'refused'|'rate_limited'|'uncertain';sid?:string;diagnostic?:Diagnostic};
+async function boundedObject(r:Response){
+ const max=r.ok?262144:16384;
+ if(!r.body||r.headers.has('content-range')||Number(r.headers.get('content-length'))>max){await r.body?.cancel();return null}
+ const reader=r.body.getReader(),chunks:Uint8Array[]=[];let bytes=0;
+ while(true){const part=await reader.read();if(part.done)break;
+  bytes+=part.value.byteLength;if(bytes>max){await reader.cancel();return null}chunks.push(part.value)}
+ try{
+  const obj:unknown=JSON.parse(Buffer.concat(chunks).toString());
+  return obj&&typeof obj==='object'&&!Array.isArray(obj)?obj as Record<string,unknown>:null;
+ }catch{return null}
+}
 // No automatic retries, redirects or browser-supplied endpoint, SID or provider JSON.
 export async function providerWrite(d:Draft,authorize:()=>Promise<boolean>):Promise<Result>{
  const sid=d.sid,identity=catalogueIdentity();
- if(!await authorize()||!infrastructure()||(sid&&(!contentSid(sid)||sid===identity.otp)))return {outcome:'refused'};
- const url=sid?`${base}/${sid}/ApprovalRequests/WhatsApp`:base;
+ const diagnostic:Diagnostic={stage:sid?'approval':'content',kind:'unexpected'};
+ const fail=(kind:Diagnostic['kind'],outcome:Result['outcome']='uncertain'):Result=>({outcome,diagnostic:{...diagnostic,kind}});
+ if(!await authorize()||!infrastructure()||(sid&&(!contentSid(sid)||sid===identity.otp)))return fail('blocked','refused');
+ const url=sid?`${base}/${sid}/ApprovalRequests/whatsapp`:base;
  const payload=sid?{name:d.form.name,category:d.form.category}:content(d.form,d.id);
  try{
   const r=await fetch(url,{method:'POST',headers:{Authorization:authorization(),'Content-Type':'application/json',Accept:'application/json'},
    body:JSON.stringify(payload),cache:'no-store',redirect:'error',signal:AbortSignal.timeout(6000)});
-  if(![200,201].includes(r.status)||!r.body||r.headers.has('content-range')){
-   await r.body?.cancel();
-   return {outcome:r.status===429?'rate_limited':[400,401,403,422].includes(r.status)?'refused':'uncertain'};
-  }
-  const reader=r.body.getReader(),chunks:Uint8Array[]=[];let bytes=0;
-  while(true){const part=await reader.read();if(part.done)break;
-   bytes+=part.value.byteLength;if(bytes>262144){await reader.cancel();return {outcome:'uncertain'}}chunks.push(part.value)}
-  const obj=JSON.parse(Buffer.concat(chunks).toString()) as Record<string,unknown>;
+  diagnostic.http=r.status;
+  const request=r.headers.get('twilio-request-id');
+  if(request&&/^RQ[0-9a-f]{32}$/i.test(request)&&request.startsWith('RQ'))diagnostic.request=request;
+  const obj=await boundedObject(r);
+  // Never retain provider text, URLs, headers or echoed payloads.
+  const code=obj?.code;
+  if((typeof code==='number'||typeof code==='string')&&/^[1-9]\d{2,5}$/.test(String(code)))diagnostic.code=Number(code);
+  if(diagnostic.code===92009||r.status===409)return fail('duplicate');
+  if(r.status===429)return fail('rate_limited','rate_limited');
+  if([401,403].includes(r.status))return fail('permission','refused');
+  if([400,422].includes(r.status))return fail('validation','refused');
+  if([404,405].includes(r.status))return fail('endpoint');
+  if(r.status===408||r.status===504)return fail('timeout');
+  if(r.status>=500)return fail('provider_error');
+  if(![200,201].includes(r.status)||!obj||diagnostic.code)return fail('unexpected');
   if(!sid){
    const next=contentSid(obj.sid);
    if(next&&next!==identity.otp&&String(obj.account_sid).toLowerCase()===identity.account&&matches(d,obj))return {outcome:'created',sid:next};
-  }else if(obj.name===d.form.name&&['UTILITY','MARKETING'].includes(String(obj.category).toUpperCase())&&
-    ['received','pending','approved','rejected','paused','disabled'].includes(String(obj.status).toLowerCase())&&
-    (!obj.sid||contentSid(obj.sid)===sid)&&(!obj.account_sid||String(obj.account_sid).toLowerCase()===identity.account))return {outcome:'accepted'};
- }catch{/* Provider might have accepted the request. Never log a body or retry here. */}
- return {outcome:'uncertain'};
+  }else if((!('sid' in obj)||contentSid(obj.sid)===sid)&&(!('account_sid' in obj)||String(obj.account_sid).toLowerCase()===identity.account)){
+   const status=approvalState(obj,d);
+   if(status&&status!=='unsubmitted')return {outcome:'accepted',diagnostic:{...diagnostic,kind:'confirmed',status}};
+   if(obj.status==='unsubmitted')return fail('inconclusive');
+  }
+ }catch(e){return fail(e instanceof Error&&['TimeoutError','AbortError'].includes(e.name)?'timeout':'network')}
+ return fail('unexpected');
 }

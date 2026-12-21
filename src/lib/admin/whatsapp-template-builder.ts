@@ -2,10 +2,20 @@ export const languages={en:'English',hi:'Hindi',bn:'Bengali',ar:'Arabic',es:'Spa
 export const kinds={'twilio/text':'Text','whatsapp/card':'Interactive card'};
 export type ButtonSpec={type:'QUICK_REPLY'|'URL'|'PHONE';title:string;target:string};
 export type Form={name:string;language:string;category:'UTILITY'|'MARKETING';kind:keyof typeof kinds;header:string;body:string;footer:string;buttons:ButtonSpec[];fields:{label:string;sample:string}[]};
-export type Draft={id:string;revision:number;form:Form;state:string;sid:string|null;updated:string;created:string;outcome:string;provider:string|null;reason:string|null};
+export const diagnosticText={
+ permission:'Provider access denied. Check Content permissions.',validation:'Provider validation failed. Review the request before retrying.',
+ rate_limited:'Provider rate limit reached. Wait before checking again.',timeout:'Provider timed out. Verify status before retrying.',
+ network:'Connection interrupted. Check provider status.',unexpected:'Unexpected provider response. Verify status.',
+ duplicate:'Already submitted. Check provider status; do not resubmit.',provider_error:'Provider error. Check status before retrying.',
+ endpoint:'Provider route or resource unavailable. Verify the SID and endpoint.',blocked:'Write authorization unavailable.',
+ unsubmitted:'Provider reported no approval submission.',confirmed:'Provider status verified.',inconclusive:'Approval receipt not confirmed. Check provider status.'
+};
+export type Diagnostic={stage:'content'|'approval'|'check';kind:keyof typeof diagnosticText;http?:number;code?:number;request?:string;status?:string};
+export type SubmissionEvent={revision:number;state:string;outcome:string;at:string;diagnostic:Diagnostic|null};
+export type Draft={id:string;revision:number;form:Form;state:string;sid:string|null;updated:string;created:string;outcome:string;provider:string|null;reason:string|null;history?:SubmissionEvent[];retryEligible?:boolean;diagnostic?:Diagnostic};
 export const blank=():Form=>({name:'',language:'en',category:'UTILITY',kind:'twilio/text',header:'',body:'',footer:'',buttons:[],fields:[]});
 export const editable=(d:Draft)=>['draft','create_failed'].includes(d.state);
-export const workflow:Record<string,string>={draft:'Local draft',creating:'Creation in progress',create_failed:'Creation failed',create_unknown:'Creation unconfirmed',created:'Content created',approving:'Submission in progress',approval_failed:'Submission failed',approval_unknown:'Approval unconfirmed',submitted:'Submitted'};
+export const workflow:Record<string,string>={draft:'Local draft',creating:'Creation in progress',create_failed:'Content creation failed',create_unknown:'Content creation requires verification',created:'Content created — approval not submitted',approving:'Approval submission in progress',approval_failed:'Approval submission failed',approval_unknown:'Approval submission requires verification',submitted:'Approval request recorded',deleted:'Draft deleted'};
 const record=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v);
 const str=(v:unknown,max:number)=>typeof v==='string'&&v.length<=max&&!v.includes('\0');
 // Incomplete copy is allowed in a draft, but never arbitrary provider payloads.

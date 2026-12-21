@@ -40,7 +40,10 @@ try{
    if(url.pathname!=='/api/welmity-whatsapp-templates')return route.abort();
    if(route.request().headers()['x-welmity-action']==='draft'){
     const b=route.request().postDataJSON();if(b.action==='submit')writes++;
-    drafts=[{...drafts[0],...b,id:'demo',created:now,updated:now,state:b.action==='submit'?'submitted':'draft',revision:(b.revision||0)+1,outcome:'saved'}];
+    const recovery=b.action==='reconcile'||b.action==='submit';
+    const retryEligible=b.action==='reconcile';
+    drafts=[{...drafts[0],...b,id:'demo',created:now,updated:now,state:retryEligible?'created':recovery?'approval_unknown':'draft',revision:(b.revision||0)+1,outcome:retryEligible?'retryable':recovery?'uncertain':'saved',retryEligible,
+     ...(recovery&&{sid:'HX'+'3'.repeat(32),history:[{revision:5,at:now,state:'approval_unknown',outcome:'uncertain',diagnostic:{stage:'approval',kind:'timeout',http:504}}]})}];
     return route.fulfill({json:{draft:drafts[0]}});
    }
    if(route.request().method()==='POST'){sync++;return route.fulfill({json:{ok:true}})}
@@ -80,6 +83,10 @@ try{
   await dlg.getByText('Save Draft').click();await dlg.getByText('Review & Submit').click();await shot('review');assert.equal(writes,0);
   await dlg.getByText('Back',{exact:true}).click();await dlg.getByLabel('Close editor').click();await page.getByText('Edit draft',{exact:true}).waitFor();await shot('drafts');
   await page.getByText('Edit draft',{exact:true}).click();await dlg.getByText('Review & Submit').click();await dlg.getByText('Submit for WhatsApp Approval').click();await dlg.waitFor({state:'detached'});assert.equal(writes,1);
+  await page.getByText('View submission history').click();await page.getByText('HTTP 504').waitFor();
+  assert.equal(await page.getByText('Retry approval',{exact:true}).count(),0);await shot('verification');
+  await page.getByText('Check provider status',{exact:true}).click();await page.getByText('Retry approval',{exact:true}).click();
+  await dlg.getByText('Review & Submit').click();await dlg.getByText(/Reuse HX/).waitFor();assert.equal(writes,1);await shot('reuse');
   assert.deepEqual(errors,[]);await page.close();
  }
  console.log('PASS: desktop/mobile manager, pagination, filtering, sync, drawer, preview, keyboard dismissal. Screenshots:',out);

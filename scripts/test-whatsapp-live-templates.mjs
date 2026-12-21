@@ -60,6 +60,7 @@ try{
   ${ops.slice(0,ops.indexOf('-- Only called after signature'))}
   update welmity_admin.whatsapp_live_release_control set master_enabled=false,template_enabled=false,daily_limit=44;`);
  await pool.query(sql('20261221020000_welmity_whatsapp_template_control.sql'));
+ await pool.query(sql('20261221050000_welmity_whatsapp_approval_recovery.sql'));
  globalThis.qaTransaction=async fn=>{
   const c=await pool.connect();try{await c.query('begin;set local role welmity_admin_runtime');const value=await fn(c);await c.query('commit');return value}
   catch(e){await c.query('rollback');throw e}finally{c.release()}

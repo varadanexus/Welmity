@@ -1,6 +1,6 @@
 import type {PoolClient} from 'pg';
 import {transaction} from '../admin/db';
-import {content,editable,isForm,issues,type Draft} from '../admin/whatsapp-template-builder';
+import {content,editable,isForm,issues,type Draft,type Diagnostic} from '../admin/whatsapp-template-builder';
 import {catalogueIdentity} from './whatsapp-content-api';
 import {inspectSubmission,providerWrite,verifyBinding,templateControl} from './whatsapp-template-submission';
 
@@ -9,10 +9,15 @@ export class DraftError extends Error{}
 function stop(reason:string):never{throw new DraftError(reason)}
 const columns='id,revision,form,state,content_sid as sid,created_at as created,updated_at as updated,outcome';
 const table='welmity_admin.whatsapp_template_drafts';
+const evidence=`(select jsonb_agg(to_jsonb(h) order by h.revision desc) from
+ (select revision,state,outcome,recorded_at as at,diagnostic from welmity_admin.whatsapp_template_submission_events
+ where draft_id=d.id order by revision desc limit 30) h) as history,
+ (d.state='created' and d.outcome='retryable' and d.updated_at>clock_timestamp()-interval '10 minutes') as "retryEligible",
+ (d.updated_at<=clock_timestamp()-interval '90 seconds') as settled`;
 export async function drafts(c:PoolClient){
  const {binding,otp}=catalogueIdentity();
  const rows=await c.query(`select d.*,v.snapshot->>'status' as provider,v.snapshot->>'reason' as reason,t.seen_at as observed
- from (select ${columns} from ${table} where binding=$1 and state<>'deleted') d
+ from (select ${columns},${evidence} from ${table} d where binding=$1 and state<>'deleted') d
  left join welmity_admin.whatsapp_live_templates t on t.binding=$1 and t.content_sid=d.sid and t.content_sid<>$2
  left join welmity_admin.whatsapp_live_template_versions v on v.template_id=t.id and v.revision=t.revision and v.snapshot->>'isolated'='false'
  order by d.updated desc`,[binding,otp]);
@@ -28,22 +33,34 @@ export async function changeDraft(auth:Auth,b:Record<string,unknown>){
  if(save&&b.id===undefined)return run(async(c,user)=>(await c.query(`insert into ${table}(binding,owner_id,form) values($1,$2,$3) returning ${columns}`,[binding,user,b.form])).rows[0]);
  if(typeof b.id!=='string'||!/^([a-f0-9]{8}-)([a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(b.id)||!Number.isSafeInteger(b.revision))stop('invalid');
  const current=await run(async c=>{
-  const row=(await c.query(`select ${columns} from ${table} where id=$1 and revision=$2 and binding=$3 and state<>'deleted'`,[b.id,b.revision,binding])).rows[0] as Draft;
+  const row=(await c.query(`select ${columns},${evidence} from ${table} d where id=$1 and revision=$2 and binding=$3 and state<>'deleted'`,[b.id,b.revision,binding])).rows[0] as Draft & {settled:boolean};
   if(!row)stop('conflict');return row;
  });
  // Every transition is fenced by the revision captured by the caller or preceding transaction.
- const move=(d:Draft,state:string,outcome:string,sid=d.sid)=>run(async c=>{
+ const move=(d:Draft,state:string,outcome:string,sid=d.sid,diagnostic?:Diagnostic)=>run(async c=>{
+  if(diagnostic)await c.query(`select set_config('welmity.template_diagnostic',$1,true)`,[JSON.stringify(diagnostic)]);
   const r=await c.query(`update ${table} set state=$4,outcome=$5,content_sid=$6,form=coalesce($7::jsonb,form)
    where binding=$1 and id=$2 and revision=$3 returning ${columns}`,[binding,d.id,d.revision,state,outcome,sid,save?b.form:null]);
-  if(!r.rowCount)stop('conflict');return r.rows[0] as Draft;
+  if(!r.rowCount)stop('conflict');return {...r.rows[0],diagnostic} as Draft;
  });
  if(save||action==='delete'){
   if(!editable(current)||(!save&&b.confirm!==true))stop('locked');
   return save?move(current,'draft','saved'):move(current,'deleted','deleted');
  }
  if(!isForm(current.form)||issues(current.form).length)stop('invalid');
+ const inspect=async(sid:string)=>{
+  const status=await inspectSubmission(current,sid);
+  if(!status)stop('unresolved');
+  if(status!=='unsubmitted')return move(current,'submitted','reconciled',sid,{stage:'check',kind:'confirmed',status});
+  // Negative evidence cannot override a prior duplicate or a positive catalogue observation.
+  if(current.history?.some(e=>e.diagnostic?.kind==='duplicate')||await run(async c=>(await c.query(`select 1
+   from welmity_admin.whatsapp_live_templates t join welmity_admin.whatsapp_live_template_versions v on v.template_id=t.id
+   where t.binding=$1 and (t.content_sid=$2 or v.snapshot->>'whatsappName'=$3)
+   and v.snapshot->>'status' not in ('unknown','unsubmitted') limit 1`,[binding,sid,current.form.name])).rowCount))stop('contradiction');
+  return null;
+ };
  if(action==='reconcile'){
-  if(['creating','approving'].includes(current.state)&&Date.now()-new Date(current.updated).getTime()<90000)stop('busy');
+  if(['creating','approving'].includes(current.state)&&!current.settled)stop('busy');
   if(!['creating','create_unknown','approving','approval_unknown','created','approval_failed'].includes(current.state))stop('locked');
   let sid=current.sid;
   if(!sid){
@@ -53,20 +70,28 @@ export async function changeDraft(auth:Auth,b:Record<string,unknown>){
     [binding,content(current.form,current.id).friendly_name,otp])).rows);
    if(candidates.length!==1)stop('unresolved');sid=String(candidates[0].content_sid);
   }
-  const result=await inspectSubmission(current,sid);
-  if(result==='submitted')return move(current,'submitted','reconciled',sid);
-  if(result==='unsubmitted'&&!current.sid)return move(current,'created','reconciled',sid);
-  stop('unresolved');
+  const existing=await inspect(sid);if(existing)return existing;
+  const proof:Diagnostic={stage:'check',kind:'unsubmitted'};
+  if(['approval_unknown','approving'].includes(current.state)){
+   if(!current.settled)stop('busy');
+   if(current.outcome!=='reconciled')return move(current,'approval_unknown','reconciled',sid,proof);
+  }
+  return move(current,'created','retryable',sid,proof);
  }
  if(action!=='submit'||b.confirm!==true||b.name!==current.form.name)stop('confirmation');
  // Fresh owner transaction per admission. Never use catalogue snapshots or the browser's state.
- const authorized=()=>run(async c=>{
+ const authorized=(reservation?:Draft)=>run(async c=>{
+  if(reservation){
+   const held=await c.query(`select 1 from ${table} where binding=$1 and id=$2 and revision=$3 and state=$4
+    and updated_at>clock_timestamp()-interval '30 seconds'`,[binding,reservation.id,reservation.revision,reservation.state]);
+   if(!held.rowCount)return false;
+  }
   const gate=await templateControl(c).catch(()=>null);
   return gate?.application===true&&gate.infrastructure===true;
  });
  if(!await authorized())stop('disabled');
- if(!editable(current)&&!['created','approval_failed'].includes(current.state))stop('locked');
- let d=current;
+ if(!editable(current)&&!current.retryEligible)stop('locked');
+ let d:Draft=current;
  if(!d.sid){
   const duplicate=await run(async c=>(await c.query(`select 1 from welmity_admin.whatsapp_live_templates t
     join welmity_admin.whatsapp_live_template_versions v on v.template_id=t.id and v.revision=t.revision
@@ -74,17 +99,15 @@ export async function changeDraft(auth:Auth,b:Record<string,unknown>){
   if(duplicate)stop('duplicate');
   if(!await verifyBinding())stop('identity');
   d=await move(d,'creating','reserved');
-  const result=await providerWrite(d,authorized);
-  if(!result.sid)return move(d,result.outcome==='uncertain'?'create_unknown':'create_failed',result.outcome);
+  const result=await providerWrite(d,()=>authorized(d));
+  if(!result.sid)return move(d,result.outcome==='uncertain'?'create_unknown':'create_failed',result.outcome,null,result.diagnostic);
   d=await move(d,'created','created',result.sid);
  }else{
-  const status=await inspectSubmission(d,d.sid);
-  if(status==='submitted')return move(d,'submitted','reconciled');
-  if(status!=='unsubmitted')stop('unresolved');
+  const existing=await inspect(d.sid);if(existing)return existing;
  }
  // Keep the committed SID and resumable state if access changed during creation or inspection.
  if(!await authorized())stop('disabled');
  d=await move(d,'approving','reserved');
- const result=await providerWrite(d,authorized);
- return move(d,result.outcome==='accepted'?'submitted':result.outcome==='uncertain'?'approval_unknown':'approval_failed',result.outcome);
+ const result=await providerWrite(d,()=>authorized(d));
+ return move(d,result.outcome==='accepted'?'submitted':result.outcome==='uncertain'?'approval_unknown':'approval_failed',result.outcome,d.sid,result.diagnostic);
 }
