@@ -11,7 +11,8 @@ export class DefiniteMediaRejection extends Error {
 
 function env(name:string){const v=process.env[name]?.trim();if(!v)throw Error(`Missing configuration: ${name}`);return v;}
 function sid(name:string,prefix:string){const v=env(name);if(!new RegExp(`^${prefix}[a-fA-F0-9]{32}$`).test(v))throw Error(`Invalid configuration: ${name}`);return v;}
-export async function sendLiveOperationalTemplate(to:string,contentSid:string,requestId:string,proof:string){
+export class TemplateRejection extends Error{}
+export async function sendLiveOperationalTemplate(to:string,contentSid:string,requestId:string,proof:string,variables?:Record<string,string>){
  if(process.env.WELMITY_WHATSAPP_ENABLED!=='true')throw Error('WhatsApp delivery disabled.');
  if(!/^\+[1-9]\d{7,14}$/.test(to))throw Error('Invalid recipient.');
  if(!/^HX[0-9a-fA-F]{32}$/.test(contentSid))throw Error('Invalid Content SID.');
@@ -25,12 +26,18 @@ export async function sendLiveOperationalTemplate(to:string,contentSid:string,re
    StatusCallback:correlatedStatusUrl(requestId,proof),
    ContentRetention:'discard'
  });
+ if(variables){
+  if(process.env.WELMITY_TWILIO_MESSAGING_SERVICE_SID?.trim())body.set('MessagingServiceSid',sid('WELMITY_TWILIO_MESSAGING_SERVICE_SID','MG'));
+  if(Object.keys(variables).length)body.set('ContentVariables',JSON.stringify(variables));
+ }
  const auth='Basic '+Buffer.from(`${key}:${secret}`).toString('base64');
  const r=await fetch(`https://api.twilio.com/2010-04-01/Accounts/${account}/Messages.json`,{
    method:'POST',headers:{Authorization:auth,'Content-Type':'application/x-www-form-urlencoded'},
    body,redirect:'error',cache:'no-store',signal:AbortSignal.timeout(12000)
  });
- const data=await r.json().catch(()=>null);
+ const data=variables?await boundedBytes(new Response(r.body,{headers:r.headers}),65536).then(bytes=>JSON.parse(bytes.toString())).catch(()=>null):await r.json().catch(()=>null);
+ if(variables&&!data?.sid&&data?.status===r.status&&Number.isInteger(data.code)&&[400,401,403,422,429].includes(r.status))
+  throw new TemplateRejection(r.status===429?'rate_limited':'rejected');
  if(!r.ok)throw Error(`Twilio rejected live dispatch (HTTP ${r.status}).`);
  const msid=String(data?.sid??''),status=String(data?.status??'');
  if(!/^(SM|MM)[0-9a-fA-F]{32}$/.test(msid)||!['accepted','queued','sending','sent','delivered','read'].includes(status))

@@ -15,7 +15,10 @@ import {
  openCustomerProfile
 } from '../../../lib/server/whatsapp-customer-profile-crypto';
 import {NextRequest,NextResponse} from 'next/server';
-import {randomBytes} from 'node:crypto';
+import {randomBytes,createHmac,randomUUID} from 'node:crypto';
+import {choices,confirmProvider,deny,MessagingError} from '../../../lib/server/whatsapp-template-access';
+import {personalize} from '../../../lib/admin/whatsapp-template-messaging';
+import {TemplateRejection} from '../../../lib/server/whatsapp-live-transport';
 import {transaction,adminOrigin} from '../../../lib/admin/db';
 import {sha} from '../../../lib/admin/security';
 import {sealLivePhone,openLivePhone,livePhoneDigest,liveRecipientKeyFingerprint} from '../../../lib/admin/whatsapp-live-recipient-crypto';
@@ -348,7 +351,7 @@ async function readLiveInbox(r:NextRequest){
        exists(select from welmity_admin.wa_context x where x.message_id=m.id and x.forwarded) as forwarded,`:''}
      m.dispatch_request_id,m.body_ciphertext,case when m.created_at<=now()-make_interval(days=>$2) then now() else m.content_removed_at end as content_removed_at,
       m.key_fingerprint,m.occurred_at,coalesce((${inboxUnread}),false) as unread,
-     d.outcome,d.provider_status,
+     d.outcome,d.provider_status,d.message_type,
      case when u.id is null then null when d.provider_message_sid is not null then 'linked' when d.outcome in ('reserved','uncertain') then 'ambiguous' else u.submission end as submission
      from welmity_admin.whatsapp_live_messages m
       join welmity_admin.whatsapp_live_conversations c on c.id=m.conversation_id
@@ -387,7 +390,7 @@ async function readLiveInbox(r:NextRequest){
      contentAvailable:text!==null,
      contentRemoved:m.content_removed_at!==null,
      occurredAt:m.occurred_at,
-     outcome:m.outcome,
+     outcome:m.outcome,template:m.message_type==='template',
       dispatchRequestId:m.dispatch_request_id,
      providerStatus:m.provider_status,
      submission:m.submission
@@ -929,6 +932,91 @@ async function acknowledgeInbox(r:NextRequest,b:Record<string,unknown>){
  }
 }
 
+// The review is ephemeral. The shared ledger request ID is the durable one-use fence.
+async function dynamicTemplate(r:NextRequest,b:Record<string,unknown>){
+ const {conversationId,recipientId,templateId}=b;
+ const listing=b.action==='template_options',send=b.action==='template_send';
+ const allowed=['action','conversationId','recipientId',...(!listing?['templateId','version','revision','values']:[]),...(send?['ticket','requestId','expires','confirm']:[])];
+ if(Object.keys(b).some(k=>!allowed.includes(k))||!uuid(conversationId)||!uuid(recipientId)||(!listing&&!uuid(templateId)))deny('Invalid template request.');
+ const requestId=send?b.requestId:randomUUID(),expires=send?b.expires:Date.now()+300000;
+ if(!uuid(requestId)||typeof expires!=='number'||!Number.isSafeInteger(expires)||(send&&b.confirm!==true))deny('Review and confirm the template first.');
+ const lock=async(c:PoolClient)=>{
+  await c.query('select pg_advisory_xact_lock(28410,77)');
+  await c.query('select id from welmity_admin.whatsapp_live_recipients where id=$1 for update',[recipientId]);
+  await c.query('select id from welmity_admin.whatsapp_live_templates where id=$1 for share',[templateId]);
+ };
+ async function context(c:PoolClient,stage:'options'|'review'|'reserve'|'handoff'){
+  const owner=await actor(c,r);
+  if(stage==='reserve'||stage==='handoff')await lock(c);
+  if(send&&stage!=='handoff'&&(await c.query('select 1 from welmity_admin.whatsapp_live_dispatch where request_id=$1',[requestId])).rowCount)
+   deny('Dispatch request already recorded. Check its status before retrying.');
+  const {features,control}=await readRelease(c);
+  if(!features.template.effective)deny(features.template.reasons.join(' '));
+  const row=(await c.query(`select r.id recipient_id,r.phone_digest,r.phone_ciphertext,r.phone_suffix,r.key_fingerprint,r.revision,
+   r.details_ciphertext,r.directory_key,p.profile_ciphertext,p.key_fingerprint as profile_key,
+   (select count(*)::int from welmity_admin.whatsapp_live_dispatch where recipient_id=r.id and request_id<>$3) as epoch,
+   exists(select from welmity_admin.whatsapp_live_dispatch where recipient_id=r.id and request_id<>$3 and outcome in ('reserved','uncertain')) pending,
+   (select count(*)::int from welmity_admin.whatsapp_live_dispatch where dispatch_day=(now() at time zone 'Asia/Kolkata')::date and request_id<>$3) daily,
+   (select count(*)::int from welmity_admin.whatsapp_live_dispatch where recipient_id=r.id and dispatch_day=(now() at time zone 'Asia/Kolkata')::date and request_id<>$3) personal
+   from welmity_admin.whatsapp_live_recipients r join welmity_admin.whatsapp_live_conversations v on v.recipient_id=r.id
+   left join welmity_admin.whatsapp_live_customer_profiles p on p.recipient_id=r.id
+   where v.id=$1 and r.id=$2 and not r.archived and r.consent_state='granted' and v.status<>'archived'
+   and exists(select from welmity_admin.whatsapp_live_inbox_control where singleton and enabled)`,[conversationId,recipientId,requestId])).rows[0];
+  if(!row)deny('Active saved recipient and granted consent required.');
+  if(row.pending)deny('Resolve the pending dispatch first.');
+  const phone=verifiedNumber(row),name=(await contactInfo(c,row)).displayName;
+  const {budget}=await liveAccounting(c);
+  const restriction=dailyRestrictions(control,row.daily,row.personal)[0]??budgetRestriction(stage==='handoff'&&budget.used!=null?{...budget,used:budget.used-(budget.template??0)}:budget,control.budget_enabled,'template');
+  if(restriction)deny(restriction);
+  const recipient={name,phone:'•••• '+row.phone_suffix,consent:'Granted',price:budget.template};
+  const scope=[owner,conversationId,recipientId,row.revision,row.phone_digest,row.epoch,recipient,control,budget.month,budget.revision,process.env.WELMITY_WHATSAPP_FROM,process.env.WELMITY_TWILIO_MESSAGING_SERVICE_SID];
+  return {recipient,scope,phone,owner};
+ }
+ if(listing)return out(await transaction(async c=>{
+  const {recipient}=await context(c,'options');
+  return {ok:true,...recipient,items:(await choices(c)).map(row=>row.item)};
+ }));
+ const prepare=async(c:PoolClient,stage:'review'|'reserve'|'handoff')=>{
+  const ctx=await context(c,stage),entry=(await choices(c,String(templateId)))[0];
+  if(!entry||entry.item.revision!==b.revision||entry.item.version!==b.version||!entry.item.enabled||entry.item.reason)deny('Template unavailable or changed. Open the picker again.');
+  const payload=personalize(entry.item.body,entry.item.fields,b.values);
+  if(!payload)deny('Resolve every template variable and check the message length.');
+  const ticket=createHmac('sha256',process.env.WELMITY_WHATSAPP_INBOX_KEY!).update(JSON.stringify(['template/v1',requestId,expires,...ctx.scope,entry.binding,entry.sid,templateId,b.revision,b.version,payload])).digest('hex');
+  if(send&&(Date.now()>Number(expires)||ticket!==b.ticket))deny('Review expired or details changed. Review again.');
+  return {...ctx,entry,payload,ticket};
+ };
+ const review=await transaction(c=>prepare(c,'review'));
+ if(!send)return out({ok:true,requestId,expires,ticket:review.ticket,rendered:review.payload.rendered,...review.recipient});
+ await confirmProvider(review.entry);
+ const verifiedAt=Date.now(),correlation=newDispatchCorrelation();
+ correlatedStatusUrl(requestId,correlation.value);
+ await transaction(async c=>{
+  const {entry,payload,owner,recipient}=await prepare(c,'reserve');
+  if(Date.now()-verifiedAt>15000)deny('Provider check expired. Review again.');
+  const sealed=sealInboxText(requestId,payload.rendered,'outbound');
+  await c.query("select welmity_admin.whatsapp_live_budget_check('template')");
+  await c.query(`insert into welmity_admin.whatsapp_live_dispatch(request_id,recipient_id,purpose,content_sid,template_revision,created_by,
+   message_type,callback_correlation_digest,approved_template_id,grant_version,template_estimate)
+   values($1,$2,'approved_template',$3,$4,$5,'template',$6,$7,$8,$9)`,[requestId,recipientId,entry.sid,b.revision,owner,correlation.digest,templateId,b.version,recipient.price]);
+  await c.query('select welmity_admin.whatsapp_live_store_outbound($1,$2,$3)',[requestId,sealed.ciphertext,sealed.fingerprint]);
+ });
+ let started=false,result=null,reason:'rate_limited'|'rejected'|undefined;
+ try{
+  const handoff=await transaction(async c=>{
+   const {entry,phone,payload,owner}=await prepare(c,'handoff');
+   const held=await c.query(`select 1 from welmity_admin.whatsapp_live_dispatch where request_id=$1 and outcome='reserved' and created_by=$2
+    and recipient_id=$3 and approved_template_id=$4 and callback_correlation_digest=$5 for update`,[requestId,owner,recipientId,templateId,correlation.digest]);
+   if(!held.rowCount||Date.now()-verifiedAt>15000)deny('Reservation changed.');
+   started=true;
+   const pending=sendLiveOperationalTemplate(phone,entry.sid,requestId,correlation.value,payload.variables);
+   void pending.catch(()=>{});return {pending};
+  });
+  result=await handoff.pending;
+ }catch(e){if(e instanceof TemplateRejection)reason=e.message==='rate_limited'?'rate_limited':'rejected'}
+ const final=await finalizeCorrelatedDispatch(r,requestId,result,!started,false,reason);
+ return out({ok:true,requestId,outcome:final.outcome,status:final.provider_status,reason:final.outcome==='failed'?reason:undefined});
+}
+
 async function finalizeCorrelatedDispatch(r:NextRequest,requestId:string,result:{messageSid:string;status:string}|null,blocked:boolean,media=false,rejection?:'rate_limited'|'rejected'){
  return transaction(async c=>{
   await actor(c,r);
@@ -980,6 +1068,7 @@ export async function POST(r:NextRequest){
   if(b.action==='review_dispatch')return await saveDispatchReview(r,b);
   if(b.action==='save_budget')return await saveLiveBudget(r,b);
   if(b.action==='plan_retention')return await planLiveRetention(r,b);
+  if(b.action==='template_options'||b.action==='template_review'||b.action==='template_send')return await dynamicTemplate(r,b);
   if(b.action==='save_controls')return await saveOperations(r,b);
   if(b.action==='lifecycle')return await lifecycle(r,b);
   if(b.action==='cleanup_outbound_upload')return out({ok:true,result:await cleanupOutbound(c=>actor(c,r),true)});
@@ -1486,6 +1575,7 @@ if(b.action==='enroll'){
 }
 
 function error(e:unknown){
+ if(e instanceof MessagingError)return out({error:e.message},409);
  if(e instanceof RequestError)return out({error:e.message},e.status);
  const code=e&&typeof e==='object'&&'code' in e?e.code:null;
  if(code==='23505'&&e&&typeof e==='object'&&'constraint' in e&&e.constraint==='whatsapp_live_dispatch_one_unresolved')return out({error:'Unresolved dispatch exists. Reconcile before sending again.'},409);

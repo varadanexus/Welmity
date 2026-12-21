@@ -5,6 +5,7 @@ import {AttachmentCards,type Attachment} from './whatsapp-attachment-cards';
 import {Fragment,useEffect,useLayoutEffect,useState,useRef} from 'react';
 import Link from 'next/link';
 import CommandIcon from './command-icons';
+import {TemplatePicker} from './whatsapp-template-picker';
 import {whatsappPageHref} from '../../lib/admin/whatsapp-pages';
 import {InboxReadError,startInboxPolling} from '../../lib/admin/inbox-polling';
 import {createInboxAcknowledgements} from '../../lib/admin/inbox-acknowledgements';
@@ -40,6 +41,7 @@ type Conversation={
 };
 
 type Message={
+ template?:boolean;
  starred?:boolean;replyTo?:string;forwarded?:boolean;
  id:string;
  direction:'inbound'|'outbound';
@@ -718,6 +720,7 @@ export default function WhatsAppLiveInbox(){
         {m.contentAvailable&&m.replyTo&&<blockquote><CommandIcon name="wa-reply" size={15}/> {list.find(x=>x.id===m.replyTo)?.text?.slice(0,100)||'Original unavailable on this page'}</blockquote>}
         {m.contentAvailable&&m.forwarded&&<small>Forwarded</small>}
         {picked&&<input className="wl-check" type="checkbox" aria-label="Select message" checked={picked.includes(m.id)} onChange={()=>pick(toggleId(picked,m.id))}/>}
+         {m.template&&<small>Template</small>}
          {!(m.direction==='outbound'&&m.attachments?.length&&m.contentAvailable&&!m.text?.trim())&&<p>{m.contentAvailable?highlight(m.text,finder?q:''):m.contentRemoved===true?'Content removed under retention policy.':'Message content unavailable.'}</p>}
          <AttachmentCards items={m.attachments} conversationId={m.direction==='outbound'?current.id:undefined} disabled={!!error||loading||sending||managing||profileActive} previewBlocked={!!error}/>
         <footer>
@@ -752,6 +755,9 @@ export default function WhatsAppLiveInbox(){
         disabled={sending}
         onClick={()=>setMode('template')}>
         Approved template
+       </button>
+       <button className="wtp-open" type="button" title="Send template" aria-label="Send template" aria-haspopup="dialog" disabled={!canDispatch||sending||uncertain} onClick={()=>show('templates')}>
+        <CommandIcon name="documents-settings" size={17}/>{!windowOpen&&'Choose an approved template'}
        </button>
       </div>
 
@@ -895,6 +901,7 @@ export default function WhatsAppLiveInbox(){
     </div>
    </aside>
   </div>
+  {panel==='templates'&&current?.recipient_id&&!error&&<TemplatePicker key={selected+current.recipient_id} conversationId={selected} recipientId={current.recipient_id} close={()=>show('')} done={s=>{show('');notify(s);refresh()}}/>}
   {data?.advanced&&!error&&<>
    {panel==='new'&&<Sheet title="New conversation" close={()=>show('')}><Picker choose={async c=>{
     const id=c.conversationId||(await post({action:'start_thread',recipientId:c.id,revision:c.revision})).conversationId;

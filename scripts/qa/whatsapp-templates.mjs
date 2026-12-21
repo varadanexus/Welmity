@@ -14,7 +14,7 @@ function add(id,js){bundle+=`\nmodules[${JSON.stringify(id)}]=function(module,ex
 for(const [name,file] of Object.entries({react:'react','react/jsx-runtime':'react-jsx-runtime','react-dom':'react-dom','react-dom/client':'react-dom-client',scheduler:'scheduler'})){
  add(name,readFileSync(path.join(path.dirname(require.resolve(name.split('/')[0])),'cjs',file+'.production.js'),'utf8'));
 }
-for(const file of ['command-icons','whatsapp-live-templates','whatsapp-template-editor','../../lib/admin/whatsapp-template-builder']){
+for(const file of ['command-icons','whatsapp-live-templates','whatsapp-template-editor','../../lib/admin/whatsapp-template-builder','../../lib/admin/whatsapp-template-messaging']){
  const {code}=await swc.transform(source(file+(file.startsWith('.')?'.ts':'.tsx')),{jsc:{target:'es2022',parser:{syntax:'typescript',tsx:true},transform:{react:{runtime:'automatic'}}},module:{type:'commonjs'}});
  add(file.startsWith('.')?file:'./'+file,code);
 }

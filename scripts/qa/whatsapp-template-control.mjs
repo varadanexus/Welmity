@@ -16,7 +16,7 @@ for(const [name,file] of Object.entries({react:'react','react/jsx-runtime':'reac
  add(name,readFileSync(path.join(path.dirname(require.resolve(name.split('/')[0])),'cjs',file+'.production.js'),'utf8'));
 }
 const files=['command-icons','command-home','command-shell','whatsapp-operations','whatsapp-dashboard','whatsapp-live-templates','whatsapp-template-editor'];
-for(const file of [...files,'../../lib/admin/whatsapp-template-builder','../../lib/admin/whatsapp-live-controls','../../lib/admin/whatsapp-pages']){
+for(const file of [...files,'../../lib/admin/whatsapp-template-builder','../../lib/admin/whatsapp-template-messaging','../../lib/admin/whatsapp-live-controls','../../lib/admin/whatsapp-pages']){
  const {code}=await swc.transform(source(file+(file.startsWith('.')?'.ts':'.tsx')),{jsc:{target:'es2022',parser:{syntax:'typescript',tsx:true},transform:{react:{runtime:'automatic'}}},module:{type:'commonjs'}});
  add(file.startsWith('.')?file:'./'+file,code);
 }

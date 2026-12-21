@@ -1,3 +1,6 @@
+.wlt-availability fieldset{display:flex;flex-wrap:wrap;gap:10px;border:1px solid var(--line,#dbe7e9);border-radius:10px;margin:12px 0;padding:12px;min-width:0}
+.wlt-availability label{flex:1 1 145px;min-width:0;font-size:13px}
+.wlt-availability :is(input,select){display:block;box-sizing:border-box;width:100%;padding:9px;border-radius:7px;border:1px solid #bfd5d8;margin-top:5px}
 .wlt .wlt-history{margin-top:9px;overflow-wrap:anywhere;font-size:13px}
 .wlt .wlt-history summary{cursor:pointer;font-weight:600;color:inherit}
 .wlt .wlt-history section{padding:10px 0;border-bottom:1px solid var(--line)}

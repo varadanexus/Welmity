@@ -8,7 +8,8 @@ import {fileURLToPath,pathToFileURL} from 'node:url';
 import {tmpdir} from 'node:os';
 const root=fileURLToPath(new URL('../../',import.meta.url)), base='welmity_whatsapp_qa', tag=randomBytes(6).toString('hex');
 assert.equal(process.platform,'win32','This runner uses Windows process-tree and Docker named-pipe isolation');
-const args=process.argv.slice(2);assert(args.length<=1&&args.every(a=>['--api-only','--limits-only','--baseline','--contacts','--experience'].includes(a)),'Unexpected arguments');
+const args=process.argv.slice(2);assert(args.length<=1&&args.every(a=>['--api-only','--limits-only','--baseline','--contacts','--experience','--messaging'].includes(a)),'Unexpected arguments');
+const messaging=args.includes('--messaging');
 const contacts=args.includes('--contacts');
 const baseline=args.includes('--baseline'), apiOnly=baseline||args.includes('--api-only');
 const dep=process.env.WA_QA_NODE_MODULES;assert(dep&&path.isAbsolute(dep)&&fs.existsSync(path.join(dep,'next/dist/bin/next')),'Set WA_QA_NODE_MODULES to an installed node_modules on the same drive as TEMP');
@@ -21,7 +22,7 @@ const docker=['--host','npipe:////./pipe/docker_engine'];
 const container='supabase_db_welmity-g11-local';
 const systemEnv=Object.fromEntries(Object.entries(process.env).filter(([k])=>/^(path|pathext|systemroot|windir|comspec|temp|tmp|home|userprofile|localappdata|appdata|systemdrive|programfiles.*|programdata)$/i.test(k)));
 const pause=ms=>new Promise(r=>setTimeout(r,ms));
-let port;
+let port,localDb;
 const closed=p=>new Promise((resolve,reject)=>{
  const socket=net.connect(p,'127.0.0.1');socket.once('connect',()=>{socket.destroy();reject(Error('Browser listener still active'));});
  socket.once('error',e=>e.code==='ECONNREFUSED'?resolve():reject(e));
@@ -94,6 +95,31 @@ try{
   check(preMigration===sql(db,snapshotSql),'L11C preserves populated L11B data');
  };
  if(!baseline)applyLifecycle();
+ if(messaging||args.includes('--api-only')){
+  sql(db,'begin;\n'+migrations(['live_templates','template_drafts','template_control','approval_recovery','template_messaging'])+'\ncommit;');
+  if(messaging){
+   // Clock offsets exist only in the disposable Next copy. Exercise the real signed ticket and deadline comparisons.
+   const route=path.join(tmp,'src/app/api/welmity-whatsapp-live/route.ts'),clock=path.join(tmp,'clock.json');
+   fs.writeFileSync(clock,'{}');
+   const src=fs.readFileSync(route,'utf8');
+   const offset=k=>`Number(JSON.parse(require('node:fs').readFileSync(${JSON.stringify(clock)},'utf8')).${k}||0)`;
+   assert(src.includes('Date.now()>Number(expires)')&&src.includes('const verifiedAt=Date.now()'));
+   fs.writeFileSync(route,src.replace('Date.now()>Number(expires)',`Date.now()+${offset('review')}>Number(expires)`).replace('const verifiedAt=Date.now()',`const verifiedAt=Date.now()-${offset('provider')}`));
+  }
+  fakeEnv.WELMITY_TWILIO_WHATSAPP_CONTENT_SID='HX'+'f'.repeat(32);
+  // Loopback-only adapter for Docker Desktop installations with a stalled published port.
+  if(process.env.WA_QA_LOCAL_PIPE==='1'){
+   localDb=net.createServer(socket=>{
+    const child=spawn('docker',[...docker,'exec','-i',container,'nc','127.0.0.1','5432'],{env:systemEnv,windowsHide:true});
+    socket.on('error',()=>socket.destroy()).on('close',()=>child.kill());
+    child.stdin.on('error',()=>socket.destroy());child.on('exit',()=>socket.destroy());
+    socket.pipe(child.stdin);child.stdout.pipe(socket);
+   });
+   await new Promise((resolve,reject)=>localDb.once('error',reject).listen(0,'127.0.0.1',resolve));
+   const localPort=localDb.address().port;
+   fs.writeFileSync(adapter,fs.readFileSync(adapter,'utf8').replace("u.href,ssl:false",`u.href,ssl:false,port:${localPort}`).replace('connectionString:u.href',`connectionString:u.href.replace(':55322/',':${localPort}/')`));
+  }
+ }
  const guard=path.join(tmp,'guard.cjs');
  fs.writeFileSync(guard,`const net=require('node:net'), fs=require('node:fs'),{randomBytes}=require('node:crypto');const connect=net.Socket.prototype.connect;net.Socket.prototype.connect=function(...a){const o=Array.isArray(a[0])?a[0][0]:a[0];const h=typeof o==='object'?o?.host:typeof a[1]==='string'?a[1]:undefined;if(h&&!['localhost','127.0.0.1','::1'].includes(h))throw Error('External socket blocked');return connect.apply(this,a);};const real=global.fetch;global.fetch=async function(input,init){const u=new URL(typeof input==='string'||input instanceof URL?input:input.url);if(['localhost','127.0.0.1'].includes(u.hostname))return real(input,init);if(u.hostname==='api.twilio.com'&&u.pathname.endsWith('/Messages.json')&&init?.method==='POST'){const body=new URLSearchParams(init.body),sid='SM'+randomBytes(16).toString('hex');fs.appendFileSync(${JSON.stringify(path.join(tmp,'provider.jsonl'))},JSON.stringify({callback:body.get('StatusCallback'),sid})+'\\n');if(body.get('Body')==='QA ambiguous')throw Error('Synthetic provider connection closed');return Response.json({sid,status:'queued'},{status:201});}throw Error('External fetch blocked');};`);
  // Synthetic one-page document. No remote bytes or project documents.
@@ -110,6 +136,7 @@ try{
  const {privateKey}=generateKeyPairSync('rsa',{modulusLength:2048,privateKeyEncoding:{type:'pkcs8',format:'pem'},publicKeyEncoding:{type:'spki',format:'pem'}});
  fakeEnv.WELMITY_GDRIVE_SERVICE_ACCOUNT_JSON=JSON.stringify({type:'service_account',client_email:'synthetic@synthetic.iam.gserviceaccount.com',private_key:privateKey});
  fs.appendFileSync(guard,`\nconst mockDrive=require(${JSON.stringify(path.join(root,'scripts/qa/whatsapp-mock-drive.cjs'))})(${JSON.stringify({drive,parent,root:attachmentRoot})});const guardedFetch=global.fetch;global.fetch=async(input,init)=>{const u=new URL(typeof input==='string'||input instanceof URL?input:input.url);if(['oauth2.googleapis.com','www.googleapis.com'].includes(u.hostname))return mockDrive(u,init);if(u.hostname==='api.twilio.com'&&u.pathname.endsWith('/Media/ME'+'a'.repeat(32)))return new Response(Buffer.from(${JSON.stringify(pdf.toString('base64'))},'base64'),{headers:{'content-type':'application/pdf'}});if(u.hostname==='api.twilio.com'&&/\\/Media\\/ME[0-9a-f]{32}$/.test(u.pathname))return new Response(Buffer.from(${JSON.stringify(png.toString('base64'))},'base64'),{headers:{'content-type':'image/png'}});return guardedFetch(input,init);};`);
+ if(messaging)fs.appendFileSync(guard,`\nrequire(${JSON.stringify(path.join(root,'scripts/qa/whatsapp-template-mock.cjs'))})(${JSON.stringify(tmp)});`);
  const log=fs.openSync(path.join(tmp,'next.log'),'w');
  dev=spawn(process.execPath,['node_modules/next/dist/bin/next','dev','-H','127.0.0.1','-p','33172','--webpack'],{cwd:tmp,env:{...systemEnv,...fakeEnv,WELMITY_ADMIN_ORIGIN:origin,QA_DB:`postgresql://${role}:${pass}@127.0.0.1:55322/${db}`,NEXT_TELEMETRY_DISABLED:'1',NODE_OPTIONS:`--require="${guard.replaceAll(String.fromCharCode(92),'/')}"`},stdio:['ignore',log,log],windowsHide:true});
  for(let t=0;t<140;t++){if(dev.exitCode!==null)throw Error('Next exited; see next.log');try{const ready=await fetch(origin+'/admin',{signal:AbortSignal.timeout(1500)});if(ready.ok)break;}catch{}if(t===139)throw Error('Next readiness timeout');await pause(350);}
@@ -182,7 +209,21 @@ try{
  await new Promise((resolve,reject)=>{ws.addEventListener('open',resolve,{once:true});ws.addEventListener('error',reject,{once:true});});
  let id=0;const pending=new Map();
  let confirmations=0,expectedConfirm=false;
- ws.addEventListener('message',e=>{const m=JSON.parse(e.data),r=pending.get(m.id);if(r){pending.delete(m.id);m.error?r.reject(Error(m.error.message)):r.resolve(m.result);}if(m.method==='Page.javascriptDialogOpening'){const accept=expectedConfirm&&m.params.type==='confirm'&&m.params.message.startsWith('Send a real WhatsApp message to +999999998?');expectedConfirm=false;if(accept)confirmations++;void cdp('Page.handleJavaScriptDialog',{accept}).catch(e=>console.error(e.message));}});
+ let decision;
+ const confirmGrant=async(accept,name,revision)=>{
+  const message=`Enable ${name} revision ${revision} for individual Inbox messaging with these fields? This does not send a message.`;
+  decision={message,accept,seen:false};await button('Enable for messaging');assert(decision.seen,'Expected native messaging confirmation');decision=undefined;
+ };
+ ws.addEventListener('message',e=>{
+  const m=JSON.parse(e.data),r=pending.get(m.id);
+  if(r){pending.delete(m.id);m.error?r.reject(Error(m.error.message)):r.resolve(m.result);}
+  if(m.method==='Page.javascriptDialogOpening'){
+   const grant=messaging&&decision&&!decision.seen&&m.params.type==='confirm'&&m.params.message===decision.message;
+   if(grant)decision.seen=true;
+   const accept=grant?decision.accept:expectedConfirm&&m.params.type==='confirm'&&m.params.message.startsWith('Send a real WhatsApp message to +999999998?');
+   expectedConfirm=false;if(accept)confirmations++;void cdp('Page.handleJavaScriptDialog',{accept}).catch(e=>console.error(e.message));
+  }
+ });
  const cdp=(method,params={})=>new Promise((resolve,reject)=>{const n=++id;pending.set(n,{resolve,reject});ws.send(JSON.stringify({id:n,method,params}));setTimeout(()=>{if(pending.delete(n))reject(Error('CDP timeout: '+method));},60000).unref();});
  const js=async expression=>{const r=await cdp('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});if(r.exceptionDetails)throw Error('Browser evaluation: '+expression.slice(0,220));return r.result.value;};
  const wait=async(expr,label=expr)=>{for(let t=0;t<240;t++){try{if(await js(expr))return;}catch{}await pause(300);}throw Error('Browser timeout: '+label+'; state: '+await js('document.body?.innerText?.slice(-1000)').catch(()=>''));};
@@ -193,7 +234,12 @@ try{
  await cdp('Page.enable');await cdp('Network.enable');await cdp('Network.setCookie',{url:origin,name:'welmity_admin_session',value:cookie,httpOnly:true,sameSite:'Lax'});
  const viewport=(width,height)=>cdp('Emulation.setDeviceMetricsOverride',{width,height,deviceScaleFactor:1,mobile:false});
  await viewport(1440,1024);
- if(args.includes('--experience')){
+ if(messaging){
+  const {acceptMessaging}=await import('./whatsapp-template-messaging.mjs');
+  const manager=(action,b)=>fetch(origin+'/api/welmity-whatsapp-templates',{method:action?'POST':'GET',headers:{connection:'close',cookie:'welmity_admin_session='+cookie,origin,'content-type':'application/json','x-welmity-action':action||''},body:JSON.stringify(b)});
+  await acceptMessaging({api,manager,check,db,sql,owner,rec,convo,cdp,js,wait,click,button,wa,viewport,text,pause,screenshots,tmp,phone,account,auth,sender,origin,twilioSignature,confirmGrant,png});
+  complete='TEMPLATE_MESSAGING_QA_COMPLETE';
+ }else if(args.includes('--experience')){
   const {acceptExperience}=await import('./whatsapp-experience.mjs');
   await acceptExperience({api,check,db,sql,owner,rec,convo,cdp,js,wait,click,button,wa,viewport,text,pause,screenshots,png,pdf,phone,account,auth,sender,origin,twilioSignature});
   complete='EXPERIENCE_QA_COMPLETE';
@@ -288,6 +334,7 @@ try{
  }
 }catch(e){console.error(e);process.exitCode=1;}
 finally{
+ localDb?.close();
  ws?.close(); for(const p of [edge,dev])if(p?.pid)spawnSync('taskkill',['/PID',String(p.pid),'/T','/F'],{windowsHide:true});
  try{if(created)sql('postgres',`drop database ${db} with (force);`);if(roleCreated)sql('postgres',`drop role ${role};`);if(created){assert.equal(sql('postgres',`select (not exists(select 1 from pg_database where datname=${q(db)}) and not exists(select 1 from pg_roles where rolname=${q(role)}))::text;`),'true');console.log('Disposable browser database and login removed');}if(dev||edge){for(let i=0;;i++){try{await portFree(33172);if(port)await closed(port);break;}catch(e){if(i>=30)throw e;await pause(250);}}}if(complete&&!process.exitCode)console.log(complete);}catch(e){console.error('Cleanup failed for '+db+' / '+role+': '+e.message);process.exitCode=1;}
 }

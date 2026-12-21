@@ -4,9 +4,10 @@ import Icon from './command-icons';
 import Editor,{Preview,WriteNotice,type Change,type Gate} from './whatsapp-template-editor';
 import {blank,diagnosticText,editable,fieldsForBody,issues,languages,workflow,type Draft,type Form} from '../../lib/admin/whatsapp-template-builder';
 import './whatsapp-live-templates.css';
+import {fieldTypes,type Choice,type InputField} from '../../lib/admin/whatsapp-template-messaging';
 
 type Component={kind:string;supported:boolean;header:string;body:string;footer:string;media:number;mediaKind?:string;buttons:{title:string;type:string}[]};
-type Template={id:string;sid:string;name:string;whatsappName:string;status:string;category:string;language:string;kinds:string[];purpose:string|null;seen:string;revision:number;missing:boolean;
+type Template={messaging?:Choice;id:string;sid:string;name:string;whatsappName:string;status:string;category:string;language:string;kinds:string[];purpose:string|null;seen:string;revision:number;missing:boolean;
  mediaKind?:string;detail:{variables:string[];components:Component[];reason:string;approvedType:string;created:string;updated:string}|null};
 type Catalogue={items:Template[];success:string|null;events:{outcome:string;started:string;finished:string;records:number|null}[];history:{revision:number;recorded:string;status:string;category:string}[]};
 const endpoint='/api/welmity-whatsapp-templates';
@@ -50,6 +51,26 @@ function Copy({sid}:{sid:string}){
  const [msg,say]=useState('Copy Content SID');
  return <button onClick={async()=>{try{await navigator.clipboard.writeText(sid);say('Copied')}catch{say(sid)}}}>{msg}</button>;
 }
+function Availability({item,done}:{item:Choice;done:()=>void}){
+ const [fields,set]=useState(item.fields),[busy,lock]=useState(false),[error,fail]=useState('');
+ function change(i:number,v:Partial<InputField>){set(fields.map((f,j)=>i===j?{...f,...v}:f))}
+ async function save(enabled:boolean){
+  if(enabled&&!confirm(`Enable ${item.name} revision ${item.revision} for individual Inbox messaging with these fields? This does not send a message.`))return;
+  lock(true);fail('');
+  try{
+   const response=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json','X-Welmity-Action':'messaging'},body:JSON.stringify({id:item.id,revision:item.revision,version:item.version,enabled,confirm:enabled,fields})});
+   if(!response.ok)throw Error((await response.json()).error);done();
+  }catch(e){fail((e as Error).message);lock(false)}
+ }
+ return <section className="wlt-availability"><h3>{item.enabled?'Enabled':'Disabled'} for messaging</h3>
+  <p>{item.reason||'Local Inbox permission only. Operational mappings and provider approval are separate.'}</p>
+  {!item.reason&&fields.map((f,i)=><fieldset key={f.key} disabled={busy}><legend>{`{{${f.key}}}`}</legend>
+   <label>Field label<input value={f.label} maxLength={80} onChange={e=>change(i,{label:e.target.value})}/></label>
+   <label>Input type<select value={f.type} onChange={e=>change(i,{type:e.target.value as InputField['type']})}>{Object.entries(fieldTypes).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></label></fieldset>)}
+  {error&&<p role="alert">{error}</p>}
+  <div className="wlt-actions">{!item.reason&&<button disabled={busy||fields.some(f=>!f.label.trim())} onClick={()=>save(true)}>{item.enabled?'Confirm field changes':'Enable for messaging'}</button>}
+  {item.enabled&&<button disabled={busy} onClick={()=>save(false)}>Disable for messaging</button>}</div></section>;
+}
 function Details({id,close,start,edit}:{id:string;close:()=>void;start:string;edit:(f:Form)=>void}){
  const [tab,select]=useState(start);
  const dialog=useRef<HTMLDialogElement>(null);
@@ -66,7 +87,8 @@ function Details({id,close,start,edit}:{id:string;close:()=>void;start:string;ed
    <h2>{title(nameOf(item))}</h2><p>{nameOf(item)}</p><Status value={item.status}/> · {item.category} · {language(item.language)} · Revision {item.revision}
    <div className="wlt-actions"><Copy sid={item.sid}/><button onClick={()=>edit(duplicate(item))}>Duplicate as draft</button></div>
    {(item.missing||stale(item.seen)||data?.events[0]?.outcome!=='success')&&<p className="wlt-warning">Historical evidence only. Refresh before relying on this status.</p>}
-   <div className="wlt-tabs">{['Overview','Preview','Variables','Approval','History'].map(v=><button key={v} aria-pressed={tab===v} onClick={()=>select(v)}>{v}</button>)}</div>
+   <div className="wlt-tabs">{['Overview','Preview','Variables','Approval','History',...(item.messaging?['Messaging']:[])].map(v=><button key={v} aria-pressed={tab===v} onClick={()=>select(v)}>{v}</button>)}</div>
+   {tab==='Messaging'&&item.messaging&&<Availability item={item.messaging} done={close}/>}
    {tab==='Overview'&&<dl>{Object.entries({'Friendly name':item.name,'Content SID':item.sid,'WhatsApp name':item.whatsappName||'Not submitted',
     'Operational mapping':item.purpose?label(item.purpose):'None','Provider created':item.detail?.created?date(detail.created):'Unavailable','Provider updated':detail.updated?date(detail.updated):'Unavailable','Last observed':date(item.seen),
     Components:item.kinds.join(', ')}).map(([k,v])=><div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>}
@@ -172,11 +194,11 @@ export default function WhatsAppLiveTemplates(){
       const kind=t.mediaKind||t.kinds.map(v=>v.split('/').pop()).join(', ');
       return <tr key={t.id}><td><button className="wlt-row" onClick={()=>view(t)}><b>{title(nameOf(t))}</b><small>{nameOf(t)}</small></button></td><td><span className="wlt-category">{title(t.category.toLowerCase())}</span></td><td>{language(t.language)}</td>
        <td><Icon name={/video/.test(kind)?'meetings':/media|image/.test(kind)?'media':/document/.test(kind)?'documents':/reply|card|action/.test(kind)?'wa-reply':'communications'} size={15}/> {kind}</td>
-       <td><Status value={t.status}/>{(t.missing||stale(t.seen))&&<small>Stale evidence</small>}</td><td>{t.purpose?title(t.purpose):'Unmapped'}</td><td>{date(t.seen)}</td>
+       <td><Status value={t.status}/>{(t.missing||stale(t.seen))&&<small>Stale evidence</small>}{t.messaging&&<button className="wlt-row" onClick={()=>view(t,'Messaging')}><small>{t.messaging.enabled?'Enabled':'Disabled'} for messaging</small><small>{t.messaging.reason}</small></button>}</td><td>{t.purpose?title(t.purpose):'Unmapped'}</td><td>{date(t.seen)}</td>
        <td><button popoverTarget={'menu'+t.id} aria-label={'Actions for '+nameOf(t)} onClick={e=>{const box=e.currentTarget.getBoundingClientRect(),menu=document.getElementById('menu'+t.id)!;menu.style.top=Math.max(4,Math.min(innerHeight-228,box.bottom))+'px';menu.style.right=Math.max(4,innerWidth-box.right)+'px'}}><Icon name="wa-more" size={16}/></button>
         <div popover="auto" className="wlt-menu" id={'menu'+t.id} onClick={e=>e.currentTarget.hidePopover()}>{['Overview','Preview','History'].map(s=><button key={s} onClick={()=>view(t,s)}>{s==='Overview'?'View details':s==='History'?'View revision history':s}</button>)}<Copy sid={t.sid}/><button onClick={async()=>{try{asCopy(duplicate((await read(AbortSignal.timeout(8000),t.id)).items[0]))}catch{notify('Unable to load content. Refresh and retry.')}}}>Duplicate as draft</button></div></td></tr>})}</tbody></table>}
      <footer><small>{count} results · Page {current+1} of {pages}</small><button disabled={!current} onClick={()=>go(current-1)}>Previous</button><button disabled={current+1>=pages} onClick={()=>go(current+1)}>Next</button></footer></>}
-   </div>{selected&&items.some(t=>t.id===selected)&&<Details key={selected+data.success+latest?.outcome} start={start} edit={asCopy} id={selected} close={()=>open('')}/>}
+   </div>{selected&&items.some(t=>t.id===selected)&&<Details key={selected+data.success+latest?.outcome} start={start} edit={asCopy} id={selected} close={()=>{open('');reload(n=>n+1)}}/>}
   </>}
   {editor&&<Editor {...editor} enabled={data?.enabled===true&&data.infrastructure===true} infrastructure={data?.infrastructure} change={change} close={()=>edit(undefined)}/>}
  </section>;

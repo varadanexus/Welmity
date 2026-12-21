@@ -27,7 +27,7 @@ function authorization(){
  const {WELMITY_TWILIO_API_KEY_SID:key,WELMITY_TWILIO_API_KEY_SECRET:secret}=process.env;
  return 'Basic '+Buffer.from(`${key!.trim()}:${secret!.trim()}`).toString('base64');
 }
-async function read(sid:string,approval=false){
+export async function read(sid:string,approval=false){
  const identity=catalogueIdentity();
  if(!whatsappProviderProbeConfigured()||!contentSid(sid))return null;
  const r=await getMetadata(`${base}/${sid}${approval?'/ApprovalRequests':''}`,authorization(),fetch,{max:1048576,complete:true});

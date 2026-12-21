@@ -1,4 +1,5 @@
 import {NextRequest,NextResponse} from 'next/server';
+import {choices,configure,MessagingError} from '../../../lib/server/whatsapp-template-access';
 import type {PoolClient} from 'pg';
 import {transaction,adminOrigin} from '../../../lib/admin/db';
 import {sha} from '../../../lib/admin/security';
@@ -12,6 +13,8 @@ export const dynamic='force-dynamic';
 const response=(data:unknown,status=200)=>NextResponse.json(data,{status,headers:{'Cache-Control':'private, no-store','X-Robots-Tag':'noindex, nofollow'}});
 class AccessDenied extends Error {}
 function error(e:unknown){
+ if(e instanceof MessagingError)return response({error:e.message},409);
+ if((e as {code?:string})?.code==='40001')return response({error:'Refresh the template before saving.'},409);
  if((e as {code?:string})?.code==='PWO02')return response({error:'conflict'},409);
  if(e instanceof DraftError)return response({error:e.message},e.message==='invalid'?400:409);
  if((e as {code?:string})?.code==='23505')return response({error:'duplicate'},409);
@@ -47,6 +50,13 @@ export async function GET(r:NextRequest){
    await c.query('set transaction isolation level repeatable read, read only');
    await owner(c,r);
    const result=await catalogue(c,catalogueIdentity(),id);
+    if((await c.query("select to_regclass('welmity_admin.wa_template_grants') is not null as ready")).rows[0]?.ready){
+     const options=new Map((await choices(c,id)).map(({item})=>[item.id,item]));
+     for(const t of result.items){
+      const option=options.get(t.id);
+      if(option)t.messaging=id?option:{enabled:option.enabled,reason:option.reason};
+     }
+    }
    if(id||r.nextUrl.searchParams.get('drafts')!=='1')return result;
    const local=await drafts(c);
    // A missing control migration must not prevent reading the catalogue or local drafts.
@@ -60,6 +70,10 @@ export async function GET(r:NextRequest){
 export async function POST(r:NextRequest){
  try{
   if(r.headers.get('origin')!==adminOrigin().origin)throw new AccessDenied();
+  if(r.headers.get('x-welmity-action')==='messaging'){
+   const b=await draftBody(r);
+   return response(await transaction(async c=>configure(c,await owner(c,r),b)));
+  }
   if(r.headers.get('x-welmity-action')==='template-control'){
    const b=await draftBody(r);
    return response(await transaction(async c=>{
