@@ -283,7 +283,8 @@ export async function acceptCampaigns({manager,check,db,sql,owner,rec,cdp,js,wai
  }
 }
 
-async function browser({cdp,js,wait,click,button,wa,viewport,text,pause,screenshots,check,confirmAction}){
+async function browser({cdp,js,wait,click,button,wa,viewport,text:visible,pause,screenshots,check,confirmAction}){
+ const text=label=>label.startsWith('Unique recipients: ')?`document.querySelector('.wcm-summary>div:nth-child(2)')?.textContent.trim()===${JSON.stringify(label)}`:visible(label);
  const input=(sel,value)=>js(`(()=>{const el=document.querySelector(${JSON.stringify(sel)});Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el),'value').set.call(el,${JSON.stringify(value)});el.dispatchEvent(new Event(el.tagName==='SELECT'?'change':'input',{bubbles:true}))})()`);
  const shot=async(name,width)=>{
   await pause(180);
@@ -350,15 +351,23 @@ async function browser({cdp,js,wait,click,button,wa,viewport,text,pause,screensh
  assert(await js(`(()=>{const e=document.querySelector('.wcm-body');e.scrollTop=500;return e.scrollTop>0})()`));
  await button('Save Group');await wait(text('Group saved.'));await wait(text('Partner Review'));await button('Campaigns');await wait(text('Create Campaign'));
  await button('Create Campaign');await wait(`!!document.querySelector('.wcm-editor input[required]')`);await input('.wcm-editor input[required]','Synthetic reminder');await shots('wizard');
- await button('Save & Continue');await wait(text('Select current page'));await rapidSelection();await click('.wcm-line input');await wait(text('Unique recipients: 1'));
- await shots('audience');await button('Next');await wait(text('Appointment Confirmation'));
+ await button('Save & Continue');await wait(text('Select current page'));await rapidSelection();
+ await click('.wcm-person .wcm-identity strong');
+ check(await js(`document.querySelector('.wcm-person input').checked&&document.querySelector('.wcm-summary strong').textContent==='1'`),'Row click immediately selects and updates the metric');
+ await wait(text('Unique recipients: 1'));
+ await click('.wcm-toolbar summary');await wait(`!!document.querySelector('.wcm-toolbar details[open]')`);await click('.wcm-toolbar summary');
+ const scrollTo=selector=>js(`document.querySelector(${JSON.stringify(selector)}).scrollIntoView({block:'start'})`);
+ await scrollTo('.wcm-body>fieldset');await shots('audience');
+ await click('.wcm-contacts details summary');await wait(text('Hospital Partners'));await scrollTo('.wcm-contacts details');await shots('sources');await click('.wcm-contacts details summary');
+ await scrollTo('.wcm-contacts .wcm-line');await shots('contacts');await button('Next');await wait(text('Appointment Confirmation'));
  await js(`[...document.querySelectorAll('.wcm-option')].find(e=>e.innerText.includes('Appointment Confirmation')).click()`);
  await wait(`!!document.querySelector('.wcm .wlt-chat')`);await shots('preview');
- await button('Next');await wait(text('Variable mapping'));await button('Next');await wait(text('Timing preference'));
+ await button('Next');await wait(text('Variable mapping'));await shots('personalization');await button('Next');await wait(text('Timing preference'));
  await input('.wcm-editor select','Future date and time');await wait(`!!document.querySelector('input[type=datetime-local]')`);
- await input('input[type=datetime-local]','2035-04-09T10:15');await button('Next');await wait(text('Unique recipients: 1'));await shots('review');
+ await input('input[type=datetime-local]','2035-04-09T10:15');await shots('schedule');await button('Next');await wait(text('Unique recipients: 1'));await shots('review');
  await button('Save Campaign Draft');await wait(text('Draft saved.'));await wait(text('Synthetic reminder'));
- await click('[aria-label="Actions: Synthetic reminder"]');await button('Edit draft');await wait(text('2035-04-09 10:15'));await wait(text('Unique recipients: 1'));
+ await click('[aria-label="Actions: Synthetic reminder"]');await button('Edit draft');await wait(text('2035-04-09 10:15'));
+ await wait(`document.querySelector('.wcm-review')?.innerText.includes('Unique recipients: 1 ·')`);
  check(await js(`${text('Appointment Confirmation')}&&!document.querySelector('.wcm [aria-label="Launch Campaign"]')`),'navigation, keyboard, scroll, page and filtered selection, wizard, schedule and draft resume');
  return async()=>{
   await cdp('Page.navigate',{url:wa+'whatsapp-campaigns'});

@@ -76,7 +76,8 @@ export default function Editor({group,initial,close}:{group:boolean;initial:Draf
    {(group||step===1)&&<Contacts group={group} d={d} update={update}/>}
    {step>=2&&option.state}{step>=2&&d.template&&option.data&&!valid&&<p role="alert">Template unavailable or revised. Select another revision or clear the template.</p>}
    {step===2&&<Templates d={d} update={update} item={valid?item:null}/>}
-    {step===3&&<h3>Variable mapping · {item?.name||'Select a template'}</h3>}
+     {step===3&&(!valid||dirty||!d.id)&&<div className="wcm-info"><h3>Variable mapping · {item?.name||'Select a template'}</h3>
+      <p>{valid?'Save the draft to check eligibility and personalize template variables for each recipient.':'Choose an approved template in the Template step to personalize your campaign.'}</p></div>}
    {step===4&&<><div className="wcm-grid"><Select required label="Timing preference" options={['After future authorization','Future date and time']} value={later?'Future date and time':'After future authorization'} change={v=>{schedule(v==='Future date and time');update({local:''})}}/>
     <Select required label="Time zone" options={zones} value={d.zone} change={zone=>update({zone})}/>
     {later&&<label>Local date and time<input type="datetime-local" value={d.local} onChange={e=>update({local:e.target.value})}/></label>}</div>

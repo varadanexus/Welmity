@@ -11,6 +11,7 @@ type Recipient={id:string;name:string;suffix:string;manual:Record<string,string>
 type Report={item:Choice;ticket:string;reviewed?:string;rows:Recipient[];reasons:string[];mappings:Record<string,Rule>;count:number;
  summary:{selected:number;unique:number;eligible:number;excluded:number;missing:number;consent:number;suppressed:number;priceRevision:number;unit:number;month:string;used:number;reserved:number;cost:number;available:number;after:number;cap:number;status:string;daily:number;limit:number;global:boolean}};
 export const money=(v:number|null)=>v==null?'Unavailable':`₹${(v/10000).toFixed(4)}`;
+export const amount=(v:number|null)=><span className="wcm-money">{money(v)}</span>;
 const empty={from:'manual',value:'',fallback:''};
 export default function Review({target,edit,changed,timing,launch}:{target:Source;edit:boolean;changed:(revision:number)=>void;timing:string;launch:(review:string)=>void}){
  const [page,go]=useState(0),[query,search]=useState(''),[reason,filter]=useState(''),[index,pick]=useState(0);
@@ -33,8 +34,8 @@ export default function Review({target,edit,changed,timing,launch}:{target:Sourc
    <p>{s.selected} selected · Unique recipients: {s.unique} · {s.eligible} eligible · {s.excluded} excluded</p>
    <p>{s.missing} missing values · {s.consent} consent restrictions · {s.suppressed} suppressed</p>
    <p>{s.status} · {s.daily} / {s.limit??'No configured limit'} today · Global controls {s.global?'ready':'restricted'}</p>
-   <p>INR planning rates · {s.month} v{s.priceRevision} · {money(s.unit)} each · Estimate {money(s.cost)}</p>
-   <p>Cap {money(s.cap)} · Ledger usage {money(s.used)} including reservations {money(s.reserved)} · Available {money(s.available)} · After campaign {money(s.after)}</p>
+   <p>INR planning rates · {s.month} v{s.priceRevision} · {amount(s.unit)} each · Estimate {amount(s.cost)}</p>
+   <p>Cap {amount(s.cap)} · Ledger usage {amount(s.used)} including reservations {amount(s.reserved)} · Available {amount(s.available)} · After campaign {amount(s.after)}</p>
    <small>Includes failed attempts. Actual provider charges unavailable. Current limits and eligibility are not guaranteed for future dates.</small>
   </div>
   {edit&&data.item.fields.length>0&&<><h3>Variable mapping</h3><div className="wcm-fields">
@@ -57,7 +58,6 @@ export default function Review({target,edit,changed,timing,launch}:{target:Sourc
    <button disabled={page*20+index+1>=data.count} onClick={()=>index===19?move(page+1):pick(index+1)}>Next recipient</button>
    <details key={row.id}><summary>Consent &amp; suppression</summary><Preferences id={row.id}/></details></aside>}</div>
   {!edit&&(data.reviewed?<><p role="status">Review confirmed. No messages sent. Confirmation expires after 15 minutes.</p>
-   <button onClick={reload}>Recalculate</button>
    <button className="wlt-primary" disabled={!s.global||s.status!=='Within current estimated budget'} onClick={()=>{
     if(data.reviewed&&confirm(`Authorize ${data.item.category} messages to ${s.eligible} recipients? ${s.excluded} excluded. Estimated ${money(s.cost)}. ${timing||'Queue immediately'}. Submitted messages cannot be recalled.`))launch(data.reviewed);
    }}>{timing?'Schedule Campaign':'Launch Campaign'}</button></>:<button className="wlt-primary" disabled={!s.eligible||!s.unit} onClick={()=>submit()}>Confirm Campaign Review</button>)}

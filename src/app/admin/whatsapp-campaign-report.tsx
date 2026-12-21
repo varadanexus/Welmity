@@ -2,7 +2,7 @@
 import {useState} from 'react';
 import type {Source} from '../../lib/admin/whatsapp-campaign';
 import {Pages,request,Select,useData} from './whatsapp-campaign-controls';
-import {money} from './whatsapp-campaign-review';
+import {amount} from './whatsapp-campaign-review';
 
 type Report={state:string;summary:{eligible:number;excluded:number;cost:number};counts:Record<string,number>;reservations:number;units:number;count:number;
  rows:{reference:string;state:string;receipt:string;reason:string;attempts:number;reservations:number}[];
@@ -26,8 +26,8 @@ export default function CampaignReport({target}:{target:Source}){
  <Select label="Outcome" value={status} options={Array.from(new Set([...Object.keys(data?.counts??{}),...status?[status]:[]]))} change={v=>{filter(v);go(0)}}/></>}
  {state}{error&&<p role="alert">{error}</p>}
  {data&&<><p>Run: {data.state.replaceAll('_',' ')} · Refreshes every 30 seconds</p>
- {tab==='Analytics'?<><p>Reviewed: {data.summary.eligible} eligible · {data.summary.excluded} excluded · {money(data.summary.cost)} estimated</p>
- <p>{data.reservations} reservations including failed attempts · {money(data.units)} estimated. Provider charges unavailable.</p>
+ {tab==='Analytics'?<><p>Reviewed: {data.summary.eligible} eligible · {data.summary.excluded} excluded · {amount(data.summary.cost)} estimated</p>
+ <p>{data.reservations} reservations including failed attempts · {amount(data.units)} estimated. Provider charges unavailable.</p>
  <p>Provider statuses overlap job outcomes.</p>{Object.entries(data.counts).map(([label,n])=><button key={label} onClick={()=>{search('');filter(label);go(0);choose('Recipients')}}>{label}: {n}</button>)}</>:tab==='History'?<ol>{data.history.map((h,i)=><li key={i}>{new Date(h.recorded_at).toLocaleString()} · {h.state} · {h.reason}</li>)}</ol>:
  <><button disabled={busy||!data.count} onClick={download}>Export matching CSV</button><small> Units = INR × 10,000</small>
  {data.rows.map((r,i)=><p className="wcm-info" key={i}><b>{r.reference}</b> · {r.state} {r.receipt} · {r.reason}<br/>{r.attempts} claims · {r.reservations} reservations</p>)}
