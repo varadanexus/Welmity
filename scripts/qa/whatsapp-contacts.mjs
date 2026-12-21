@@ -109,7 +109,12 @@ export async function acceptContacts({png,pdf,api,check,db,sql,owner,rec,convo,p
  const filtered=await life('export',[],{...subset,scope:'filtered',filter:'all',query:'Mira'});check(filtered.count===1&&!JSON.stringify(filtered).includes('Synthetic note'),'filtered and notes omitted');
  await deny('export',[rid],{...subset,fields:['phone_digest']});
  await navigate('whatsapp-inbox');await wait(text('Mira Park'));await input('[aria-label="Search conversations"]','Mira');await wait(`document.querySelectorAll('.wli-contact').length===1`);await click('.wli-contact');
- const menu=async()=>{await wait(`!!document.querySelector('[aria-label="Conversation actions"]')`);await click('[aria-label="Conversation actions"]');};
+ const menu=async()=>{
+  await wait(`!!document.querySelector('[aria-label="Conversation actions"]')`);
+  await click('[aria-label="Conversation actions"]');
+  // Export completion can precede the Inbox reload that restores message actions.
+  await wait(`[...document.querySelectorAll('button:enabled')].some(e=>e.textContent.trim()==='Select messages'&&e.offsetWidth)`);
+ };
  await menu();await button('Export chat');await shot('17-chat-export');const report=await download('pdf');check(report.text.startsWith('%PDF-'),'PDF header');
  for(const fmt of ['txt','json','zip']){await menu();await button('Export chat');const f=await download(fmt);check(fmt==='zip'?f.text.includes('Conversation.pdf'):f.text.includes('Mira Park'),fmt+' content');}
  await menu();await button('Select messages');await wait(`!!document.querySelector('.wli-bubble .wl-check')`);await js(`[...document.querySelectorAll('.wli-bubble .wl-check')].at(-1).click()`);await shot('18-message-selection');await button('Cancel selection');

@@ -1,3 +1,4 @@
+import {RequestError,fail,directoryCandidates,verifiedNumber,matchesFor,extraFields,contactInfo} from '../../../lib/server/whatsapp-directory-access';
 import {normalizeDirectoryPhone} from '../../../lib/admin/whatsapp-directory-matching';
 import {openContactField,sealContactField} from '../../../lib/server/whatsapp-customer-profile-crypto';
 import {after} from 'next/server';
@@ -19,6 +20,7 @@ import {randomBytes,createHmac,randomUUID} from 'node:crypto';
 import {choices,confirmProvider,deny,MessagingError} from '../../../lib/server/whatsapp-template-access';
 import {personalize} from '../../../lib/admin/whatsapp-template-messaging';
 import {TemplateRejection} from '../../../lib/server/whatsapp-live-transport';
+import {settleDispatch} from '../../../lib/server/whatsapp-dispatch-result';
 import {transaction,adminOrigin} from '../../../lib/admin/db';
 import {sha} from '../../../lib/admin/security';
 import {sealLivePhone,openLivePhone,livePhoneDigest,liveRecipientKeyFingerprint} from '../../../lib/admin/whatsapp-live-recipient-crypto';
@@ -48,11 +50,6 @@ export const runtime='nodejs';
 export const dynamic='force-dynamic';
 
 const out=(data:unknown,status=200)=>NextResponse.json(data,{status,headers:{'Cache-Control':'no-store, private','X-Robots-Tag':'noindex, nofollow'}});
-class RequestError extends Error{
- readonly status:number;
- constructor(status:number,message:string){super(message);this.status=status;}
-}
-const fail=(status:number,message:string):never=>{throw new RequestError(status,message)};
 const outboundEnabled=()=>outboundStorageEnabled()&&process.env.WELMITY_WHATSAPP_ENABLED==='true'&&process.env.WELMITY_WHATSAPP_FREEFORM_ENABLED==='true';
 const uuid=(v:unknown):v is string=>typeof v==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
 const purposes=['enquiry_acknowledgement','callback_coordination','appointment_coordination','travel_coordination','partner_coordination'] as const;
@@ -488,56 +485,6 @@ async function readLiveDirectory(r:NextRequest){
 
 
 
-const directoryCandidates=`with candidates as (
-
-    select
-     'amity'::text as source,
-     reference::text as reference,
-     'enquiry'::text as category,
-     name,
-     contact as phone
-    from welmity_admin.amity_live_enquiries
-    where expires_at>now()
-    and status<>'closed'
-    and method in ('phone','whatsapp')
-
-    union all
-
-    select
-     'standalone',
-     id::text,
-     category,
-     name,
-     phone
-    from welmity_admin.directory_business_contacts
-    where status='active'
-    and expires_at>now()
-
-    union all
-
-    select
-     'hospital-business',
-     b.id::text,
-     'hospital',
-     coalesce(nullif(trim(b.contact_name),''),h.name),
-     b.contact_phone
-    from welmity_admin.hospital_commercial b
-    join welmity_admin.hospital_master h
-     on h.slug=b.hospital_slug
-    where b.kind='Business contact'
-    and b.status='active'
-    and h.onboarding<>'suspended'
-    and (
-     b.starts_on is null or
-     b.starts_on<=(now() at time zone 'Asia/Kolkata')::date
-    )
-    and (
-     b.expires_on is null or
-     b.expires_on>=(now() at time zone 'Asia/Kolkata')::date
-    )
-
-   )
-`;
 async function readDirectoryMatches(r:NextRequest){
  return transaction(async c=>{
   await actor(c,r);
@@ -1020,16 +967,7 @@ async function dynamicTemplate(r:NextRequest,b:Record<string,unknown>){
 async function finalizeCorrelatedDispatch(r:NextRequest,requestId:string,result:{messageSid:string;status:string}|null,blocked:boolean,media=false,rejection?:'rate_limited'|'rejected'){
  return transaction(async c=>{
   await actor(c,r);
-  await c.query('select pg_advisory_xact_lock(28410,77)');
-  const current=(await c.query('select outcome,provider_message_sid,provider_status from welmity_admin.whatsapp_live_dispatch where request_id=$1 for update',[requestId])).rows[0];
-  if(!current)fail(503,'Dispatch result unavailable.');
-  if(result&&current.provider_message_sid&&current.provider_message_sid!==result.messageSid)fail(409,'Provider reference conflict. Dispatch was not overwritten.');
-  if(current.outcome==='reserved'){
-    const outcome=blocked||rejection?'failed':result?'accepted':'uncertain';
-   await c.query('update welmity_admin.whatsapp_live_dispatch set outcome=$2,provider_message_sid=$3,provider_status=$4,updated_at=clock_timestamp() where request_id=$1 and outcome=$5',[requestId,outcome,result?.messageSid??null,result?.status??null,'reserved']);
-  }
-  const row=(await c.query('select outcome,provider_message_sid,provider_status from welmity_admin.whatsapp_live_dispatch where request_id=$1',[requestId])).rows[0];
-  if(!row)fail(503,'Dispatch result unavailable.');
+  const row=await settleDispatch(c,requestId,result,blocked||!!rejection);
    if(media){
     row.submission=row.provider_message_sid?'linked':row.outcome==='failed'?(rejection??'not_submitted'):'ambiguous';
     await c.query(`update welmity_admin.whatsapp_outbound_uploads set submission=$2,
@@ -1712,38 +1650,6 @@ async function prepareForward(r:NextRequest,b:ContactRow){
  const state=await uploadOutbound(async c=>(await authorize(c)).owner,b.requestId,b.conversationId,file.mime,bytes,file.id);
  if(state!=='ready')fail(409,'File could not be prepared.');
  return {ok:true};
-}
-function verifiedNumber(row:ContactRow){
- const phone=openLivePhone(row.phone_ciphertext);
- if(row.key_fingerprint!==liveRecipientKeyFingerprint()||livePhoneDigest(phone)!==row.phone_digest||row.phone_suffix!==phone.slice(-4))
-  throw new RequestError(409,'Contact verification unavailable.');
- return phone;
-}
-async function matchesFor(c:PoolClient,phone:string,key?:string){
- return (await c.query(directoryCandidates+`select source||':'||reference as key,name,category from candidates
-  where regexp_replace(trim(phone),'[() .-]','','g')=$1 and ($2::text is null or source||':'||reference=$2)
-  order by source,reference limit 50`,[phone,key??null])).rows;
-}
-const fields={firstName:80,lastName:80,alternate:35,email:180,channel:20,state:100,city:100,tags:160,notes:600};
-function extraFields(input:ContactRow){
- const values:Record<string,string>={};
- for(const [key,max] of Object.entries(fields)){
-  const value=input[key]??'';
-  if(typeof value!=='string'||value.length>max||/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/.test(value))fail(400,'Invalid or oversized contact field.');
-  values[key]=value.trim().normalize('NFC');
- }
- if(values.email&&!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(values.email))fail(400,'Invalid email.');
- if(!['','WhatsApp','Email','Phone'].includes(values.channel))fail(400,'Invalid channel.');
- if(values.alternate)values.alternate=normalizeDirectoryPhone(values.alternate)??fail(400,'Invalid alternate number.');
- return values;
-}
-async function contactInfo(c:PoolClient,row:ContactRow){
- const id=row.recipient_id;
- const legacy=row.profile_ciphertext?openCustomerProfile(id,row.profile_ciphertext,row.profile_key):{displayName:'',country:'',organization:'',language:''};
- const extra=row.details_ciphertext?extraFields(JSON.parse(openContactField('details/'+id,row.details_ciphertext))):extraFields({});
- const link=row.directory_key?(await matchesFor(c,verifiedNumber(row),row.directory_key))[0]:null;
- return {...extra,...legacy,email:extra.email,tags:extra.tags,displayName:link?.name||legacy.displayName||[extra.firstName,extra.lastName].filter(Boolean).join(' '),
-  preferred:legacy.displayName,directoryKey:row.directory_key??'',linkedName:link?.name??''};
 }
 const contactSql=`select r.id as recipient_id,r.reference,r.category,r.phone_ciphertext,r.key_fingerprint,r.phone_digest,r.phone_suffix,
  r.archived,r.revision,r.consent_state,r.consent_source,r.details_ciphertext,r.directory_key,r.created_at,r.updated_at,(select obtained_on::text from welmity_admin.whatsapp_live_recipient_consent_events e where e.recipient_id=r.id order by revision desc limit 1) obtained,

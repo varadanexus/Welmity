@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {whatsappPages,whatsappPage,whatsappPageHref,canAccessWhatsApp} from '../src/lib/admin/whatsapp-pages.ts';
-assert.deepEqual(whatsappPages.map(p=>p.id),['whatsapp-inbox','whatsapp-live-contacts','whatsapp-live-templates','whatsapp-contacts','whatsapp-history','whatsapp-templates','whatsapp-settings','whatsapp-consent','whatsapp-operations','whatsapp-recipients','whatsapp-test-inbox']);
+assert.deepEqual(whatsappPages.map(p=>p.id),['whatsapp-inbox','whatsapp-live-contacts','whatsapp-live-templates','whatsapp-campaigns','whatsapp-contacts','whatsapp-history','whatsapp-templates','whatsapp-settings','whatsapp-consent','whatsapp-operations','whatsapp-recipients','whatsapp-test-inbox']);
 assert.equal(whatsappPage('whatsapp-templates').label,'Test Templates');
 assert.equal(whatsappPage('whatsapp-live-templates').group,'WhatsApp operations');
 assert.equal(whatsappPageHref('whatsapp-inbox'),'/admin/workspaces/whatsapp?page=whatsapp-inbox');

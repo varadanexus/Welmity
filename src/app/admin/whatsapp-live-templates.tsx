@@ -5,6 +5,7 @@ import Editor,{Preview,WriteNotice,type Change,type Gate} from './whatsapp-templ
 import {blank,diagnosticText,editable,fieldsForBody,issues,languages,workflow,type Draft,type Form} from '../../lib/admin/whatsapp-template-builder';
 import './whatsapp-live-templates.css';
 import {fieldTypes,type Choice,type InputField} from '../../lib/admin/whatsapp-template-messaging';
+import {CampaignGrant} from './whatsapp-campaign-preferences';
 
 type Component={kind:string;supported:boolean;header:string;body:string;footer:string;media:number;mediaKind?:string;buttons:{title:string;type:string}[]};
 type Template={messaging?:Choice;id:string;sid:string;name:string;whatsappName:string;status:string;category:string;language:string;kinds:string[];purpose:string|null;seen:string;revision:number;missing:boolean;
@@ -89,6 +90,7 @@ function Details({id,close,start,edit}:{id:string;close:()=>void;start:string;ed
    {(item.missing||stale(item.seen)||data?.events[0]?.outcome!=='success')&&<p className="wlt-warning">Historical evidence only. Refresh before relying on this status.</p>}
    <div className="wlt-tabs">{['Overview','Preview','Variables','Approval','History',...(item.messaging?['Messaging']:[])].map(v=><button key={v} aria-pressed={tab===v} onClick={()=>select(v)}>{v}</button>)}</div>
    {tab==='Messaging'&&item.messaging&&<Availability item={item.messaging} done={close}/>}
+    {tab==='Messaging'&&item.messaging&&<CampaignGrant key={item.id} id={item.id} revision={item.revision}/>}
    {tab==='Overview'&&<dl>{Object.entries({'Friendly name':item.name,'Content SID':item.sid,'WhatsApp name':item.whatsappName||'Not submitted',
     'Operational mapping':item.purpose?label(item.purpose):'None','Provider created':item.detail?.created?date(detail.created):'Unavailable','Provider updated':detail.updated?date(detail.updated):'Unavailable','Last observed':date(item.seen),
     Components:item.kinds.join(', ')}).map(([k,v])=><div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>}

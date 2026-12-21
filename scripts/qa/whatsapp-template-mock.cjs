@@ -14,6 +14,10 @@ module.exports=tmp=>{
    const b=Object.fromEntries(new URLSearchParams(init.body)),sid='SM'+randomBytes(16).toString('hex');
    if(!b.ContentSid||b.Body!==undefined||b.MediaUrl!==undefined)throw Error('Bad transport');
    fs.appendFileSync(path.join(tmp,'mock.jsonl'),JSON.stringify({b,sid})+'\n');
+   if(mode==='held-rate'){
+    for(let i=0;i<150&&!fs.existsSync(path.join(tmp,'release-rate'));i++)await new Promise(r=>setTimeout(r,50));
+    return Response.json({code:20429,status:429},{status:429});
+   }
    if(mode==='slow')await new Promise(r=>setTimeout(r,2200));
    if(mode==='timeout')throw Error('Synthetic timeout');
    if(mode==='rate')return Response.json({code:20429,status:429},{status:429});

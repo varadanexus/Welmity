@@ -44,6 +44,10 @@ export async function POST(req:Request){
  const blind=senderDigest(phone);
 
  try{
+  // Independent of inbox admission, capture and attachment processing. Never reply.
+  if(['STOP','UNSUBSCRIBE','OPT OUT'].includes((body.get('Body')??'').trim().replace(/\s+/g,' ').toUpperCase())){
+   await transaction(async c=>{await c.query('select welmity_admin.wa_inbound_stop($1,$2)',[livePhoneDigest(phone),sid])});
+  }
   const stored=await transaction(async c=>{
     // Preserve lock order with unknown-contact ingestion and review.
     if(captureUnknown)await c.query('select pg_advisory_xact_lock(28412,0)');

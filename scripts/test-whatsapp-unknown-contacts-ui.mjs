@@ -24,7 +24,7 @@ check(!reviewAvailability({...reviewed,selected:{...contact,state:'ignored'}},fa
 const parent=fs.readFileSync('src/app/admin/whatsapp-live-inbox.tsx','utf8');
 const ui=fs.readFileSync('src/app/admin/whatsapp-unknown-contacts.tsx','utf8');
 check(!parent.includes('switchInboxView')&&parent.includes('current.unknown_id?<div className="wli-composer-placeholder"')&&parent.includes('!current?.recipient_id||current.unknown_id'),'single inbox excludes unknown dispatch');
-check(parent.includes('sendLock.current||managementLock.current||profileLock.current')&&parent.includes('Discard the unsent message?')&&parent.includes('purpose||pendingMedia'),'unified switch respects locks and attachment drafts');
+check(parent.includes('sendLock.current||managementLock.current||profileLock.current')&&parent.includes('Discard the unsent message?')&&parent.includes('(draft.trim()||pendingMedia)&&id!==selected'),'unified switch respects locks and attachment drafts');
 check(ui.includes('busyLock.current=true;readyLock.current=false;onBusyChange(true)')&&ui.includes('invalidate();setCategory(\'\');setReload'),'mutation lock and fresh snapshot required');
 check(ui.includes('confirm:true')&&ui.includes("v.consentState!=='not_recorded'"),'explicit conversion and no-consent response');
 check(!/\b(?:localStorage|sessionStorage|sendLive|send_freeform)\b/.test(ui)&&!ui.includes('phone_ciphertext'),'no browser persistence or outbound operations');

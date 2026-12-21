@@ -10,8 +10,9 @@ import WhatsAppLiveRetention from './whatsapp-live-retention';
 import WhatsAppLiveDispatchReview from './whatsapp-live-dispatch-review';
 import WhatsAppLiveRolePermissions from './whatsapp-live-role-permissions';
 import './whatsapp-operations.css';
+import CampaignOperations from './whatsapp-campaign-operations';
 
-const tabs={overview:'Overview',messaging:'Messaging Controls',limits:'Limits & Budget',templates:'Templates',attachments:'Attachments & Storage',security:'Security & Compliance',activity:'Activity & Audit',advanced:'Advanced & Diagnostics'};
+const tabs={overview:'Overview',messaging:'Messaging Controls',campaigns:'Campaigns',limits:'Limits & Budget',templates:'Templates',attachments:'Attachments & Storage',security:'Security & Compliance',activity:'Activity & Audit',advanced:'Advanced & Diagnostics'};
 type Tab=keyof typeof tabs;
 const labels={master_enabled:'Master live messaging',inbound_enabled:'Inbound messaging',outbound_enabled:'Outbound messaging (turn off to pause)',freeform_enabled:'Free-form messaging',template_enabled:'Approved template messaging',inbound_attachments_enabled:'Inbound attachments',outbound_attachments_enabled:'Outbound attachments',daily_limit_enabled:'Enforce global daily limit',recipient_limit_enabled:'Enforce recipient daily limit',budget_enabled:'Enforce monthly budget'};
 const keyFeatures:Partial<Record<keyof Settings,Feature>>={inbound_enabled:'inbound',outbound_enabled:'outbound',freeform_enabled:'freeform',template_enabled:'template',inbound_attachments_enabled:'inboundMedia',outbound_attachments_enabled:'outboundMedia'};
@@ -87,6 +88,7 @@ export default function WhatsAppOperations(){
   {error&&<p className="wa-error" role="alert">{error}</p>}{notice&&<p className="wwa-success" role="status">{notice}</p>}
   {!data&&!error&&<div className="woc-skeleton" role="status">Loading live controls…</div>}
   {tab==='templates'&&(data||error)&&<TemplateManagement key={reload} blocked={dirty||busy||!data} changed={readAgain}/>}
+   {tab==='campaigns'&&data&&<CampaignOperations key={reload}/>}
   {data&&draft&&<>
    {tab==='overview'&&<><div className="woc-grid">
     <article className="wk-panel"><h2>Live messaging</h2><strong>{!data.control.master_enabled?'Disabled':Object.values(data.features).some(f=>f.effective)?'Enabled · see channel status':'Restricted'}</strong><p>{data.metrics.pausedToday} authenticated inbound deliveries suppressed today</p></article>

@@ -1,5 +1,6 @@
 'use client';
 import CommandIcon from './command-icons';
+import {Preferences} from './whatsapp-campaign-preferences';
 import {Lifecycle,More,toggleId,type Task} from './whatsapp-lifecycle';
 import {useEffect,useRef,useState,type FormEvent} from 'react';
 import {whatsappPageHref} from '../../lib/admin/whatsapp-pages';
@@ -155,7 +156,7 @@ export function ContactDrawer({initial,sender,close,changed,edit=false}:{initial
      <details><summary>Technical details</summary>{item.reference}<br/>{item.id}<br/>{item.directoryKey}</details>
      {item.consent==='granted'?<p>Withdraw consent with evidence before archiving.</p>:<button onClick={()=>{if(window.confirm('Change archive status? History will be retained.'))void mutate(item.archived?'restore_contact':'archive_contact',{confirm:true});}}>{item.archived?'Restore Contact':'Archive Contact'}</button>}</>}
     {section===1&&<dl>{groups.slice(0,4).flatMap(([, ...fields])=>fields.map(([k,title])=><div key={k}><dt>{title}</dt><dd>{field(item,k)||'—'}</dd></div>))}</dl>}
-    {section===2&&<><h3>Consent · {label(item.consent)}</h3>{!item.archived&&<form key={item.revision} onSubmit={submit} autoComplete="off">
+    {section===2&&<><h3>Operational Consent · {label(item.consent)}</h3>{!item.archived&&<form key={item.revision} onSubmit={submit} autoComplete="off">
      <label>Decision<select name="state" required><option value="">Select decision</option>{item.consent==='granted'?<option value="withdrawn">Withdrawn</option>:<option value="granted">Granted</option>}{item.consent==='not_recorded'&&<option value="declined">Declined</option>}</select></label>
      <label>Consent source<select required name="source"><option value="">Choose evidence source</option>{['direct_whatsapp_opt_in','web_form_opt_in','written_consent','partner_business_contact'].map(s=><option key={s} value={s}>{label(s)}</option>)}</select></label>
      <label>Evidence reference<input required name="evidence" minLength={3} maxLength={100} placeholder="Reference only · no personal details"/></label>
@@ -163,6 +164,7 @@ export function ContactDrawer({initial,sender,close,changed,edit=false}:{initial
      <label><input type="checkbox" required name="confirm"/> I verified genuine evidence for this decision.</label>
      <button className="wcd-primary">{item.consent==='granted'?'Withdraw Consent':'Record Consent'}</button></form>}
      <h3>Consent history</h3>{!data.consentHistory.length&&<p>No consent events recorded.</p>}{data.consentHistory.map(e=><p key={e.revision}>{label(e.state)} · {label(e.source)} · {e.obtained_on||date(e.created_at)} · {e.evidence||'Legacy entry'}</p>)}</>}
+    {section===2&&<Preferences key={item.id} id={item.id}/>}
     {(section===3||section===4)&&(!item.conversationId?<p>No conversation yet.</p>:!history?<p>Loading history…</p>:<>
      {history.hasOlder&&<p>Most recent 100 messages</p>}{!history.messages.some(m=>section===3||m.attachments.length)&&<p>Nothing recorded here yet.</p>}
      {history.messages.filter(m=>section===3||m.attachments.length).map(m=><article key={m.id}><small>{date(m.occurredAt)} · {m.direction} {m.providerStatus}</small>{section===3?<p>{m.text??'Content unavailable'}</p>:<AttachmentCards items={m.attachments} conversationId={m.direction==='outbound'?item.conversationId??undefined:undefined}/>}</article>)}

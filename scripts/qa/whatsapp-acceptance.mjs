@@ -8,8 +8,8 @@ import {fileURLToPath,pathToFileURL} from 'node:url';
 import {tmpdir} from 'node:os';
 const root=fileURLToPath(new URL('../../',import.meta.url)), base='welmity_whatsapp_qa', tag=randomBytes(6).toString('hex');
 assert.equal(process.platform,'win32','This runner uses Windows process-tree and Docker named-pipe isolation');
-const args=process.argv.slice(2);assert(args.length<=1&&args.every(a=>['--api-only','--limits-only','--baseline','--contacts','--experience','--messaging'].includes(a)),'Unexpected arguments');
-const messaging=args.includes('--messaging');
+const args=process.argv.slice(2);assert(args.length<=1&&args.every(a=>['--api-only','--limits-only','--baseline','--contacts','--experience','--messaging','--campaigns'].includes(a)),'Unexpected arguments');
+const campaigns=args.includes('--campaigns'),messaging=campaigns||args.includes('--messaging');
 const contacts=args.includes('--contacts');
 const baseline=args.includes('--baseline'), apiOnly=baseline||args.includes('--api-only');
 const dep=process.env.WA_QA_NODE_MODULES;assert(dep&&path.isAbsolute(dep)&&fs.existsSync(path.join(dep,'next/dist/bin/next')),'Set WA_QA_NODE_MODULES to an installed node_modules on the same drive as TEMP');
@@ -46,11 +46,24 @@ try{
   if(baseline){const archive=path.join(tmp,'baseline.tar');const exported=spawnSync('git',['archive','--format=tar','-o',archive,'b0625c11b9dabbecbadbc5cf8491d129550363b4',...copyList],{cwd:root,env:systemEnv});assert.equal(exported.status,0,'Baseline archive failed');const extracted=spawnSync('tar',['-xf',archive,'-C',tmp],{env:systemEnv});assert.equal(extracted.status,0,'Baseline extraction failed');fs.unlinkSync(archive);}
   else for(const f of copyList)fs.cpSync(path.join(isolated,f),path.join(tmp,f),{recursive:true,filter:p=>!path.basename(p).startsWith('.env')});
   fs.symlinkSync(dep,path.join(tmp,'node_modules'),'junction');
- fs.writeFileSync(path.join(tmp,'next.config.mjs'),'export default {devIndicators:false};');
+ fs.writeFileSync(path.join(tmp,'next.config.mjs'),'export default {devIndicators:false,experimental:{webpackMemoryOptimizations:true,cpus:2},webpack(config){config.cache=false;return config}};');
  const adapter=path.join(tmp,'src/lib/admin/db.ts');const old=fs.readFileSync(adapter,'utf8');assert(old.includes('Invalid Welmity pooler'));
  fs.writeFileSync(adapter,old.replace(/^export function adminPool\(\)\{.*$/m,`export function adminPool(){if(!pool){if(process.env.NODE_ENV!=='development'||adminOrigin().origin!==${q(origin)})throw Error('QA development only');const u=new URL(process.env.QA_DB??'');if(u.protocol!=='postgresql:'||u.hostname!=='127.0.0.1'||u.port!=='55322'||u.pathname!==${q('/'+db)}||u.username!==${q(role)}||!u.password||u.search||u.hash)throw Error('QA connection refused');pool=new Pool({connectionString:u.href,ssl:false,options:'-c role=welmity_admin_runtime',max:3,idleTimeoutMillis:180000,connectionTimeoutMillis:45000});}return pool;}`));
  for(const name of ['welmity-admin','welmity-whatsapp-live']){const file=path.join(tmp,'src/app/api',name,'route.ts');const src=fs.readFileSync(file,'utf8');fs.writeFileSync(file,src.replace(/console\.error\(('(?:Welmity admin|WhatsApp live admin) request failed')\)/,`console.error($1,(e as {code?:string})?.code??'no-code',e instanceof Error?e.name:'unknown')`));}
  const key=()=>randomBytes(32).toString('base64url');
+  if(campaigns){
+   const file=path.join(tmp,'src/app/api/welmity-whatsapp-campaigns/route.ts');
+   const gate=path.join(tmp,'worker-enabled');
+   const life=path.join(tmp,'src/lib/server/whatsapp-campaign-lifecycle.ts');
+   fs.writeFileSync(life,fs.readFileSync(life,'utf8').replace("process.env.WELMITY_WHATSAPP_CAMPAIGNS_ENABLED==='true'",`require('node:fs').existsSync(${JSON.stringify(gate)})`));
+   const worker=path.join(tmp,'src/lib/server/whatsapp-campaign-worker.ts');
+   fs.writeFileSync(worker,fs.readFileSync(worker,'utf8').replace('catch(e){failure=',`catch(e){console.error('QA worker classification',(e as {code?:string}).code??(e as Error).name);failure=`));
+   fs.writeFileSync(file,fs.readFileSync(file,'utf8').replace('return campaignRequest(c,owner,body);',`if(body.op==='fixtureTick'&&process.env.NODE_ENV==='development'&&adminOrigin().origin==='http://localhost:33172'){
+    const {processCampaign}=await import('../../../lib/server/whatsapp-campaign-worker');
+    await Promise.all([processCampaign(),processCampaign()]);return {ok:true};
+   }return campaignRequest(c,owner,body);`));
+   fs.writeFileSync(file,fs.readFileSync(file,'utf8').replace('if(e instanceof RequestError)',`console.error('Campaign fixture',e instanceof Error?e.name:'unknown',(e as {code?:string})?.code??'no-code');if(e instanceof RequestError)`));
+  }
  const account='AC'+'1'.repeat(32), auth=key(), sender='whatsapp:+12025550101';
  const fakeEnv={WELMITY_WHATSAPP_UNKNOWN_CAPTURE:contacts?'true':'false',WELMITY_WHATSAPP_PUBLIC_ORIGIN:'https://phase-b.invalid',WELMITY_TWILIO_ACCOUNT_SID:account,WELMITY_TWILIO_API_KEY_SID:'SK'+'2'.repeat(32),WELMITY_TWILIO_API_KEY_SECRET:key(),WELMITY_TWILIO_AUTH_TOKEN:auth,WELMITY_WHATSAPP_FROM:sender,WELMITY_WHATSAPP_ENABLED:'true',WELMITY_WHATSAPP_FREEFORM_ENABLED:'true',WELMITY_WHATSAPP_INBOX_CAPTURE:'true',WELMITY_WHATSAPP_ATTACHMENTS_ENABLED:'true',WELMITY_WHATSAPP_OUTBOUND_ATTACHMENTS_ENABLED:'true',WELMITY_GDRIVE_ENABLED:'true',WELMITY_GDRIVE_SERVICE_ACCOUNT_JSON:'synthetic-only',WELMITY_WHATSAPP_RECIPIENT_KEY:key(),WELMITY_WHATSAPP_INBOX_KEY:key()};
  Object.assign(process.env,fakeEnv);
@@ -138,7 +151,7 @@ try{
  fs.appendFileSync(guard,`\nconst mockDrive=require(${JSON.stringify(path.join(root,'scripts/qa/whatsapp-mock-drive.cjs'))})(${JSON.stringify({drive,parent,root:attachmentRoot})});const guardedFetch=global.fetch;global.fetch=async(input,init)=>{const u=new URL(typeof input==='string'||input instanceof URL?input:input.url);if(['oauth2.googleapis.com','www.googleapis.com'].includes(u.hostname))return mockDrive(u,init);if(u.hostname==='api.twilio.com'&&u.pathname.endsWith('/Media/ME'+'a'.repeat(32)))return new Response(Buffer.from(${JSON.stringify(pdf.toString('base64'))},'base64'),{headers:{'content-type':'application/pdf'}});if(u.hostname==='api.twilio.com'&&/\\/Media\\/ME[0-9a-f]{32}$/.test(u.pathname))return new Response(Buffer.from(${JSON.stringify(png.toString('base64'))},'base64'),{headers:{'content-type':'image/png'}});return guardedFetch(input,init);};`);
  if(messaging)fs.appendFileSync(guard,`\nrequire(${JSON.stringify(path.join(root,'scripts/qa/whatsapp-template-mock.cjs'))})(${JSON.stringify(tmp)});`);
  const log=fs.openSync(path.join(tmp,'next.log'),'w');
- dev=spawn(process.execPath,['node_modules/next/dist/bin/next','dev','-H','127.0.0.1','-p','33172','--webpack'],{cwd:tmp,env:{...systemEnv,...fakeEnv,WELMITY_ADMIN_ORIGIN:origin,QA_DB:`postgresql://${role}:${pass}@127.0.0.1:55322/${db}`,NEXT_TELEMETRY_DISABLED:'1',NODE_OPTIONS:`--require="${guard.replaceAll(String.fromCharCode(92),'/')}"`},stdio:['ignore',log,log],windowsHide:true});
+ dev=spawn(process.execPath,['node_modules/next/dist/bin/next','dev','-H','127.0.0.1','-p','33172','--webpack'],{cwd:tmp,env:{...systemEnv,...fakeEnv,RAYON_NUM_THREADS:"2",UV_THREADPOOL_SIZE:"2",WELMITY_ADMIN_ORIGIN:origin,QA_DB:`postgresql://${role}:${pass}@127.0.0.1:55322/${db}`,NEXT_TELEMETRY_DISABLED:'1',NODE_OPTIONS:`--max-old-space-size=1536 --max-semi-space-size=4 --require="${guard.replaceAll(String.fromCharCode(92),'/')}"`},stdio:['ignore',log,log],windowsHide:true});
  for(let t=0;t<140;t++){if(dev.exitCode!==null)throw Error('Next exited; see next.log');try{const ready=await fetch(origin+'/admin',{signal:AbortSignal.timeout(1500)});if(ready.ok)break;}catch{}if(t===139)throw Error('Next readiness timeout');await pause(350);}
  const login=await fetch(origin+'/api/welmity-admin',{method:'POST',headers:{origin,'content-type':'application/json'},body:JSON.stringify({action:'login',identifier:email,password:pw})});
  check(login.status===200,'real owner credential login via Next API (HTTP '+login.status+')');
@@ -202,7 +215,7 @@ try{
   assert.deepEqual(await usage(),beforeDeletion);check(true,'daily, recipient and monthly accounting preserved');
   complete='API_QA_COMPLETE';
  } else {
- edge=spawn(edgePath,['--headless=new','--remote-debugging-port=0','--remote-debugging-address=127.0.0.1','--user-data-dir='+path.join(tmp,'edge'),'--no-first-run','--disable-background-networking','--disable-component-update','--disable-sync','--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE localhost, EXCLUDE 127.0.0.1','about:blank'],{stdio:'ignore',windowsHide:true});
+ edge=spawn(edgePath,['--headless=new','--disable-gpu','--renderer-process-limit=2','--remote-debugging-port=0','--remote-debugging-address=127.0.0.1','--user-data-dir='+path.join(tmp,'edge'),'--no-first-run','--disable-background-networking','--disable-component-update','--disable-sync','--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE localhost, EXCLUDE 127.0.0.1','about:blank'],{stdio:'ignore',windowsHide:true});
  let target;
  for(let t=0;t<60&&!target;t++){try{port=Number(fs.readFileSync(path.join(tmp,'edge','DevToolsActivePort'),'utf8').split('\n')[0]);assert(Number.isInteger(port)&&port>0&&port<=65535);target=(await (await fetch(`http://127.0.0.1:${port}/json/list`)).json()).find(t=>t.type==='page');}catch{}if(!target)await pause(300);}
  assert(target?.webSocketDebuggerUrl,'Edge CDP unavailable');ws=new WebSocket(target.webSocketDebuggerUrl);
@@ -229,7 +242,7 @@ try{
    expectedConfirm=false;if(accept)confirmations++;void cdp('Page.handleJavaScriptDialog',{accept}).catch(e=>console.error(e.message));
   }
  });
- const cdp=(method,params={})=>new Promise((resolve,reject)=>{const n=++id;pending.set(n,{resolve,reject});ws.send(JSON.stringify({id:n,method,params}));setTimeout(()=>{if(pending.delete(n))reject(Error('CDP timeout: '+method));},60000).unref();});
+ const cdp=(method,params={})=>new Promise((resolve,reject)=>{const n=++id;pending.set(n,{resolve,reject});ws.send(JSON.stringify({id:n,method,params}));setTimeout(()=>{if(pending.delete(n))reject(Error('CDP timeout: '+method));},campaigns&&method==='Page.navigate'?180000:60000).unref();});
  const js=async expression=>{const r=await cdp('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});if(r.exceptionDetails)throw Error('Browser evaluation: '+expression.slice(0,220));return r.result.value;};
  const wait=async(expr,label=expr)=>{for(let t=0;t<240;t++){try{if(await js(expr))return;}catch{}await pause(300);}throw Error('Browser timeout: '+label+'; state: '+await js('document.body?.innerText?.slice(-1000)').catch(()=>''));};
  const text=t=>`document.body.innerText.includes(${JSON.stringify(t)})`;
@@ -242,8 +255,12 @@ try{
  if(messaging){
   const {acceptMessaging}=await import('./whatsapp-template-messaging.mjs');
   const manager=(action,b)=>fetch(origin+'/api/welmity-whatsapp-templates',{method:action?'POST':'GET',headers:{connection:'close',cookie:'welmity_admin_session='+cookie,origin,'content-type':'application/json','x-welmity-action':action||''},body:JSON.stringify(b)});
-  await acceptMessaging({api,manager,check,db,sql,owner,rec,convo,cdp,js,wait,click,button,wa,viewport,text,pause,screenshots,tmp,phone,account,auth,sender,origin,twilioSignature,confirmGrant,confirmFixed,png});
-  complete='TEMPLATE_MESSAGING_QA_COMPLETE';
+  if(campaigns){
+   const {acceptCampaigns}=await import('./whatsapp-campaigns.mjs');
+   const confirmAction=async(message,act)=>{decision={message,accept:true,seen:false};await act();assert(decision.seen,'Missing campaign confirmation');decision=undefined};
+   await acceptCampaigns({manager,check,db,sql,owner,rec,cdp,js,wait,click,button,wa,viewport,text,pause,screenshots,tmp,account,origin,cookie,migrations,confirmAction,auth,sender,twilioSignature});
+  }else await acceptMessaging({api,manager,check,db,sql,owner,rec,convo,cdp,js,wait,click,button,wa,viewport,text,pause,screenshots,tmp,phone,account,auth,sender,origin,twilioSignature,confirmGrant,confirmFixed,png});
+  complete=campaigns?process.env.WA_QA_REVIEW_ONLY==='1'?'REVIEW_QA_COMPLETE':'CAMPAIGN_QA_COMPLETE':'TEMPLATE_MESSAGING_QA_COMPLETE';
  }else if(args.includes('--experience')){
   const {acceptExperience}=await import('./whatsapp-experience.mjs');
   await acceptExperience({api,check,db,sql,owner,rec,convo,cdp,js,wait,click,button,wa,viewport,text,pause,screenshots,png,pdf,phone,account,auth,sender,origin,twilioSignature});
