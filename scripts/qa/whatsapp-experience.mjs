@@ -59,7 +59,7 @@ export async function acceptExperience({api,check,db,sql,owner,rec,convo,cdp,js,
  check((await post({action:'send_outbound_attachment',requestId:copy.requestId,recipientId:rid,conversationId:dest,text:''})).status===403,'cannot strip forward authorization');
  await call({...copy,action:'send_outbound_attachment',authorizeDocument:true,text:''});
  check(Number((await (await api('budget')).json()).used)===6000,'four distinct reservations including encrypted file forward');
- const sizes=[[1440,1024],[1280,800],[768,960],[390,844],[360,740]];
+ const sizes=[[1440,1024],[1920,960],[1280,800],[1262,960],[1024,960],[768,960],[390,844],[360,740]];
  const key=async (key,code)=>{
   const event={key,code:key,windowsVirtualKeyCode:code,nativeVirtualKeyCode:code};
   await cdp('Input.dispatchKeyEvent',{...event,type:'keyDown',...(key==='Enter'?{text:'\r',unmodifiedText:'\r'}:{})});

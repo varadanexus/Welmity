@@ -37,4 +37,4 @@ export function personalize(body:string,fields:InputField[],values:unknown){
  const rendered=body.replace(token,(_,k)=>variables[k]);
  return rendered.length<=1024?{variables,rendered}:null;
 }
-export const estimate=(price:number|null)=>price==null?'Estimate unavailable':`Estimated ₹${(price/10000).toFixed(4)}`;
+export const estimate=(price:number|null)=>price==null?'Estimate unavailable':`Estimated ${(price/10000).toLocaleString('en-IN',{style:'currency',currency:'INR',maximumFractionDigits:4})}`;

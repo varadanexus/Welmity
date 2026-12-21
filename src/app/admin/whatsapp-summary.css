@@ -1,0 +1,10 @@
+.wa-summary{min-width:0;overflow-wrap:anywhere;color:#244654;font-size:14px}
+.wa-summary fieldset{border:0;min-width:0;padding:0;margin:0}
+.wa-summary .was-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,176px),1fr));gap:10px}
+.wa-summary label,.wa-summary small{display:block;line-height:1.6}
+.wa-summary :is(input,select,button){font:inherit;color:inherit;border:1px solid #c6d9df;border-radius:9px;background:white;min-height:40px;padding:7px 10px;box-sizing:border-box}
+.wa-summary :is(input,select){width:100%;min-width:0;display:block}
+.wa-summary button{cursor:pointer;margin:6px 5px 6px 0}.wa-summary button[aria-pressed=true]{background:#086c70;color:white}
+.wa-summary article{padding:12px;border-bottom:1px solid #dae6eb}.wa-summary .was-fields article{background:#eff7f8;border-radius:10px;text-transform:capitalize}
+.wa-summary strong{display:block;font-size:18px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.wa-summary meter{display:block;width:100%;margin:5px 0}

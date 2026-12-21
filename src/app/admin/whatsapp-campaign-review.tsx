@@ -10,7 +10,8 @@ type Rule={from:string;value:string;fallback:string};
 type Recipient={id:string;name:string;suffix:string;manual:Record<string,string>;values:Record<string,string>;rendered?:string;reasons:string[]};
 type Report={item:Choice;ticket:string;reviewed?:string;rows:Recipient[];reasons:string[];mappings:Record<string,Rule>;count:number;
  summary:{selected:number;unique:number;eligible:number;excluded:number;missing:number;consent:number;suppressed:number;priceRevision:number;unit:number;month:string;used:number;reserved:number;cost:number;available:number;after:number;cap:number;status:string;daily:number;limit:number;global:boolean}};
-export const money=(v:number|null)=>v==null?'Unavailable':`₹${(v/10000).toFixed(4)}`;
+import {inrUnits} from '../../lib/admin/whatsapp-inr';
+export const money=(v:number|null)=>v==null?'Unavailable':inrUnits(v);
 export const amount=(v:number|null)=><span className="wcm-money">{money(v)}</span>;
 const empty={from:'manual',value:'',fallback:''};
 export default function Review({target,edit,changed,timing,launch}:{target:Source;edit:boolean;changed:(revision:number)=>void;timing:string;launch:(review:string)=>void}){

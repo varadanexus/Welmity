@@ -104,6 +104,10 @@ export async function acceptMessaging({api,manager,check,db,sql,owner,rec,convo,
  await call({action:'save_profile',recipientId:rec,revision:null,profile:{displayName:values[1],country:'',language:'',organization:''}});
  assert.equal((await opts()).name,values[1]);
  await openSettings(true);await shot('manager');
+ await cdp('Page.navigate',{url:wa+'whatsapp-live-templates'});await wait(`!!document.querySelector('.wlt tbody tr')`);
+ for(const width of [1920,1280,1262,1024,768,390,360,1440]){await viewport(width,width<=390?844:960);await shot('catalogue-'+width)}
+ await button('Create Template');await wait(`!!document.querySelector('dialog[aria-label="Template builder"][open]')`);
+ for(const width of [1920,1280,1262,1024,768,390,360,1440]){await viewport(width,width<=390?844:960);await shot('builder-'+width)}
  await call({action:'experience',op:'save',title:'QA',shortcut:'/qa',category:'General',content:'How can we help?',shared:false});
  await cdp('Page.navigate',{url:wa+'whatsapp-live-contacts'});await wait(`!!document.querySelector('.wcd-person')&&${text(values[1])}`);
  await button('Recycle Bin');await wait(`!!document.querySelector('dialog.wl-panel[open]')`);await click('.wl-panel header button');
@@ -133,7 +137,7 @@ export async function acceptMessaging({api,manager,check,db,sql,owner,rec,convo,
   assert.deepEqual(await js(`[...document.querySelectorAll('.wtp fieldset input')].map(e=>e.value)`),[values[1],'','','','']);
   for(let i=2;i<=5;i++)await input(`.wtp label:nth-child(${i}) input`,values[i]);
   await wait(text(rendered));await shot('form-'+width);await click('.wtp-submit');await wait(text('Send Template'));
-  assert(await js(`${text(rendered)}&&${text('₹0.2000')}`));await shot('review-'+width);
+  assert(await js(`${text(rendered)}&&${text('₹0.20')}`));await shot('review-'+width);
   if(width!==360){await cdp('Input.dispatchKeyEvent',{type:'keyDown',key:'Escape',windowsVirtualKeyCode:27});await cdp('Input.dispatchKeyEvent',{type:'keyUp',key:'Escape',windowsVirtualKeyCode:27});await wait(`!document.querySelector('.wtp')`)}
  }
  await js(`(()=>{const b=document.querySelector('.wtp-submit');b.click();b.click()})()`);

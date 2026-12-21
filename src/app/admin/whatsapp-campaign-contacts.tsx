@@ -6,6 +6,7 @@ import Icon from './command-icons';
 
 type Directory={items:Contact[];count:number;matching:string[]};
 export type Result=Directory & {summary:Summary;sourceIds:string[]};
+const empty:Summary={selected:0,unique:0,duplicates:0,excluded:0,reasons:{},ids:[]};
 function Totals({s,count}:{s?:Summary;count:number}){
  const metrics=[['users','Selected contacts',count],['campaign-unique','Unique recipients',s?.unique],
   ['campaign-overlap','Duplicates removed',s?.duplicates],['campaign-excluded','Preliminary exclusions',s?.excluded]] as const;
@@ -77,7 +78,7 @@ export default function Contacts({d,group,update,review=false}:Props){
     })}
     <Pages count={library.data.matches} size={15} page={gp} go={move}/></>}</details>}
    {!review&&!!d.sources.length&&<button disabled={!data} onClick={()=>resolve(d.sources)}>Refresh audience</button>}</>}
-  {error&&<p role="alert">{error}</p>}<Totals s={report.state?undefined:report.retained?.summary} count={report.data?.summary.selected??selected.size}/>
+  {error&&<p role="alert">{error}</p>}<Totals s={ready&&!selected.size?empty:report.data?.summary} count={report.data?.summary.selected??selected.size}/>
   <div className="wlt-actions">{(review?['selected','excluded']:['','selected','excluded']).map(scope=><button key={scope} className={f.scope===scope?'wlt-primary':''} aria-pressed={f.scope===scope} onClick={()=>change({scope})}>{scope==='selected'?group?'Members':'Selected contacts':scope?'Exclusion review':'All contacts'}</button>)}</div>
   <div className="wcm-toolbar"><div className="wcm-fields"><label>Search contacts<span className="wcm-search"><Icon name="search"/><input placeholder="Name, number or reference" type="search" value={f.query} maxLength={100} onChange={e=>change({query:e.target.value})}/></span></label>
    <Select label="Contact category" value={f.type} options={['partner','patient','general']} change={type=>change({type})}/>

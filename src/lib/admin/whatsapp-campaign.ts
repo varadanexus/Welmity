@@ -4,7 +4,8 @@ export type Draft=Audience & {id:string;revision:number;name:string;description:
 export const blank:Draft={id:'',revision:0,name:'',description:'',category:'UTILITY',reference:'',tags:'',template:null,zone:'Asia/Kolkata',local:'',step:0,manual:[],excluded:[],sources:[],refresh:false};
 export type Contact={id:string;name:string;category:string;suffix:string;reason:string;consent:string};
 export type Summary={selected:number;unique:number;duplicates:number;excluded:number;reasons:Record<string,number>;ids:string[]};
-export type Entry=Source & {name:string;description:string;category?:string;archived?:boolean;updated_at:string;count:number;template?:string;intended_at?:string;zone?:string;groups?:number;state?:string;review_id?:string};
+export type Entry=Source & {name:string;description:string;category?:string;archived?:boolean;updated_at:string;count:number;template?:string;intended_at?:string;zone?:string;groups?:number;state?:string;review_id?:string;reference?:string;created_at?:string;units?:string;direct?:number};
+export const templateTitle=(name?:string)=>name?.replace(/^welmity_/i,'').replace(/[_-]+/g,' ').replace(/\b[a-z]/g,c=>c.toUpperCase())||'Not selected';
 export type Option=Source & {name:string;category:string;language:string;body:string;kind:string;status:string;variables:number;reason:string;individual:boolean};
 export const filters={query:'',country:'',prefix:'',tag:'',consent:'',active:'',verified:'',type:'',scope:''};
 export const steps=['Campaign details','Audience','Template','Personalization','Schedule','Review'];

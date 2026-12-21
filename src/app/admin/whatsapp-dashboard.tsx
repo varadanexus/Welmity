@@ -21,6 +21,7 @@ import {whatsappPages,whatsappPageHref,whatsappPage} from '../../lib/admin/whats
 import './whatsapp-workspace.css';
 import type {WhatsAppSnapshot} from '../../lib/admin/whatsapp-dashboard-db';
 import './communications-foundation.css';
+import Summary from './whatsapp-summary';
 const fmt=(n:number|undefined)=>typeof n==='number'?n.toLocaleString('en-IN'):'—';
 const cards=[['Total conversations','total'],['Open','open'],['Awaiting response','waiting'],['Closed','closed'],['Archived','archived']] as const;
 const statusLabels={open:'Open',waiting:'Awaiting response',closed:'Closed',archived:'Archived'};
@@ -42,6 +43,7 @@ function WhatsAppOverview(){
  useEffect(()=>{const ac=new AbortController();setDelivery(null);fetch('/api/welmity-admin?module=whatsapp-test-delivery-counts',{credentials:'same-origin',cache:'no-store',signal:ac.signal}).then(async r=>{if(!r.ok)throw Error();const v=await r.json();if(!ac.signal.aborted&&v.available===true&&v.liveDeliveryEnabled===false&&v.counts)setDelivery(v.counts);}).catch(()=>{});return()=>ac.abort();},[reload]);
  return <section className="wc-home wk-overview wcom">
   <div className="wc-page-heading"><div><span className="wc-kicker">WELMITY · COMMUNICATIONS</span><h1>WhatsApp Dashboard</h1><p>Conversation tracking and callback coordination.</p></div><button type="button" className="wa-secondary" disabled={loading} onClick={()=>{setReload(n=>n+1);inbound.refresh();}}>Refresh KPIs</button></div>
+   <Summary key={reload}/>
    <div className="wk-hero"><div><span className="wc-kicker">WHATSAPP</span><h2>Conversation operations</h2><p>Owner-only synthetic workspace.</p></div><div className="wk-hero-date"><span>SYNTHETIC WORKSPACE</span><strong>No live delivery here</strong><Link href={whatsappPageHref('whatsapp-operations')}>See production status <CommandIcon name="arrow" size={16}/></Link></div></div>
   {error&&<p role="alert" className="wa-error">{error}</p>}
   {!loading&&!error&&data?.available===false&&<div className="wcom-banner"><CommandIcon name="whatsapp" size={23}/><div><strong>Conversation register not provisioned</strong><p>Apply the reviewed database migration before conversation KPIs become available. No unavailable result is counted as zero.</p></div></div>}

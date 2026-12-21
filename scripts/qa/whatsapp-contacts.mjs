@@ -85,7 +85,9 @@ export async function acceptContacts({png,pdf,api,check,db,sql,owner,rec,convo,p
   }
  }
  await viewport(850,950);await shot('05-tablet');await viewport(390,844);await shot('06-mobile-chat');await click('.wli-back');await wait(`document.querySelector('.wli-sidebar').offsetWidth>0`);await shot('07-mobile-inbox');
- await viewport(1440,1024);await navigate('whatsapp-live-contacts');await wait(`!!document.querySelector('.wcd-person')`);await shot('08-directory');await click('.wcd-primary');await wait(text('Preferred display name'));await shot('09-add-contact');await click('.wcd-drawer header button');
+ await viewport(1440,1024);await navigate('whatsapp-live-contacts');await wait(`!!document.querySelector('.wcd-person')`);
+ for(const width of [1920,1280,1262,1024,768,390,360,1440]){await viewport(width,width<=390?844:960);await shot('08-directory-'+width)}
+ await click('.wcd-primary');await wait(text('Preferred display name'));await shot('09-add-contact');await click('.wcd-drawer header button');
  await input('[aria-label="Search contacts"]','Mira');await wait(`document.querySelectorAll('.wcd-person').length===1`);await click('.wcd-person');await wait(text('Consent & Permissions'));await shot('10-contact-profile');await button('Consent & Permissions');await wait(text('Withdraw Consent'));await shot('11-consent');await button('Communication History');await wait(text('Follow latest'));await button('Notes & Activity');await wait(text('Synthetic note'));await button('Edit Contact');await wait(text('Preferred display name'));await input('[name=displayName]','Mira Park');await button('Save Contact');await wait(`document.querySelector('.wcd-identity')?.innerText.includes('Mira Park')`);check(true,'profile edit saved');
  await viewport(390,844);await shot('12-mobile-profile');await click('.wcd-drawer header button');await shot('13-mobile-directory');
  await viewport(1440,1024);await navigate('whatsapp-live-contacts');await wait(`!!document.querySelector('.wcd-person')`);

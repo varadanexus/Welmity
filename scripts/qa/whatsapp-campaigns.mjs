@@ -25,7 +25,7 @@ export async function acceptCampaigns({manager,check,db,sql,owner,rec,cdp,js,wai
  const evidence=()=>query(['live_recipients','live_templates','live_template_versions','operational_templates','live_dispatch'].map(t=>`select md5(coalesce(string_agg(v,',' order by v),'')) from (select (to_jsonb(x)${t==='live_dispatch'?"-'campaign_job_id'":''})::text v from whatsapp_${t} x) a;`).join(''));
  query(`set welmity.whatsapp_actor='${owner}';insert into whatsapp_live_dispatch(request_id,recipient_id,purpose,content_sid,template_revision,created_by,callback_correlation_digest)
   select gen_random_uuid(),'${ids[8]}',purpose,content_sid,revision,'${owner}',repeat('a',64) from whatsapp_operational_templates order by purpose limit 1`);
- const prior=evidence();sql(db,'begin;\n'+migrations(['campaign_drafts','campaign_preferences','campaign_reviews','campaign_execution','campaign_dispatch'])+'\ncommit;');
+ const prior=evidence();sql(db,'begin;\n'+migrations(['campaign_drafts','campaign_preferences','campaign_reviews','campaign_execution','campaign_dispatch','final_controls'])+'\ncommit;');
  assert.equal(query(`select has_column_privilege('welmity_admin_runtime','whatsapp_live_dispatch','campaign_job_id','INSERT')`),'f');
  assert.equal(query('select enabled,marketing,scheduled,stopped from wa_campaign_controls'),'f|f|f|t');
  assert.equal(query('select count(*) from wa_campaign_jobs'),'0');
@@ -141,10 +141,25 @@ export async function acceptCampaigns({manager,check,db,sql,owner,rec,cdp,js,wai
  assert.equal((await call(assessment)).reviewed,confirmed.review);
  const getControl=()=>call({group:false,op:'controls'});
  const ctl=await getControl();assert.equal(ctl.capable,false);assert(ctl.settings.stopped&&!ctl.settings.enabled);
+ query(`set welmity.whatsapp_actor='${owner}'; do $$begin
+  perform wa_campaign_control_change(${ctl.settings.revision},false,false,false,false,100,10);
+  raise exception 'legacy stop bypass';
+ exception when insufficient_privilege then null;end$$;`);
+ assert.deepEqual((await getControl()).settings,ctl.settings);
+ check(true,'Legacy settings signature cannot release the stop');
  const startRun={group:false,op:'launch',target:assessment.target,review:confirmed.review,confirm:true};
  assert.equal((await post({...startRun,confirm:false})).status,400);
  assert.equal((await post(startRun)).status,409);
- await call({group:false,op:'saveControls',settings:{...ctl.settings,stopped:false,enabled:true},confirm:true});
+ const releaseStop=async()=>call({group:false,op:'releaseStop',revision:(await getControl()).settings.revision,confirm:true});
+ const setControls=settings=>({group:false,op:'saveControls',settings,confirm:true});
+ assert.equal((await post(setControls({...ctl.settings,stopped:false,enabled:true}))).status,400);
+ await call(setControls({...ctl.settings,hour_enabled:false,maximum_enabled:false}));
+ const limits=await getControl();assert(limits.settings.stopped&&!limits.settings.hour_enabled&&!limits.settings.maximum_enabled&&limits.history.length>=2);
+ assert.equal((await post(setControls(ctl.settings))).status,409);
+ assert.equal((await post({group:false,op:'releaseStop',revision:limits.settings.revision,confirm:false})).status,400);
+ await releaseStop();assert.equal((await getControl()).settings.enabled,false);
+ await call(setControls({...ctl.settings,revision:(await getControl()).settings.revision,stopped:false,enabled:true}));
+ check(true,'Separate audited stop release, independent quotas, stale revision and implicit release denial');
  assert.equal((await post(startRun)).status,409);
  await call({group:false,op:'emergency',confirm:true});
  assert.equal((await getControl()).settings.stopped,true);
@@ -154,7 +169,7 @@ export async function acceptCampaigns({manager,check,db,sql,owner,rec,cdp,js,wai
  const fixtureTick=()=>call({op:'fixtureTick'});
  await fixtureTick();assert(!fs.existsSync(path.join(tmp,'mock.jsonl')));
  fs.writeFileSync(path.join(tmp,'worker-enabled'),'synthetic only');
- await call({group:false,op:'saveControls',settings:{...(await getControl()).settings,enabled:true,stopped:false},confirm:true});
+ await releaseStop();await call(setControls({...(await getControl()).settings,enabled:true}));
  const active=await save({...blank,manual:five.manual,template:ref(appointment),name:'Worker QA'});
  const activeTarget=ref(active);
  activeTarget.revision=(await call({group:false,op:'map',target:activeTarget,changes,confirm:true})).revision;
@@ -214,7 +229,20 @@ export async function acceptCampaigns({manager,check,db,sql,owner,rec,cdp,js,wai
  assert.equal(metrics.counts.accepted,1);assert.equal(metrics.rows[0].receipt,'read');
  assert.equal((await post({...details,op:'export'})).status,400);
  const download=await call({...details,op:'export',confirm:true});
- assert.equal(download.csv.split('\r\n').length,2);assert(!/Alex|999888|Test Hospital|SM[a-f0-9]{32}/.test(download.csv));
+ assert.equal(download.csv.split('\r\n').length,3);assert(!/Alex|999888|Test Hospital|SM[a-f0-9]{32}/.test(download.csv));
+ const day=query(`select (now() at time zone 'Asia/Kolkata')::date`);
+ const summary={op:'summary',group:false,start:day,end:day,kind:'',template:'',campaign:'',category:'',status:'',download:''};
+ const started=Date.now(),reportData=await call(summary);console.log('Reporting milliseconds',Date.now()-started);
+ const daily=reportData.rows.filter(r=>r.section==='Messaging'&&r.kind!=='Inbound');
+ assert.equal(daily.reduce((n,r)=>n+r.total,0),Number(query(`select count(*) from whatsapp_live_dispatch where dispatch_day='${day}'`)));
+ assert.equal((await call({...summary,campaign:'impossible-name-qa'})).rows.length,0);
+ assert.equal((await post({...summary,start:'2026-02-31'})).status,400);
+ assert.equal((await post(summary,{cookie:''})).status,401);
+ for(const download of ['Messaging','Templates','Campaigns','Expenditure','Consent']){
+  const file=await call({...summary,download});assert(file.csv.includes('WELMITY')&&!/999888|Test Hospital|SM[a-f0-9]{32}/.test(file.csv));
+ }
+ assert.equal(query('select count(*) from wa_summary_exports'),'5');
+ check(true,'IST reporting, reservation reconciliation, date validation, empty state, export audits and access denial');
  assert.equal(query(`select members from wa_campaign_exports where campaign_id='${backoff.target.id}'`),'1');
  assert.equal(query(alternate+'select count(*) from wa_campaign_exports'),'0');
  assert.equal(+(await call(list)).usage,6000);
@@ -269,7 +297,7 @@ export async function acceptCampaigns({manager,check,db,sql,owner,rec,cdp,js,wai
   for(let i=0;i<contacts.length;i+=250){
    query(`insert into whatsapp_live_recipient_consent_events(recipient_id,previous_state,state,source,revision,recorded_by,obtained_on,evidence_ciphertext) values `+contacts.slice(i,i+250).map(id=>`('${id}','not_recorded','granted','written_consent',1,'${owner}',current_date,'${sealContactField('consent/'+id+'/1','TEST-BENCH')}')`).join(','));
   }
-  await call({group:false,op:'saveControls',settings:{...(await getControl()).settings,maximum:5000},confirm:true});
+  await call(setControls({...(await getControl()).settings,maximum:1,per_hour:1,maximum_enabled:false,hour_enabled:false}));
   const target=ref(full),fixed=changes.map((v,i)=>({...v,recipient:null,from:'fixed',value:i?v.value:'Alex'}));
   target.revision=(await call({group:false,op:'map',target,changes:fixed,confirm:true})).revision;
   const ready=await call({...assessment,target});assert.equal(ready.summary.eligible,5000);
@@ -280,6 +308,13 @@ export async function acceptCampaigns({manager,check,db,sql,owner,rec,cdp,js,wai
   assert.equal(result.count,5000);assert.equal(result.rows.length,20);assert.equal(result.counts.accepted,2);assert.equal(result.counts.queued,4998);
   await call({...command,op:'cancel'});
   console.log('BENCH execution milliseconds',JSON.stringify({snapshot:jobStart-snapshotStart,launch5000:workerStart-jobStart,twoMockWorkers:analyticsStart-workerStart,analyticsPage250:end-analyticsStart}));
+  assert.throws(()=>query(`set welmity.whatsapp_actor='${owner}';select whatsapp_live_save_budget(date_trunc('month',now() at time zone 'Asia/Kolkata')::date,2,20000000,2500,1500);`),/Rates locked after first reservation/);
+  const history=await call({...summary,campaign:'Backoff QA'});
+  const savedPrice=history.rows.find(r=>r.section==='Campaigns');
+  assert.equal(Number(savedPrice.estimate),metrics.units);
+  assert.equal(savedPrice.read,1);
+  assert(history.rows.some(r=>r.section==='Templates'&&r.template!=='campaign_template'&&r.language&&r.total===2));
+  check(true,'Monthly rate change denied after reservation; campaign price, template revision and read receipt reconcile');
  }
 }
 
@@ -323,9 +358,12 @@ async function browser({cdp,js,wait,click,button,wa,viewport,text:visible,pause,
   assert.deepEqual(stats.counts,[20,2]);assert(stats.delay.every(ms=>ms>=240));assert.equal(stats.directory,0);assert(stats.stable&&stats.cleared,JSON.stringify(stats));
   assert(await js(text('Unique recipients: 2')));
   await confirmAction('Clear all selections and group sources?',()=>button('Clear selection'));
+  assert(await js(`Array.from(document.querySelectorAll('.wcm-summary strong'),n=>n.textContent).join('')==='0000'&&document.querySelector('.wcm-summary small').textContent==='No contacts selected.'`));
   await wait(text('Unique recipients: 0'));assert(await js('selectionQA.nodes.every(n=>n.isConnected&&!n.checked)'));await js('delete window.selectionQA');
   check(true,'Rapid 20-contact select/deselect, debounce, late response ignored, no directory reload, loading flash, focus or scroll loss');
  };
+ await cdp('Page.navigate',{url:wa+'whatsapp-operations&section=campaigns'});
+ await wait(text('Campaign execution stopped'));await shots('operations');
  await cdp('Page.navigate',{url:wa+'whatsapp-live-templates'});
  await wait(`!!document.querySelector('a[href*="whatsapp-campaigns"]')`);await click('a[href*="whatsapp-campaigns"]');
  await wait(`document.querySelectorAll('.wcm tbody tr').length===2`);
@@ -359,12 +397,12 @@ async function browser({cdp,js,wait,click,button,wa,viewport,text:visible,pause,
  const scrollTo=selector=>js(`document.querySelector(${JSON.stringify(selector)}).scrollIntoView({block:'start'})`);
  await scrollTo('.wcm-body>fieldset');await shots('audience');
  await click('.wcm-contacts details summary');await wait(text('Hospital Partners'));await scrollTo('.wcm-contacts details');await shots('sources');await click('.wcm-contacts details summary');
- await scrollTo('.wcm-contacts .wcm-line');await shots('contacts');await button('Next');await wait(text('Appointment Confirmation'));
+ await scrollTo('.wcm-contacts .wcm-line');await shots('contacts');await button('Save & Continue');await wait(`[...document.querySelectorAll('.wcm-option')].some(e=>e.innerText.includes('Appointment Confirmation'))`);
  await js(`[...document.querySelectorAll('.wcm-option')].find(e=>e.innerText.includes('Appointment Confirmation')).click()`);
  await wait(`!!document.querySelector('.wcm .wlt-chat')`);await shots('preview');
- await button('Next');await wait(text('Variable mapping'));await shots('personalization');await button('Next');await wait(text('Timing preference'));
+ await button('Save & Continue');await wait(text('Variable mapping'));await shots('personalization');await button('Save & Continue');await wait(text('Timing preference'));
  await input('.wcm-editor select','Future date and time');await wait(`!!document.querySelector('input[type=datetime-local]')`);
- await input('input[type=datetime-local]','2035-04-09T10:15');await shots('schedule');await button('Next');await wait(text('Unique recipients: 1'));await shots('review');
+ await input('input[type=datetime-local]','2035-04-09T10:15');await shots('schedule');await button('Save & Continue');await wait(`document.querySelector('.wcm-review')?.innerText.includes('Unique recipients: 1 ·')`);await shots('review');
  await button('Save Campaign Draft');await wait(text('Draft saved.'));await wait(text('Synthetic reminder'));
  await click('[aria-label="Actions: Synthetic reminder"]');await button('Edit draft');await wait(text('2035-04-09 10:15'));
  await wait(`document.querySelector('.wcm-review')?.innerText.includes('Unique recipients: 1 ·')`);
@@ -375,5 +413,6 @@ async function browser({cdp,js,wait,click,button,wa,viewport,text:visible,pause,
   await click('[aria-label="Actions: Backoff QA"]');await wait(text('2 reservations including failed attempts'));await shots('analytics');
   await click('.wcm dialog nav[aria-label="Run details"] button:nth-child(2)');await wait(text('Export matching CSV'));await shots('recipients');
   await click('.wcm dialog nav[aria-label="Run details"] button:nth-child(3)');await wait(text('1 rows'));await shots('history');
+  await cdp('Page.navigate',{url:wa.split('?')[0]});await wait(`document.querySelector('.wa-summary')?.textContent.includes('Outstanding estimate')`);await shots('reports');
  };
 }

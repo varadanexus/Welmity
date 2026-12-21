@@ -97,7 +97,7 @@ export async function assess(c:PoolClient,id:string,revision:number,recipient:st
  const count=(prefix:string)=>rows.filter(r=>r.reasons.some(v=>v.startsWith(prefix))).length;
  const summary={selected,unique:seen.size,eligible,excluded:rows.length-eligible,missing:count('Missing:'),consent:count('Consent:'),suppressed:count('Suppressed'),
   currency:'INR',source:'Monthly planning rates',month:price.month,priceRevision:price.revision,unit:price.template,cap:price.cap,used,reserved,available,cost,after:priced?available!-cost!:null,status,
-  daily:activity.daily,limit:control.daily_limit_enabled?control.daily_limit:null,global:features.template.effective&&callbackStatus};
+  daily:activity.daily,limit:control.daily_limit_enabled?control.daily_limit:null,global:features.template.effective&&callbackStatus&&control.budget_enabled};
  const evidence={summary,owner:campaign.owner_id,id,revision,template:item.id,templateRevision:item.revision,authorization:item.version,category:campaign.category,zone:campaign.zone,intended:campaign.intended_at,control:control.revision};
  const ticket=token([evidence,mappings,rows.map(r=>[r.identityToken,r.reasons])]);
  return {campaign,entry,rows,summary,evidence,ticket,mappings};

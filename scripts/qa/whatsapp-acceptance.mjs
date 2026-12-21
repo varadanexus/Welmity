@@ -120,6 +120,7 @@ try{
    fs.writeFileSync(route,src.replace('Date.now()>Number(expires)',`Date.now()+${offset('review')}>Number(expires)`).replace('const verifiedAt=Date.now()',`const verifiedAt=Date.now()-${offset('provider')}`));
   }
   fakeEnv.WELMITY_TWILIO_WHATSAPP_CONTENT_SID='HX'+'f'.repeat(32);
+ }
   // Loopback-only adapter for Docker Desktop installations with a stalled published port.
   if(process.env.WA_QA_LOCAL_PIPE==='1'){
    localDb=net.createServer(socket=>{
@@ -132,7 +133,6 @@ try{
    const localPort=localDb.address().port;
    fs.writeFileSync(adapter,fs.readFileSync(adapter,'utf8').replace("u.href,ssl:false",`u.href,ssl:false,port:${localPort}`).replace('connectionString:u.href',`connectionString:u.href.replace(':55322/',':${localPort}/')`));
   }
- }
  const guard=path.join(tmp,'guard.cjs');
  fs.writeFileSync(guard,`const net=require('node:net'), fs=require('node:fs'),{randomBytes}=require('node:crypto');const connect=net.Socket.prototype.connect;net.Socket.prototype.connect=function(...a){const o=Array.isArray(a[0])?a[0][0]:a[0];const h=typeof o==='object'?o?.host:typeof a[1]==='string'?a[1]:undefined;if(h&&!['localhost','127.0.0.1','::1'].includes(h))throw Error('External socket blocked');return connect.apply(this,a);};const real=global.fetch;global.fetch=async function(input,init){const u=new URL(typeof input==='string'||input instanceof URL?input:input.url);if(['localhost','127.0.0.1'].includes(u.hostname))return real(input,init);if(u.hostname==='api.twilio.com'&&u.pathname.endsWith('/Messages.json')&&init?.method==='POST'){const body=new URLSearchParams(init.body),sid='SM'+randomBytes(16).toString('hex');fs.appendFileSync(${JSON.stringify(path.join(tmp,'provider.jsonl'))},JSON.stringify({callback:body.get('StatusCallback'),sid})+'\\n');if(body.get('Body')==='QA ambiguous')throw Error('Synthetic provider connection closed');return Response.json({sid,status:'queued'},{status:201});}throw Error('External fetch blocked');};`);
  // Synthetic one-page document. No remote bytes or project documents.
@@ -272,7 +272,7 @@ try{
  }else{
  await cdp('Page.navigate',{url:wa+'whatsapp-operations'});await wait(text('Recent dispatch issues'));
  const sections=[['overview','Recent dispatch issues'],['messaging','Production messaging'],['limits','Application limits'],['templates','Approved operational templates'],['attachments','Shared Drive storage'],['security','Production safeguards'],['activity','Configuration audit'],['advanced','Legacy preparation and rehearsal']];
- const tab=name=>click(`.woc-tabs a[href$="section=${name}"]`);
+ const tab=async name=>await js(`!!document.querySelector('.woc-tabs select').offsetWidth`)?js(`(()=>{const s=document.querySelector('.woc-tabs select');s.value=${JSON.stringify(name)};s.dispatchEvent(new Event('change',{bubbles:true}))})()`):click(`.woc-tabs a[href$="section=${name}"]`);
  for(const [name,heading] of sections){await tab(name);await wait(text(heading));if(name==='activity')await wait(`!${text('Loading audit…')}`);await pause(200);const img=await cdp('Page.captureScreenshot',{format:'png',captureBeyondViewport:false});fs.writeFileSync(path.join(screenshots,`${name}.png`),Buffer.from(img.data,'base64'));check(await js(`!!document.querySelector('.woc-tabs a[aria-current="page"][href$="section=${name}"]')`),'desktop tab, URL and screenshot: '+name);}
  await viewport(390,844);
  for(const [name,heading] of sections){await tab(name);await wait(text(heading));check(await js('document.documentElement.scrollWidth <= innerWidth + 2'),'390px layout without page overflow: '+name);}

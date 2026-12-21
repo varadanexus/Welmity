@@ -93,7 +93,7 @@ export default function Editor({group,initial,close}:{group:boolean;initial:Draf
   <footer>{error?<span role="alert">{error}</span>:<small>{busy?'Saving…':dirty?'Unsaved changes':d.id?`Saved · Revision ${d.revision}`:'Draft only'}</small>}
    {!group&&step>0&&<button disabled={busy} onClick={()=>move(step-1)}>Previous</button>}
     <button className={group||step===5?'wlt-primary':''} disabled={busy} onClick={()=>!group&&d.id&&!dirty&&step===5?close(true):save()}>{group?'Save Group':step===5?'Save Campaign Draft':'Save Draft'}</button>
-   {!group&&step<5&&<><button disabled={busy} onClick={()=>move(step+1)}>Next</button><button className="wlt-primary" disabled={busy} onClick={()=>save(true)}>Save &amp; Continue</button></>}
+   {!group&&step<5&&<button className="wlt-primary" disabled={busy} onClick={()=>save(true)}>Save &amp; Continue</button>}
   </footer>
  </Modal>;
 }

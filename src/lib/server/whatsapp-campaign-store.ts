@@ -1,3 +1,4 @@
+import {summaryReport} from './whatsapp-summary';
 import type {PoolClient} from 'pg';
 import {preferences} from './whatsapp-campaign-preferences';
 import {reviewRequest} from './whatsapp-campaign-review';
@@ -35,11 +36,11 @@ async function directory(c:PoolClient,group:boolean,b:Record<string,any>){
  const {query,category,status,start,end,sort,page}=b;
  const date=(v:string)=>v===''||(/^\d{4}-\d\d-\d\d$/.test(v)&&Number.isFinite(Date.parse(v))&&new Date(v).toISOString().startsWith(v));
  check(text(query,100)&&['','UTILITY','MARKETING'].includes(category)&&date(start)&&date(end)&&(!end||!start||end>=start)&&
-  (group?['All groups','Current','Archived']:['All Campaigns','Drafts','Scheduled','Active','Completed','Cancelled']).includes(status),'Check filters and date range.');
+  (group?['All groups','Current','Archived']:['All Campaigns','Drafts','Scheduled','Active','Paused','Completed','Failed','Cancelled']).includes(status),'Check filters and date range.');
  const order=sort==='Name'?'lower(x.name)':sort==='Oldest'?'x.updated_at':sort==='Recent'?'x.updated_at desc':fail(400,'Invalid sort.');
  const table=schema+(group?'audience_groups':'campaigns');
  const from=group?`${table} x`:`${table} x left join welmity_admin.wa_campaign_runs run on run.campaign_id=x.id`;
- const bucket=`case when run.state is null then 'Drafts' when run.state='scheduled' then 'Scheduled' when run.state='cancelled' then 'Cancelled' when run.state in ('queued','paused','running') then 'Active' else 'Completed' end`;
+ const bucket=`case when run.state is null then 'Drafts' when run.state='scheduled' then 'Scheduled' when run.state='cancelled' then 'Cancelled' when run.state='paused' then 'Paused' when run.state='failed' then 'Failed' when run.state in ('queued','running') then 'Active' else 'Completed' end`;
  const where=`where strpos(lower(x.name||' '||x.description${group?'':"||' '||x.reference||' '||x.tags"}),lower($1))>0
   and ($2='' or (x.updated_at at time zone 'UTC')::date>=nullif($2,'')::date) and ($3='' or (x.updated_at at time zone 'UTC')::date<=nullif($3,'')::date)
   and ${group?"($4='All groups' or x.archived=($4='Archived'))":`($4='All Campaigns' or $4=${bucket}) and ($5='' or x.category=$5)`}`;
@@ -50,7 +51,10 @@ async function directory(c:PoolClient,group:boolean,b:Record<string,any>){
   stats.usage=(await c.query(`select coalesce(sum(d.template_estimate),0) units from welmity_admin.whatsapp_live_dispatch d join welmity_admin.wa_campaign_jobs j on j.id=d.campaign_job_id`)).rows[0].units;
  }
  const projection=group?`x.archived,(select count(*)::int from ${schema}audience_group_members where group_id=x.id) count`:
- `run.state,run.review_id,x.category,x.zone,x.intended_at,(select count(*)::int from ${schema}campaign_recipients where campaign_id=x.id and not excluded) count,
+  `run.state,run.review_id,x.category,x.zone,x.intended_at,x.reference,x.created_at,
+ (select coalesce(sum(d.template_estimate),0) from welmity_admin.wa_campaign_jobs j join welmity_admin.whatsapp_live_dispatch d on d.campaign_job_id=j.id where j.campaign_id=x.id) units,
+ (select count(*)::int from ${schema}campaign_recipients where campaign_id=x.id and manual and not excluded) direct,
+ (select count(*)::int from ${schema}campaign_recipients where campaign_id=x.id and not excluded) count,
  (select count(*)::int from ${schema}campaign_sources where campaign_id=x.id) groups,
  (select snapshot->>'whatsappName' from ${schema}live_template_versions where template_id=x.template_id and revision=x.template_revision) template`;
  const items=(await c.query(`select x.id,x.name,x.description,x.revision,x.updated_at,${projection} from ${from} ${where} order by ${order},x.id limit 15 offset $${args.length+1}`,[...args,page*15])).rows;
@@ -62,6 +66,7 @@ export async function campaignRequest(c:PoolClient,owner:string,b:Record<string,
  const {op,group,page=0}=b;
  check(typeof group==='boolean'&&Number.isSafeInteger(page)&&page>=0&&page<=100000);
  if(op==='list')return directory(c,group,{...b,page});
+ if(op==='summary')return summaryReport(c,owner,b);
  if(op==='contactDirectory'){
   keys(b,['op','group','category','filters','page']);
   check(['UTILITY','MARKETING'].includes(b.category)&&b.filters?.scope==='');
@@ -69,7 +74,7 @@ export async function campaignRequest(c:PoolClient,owner:string,b:Record<string,
   return {items,count,matching};
  }
  if(op==='report'||op==='export')return campaignReport(c,owner,b);
- if(['controls','saveControls','emergency','launch','pause','resume','cancel'].includes(op))return lifecycle(c,owner,b);
+ if(['controls','saveControls','releaseStop','emergency','launch','pause','resume','cancel'].includes(op))return lifecycle(c,owner,b);
  if(['map','assess','confirmReview'].includes(op))return reviewRequest(c,owner,b);
  if(['preferences','preferenceChange','campaignPermission','campaignGrant'].includes(op))return preferences(c,owner,b);
  if(op==='templates'){

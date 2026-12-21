@@ -1,3 +1,5 @@
+.wcm .wlt-row .wcm-stamp{font-size:11px;line-height:1.45;margin-top:6px;font-weight:400}
+@container(min-width:1051px){.wcm .wlt-row .wcm-stamp{display:none}}
 .wcm .wcm-review{border:none;padding:0;min-inline-size:0;overflow-wrap:anywhere}
 .wcm .wcm-review table{width:100%;min-width:0;table-layout:fixed}
 .wcm .wcm-review td,.wcm .wcm-review button{white-space:normal;overflow-wrap:anywhere;max-width:100%}
@@ -122,3 +124,15 @@
  .wcm .wcm-contacts>.wlt-actions button{flex:1 1 120px}
  .wcm .wcm-bulk button:nth-child(2){order:1;flex-basis:100%}
 }
+.wcm .wlt-metrics{grid-template-columns:repeat(4,minmax(0,1fr));grid-auto-rows:1fr}
+.wcm .wlt-metrics button strong{grid-column:1/-1;align-self:end;font-variant-numeric:tabular-nums}
+.wcm .wlt-panel td.wcm-title{overflow-wrap:normal;word-break:normal;overflow:hidden;text-overflow:ellipsis}
+.wcm .wlt-panel :is(td,th):nth-child(4){text-align:right;font-variant-numeric:tabular-nums}
+.wcm .wcm-drawer>fieldset{display:flex;flex-wrap:wrap;gap:10px}
+.wcm .wcm-drawer .wcm-delete{flex-basis:100%;border-top:1px solid var(--line);padding-top:16px;margin-top:12px}
+.wcm .wcm-delete small{margin-bottom:8px}.wcm .wcm-delete button{color:#9a302d;background:#fff5f4}
+.wcm .wcm-drawer .wcm-info svg{vertical-align:middle;color:var(--accent)}
+@container(min-width:1051px){.wcm .wlt-panel th:nth-child(2){width:19%}.wcm .wlt-panel th:nth-child(4){width:10%}}
+@container(max-width:760px){.wcm .wlt-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(min-width:651px){.wcm .wcm-editor>footer>button:first-of-type:not(.wlt-primary){margin-right:auto}.wcm .wcm-editor>footer>small{order:-1;margin-right:0}}
+@media(max-width:650px){.wcm .wcm-editor>footer>button.wlt-primary:last-child{grid-column:1/-1}}

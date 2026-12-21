@@ -2,7 +2,7 @@ import type {PoolClient} from 'pg';
 import {check,keys,source} from './whatsapp-campaign-audience';
 import {fail} from './whatsapp-directory-access';
 
-function cell(value:unknown){
+export function cell(value:unknown){
  const text=String(value??'').replace(/[\x00-\x1f\x7f]/g,' ').replaceAll('"','""');
  return `"${/^[\s\u200b]*[=+@\-＝＋＠－]/u.test(text)?"'":''}${text}"`;
 }
@@ -32,7 +32,7 @@ export async function campaignReport(c:PoolClient,owner:string,b:Record<string,a
  const matches=rows.filter(r=>(!b.status||b.status===r.state||b.status==='provider: '+r.receipt)&&`${r.reference} ${r.reason}`.toLowerCase().includes(b.query.toLowerCase()));
  if(download){
   const columns=['reference','state','receipt','reason','attempts','reservations','units'];
-  const csv=[columns.join(','),...matches.map(r=>columns.map(k=>cell(r[k])).join(','))].join('\r\n');
+  const csv=[['WELMITY','Campaign outcomes',id,'Full run',b.status||'All outcomes',b.query?'Reference/reason filter applied':'All references',new Date().toISOString(),'Estimated units = INR × 10000'].map(cell).join(','),columns.join(','),...matches.map(r=>columns.map(k=>cell(r[k])).join(','))].join('\r\n');
   await c.query('insert into welmity_admin.wa_campaign_exports(owner_id,campaign_id,review_id,members) values($1,$2,$3,$4)',[owner,id,run.review_id,matches.length]);
   return {csv};
  }

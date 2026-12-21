@@ -84,11 +84,12 @@ export default function WhatsAppOperations(){
  const observed=(f:Feature)=>data?.metrics[({inbound:'lastInbound',outbound:'lastOutbound',freeform:'lastFreeform',template:'lastTemplate',inboundMedia:'lastInboundMedia',outboundMedia:'lastOutboundMedia'} as const)[f]]??null;
  return <section className="wc-home wk-overview wcom wwa woc">
   <header className="wc-page-heading"><div><span className="wc-kicker">WELMITY · LIVE OPERATIONS</span><h1>WhatsApp Operations Control</h1><p>Production messaging, storage and dispatch policy. Authentication messages are managed separately.</p></div><button className="wa-secondary" disabled={busy} onClick={()=>{if(!dirty||window.confirm('Discard unsaved changes?'))readAgain();}}>Refresh</button></header>
-  <nav aria-label="Operations sections" className="woc-tabs">{(Object.keys(tabs) as Tab[]).map(k=><a key={k} href={whatsappPageHref('whatsapp-operations')+'&section='+k} aria-current={tab===k?'page':undefined} onClick={e=>{if(e.metaKey||e.ctrlKey||e.shiftKey||e.altKey)return;e.preventDefault();history.pushState(null,'',e.currentTarget.href);setTab(k);}}>{tabs[k]}</a>)}</nav>
+  <nav aria-label="Operations sections" className="woc-tabs">{(Object.keys(tabs) as Tab[]).map(k=><a key={k} href={whatsappPageHref('whatsapp-operations')+'&section='+k} aria-current={tab===k?'page':undefined} onClick={e=>{if(e.metaKey||e.ctrlKey||e.shiftKey||e.altKey)return;e.preventDefault();history.pushState(null,'',e.currentTarget.href);setTab(k);}}>{tabs[k]}</a>)}
+   <select aria-label="Operations section" value={tab} onChange={e=>{const k=e.target.value as Tab;history.pushState(null,'',whatsappPageHref('whatsapp-operations')+'&section='+k);setTab(k)}}>{(Object.keys(tabs) as Tab[]).map(k=><option key={k} value={k}>{tabs[k]}</option>)}</select></nav>
   {error&&<p className="wa-error" role="alert">{error}</p>}{notice&&<p className="wwa-success" role="status">{notice}</p>}
   {!data&&!error&&<div className="woc-skeleton" role="status">Loading live controls…</div>}
   {tab==='templates'&&(data||error)&&<TemplateManagement key={reload} blocked={dirty||busy||!data} changed={readAgain}/>}
-   {tab==='campaigns'&&data&&<CampaignOperations key={reload}/>}
+   {tab==='campaigns'&&data&&<CampaignOperations key={reload} prerequisites={data.features.template.effective&&data.callbackStatus&&data.control.budget_enabled}/>}
   {data&&draft&&<>
    {tab==='overview'&&<><div className="woc-grid">
     <article className="wk-panel"><h2>Live messaging</h2><strong>{!data.control.master_enabled?'Disabled':Object.values(data.features).some(f=>f.effective)?'Enabled · see channel status':'Restricted'}</strong><p>{data.metrics.pausedToday} authenticated inbound deliveries suppressed today</p></article>

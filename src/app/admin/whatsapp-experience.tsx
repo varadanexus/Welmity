@@ -1,5 +1,6 @@
 'use client';
 import CommandIcon from './command-icons';
+import {inrUnits} from '../../lib/admin/whatsapp-inr';
 import {useEffect,useRef,useState,type ReactNode} from 'react';
 import {AttachmentCards,type Attachment} from './whatsapp-attachment-cards';
 
@@ -18,7 +19,7 @@ export function Sheet({title,close,children,busy=false}:{title:string;close:()=>
 }
 export type Destination={id:string;name:string;phone:string;conversationId:string|null;revision:number;archived:boolean;consent:string};
 export function impact(n:number,price?:number|null){
- return `${n} dispatch${n===1?'':'es'} · ${price==null?'estimate unavailable':'estimated ₹'+(price*n/10000).toFixed(4)} · subject to limits`;
+ return `${n} dispatch${n===1?'':'es'} · ${price==null?'estimate unavailable':'estimated '+inrUnits(price*n)} · subject to limits`;
 }
 export function Forward({source,chat,recipient,price,close,done}:{source:{id:string;text?:string|null;attachments?:Attachment[]};chat:string;recipient:string;price?:number|null;close:()=>void;done:()=>void}){
  const [dest,choose]=useState<Destination>(),[attachment,pick]=useState<Attachment>(),[allowed,authorize]=useState(false),[busy,lock]=useState(false),[notice,warn]=useState('');
