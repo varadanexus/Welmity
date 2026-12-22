@@ -1,0 +1,61 @@
+@keyframes welmity-rise {from{opacity:.32;translate:0 14px}to{opacity:1;translate:0 0}}
+@keyframes welmity-photo {from{scale:1.035}to{scale:1}}
+@keyframes welmity-depth {to{translate:0 9px;scale:1.045}}
+@keyframes welmity-rule {from{scale:0 1}to{scale:1 1}}
+@keyframes welmity-path {from{scale:1 0}to{scale:1 1}}
+
+.signature:has(main>.atrium) {
+ --glide:cubic-bezier(.22,1,.36,1);
+ & .atrium .scene {mask-image:linear-gradient(90deg,transparent,#0002 5%,#000a 15%,black 27%)}
+ & .opening h1 .first-line {font:inherit;color:inherit}
+ & .opening h1 span {display:inline-block}
+ & #estimate-question {display:grid}
+ & #estimate-question>div {grid-area:1/1;min-width:0}
+ & #estimate-question [inert] {opacity:0;visibility:hidden;pointer-events:none}
+ & .contact-topics button {position:relative}
+ & .contact-topics button:after {content:'';position:absolute;inset:auto 0 0;height:2px;background:var(--sea);scale:0 1;transform-origin:left}
+ & .contact-topics [aria-pressed=true]:after {scale:1 1}
+ & :is(a,button,summary):focus-visible {outline:3px solid #b68b43;outline-offset:4px;box-shadow:0 0 0 3px white}
+ @media(max-width:760px){& .atrium .scene {mask-image:linear-gradient(transparent,#0009 6%,black 15%)}}
+ @media(prefers-reduced-motion:no-preference){
+  & .atrium .scene img {animation:welmity-photo 1.65s var(--glide)}
+  & .opening :is(.eyebrow,h1 span,.deck,.btn,.boundary),& .shortcuts a,& .arrived,& #topic-guide p {
+   animation:welmity-rise .61s var(--glide) var(--stagger,0ms) backwards
+  }
+  & .opening h1 .first-line {--stagger:70ms}
+  & .opening h1 span:last-child {--stagger:155ms}
+  & .opening .deck {--stagger:230ms}
+  & .opening .btn-primary {--stagger:300ms}
+  & .opening .secondary {--stagger:365ms}
+  & .opening .boundary {--stagger:430ms}
+  & .shortcuts a {--stagger:490ms}
+  & .shortcuts a:nth-child(2) {--stagger:555ms}
+  & .shortcuts a:nth-child(3) {--stagger:620ms}
+  & .shortcuts a:nth-child(4) {--stagger:685ms}
+  & .arrived:focus-within,& .opening .btn:focus,& .shortcuts a:focus {animation:none}
+  & .opening .eyebrow:before,& .eyebrow.arrived:before {transform-origin:left;animation:welmity-rule .72s var(--glide)}
+  & .passage li.arrived {border-color:transparent}
+  & .passage li.arrived:after {content:'';position:absolute;inset:-1px 0 auto 0;height:1px;background:var(--brass);transform-origin:left top;animation:welmity-rule .54s var(--glide) var(--stagger) backwards}
+  @media(max-width:1100px){& .passage li.arrived:after {inset:0 auto 0 -1px;width:1px;height:auto;animation-name:welmity-path}}
+  & #estimate-question>div {transition:opacity .32s,translate .38s var(--glide),visibility .32s}
+  & #estimate-question [inert] {translate:0 7px}
+  & .contact-topics button:after {transition:scale .38s var(--glide)}
+  & .faq-list details {interpolate-size:allow-keywords}
+  & .faq-list details::details-content {block-size:0;overflow:clip;opacity:0;transition:block-size .32s var(--glide),opacity .28s,content-visibility .32s allow-discrete}
+  & .faq-list details[open]::details-content {block-size:auto;opacity:1}
+  & .faq-list summary svg {transition:transform .3s var(--glide)}
+  & .amity-dock aside>button:first-child {animation:welmity-rise .55s var(--glide) .48s backwards}
+  & .btn svg,& .editorial-link svg,& .amity-dock aside>button svg {transition:translate .25s var(--glide)}
+  & :is(.btn,.editorial-link):hover svg {translate:3px 0}
+  & .amity-dock aside>button:hover svg {translate:0 -2px}
+  & :is(.btn,button):not(:disabled):active {scale:.985}
+  & .mast-row nav :is(a,button),& .editorial-link {transition:color .24s,border-color .24s,text-underline-offset .24s}
+  & .editorial-link:hover {text-underline-offset:6px}
+  @media(min-width:1000px){
+   @supports (animation-timeline:view()) {
+    & .atrium {view-timeline-name:--reception}
+    & .atrium picture {animation:welmity-depth linear both;animation-timeline:--reception;animation-range:exit 0% exit 100%}
+   }
+  }
+ }
+}

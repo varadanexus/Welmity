@@ -1,0 +1,11 @@
+export const directory={info:'General enquiries',care:'Patient care',appointments:'Appointments',secondopinion:'Second opinion',travel:'Travel assistance',partnerships:'Hospital and business partnerships',privacy:'Privacy and data protection',grievances:'Complaints and grievances'};
+export const partners={hospitals:'Hospitals and healthcare institutions',doctors:'Doctors and specialists',referrals:'International referral partners',insurance:'Insurance companies and TPAs',international:'International healthcare facilitators',corporate:'Corporate healthcare programmes',vendors:'Hotels and accommodation providers',travel:'Travel and transportation providers',diagnostics:'Diagnostic centres and laboratories',wellness:'Rehabilitation and wellness centres',business:'Other business collaborations'};
+export type PartnerStage='New enquiry'|'Contacted'|'Discussion scheduled'|'Documentation requested'|'Under verification'|'Commercial discussion'|'Agreement pending'|'Approved'|'Onboarded'|'Declined';
+export const departments={stay:'travel',records:'care',hospital:'hospitals',india:'care',callback:'care',contact:'enquiries',about:'info',services:'support',guide:'care',speciality:'care',cost:'enquiries',travel:'travel',compare:'hospitals',opinion:'secondopinion',plan:'care',packages:'enquiries',faq:'enquiries',partner:'partnerships',consult:'appointments',recovery:'support',prepare:'travel',journey:'care',guidance:'hospitals',visa:'visa',careers:'careers',terms:'legal',security:'security',privacy:'privacy',grievance:'grievances',compliance:'compliance'} as const;
+export type Box=typeof departments[keyof typeof departments]|keyof typeof directory|Exclude<keyof typeof partners,'diagnostics'|'wellness'>;
+export function mailbox(key:string):Box{
+ if(key==='diagnostics'||key==='wellness')return 'partnerships';
+ if(Object.hasOwn(partners,key)||Object.hasOwn(directory,key))return key as Box;
+ return 'enquiries';
+}
+export const policies={privacy:'Privacy Policy',terms:'Terms and Conditions','medical-disclaimer':'Medical Disclaimer','cookie-policy':'Cookie Policy','refund-policy':'Cancellation and Refund Policy','patient-consent':'Patient Consent Policy','data-protection':'Data Protection Policy',grievance:'Grievance Redressal Policy','acceptable-use':'Website Acceptable Use Policy',accessibility:'Accessibility Statement'};

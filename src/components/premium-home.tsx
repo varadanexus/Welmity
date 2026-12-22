@@ -1,34 +1,97 @@
 'use client';
-import {useState,useEffect} from 'react';
+import {useEffect,useRef} from 'react';
+import './home-motion.css';
+import {useLanguage} from './public-language';
 import Link from 'next/link';
 import type {CareGuide} from '../lib/catalog-server';
 import {Icon} from './public-home';
 import SiteShell from './site-chrome';
 import {copyText,type CmsMap} from '../lib/cms-fields';
+import PatientContact from './patient-contact';
+import Photograph from './photograph';
+import {Directory,Planner,Milestones} from './patient-experience';
+import {HomeStory,Approach} from './editorial';
 
-const services=[
- {n:'01',icon:'message' as const,title:'Understand your options',text:'Prepare for a specialist consultation with the right questions.',href:'/second-opinion'},
- {n:'02',icon:'shield' as const,title:'Choose with confidence',text:'Explore provider credentials, hospital options and written estimates.',href:'/hospitals'},
- {n:'03',icon:'plane' as const,title:'Travel with clarity',text:'Organize the practical steps of treatment, travel and recovery.',href:'/travel-support'},
- {n:'04',icon:'heart' as const,title:'Plan for continuity',text:'Prepare for discharge, follow-up and the journey back home.',href:'/services'},
-];
-const cities=[['Hyderabad','Telangana'],['Mumbai','Maharashtra'],['Chennai','Tamil Nadu'],['Delhi NCR','National Capital Region'],['Bengaluru','Karnataka'],['Kochi','Kerala']];
-const faq=[['Who can use Welmity?','People from any country can explore our care planning resources. India is the initial treatment destination. Individual treatment suitability, travel requirements and service availability must be confirmed.'],['Does Welmity provide medical treatment?','No. Welmity is a healthcare facilitation brand. Clinical evaluation, treatment and medical decisions remain with qualified healthcare providers.'],['How much will my treatment cost?','Only the treating provider can confirm a clinical estimate after assessment. Our cost planner helps you organize written provider estimates, travel expenses and coordination fees separately.'],['Can I submit medical reports or book treatment here?','Not yet. This preview provides planning tools only; it does not accept medical records, bookings or payments.']];
+import {familyQuestions} from '../lib/family-questions';
+
+function ResourceLink({href,label}:{href:string;label:string}){
+  return <Link className="editorial-link" href={href}>{label}<Icon name="arrow" size={18}/></Link>;
+}
+
+const founderPreview=process.env.NODE_ENV==='development';
 export default function PremiumHome({guides,cms={}}:{guides:CareGuide[];cms?:CmsMap}){
- const text=(key:string)=>copyText(cms,key);
- const [search,setSearch]=useState('');const [care,setCare]=useState('');const [purpose,setPurpose]=useState('Explore treatment options');
- const [all,setAll]=useState(false);const filtered=guides.filter(g=>`${g.name} ${g.description}`.toLowerCase().includes(search.trim().toLowerCase()));
- useEffect(()=>{const p=new URLSearchParams(window.location.search);const g=guides.find(x=>x.slug===p.get('care'));if(g)setCare(g.slug)},[guides]);
+ const hero=useRef<HTMLElement>(null);
+ useEffect(()=>{
+  const root=hero.current?.closest('main');
+  if(!root||!('IntersectionObserver' in window))return;
+  const motion=matchMedia('(prefers-reduced-motion: no-preference)');
+  if(!motion.matches)return;
+  const observer=new IntersectionObserver(entries=>{
+   for(const entry of entries){
+    if(!entry.isIntersecting)continue;
+    observer.unobserve(entry.target);
+    entry.target.classList.add('arrived');
+   }
+  });
+  root.querySelectorAll<HTMLElement>('h2,h2+p,.contact-copy>p,.section .eyebrow,.contact-topics button,.guide-index>a,.passage li,.places>span,.cost-chapter dl>*,.faq-list details').forEach(node=>{
+   const i=Array.prototype.indexOf.call(node.parentElement!.children,node);
+   const order=node.matches('h2')?0:node.matches('h2+p')?1:node.matches('dt,dd')?Math.floor(i/2):i;
+   node.style.setProperty('--stagger',`${Math.min(order,5)*65}ms`);
+   observer.observe(node);
+  });
+  const stop=()=>observer.disconnect();
+  motion.addEventListener('change',stop);
+  return ()=>{stop();motion.removeEventListener('change',stop)};
+ },[]);
+ const {t}=useLanguage();const text=(key:string)=>t(key,copyText(cms,key));
  return <SiteShell>
- <section className="luxe-hero"><div className="wrap luxe-hero-grid"><div className="luxe-copy"><p className="eyebrow light"><i className="dot"/> INTERNATIONAL HEALTHCARE FACILITATION</p><h1>{text('home.hero.line1')}<br/><span>{text('home.hero.line2')}</span></h1><p className="luxe-deck">{text('home.hero.deck')}</p><p className="luxe-description">{text('home.hero.description')}</p><div className="hero-actions"><Link className="btn btn-primary" href="#planner">{text('home.hero.primary')} <Icon name="arrow" size={20}/></Link><Link className="btn luxe-secondary" href="/treatments">{text('home.hero.secondary')}</Link></div><div className="luxe-trust"><Icon name="shield" size={19}/> Clinical decisions remain with qualified healthcare providers.</div></div><div className="luxe-visual"><div className="luxe-visual-top"><span>THE WELMITY JOURNEY</span><Icon name="globe" size={22}/></div><div className="luxe-orbit orbit-one"/><div className="luxe-orbit orbit-two"/><div className="luxe-orbit orbit-three"/><div className="luxe-mark"><img src="/brand/Welmity_Logo_Horizontal.webp" width={1598} height={424} alt="Welmity"/></div><div className="luxe-steps"><div><span className="luxe-step-icon"><Icon name="globe" size={23}/></span><small>01 / PREPARE</small><strong>Start at home</strong></div><div><span className="luxe-step-icon"><Icon name="heart" size={23}/></span><small>02 / CONNECT</small><strong>Care in India</strong></div><div><span className="luxe-step-icon"><Icon name="check" size={23}/></span><small>03 / CONTINUITY</small><strong>Plan your return</strong></div></div><div className="luxe-visual-bottom"><span>ACCESS · GUIDE · CONNECT · SUPPORT</span><i/></div></div></div></section>
- <section className="wrap concierge-wrap" id="planner"><div className="concierge"><div className="concierge-copy"><span className="eyebrow">START HERE</span><h2>{text('home.planner.title')}</h2><p>Private planning. No personal or medical details required.</p></div><form className="concierge-form" action="/plan"><div><label htmlFor="home-care">Care area</label><select name="care" id="home-care" value={care} onChange={e=>setCare(e.target.value)}><option value="">Not sure yet</option>{guides.map(g=><option key={g.slug} value={g.slug}>{g.name}</option>)}</select></div><div><label htmlFor="home-purpose">I am looking for</label><select id="home-purpose" name="purpose" value={purpose} onChange={e=>setPurpose(e.target.value)}>{['Explore treatment options','Plan a consultation','Understand estimated costs','Travel coordination'].map(x=><option key={x}>{x}</option>)}</select></div><button className="btn btn-primary" type="submit">Create my plan <Icon name="arrow" size={18}/></button></form></div></section>
- <section className="wrap quick-access" aria-label="Popular starting points"><Link href="/hospitals"><span className="quick-access-icon"><Icon name="shield" size={24}/></span><div><strong>Find hospitals</strong><small>Explore published profiles</small></div><Icon name="arrow" size={18}/></Link><Link href="/doctors"><span className="quick-access-icon"><Icon name="people" size={24}/></span><div><strong>Find specialists</strong><small>Explore care providers</small></div><Icon name="arrow" size={18}/></Link><Link href="/second-opinion"><span className="quick-access-icon"><Icon name="message" size={24}/></span><div><strong>Second opinion</strong><small>Prepare for a review</small></div><Icon name="arrow" size={18}/></Link><Link href="/cost-planner"><span className="quick-access-icon"><Icon name="calendar" size={24}/></span><div><strong>Plan your budget</strong><small>Organize cost estimates</small></div><Icon name="arrow" size={18}/></Link></section>
- <section className="wrap section care-section" id="treatments"><div className="section-heading"><div><p className="eyebrow">01 / EXPLORE SPECIALTIES</p><h2>{text('home.specialties.title')}</h2></div><Link className="editorial-link" href="/treatments">All treatment guides <Icon name="arrow" size={18}/></Link></div><div className="catalog-search-row"><label className="search"><Icon name="search" size={20}/><input type="search" value={search} onChange={e=>{setSearch(e.target.value);setAll(true)}} placeholder="Search a specialty or care area" aria-label="Search care areas"/></label><p className="caption" aria-live="polite">{filtered.length} care guides · Explore before consulting a provider</p></div><div className="premium-care-grid">{(all?filtered:filtered.slice(0,6)).map((g,i)=><Link key={g.slug} href={`/treatments/${g.slug}`} className="premium-care-card"><div className="premium-card-top"><span className="premium-icon"><Icon name={g.icon} size={28}/></span><span className="small-index">{String(i+1).padStart(2,'0')}</span></div><h3>{g.name}</h3><p>{g.description}</p><div className="premium-card-bottom"><span>{g.category} care guide</span><span className="circle-arrow"><Icon name="arrow" size={18}/></span></div></Link>)}</div>{filtered.length===0&&<div className="empty-state">No matching care guides. <button className="text-button" onClick={()=>setSearch('')}>Clear search</button></div>}{filtered.length>6&&<button className="btn btn-outline show-all" onClick={()=>setAll(!all)}>{all?'Show fewer specialties':'Explore all specialties'} <Icon name="chevron" size={18}/></button>}</section>
- <section className="india-feature"><div className="wrap india-grid"><div className="india-copy"><p className="eyebrow light">02 / YOUR TREATMENT DESTINATION</p><h2>India.<br/>A considered choice.</h2><p>{text('home.india.description')}</p><Link href="/destinations/india" className="btn btn-outline">Read the India care guide <Icon name="arrow" size={18}/></Link></div><div className="city-panel"><div className="city-heading"><Icon name="pin" size={25}/><div><h3>Explore Indian healthcare hubs</h3><p>Planning references, not confirmed Welmity partner locations.</p></div></div><div className="city-grid">{cities.map(([name,state],i)=><div className="city" key={name}><span className="city-no">0{i+1}</span><div><strong>{name}</strong><small>{state}</small></div></div>)}</div><Link href="/hospitals" className="text-button">Explore the hospital directory <Icon name="arrow" size={19}/></Link></div></div></section>
- <section className="wrap section"><div className="section-heading"><div><p className="eyebrow">03 / PERSONALIZED SUPPORT</p><h2>{text('home.support.title')}</h2></div><p>Understand the coordination services and practical decisions involved in seeking care abroad.</p></div><div className="service-editorial-grid">{services.map(s=><Link className="service-editorial" key={s.n} href={s.href}><div><span className="small-index">{s.n}</span><span className="premium-icon"><Icon name={s.icon} size={26}/></span></div><h3>{s.title}</h3><p>{s.text}</p><span className="editorial-link">Learn more <Icon name="arrow" size={18}/></span></Link>)}</div></section>
- <section className="tools-section"><div className="wrap section"><div className="section-heading"><div><p className="eyebrow">04 / PRACTICAL TOOLS</p><h2>{text('home.tools.title')}</h2></div></div><div className="tool-feature-grid"><Link href="/cost-planner" className="tool-feature"><span className="premium-icon"><Icon name="calendar" size={28}/></span><h3>Understand your budget.</h3><p>Organize treatment, travel, accommodation and coordination estimates in one private worksheet.</p><span className="editorial-link">Open cost planner <Icon name="arrow" size={18}/></span></Link><Link href="/compare" className="tool-feature"><span className="premium-icon"><Icon name="shield" size={28}/></span><h3>Compare hospital options.</h3><p>Use a structured checklist to compare written estimates, credentials and follow-up arrangements.</p><span className="editorial-link">Open comparison checklist <Icon name="arrow" size={18}/></span></Link><Link href="/packages" className="tool-feature"><span className="premium-icon"><Icon name="people" size={28}/></span><h3>Choose your level of support.</h3><p>Explore coordination options separately from provider treatment costs.</p><span className="editorial-link">Explore service packages <Icon name="arrow" size={18}/></span></Link></div></div></section>
- <section className="wrap section welcome-section"><div className="welcome-mark"><img src="/brand/Welmity_Logo_Transparent.webp" width={1436} height={821} alt="Welmity — Beyond Borders. Closer to Care."/></div><div><p className="eyebrow">05 / OUR PURPOSE</p><h2>Human at heart.<br/>Global in outlook.</h2><p className="lead">{text('home.purpose.description')}</p><Link href="/about" className="editorial-link">Our story <Icon name="arrow" size={18}/></Link></div></section>
- <section className="faq-section"><div className="wrap section faq-layout"><div><p className="eyebrow">06 / GOOD TO KNOW</p><h2>{text('home.faq.title')}</h2><p>Understand our role before taking the next step.</p><Link className="editorial-link" href="/faq">All questions <Icon name="arrow" size={18}/></Link></div><div className="faq-list">{faq.map(([q,a])=><details key={q}><summary>{q}<Icon name="plus" size={19}/></summary><p>{a}</p></details>)}</div></div></section>
- <section className="wrap section"><div className="final-banner"><p className="eyebrow light">WELMITY / BEYOND BORDERS</p><h2>{text('home.final.title')}</h2><p>{text('home.final.description')}</p><Link href="/plan" className="btn btn-outline">Start planning <Icon name="arrow" size={18}/></Link></div></section>
+ <section className="atrium" ref={hero}>
+   <div className="wrap">
+     <div className="opening">
+       <p className="eyebrow light">{founderPreview?'Doctor-founded healthcare facilitation in India':'International patient support in India'}</p>
+       <h1><span className="first-line">{text('home.hero.line1')}</span><br/><span>{text('home.hero.line2')}</span></h1>
+       <p className="deck">{text('home.hero.deck')}</p>
+       <div className="hero-actions">
+         <Link className="btn btn-primary" href="/plan">{text('home.hero.primary')} <Icon name="arrow" size={20}/></Link>
+         <Link className="btn secondary" href="/treatments">{text('home.hero.secondary')}</Link>
+       </div>
+       <div className="boundary"><Icon name="shield" size={18}/> Personalised support at every step of your healthcare journey.</div>
+     </div>
+   </div>
+   <Photograph id="HERO-01"/>
+ </section>
+ <nav className="shortcuts" aria-label="Care planning shortcuts">
+   <div className="wrap">
+     <Link href="#callback"><Icon name="people"/><span>Contact us<small>Get assistance</small></span><Icon name="arrow" size={17}/></Link>
+     <Link href="/second-opinion"><Icon name="message"/><span>Second opinion<small>Request a specialist review</small></span><Icon name="arrow" size={17}/></Link>
+     <Link href="/cost-planner"><svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><rect x="5" y="2" width="14" height="20" rx="2"/><path d="M8 6h8v3H8zM8.5 13h.1m3.4 0h.1m3.4 0h.1M8.5 17h.1m3.4 0h.1m3.4 0h.1"/></svg><span>Cost planner<small>Get a personalised estimate</small></span><Icon name="arrow" size={17}/></Link>
+     <Link href="/travel-support"><Icon name="plane"/><span>Travel support<small>Plan your stay in India</small></span><Icon name="arrow" size={17}/></Link>
+   </div>
+ </nav>
+ <HomeStory/>
+ <PatientContact/>
+ <IndiaStory/>
+ <Approach/>
+ <Directory home/>
+ <section className="wrap section" id="journey"><h2>Your journey to better care.<br/><em>One step at a time.</em></h2><Milestones/></section>
+ <Planner/>
+<Stay/><section className="wrap section split cost-chapter">
+    <div><p className="eyebrow">Your private budget</p><h2>{text('home.tools.title')}</h2>
+      <p>Start with a written estimate. Add only costs that are not already included, using one currency throughout.</p>
+      <Link className="btn btn-primary" href="/cost-planner">Get a personalised estimate <Icon name="arrow" size={18}/></Link>
+      <Converter/>
+    </div>
+    <div><dl>
+      <dt>Hospital estimate</dt><dd>Check consultations, tests, treatment and the number of hospital nights included.</dd>
+      <dt>Possible extras</dt><dd>Request a list of excluded services and the charge for each additional night.</dd>
+      <dt>Travel and accommodation</dt><dd>Allow for flights, local transport, rooms and meals for you and your companion.</dd>
+      <dt>Coordination</dt><dd>Ask whether a separate coordination fee applies, what it covers and who charges it.</dd>
+    </dl><div className="chapter-links"><ResourceLink href="/compare" label="Compare hospital options"/><ResourceLink href="/packages" label="Read an estimate"/></div></div>
+  </section>
+<section className="faq-section"><div className="wrap section faq-layout"><div><p className="eyebrow">Frequently asked questions</p><h2>{text('home.faq.title')}</h2><p>Practical answers about planning for yourself or someone close to you.</p><Link className="editorial-link" href="/faq">All questions <Icon name="arrow" size={18}/></Link></div><div className="faq-list">{familyQuestions.map(([q,a])=><details key={q}><summary>{q}<Icon name="plus" size={19}/></summary><p>{a}</p></details>)}</div></div></section>
+ <section className="wrap section"><div className="final-banner"><p className="eyebrow light">WELMITY / BEYOND BORDERS</p><h2>{text('home.final.title')}</h2><p>{text('home.final.description')}</p><Link href="/plan" className="btn btn-primary">Plan your journey <Icon name="arrow" size={18}/></Link> <Link href="#callback" className="btn btn-outline">Contact us</Link></div></section>
  </SiteShell>;
 }
+import {IndiaStory} from './india-story';
+import {Stay} from './builder';
+import {Converter} from './converter';

@@ -15,3 +15,11 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 Upgrade reminders emitted by this project's installed Next.js CLI during `next dev` or `next build` are part of the `experimental.agentUpgrade` workflow. Follow these reminders' instructions while respecting user instructions declining upgrades.
 
 <!-- END:nextjs-agent-upgrade -->
+
+## WELMITY safeguards
+
+- Never modify Varada Nexus `new-ems`, its containers, networks, ports, databases, volumes or images, or `D:\Varada EMS 2.0`. No global Docker cleanup.
+- Before every write verify environment, project, schema, migration, host/port and applicable container labels, volume and database system ID. Stop on ambiguity.
+- Isolate disposable synthetic tests and credentials from production. Never ship test adapters or weaken authentication, MFA, RBAC, RLS, session or database guards.
+- No automatic backups, database resets, destructive Git operations, stash, blanket staging or force pushes. Preserve unpublished changes.
+- No unapproved paid services or budget increases. Release only after integrated acceptance.

@@ -18,3 +18,25 @@
 .root .log .visitor{background:#0b2d4a;color:#fff!important;}
 .root .log .visitor p{color:#fff!important;opacity:1;font-weight:500;}
 .root .log .visitor p::selection{background:#fff;color:#0b2d4a;}
+.root:not(.sandboxRoot):has(.panel){bottom:calc(var(--keyboard,0px) + max(8px,env(safe-area-inset-bottom)))}
+.root .panel+.launcher{display:none}
+.root:not(.sandboxRoot) .panel{width:min(410px,100vw - 24px);height:min(635px,100dvh - 146px,var(--room,100dvh) - 146px);max-height:none;box-shadow:0 15px 60px #07243e36;overflow:auto;overscroll-behavior:contain}
+.root .header{gap:3px;padding:12px;background:#092940;border-bottom:2px solid #d3ba89;flex:none}
+.header>div{flex:1;padding-left:6px}.root .header strong{color:white;font-size:16px}.root .header small{font-size:12px;line-height:1.35}
+.root .header button{display:grid;place-items:center;background:none;border:none;color:white;width:34px;height:40px;padding:0;cursor:pointer;border-radius:20px}
+.root .header button:hover,.root .header button:focus-visible{background:#096764;outline:2px solid #efd4a1}
+.root .mark{border-radius:50%;background:#086663;color:#ffe7b8}
+.root .log{background:#f4f8f7;min-height:0;font-size:15px;line-height:1.55;display:block}
+.root .log .guide{background:white;margin-bottom:10px;color:#102e43;padding:16px;border:1px solid #dfebea}
+.root .log .guide p{color:#102e43}.root .log .guide strong{color:#07615f;font-size:17px}
+.root .log .visitor{margin:8px 0 8px auto;width:fit-content}
+.actions{display:flex;gap:7px;flex-wrap:wrap}.actions a,.about button{border-radius:22px;padding:9px 11px;border:1px solid #a2ceca;color:#055e59;background:white;font-weight:650;font-size:13px;text-decoration:none}
+.actions a:hover,.actions a:focus-visible{background:#d4efeb}
+.about{padding:16px;overflow:auto}.about .notice{font-size:14px}.about a{text-decoration:underline}
+.root .form{padding:9px 12px;align-items:center;flex:none}.form textarea{min-width:0;flex:1;field-sizing:content;resize:none;border:1px solid #8db2b1;border-radius:12px;padding:8px;font:inherit;font-size:16px;min-height:44px;max-height:100px}
+.form textarea:focus{outline:2px solid #096562}.form textarea:disabled{background:#edf2f2;cursor:not-allowed}.form textarea::placeholder{color:#51686d;opacity:1}
+.form button{height:42px}.root .footer{font-size:12px;justify-content:center}
+@media(max-width:370px){.root .header{padding:7px}.root .mark{width:30px;height:30px}.root .header small{font-size:11px}}
+@media(max-height:500px){.root .header{padding:4px}.root .form{padding:4px}.root .footer{padding:0}.root .form textarea{height:44px}.root:not(.sandboxRoot) .panel{height:calc(100dvh - 144px)}}
+@media(prefers-reduced-motion:no-preference){.root .panel{animation:arrive .22s ease-out}}
+@keyframes arrive{from{opacity:0;transform:translateY(12px)}}

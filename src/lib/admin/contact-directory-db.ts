@@ -4,10 +4,11 @@ import type {DirectoryScope,DirectoryRow,DirectoryCounts,DirectoryDraft} from '.
 // Only the explicitly selected contact fields enter the response; no commercial terms, credentials, security numbers or test records.
 const projection=`with directory as (
  select 'amity:'||reference::text as key,'enquiry'::text as category,'amity'::text as source,name,
- null::text as organization,country as location,case when method='email' then contact end as email,
- case when method in ('phone','whatsapp') then contact end as phone,null::text as website,method,consent_version as consent,status,
- coalesce(public_reference,reference::text) as reference,expires_at::text as expires,updated_at::text as updated
- from welmity_admin.amity_live_enquiries where $1::boolean and expires_at>now()
+ null::text as organization,country as location,coalesce(nullif(website_details->>'email',''),case when method='email' then contact end) as email,
+ coalesce(nullif(website_details->>'phone',''),case when method in ('phone','whatsapp') then contact end) as phone,null::text as website,method,consent_version as consent,status,
+ coalesce(public_reference,reference::text) as reference,case when pc.enquiry is null then expires_at::text else pc.remove_at::text end as expires,updated_at::text as updated
+ from welmity_admin.amity_live_enquiries e left join (select enquiry,remove_at from welmity_admin.patient_coordination_cases) pc on pc.enquiry=e.reference
+ where $1::boolean and (expires_at>now() or (pc.enquiry is not null and (pc.remove_at is null or pc.remove_at>now())))
  union all
  select 'hospital:'||slug,'hospital','hospital-master',name,null,city,null,null,website,null,null,onboarding,slug,null,updated_at::text
  from welmity_admin.hospital_master where $1::boolean and onboarding<>'suspended'

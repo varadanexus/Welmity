@@ -1,7 +1,14 @@
-import type { Metadata } from 'next';
-import {PublicPage,LinkCards,Notice} from '../../components/public-page';
+import SiteShell from '../../components/site-chrome';
+import {Edition,Features,Moments} from '../../components/editorial';
+import {Lead} from '../../components/patient-experience';
 import {JourneyTool} from '../../components/planning-tools';
-export const metadata:Metadata={title:"Second opinion | Welmity",description:"Prepare for an independent specialist review with a clear set of questions."};
 import {getCareGuides} from '../../lib/catalog-server';
 export const dynamic='force-dynamic';
-export default async function Page(){const guides=await getCareGuides();return <PublicPage eyebrow={"INFORMED DECISIONS"} title={"Second opinion"} description={"Prepare for an independent specialist review with a clear set of questions."} cta={true}><section className="wrap section"><JourneyTool guides={guides} mode="opinion"/></section></PublicPage>}
+export const metadata={title:'Specialist second opinion | WELMITY',description:'Prepare for an independent specialist review in India.'};
+export default async function Page(){return <SiteShell>
+ <Edition photo="second-opinion" icon="message" label="Specialist review" title="A second opinion." accent="Greater confidence in your next step." description="Connect with a specialist in India to review your diagnosis and explore your treatment options." action="Request a second opinion"/>
+ <Moments title="Because it's okay to ask again." copy={["Receiving a diagnosis or being advised to undergo surgery can leave you with questions, uncertainty and difficult decisions. And when it concerns someone you love, those decisions can feel even heavier.","Seeking a second opinion is a natural step towards understanding your options and making an informed decision about your health.","At WELMITY, we help you connect with relevant specialists in India, coordinate the review of your medical information and find answers to the questions that matter most to you."]} quote="You deserve to feel heard, informed and supported." items={['When might you consider a second opinion?','After a serious diagnosis','Before a major procedure','When recommendations differ','When exploring alternatives','When considering expenses','When seeking greater clarity']}/>
+ <section className="wrap section service-lead" id="request"><p><em>Sometimes, another perspective can make the path ahead a little clearer.</em> Never delay urgent care.</p><Lead service="opinion"/><p>Ask about a remote consultation before travelling. Only a specialist can provide a medical opinion. Availability varies. Share records separately through an approved secure process after consent.</p></section>
+ <section className="parchment"><div className="wrap section"><h2>How it works</h2><Features rows={[["message","Submit your request","Share your contact details."],["people","Speak with our team","Agree a suitable contact method."],["search","Specialist review","We coordinate your case with the relevant doctor."],["heart","Receive your second opinion","Ask the specialist to explain the review findings."]]}/></div></section>
+ <section className="wrap section"><details className="fold"><summary>Private second opinion checklist</summary><a className="editorial-link" href="/knowledge/second-opinion-checklist">Read the discussion guide →</a><JourneyTool mode="opinion" guides={await getCareGuides()}/></details></section>
+ </SiteShell>}

@@ -1,5 +1,5 @@
 import type { Metadata } from 'next';
 import {PublicPage,LinkCards,Notice} from '../../../components/public-page';
 import {PortalTool} from '../../../components/planning-tools';
-export const metadata:Metadata={title:"Hospital portal preview | Welmity",description:"Explore the proposed workspace layout without signing in or accessing live data."};
-export default function Page(){return <PublicPage eyebrow={"DIGITAL EXPERIENCE"} title={"Hospital portal preview"} description={"Explore the proposed workspace layout without signing in or accessing live data."} cta={false}><section className="wrap section"><PortalTool role="hospital"/></section></PublicPage>}
+export const metadata:Metadata={title:'Hospital portal | Welmity',description:'Account access is unavailable.'};
+export default function Page(){return <PublicPage eyebrow="Access" title="Hospital portal" description="Account access is unavailable. Do not send personal data or medical documents." cta={false}><section className="wrap section"><a className="btn btn-primary" href="/partners">Partnership information →</a></section></PublicPage>}

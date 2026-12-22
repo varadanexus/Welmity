@@ -1,6 +1,5 @@
-import type { Metadata } from 'next';
-import {PublicPage,LinkCards,Notice} from '../../components/public-page';
-import AmityLiveEnquiry from '../../components/amity-live-enquiry';
-
-export const metadata:Metadata={title:"Contact and assistance | Welmity",description:"Choose the right starting point for your healthcare journey or partnership interest."};
-export default function Page(){return <PublicPage eyebrow={"WE ARE BUILDING A BETTER WAY"} title={"Contact and assistance"} description={"Choose the right starting point for your healthcare journey or partnership interest."} cta={false}><section className="wrap section content-narrow"><h2>Request personal assistance</h2><p>Request non-urgent coordination from the WELMITY team when callback intake is available.</p><AmityLiveEnquiry source="contact"/></section><section className="wrap section"><LinkCards items={[{"title": "Patient assistance", "text": "Prepare a private checklist for a future consultation.", "href": "/plan"}, {"title": "Second opinion", "text": "Organize questions for an independent specialist review.", "href": "/second-opinion"}, {"title": "Partnerships", "text": "Explore our future collaboration pathways.", "href": "/partners"}, {"title": "Frequently asked questions", "text": "Understand the role of Welmity and what is currently available.", "href": "/faq"}, {"title": "Privacy information", "text": "Learn how this preview treats information.", "href": "/privacy"}, {"title": "Portal access", "text": "View the planned patient and partner interfaces.", "href": "/portals"}]}/></section><section className="wrap section"><Notice>Use the callback form only when it is enabled. Do not submit medical information. For emergencies, contact your local emergency service.</Notice></section></PublicPage>}
+import SiteShell from '../../components/site-chrome';
+import {Head} from '../../components/editorial';
+import {DirectoryForm} from '../../components/directory-form';
+export const metadata={title:'Contact us | WELMITY'};
+export default function Page(){return <SiteShell><Head title="Get in touch.|We're here to help." body="Whether you're planning treatment, seeking a second opinion or exploring a partnership, our team can help. Choose Patient care to speak to a dedicated patient coordinator." label="Contact us" action="Submit enquiry"/><DirectoryForm/></SiteShell>}

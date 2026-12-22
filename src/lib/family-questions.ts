@@ -1,0 +1,12 @@
+// Shared editorial source for Home and the next dedicated FAQ review.
+export const familyQuestions = [
+  ['Who makes medical decisions?', 'Your treating doctors are responsible for clinical decisions. Welmity helps you prepare questions and organise the practical details of care in India. We do not diagnose, prescribe or provide emergency care.'],
+  ['Can I plan for a family member?', 'Yes. Use the planning tools together or prepare a checklist on their behalf. If callbacks are available, choose Family member and provide only contact details you are authorised to share.'],
+  ['Where can I start without a hospital in mind?', 'Start with a care guide. Use its questions to discuss your needs with your clinician, then check provider credentials and compare written proposals. Families from any country can use these resources.'],
+  ['How do I compare two hospital estimates?', 'Ask each provider for an itemised estimate for the same scope of care. Match the currency, room category, tests and follow-up visits. Check exclusions and how long each estimate is valid. Only the provider can confirm its charges.'],
+  ['What if we need to stay longer?', 'Ask about the daily room rate, extra visits and tests. Check what an extension would mean for your companion’s accommodation, transport and both return tickets.'],
+  ['Which documents should I prepare?', 'Ask the specialist which reports, images or summaries they need and how to share them securely. Check travel document requirements with the relevant authorities. Keep medical documents out of the callback form and AMITY chat.'],
+  ['What should we check before booking accommodation?', 'Confirm appointment locations, travel times and step-free access from the entrance to your room. Ask about companion beds, accessible transport and flexible dates before you commit.'],
+  ['Who follows up once I am home?', 'Before leaving, ask the hospital who will send your discharge summary and answer follow-up questions. Agree with your local clinician when to review the plan and confirm any remote follow-up costs.'],
+  ['What can I submit online?', 'When callbacks are available, you can send basic contact details with consent for a non-urgent request. This site does not accept medical records, bookings or payments. You can download a planning checklist without requesting contact.'],
+] as const;

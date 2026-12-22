@@ -1,5 +1,4 @@
-import type { Metadata } from 'next';
-import {PublicPage,LinkCards,Notice} from '../../components/public-page';
-
-export const metadata:Metadata={title:"Accessibility | Welmity",description:"Welmity aims to make its information and planning tools accessible to a wide audience."};
-export default function Page(){return <PublicPage eyebrow={"INCLUSIVE DESIGN"} title={"Accessibility"} description={"Welmity aims to make its information and planning tools accessible to a wide audience."} cta={false}><article className="wrap section content-narrow legal-article"><h2>Design approach</h2><p>The preview includes responsive layouts, keyboard-accessible controls, focus indicators, labelled form fields, descriptive image text and support for reduced-motion preferences.</p><h2>Current limitations</h2><p>A full accessibility audit has not been completed. The site currently uses English content, and future translated pages and assistive technology testing are planned.</p><h2>Feedback</h2><p>A verified accessibility contact will be published when official assistance channels are ready. If a feature is difficult to use, do not provide personal or medical information through an unapproved channel.</p></article></PublicPage>}
+import {Policy} from '../../components/policy';
+import {policies} from '../../lib/contacts';
+export const metadata={title:policies['accessibility']+' | WELMITY'};
+export default function Page(){return <Policy slug="accessibility"/>}

@@ -1,0 +1,36 @@
+import assert from 'node:assert/strict';
+import {readFileSync,existsSync} from 'node:fs';
+import {fileURLToPath} from 'node:url';
+import {installSourceResolver} from '../g113b-loader.mjs';
+installSourceResolver(fileURLToPath(new URL('../src',import.meta.url)));
+{
+ const read=p=>readFileSync(p,'utf8');
+ const src='src/app/admin/';
+ const {departments,visibleDepartments,departmentItems,departmentFor,canRead,moduleHref,securityItems,accountItems}=await import('../src/app/admin/command-navigation.ts');
+ const {modules}=await import('../src/lib/admin/modules.ts');
+ const {emailPages}=await import('../src/lib/admin/email-workspace.ts');
+ const {directoryPages}=await import('../src/lib/admin/contact-directory.ts');
+ const {documentPages}=await import('../src/lib/admin/document-pages.ts');
+ const {whatsappPages}=await import('../src/lib/admin/whatsapp-pages.ts');
+ const actor=(permissions=[],is_owner=false)=>({display_name:'Test',role_name:'Test',permissions,is_owner,must_change_password:false});
+ const all=departments.flatMap(d=>d.pages);assert.equal(new Set(all).size,all.length);
+ const dedicated=[...emailPages,...directoryPages,...documentPages,...whatsappPages].map(p=>p.id);
+ const registered=modules.map(m=>m[0]).filter(m=>m!=='dashboard');
+ assert.deepEqual(dedicated.filter(id=>registered.includes(id)),['directory-business']);
+ assert.deepEqual([...all].sort(),[...registered,...dedicated.filter(id=>id!=='directory-business'),'whatsapp-assigned-read'].sort());
+ assert.deepEqual(visibleDepartments(actor()).map(d=>d.id),['security']);
+ assert.deepEqual(visibleDepartments(actor(['doctors.read','portal-accounts.read'])).map(d=>d.id),['doctors','security']);
+ assert.deepEqual(departmentItems(actor(['doctors.read','hospital-credentials.read']),'doctors').map(i=>i.id),['doctors']);
+ assert(!canRead(actor(['portal-accounts.read']),'portal-accounts'));assert(canRead(actor([],true),'portal-accounts'));
+ assert.deepEqual(visibleDepartments(actor([],true)).map(d=>d.id),departments.filter(d=>d.id!=='whatsapp-assigned').map(d=>d.id));assert.equal(departmentFor('doctor-schedules').id,'doctors');assert.equal(moduleHref('doctor-schedules'),'/admin/workspaces/doctors?page=doctor-schedules');
+ assert.equal(securityItems.length,11);assert.equal(securityItems.filter(i=>i.ownerOnly).length,2);assert(accountItems.some(i=>i.href==='/admin/mobile-verification'));
+ const workspace=read(src+'workspace.tsx'),shell=read(src+'command-shell.tsx'),guard=read(src+'command-protected.tsx');
+ assert(workspace.includes('departmentFor(initialPage)?.id===workspaceId&&canRead(actor,initialPage)'));assert(workspace.includes('if(!validWorkspace||!validPage)'));assert(workspace.includes('!actor||actor.must_change_password'));assert(workspace.includes("const target=module||(workspaceId==='command'&&canRead(actor,'dashboard')?'dashboard':'')"));assert(workspace.includes('if(target)void load(target)'));
+ assert(workspace.includes('isHospitalModule(module)?<HospitalWorkspace'));assert(workspace.includes('isDoctorModule(module)?<DoctorWorkspace'));assert(workspace.includes('isOperationsModule(module)?<OperationsWorkspace'));assert(workspace.includes('isPricingModule(module)?<PricingWorkspace'));assert(workspace.includes('module===\'cms\'?<CmsEditor'));
+ assert(shell.includes('Welmity_Logo_Admin_HiRes.png'));assert(existsSync('public/brand/Welmity_Logo_Admin_HiRes.png'));assert(shell.includes('r.ok&&!ac.signal.aborted'));assert(shell.includes('!i.ownerOnly||actor.is_owner'));assert(guard.includes('v.actor.must_change_password'));assert(guard.includes("window.location.replace('/admin')"));
+ for(const route of ['security','account','email-verification','mobile-verification'])assert(read(src+route+'/layout.tsx').includes('CommandProtected'));
+ assert(read(src+'layout.tsx').includes('SessionTimeoutMonitor'));assert(read(src+'layout.tsx').includes('<AdminRouteHost>'));assert(read(src+'console-route.tsx').includes("pages.length===1?pages[0]:pages.length>1?'__invalid__':''"));
+ console.log('PASS: all existing registry modules mapped exactly once; role-scoped navigation, owner-only portal and policy visibility, dedicated routes.');
+ console.log('PASS: static guards, existing workspace editors, common protected layouts, session timeout monitor and high-resolution logo.');
+ console.log('No database or provider calls. Browser layout, access enforcement and full application build require local verification.');
+}

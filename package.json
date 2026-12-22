@@ -15,6 +15,7 @@
   },
   "dependencies": {
     "@supabase/supabase-js": "2.120.0",
+    "libphonenumber-js": "1.13.19",
     "next": "16.5.1",
     "pdfjs-dist": "6.5.438",
     "pg": "8.23.1",

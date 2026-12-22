@@ -1,0 +1,13 @@
+.lead-desk fieldset{border:0;margin:0;padding:0;min-width:0}
+.lead-desk .wa-panel{padding:18px;margin:14px 0;overflow-wrap:anywhere}
+.lead-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(155px,100%),1fr));gap:10px}
+.lead-grid strong{display:block;font-size:26px;color:#006460}
+.lead-controls{display:flex;align-items:end;flex-wrap:wrap;gap:12px;margin:18px 0}
+.lead-desk label,.lead-desk dt{display:grid;gap:6px;font-weight:600;text-transform:capitalize;max-width:100%}
+.lead-desk :is(input,textarea,select,button){border:1px solid #8ba5ab;background:white;color:#10344b;border-radius:8px;padding:10px;font:inherit;min-width:0;max-width:100%}
+.lead-desk button{cursor:pointer;text-transform:capitalize}
+.lead-desk button:disabled{opacity:.6;cursor:default}
+.lead-desk button:is([aria-pressed=true],:hover:not(:disabled)){background:#006460;color:white}
+.lead-desk :focus-visible{outline:3px solid #006460;outline-offset:3px}
+.lead-desk td{min-width:135px;vertical-align:top}
+.lead-desk dd{margin:4px 0 12px}

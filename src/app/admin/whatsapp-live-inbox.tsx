@@ -1,4 +1,5 @@
 'use client';
+import {useHandoff} from './lead-handoff';
 import {Lifecycle,More,toggleId,type Task} from './whatsapp-lifecycle';
 import {AttachmentCards,type Attachment} from './whatsapp-attachment-cards';
 
@@ -117,6 +118,7 @@ function secondary(c:Conversation){
  return c.unknown_id?'Unsaved'+(c.provider?' · '+c.provider+' (unverified)':''):(c.name?c.phone+' · ':'')+c.category;
 }
 export default function WhatsAppLiveInbox(){
+ const {lead:handoff}=useHandoff();
  const [advanced,setAdvanced]=useState(false);
  const [edit,setEdit]=useState(false);
  useEffect(()=>{
@@ -126,7 +128,7 @@ export default function WhatsAppLiveInbox(){
  const [data,setData]=useState<Snapshot|null>(null);
  const [task,act]=useState<Task>(),[picked,pick]=useState<string[]>(),[notice,notify]=useState('');
  const [selected,setSelected]=useState('');
- const [search,setSearch]=useState('');
+ const [search,setSearch]=useState(handoff?.phone??'');
  const [filter,setFilter]=useState('all');
  const [loading,setLoading]=useState(true);
  const [error,setError]=useState('');

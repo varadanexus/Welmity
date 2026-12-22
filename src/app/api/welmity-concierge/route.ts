@@ -1,5 +1,6 @@
 import {NextResponse} from 'next/server';
 import {randomUUID} from 'node:crypto';
+import {freeBindingMatches} from '../../../lib/admin/amity-free-binding';
 import {readManagedPolicy,reserveAmityAttempt} from '../../../lib/admin/amity-admin';
 import {orderedProviders} from '../../../lib/admin/amity-policy';
 import {readPersonality} from '../../../lib/admin/amity-personality-db';
@@ -22,7 +23,7 @@ const routeAI=createRouter();
 const reply=(body:object,status=200)=>NextResponse.json(body,{status,headers:{'Cache-Control':'no-store'}});
 export async function POST(request:Request){
  const production=process.env.NODE_ENV==='production';
- if(production){if(!publicOriginAllowed(request)||!productionCloudAllowed(process.env.NODE_ENV,process.env.WELMITY_CONCIERGE_AI,process.env.AMITY_MANAGED_POLICY,(await readPublicControl())?.enabled===true))return reply({mode:'guide'},404);}
+ if(production){if(process.env.WELMITY_AMITY_MESSAGING!=='true'||!publicOriginAllowed(request)||!productionCloudAllowed(process.env.NODE_ENV,process.env.WELMITY_CONCIERGE_AI,process.env.AMITY_MANAGED_POLICY,(await readPublicControl())?.enabled===true))return reply({mode:'guide'},404);}
  else if(!cloudPreviewAllowed(process.env.NODE_ENV,process.env.WELMITY_CONCIERGE_AI,process.env.AMITY_MANAGED_POLICY)||!localRequest(request))return reply({mode:'guide'},404);
  const sandboxRequested=request.headers.has('x-amity-sandbox')||request.headers.has('x-amity-personality');
  const sandbox=sandboxRequested?parseSandboxHeaders(request.headers):null;
@@ -40,7 +41,13 @@ export async function POST(request:Request){
  if(sandbox&&sandbox.provider!=='auto')providers=providers.filter(p=>p===sandbox.provider);
  const enterpriseOrder=await enterpriseRoute(providers,sandbox?'sandbox':'preview',production||!!sandbox&&sandbox.provider!=='auto');
  if(!enterpriseOrder)return reply({mode:'guide',reason:'enterprise-paused-or-unavailable'});
- providers=enterpriseOrder;
+ // Account-level billing evidence must be reviewed before adding an entry.
+ // Model discovery, environment flags and application budgets are insufficient.
+ const groqModel='qwen/qwen3.8-27b';
+ const authorized=(p:Provider)=>p==='cloudflare'
+  ?freeBindingMatches(p,MODEL,account,cfToken)
+  :freeBindingMatches(p,groqModel,process.env.AMITY_GROQ_ORGANIZATION_ID,groqToken);
+ providers=enterpriseOrder.filter(authorized);
  if(!providers.length)return reply({mode:'guide',reason:'configuration'},503);
  const visitor=request.headers.get('cookie')?.match(/(?:^|;\s*)amity_preview_id=([a-f0-9-]{36})(?:;|$)/i)?.[1]??randomUUID();
  const personality=sandbox?.personality??await readPersonality();
@@ -52,11 +59,12 @@ export async function POST(request:Request){
  const samples:Sample[]=[];const routerStarted=performance.now();
  const result=await routeAI(key,visitor,providers,async p=>{
   if(!await (production?(sandbox?reserveAmityAttempt(visitor,p,true,true):reserveAmityAttempt(visitor,p,true)):reserveAmityAttempt(visitor,p)))return {text:null};
+  if(!authorized(p))return {text:null};
   const isCF=p==='cloudflare';const providerStarted=performance.now();
   try{
    const r=await fetch(isCF?`https://api.cloudflare.com/client/v4/accounts/${account}/ai/v1/chat/completions`:'https://api.groq.com/openai/v1/chat/completions',{
     method:'POST',headers:{Authorization:`Bearer ${isCF?cfToken:groqToken}`,'Content-Type':'application/json'},cache:'no-store',signal:AbortSignal.timeout(8000),
-    body:JSON.stringify({model:isCF?MODEL:'qwen/qwen3.8-27b',messages:[{role:'system',content:system},...turns],max_completion_tokens:240,temperature:0.35,stream:false,...(isCF?{chat_template_kwargs:{enable_thinking:false},store:false}:{reasoning_effort:'none'})})
+    body:JSON.stringify({model:isCF?MODEL:groqModel,messages:[{role:'system',content:system},...turns],max_completion_tokens:240,temperature:0.35,stream:false,...(isCF?{chat_template_kwargs:{enable_thinking:false},store:false}:{reasoning_effort:'none'})})
    });
    if(!r.ok){samples.push(sample(p,'http_error',performance.now()-providerStarted));const retry=Number(r.headers.get('retry-after'));return {text:null,cooldownMs:r.status===429?Math.min(86400000,Math.max(60000,Number.isFinite(retry)?retry*1000:60000)):r.status===401||r.status===403?3600000:30000};}
    const d=await r.json() as {choices?:Array<{message?:{content?:unknown}}>};
