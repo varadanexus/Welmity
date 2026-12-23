@@ -11,3 +11,20 @@
 .lead-desk :focus-visible{outline:3px solid #006460;outline-offset:3px}
 .lead-desk td{min-width:135px;vertical-align:top}
 .lead-desk dd{margin:4px 0 12px}
+.lead-columns{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:14px}
+.lead-special .wa-panel{margin:14px 0}
+.lead-special p{display:flex;justify-content:space-between;gap:12px;border-bottom:1px solid #d8e2e3;padding:8px 0;margin:0}
+.column-menu{display:flex;gap:8px;flex-wrap:wrap;align-items:center;background:#f5f9f8;padding:8px;border-radius:8px}
+.column-menu label{display:flex;align-items:center;gap:4px;font-weight:500}
+.lead-view-switch{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.lead-kanban{display:grid;grid-template-columns:repeat(4,minmax(190px,1fr));gap:12px;overflow-x:auto}
+.lead-kanban-column{min-height:220px}
+.lead-kanban-column h2{display:flex;justify-content:space-between;gap:8px}
+.lead-kanban-card{display:grid;gap:5px;padding:10px;margin:8px 0;border:1px solid #c8d9dc;border-radius:8px;background:#f8fbfb}
+.lead-kanban-card small{color:#42616a}
+.lead-kanban-actions{display:flex;gap:5px;flex-wrap:wrap}
+.lead-kanban-actions button{font-size:12px;padding:6px}
+.lead-calendar section{border-bottom:1px solid #d8e2e3;padding:4px 0 10px}
+@media(max-width:760px){.lead-columns{grid-template-columns:1fr}.lead-special .wa-panel{padding:14px}}
+@media(max-width:1000px){.lead-kanban{grid-template-columns:repeat(2,minmax(220px,1fr))}}
+@media(max-width:600px){.lead-kanban{grid-template-columns:1fr}}

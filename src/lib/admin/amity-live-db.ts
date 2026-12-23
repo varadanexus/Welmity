@@ -22,11 +22,19 @@ export async function createLiveEnquiry(c:PoolClient,p:LiveEnquiry,website?:Webs
  await liveLock(c);const flags=await getLiveFlags(c);if(!flags?.enquiries||p.source==='chat'&&!flags.master)return {reason:'disabled'};
  await purgeLiveEnquiries(c);
  const details=website?JSON.stringify({service:website.service,category:website.category,department:website.department,page:website.page,phone:website.phone,email:website.email,relationship:website.relationship,consentVersion:website.consentVersion,preferences:website.preferences}):null;
- const existing=(await c.query('select nullif(to_jsonb(e)->\'website_details\',\'null\'::jsonb) is not distinct from $2::jsonb as same,coalesce(public_reference,reference::text) as reference,name,country,method,contact,language,relationship,source,consent_version from welmity_admin.amity_live_enquiries e where request_id=$1',[p.requestId,details])).rows[0];
- if(existing){return existing.same&&existing.name===p.name&&existing.country===p.country&&existing.method===p.method&&existing.contact===p.contact&&existing.language===p.language&&existing.relationship===p.relationship&&existing.source===p.source&&existing.consent_version===(website?.consentVersion??p.consentVersion)?{reference:existing.reference}:{reason:'conflict'};}
- const n=(await c.query("select count(*)::int as n from welmity_admin.amity_live_enquiries where contact=$1 and created_at>now()-interval '24 hours'",[p.contact])).rows[0].n as number;if(n>=3)return {reason:'limit'};
+ const values=[p.requestId,p.name,p.country,p.method,p.contact,p.language,p.relationship,p.source,website?.consentVersion??p.consentVersion,details];
+ const {decision}=(await c.query<{decision:string}>('select welmity_admin.intake_decision($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) as decision',values)).rows[0];
+ if(decision==='limit'||decision==='conflict')return {reason:decision};
+ if(decision!=='new'){
+  if(!/^WEL-ENQ-\d{4}-\d+$/.test(decision)&&!/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(decision))throw Error('Invalid intake receipt');
+  return {reference:decision};
+ }
  const reserved=await c.query(`insert into welmity_admin.amity_live_intake_budget as b(day,count) values((now() at time zone 'Asia/Kolkata')::date,1) on conflict(day) do update set count=b.count+1 where b.count<50 returning count`);if(!reserved.rowCount)return {reason:'limit'};
- const {rows}=await c.query<{reference:string}>(`insert into welmity_admin.amity_live_enquiries(request_id,name,country,method,contact,language,relationship,source,consent_version${website?',website_details':''}) values($1,$2,$3,$4,$5,$6,$7,$8,$9${website?',$10::jsonb':''}) returning coalesce(public_reference,reference::text) as reference`,[p.requestId,p.name,p.country,p.method,p.contact,p.language,p.relationship,p.source,website?.consentVersion??p.consentVersion,...(website?[details]:[])]);
+ const saved=await c.query(`insert into welmity_admin.amity_live_enquiries(request_id,name,country,method,contact,language,relationship,source,consent_version,website_details) values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb)`,values);
+ if(saved.rowCount!==1)throw Error('Enquiry not saved');
+ // Same transaction and connection. Read the exact-match receipt, not a protected table row.
+ const {rows}=await c.query<{reference:string}>('select welmity_admin.intake_decision($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) as reference',values);
+ if(!/^WEL-ENQ-\d{4}-\d+$/.test(rows[0].reference))throw Error('Missing enquiry receipt');
  if(flags.activity)await increment(c,p.source,'enquiry_saved');return rows[0];
 }
 export async function listLiveActivity(c:PoolClient){const flags=await getLiveFlags(c);const {rows}=await c.query<LiveEventRow>(`select day::text,source,event,count from welmity_admin.amity_live_events where day between (now() at time zone 'Asia/Kolkata')::date-6 and (now() at time zone 'Asia/Kolkata')::date order by day desc,source,event`);return {flags,rows};}
