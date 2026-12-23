@@ -2,6 +2,7 @@
 import {useEffect,useId,useRef,useState,type FormEvent} from 'react';
 import Link from 'next/link';
 import {liveCountries,liveLanguages,trackLive,type LiveSource} from '../lib/amity-live';
+import {Choice,Zone} from './choice';
 import CountryPhoneInput from './country-phone-input';
 import {countryDialCodes} from './country-dial-codes';
 import {Icon} from './public-home';
@@ -32,8 +33,9 @@ export default function AmityLiveEnquiry({source,label='Request a callback',serv
  const [consent,setConsent]=useState(false);
  const requestId=useRef(''),inFlight=useRef(false),started=useRef(false);
  const name=useRef<HTMLInputElement>(null),relationship=useRef<HTMLSelectElement>(null),language=useRef<HTMLSelectElement>(null);
- const list=useId();
+
  useEffect(()=>{requestId.current='';setConsent(false);setError('');setReference('')},[scope]);
+ const list=useId();
  const residence=countries.find(c=>c.toLowerCase()===country.trim().toLowerCase());
  useEffect(()=>{const ac=new AbortController();fetch('/api/amity-live',{cache:'no-store',signal:ac.signal,credentials:'omit'}).then(r=>r.ok?r.json():null).then(v=>{if(!ac.signal.aborted){const enabled=source==='contact'&&v?.website===true&&v?.enquiries===true;enable(enabled);setAvailable(enabled?true:!legacy||custom?false:source==='chat'?v?.chatEnquiries===true:v?.enquiries===true);setTelemetry(v?.activity===true);}}).catch(()=>{if(!ac.signal.aborted)setAvailable(false)});return()=>ac.abort();},[source,legacy,custom]);
  useEffect(()=>{if(open)name.current?.focus()},[open]);
@@ -110,14 +112,13 @@ export default function AmityLiveEnquiry({source,label='Request a callback',serv
     {!custom&&!legacy&&service!=='plan'&&<Preferences country={country} service={service} initial={initial}/>}
     {!legacy&&service!=='plan'&&<strong className="wide contact-divider">Contact details</strong>}
     <label>{t("Full name")}<input ref={name} autoComplete="name" minLength={2} maxLength={100} required/></label>
-    <label>{t("Country of residence")}<input list={list} value={country} onChange={e=>{setCountry(e.target.value);onResidence?.(e.target.value)}} autoComplete="country-name" required placeholder="Search or select"/></label>
-    <datalist id={list}>{(inline?countries:liveCountries).map(v=><option key={v} value={v}/>)}</datalist>
+    <label>{t("Country of residence")}<Choice label={t("Country of residence")} value={country} required options={inline?countries:liveCountries} onChange={v=>{setCountry(v);onResidence?.(v)}}/></label>
     {!business&&<><label>Enquiring for<select key={context["Enquiring for"]?.[0]} ref={relationship} defaultValue={Object.entries(relations).find(([,v])=>v===context["Enquiring for"]?.[0])?.[0]||""} required><option value="" disabled>{t("Select")}</option>{Object.entries(relations).filter(([v])=>inline||['self','family','other'].includes(v)).map(([v,t])=><option key={v} value={v}>{!inline&&v==='family'?'Family member':t}</option>)}</select></label>
     <label>{t("Preferred language")}<select ref={language} defaultValue="" required><option value="" disabled>{t("Select")}</option>{(transport?[...liveLanguages.slice(0,-1),'Bengali','Russian','Swahili','Other']:liveLanguages).map(v=><option key={v}>{v}</option>)}</select></label>
 
     </>}
     {!legacy&&<Pick label="Preferred contact method" values={['Email','Telephone','WhatsApp','No preference']}/>}
-    {!legacy&&<><label>Preferred contact time<input name="Contact time" type="time"/></label><label>Time zone<select name="Time zone" defaultValue=""><option value="">{t("Select")}</option>{['UTC',...Intl.supportedValuesOf('timeZone')].map(zone=><option key={zone}>{zone}</option>)}</select></label></>}
+    {!legacy&&<><label>Preferred contact time<input name="Contact time" type="time"/></label><label>Time zone<Zone/></label></>}
     <CountryPhoneInput patient label="Mobile number (WhatsApp)" required={service!=='callback'} value={phone} onChange={v=>{setPhone(v);setError('')}} disabled={busy}/>
     <label>{business?'Official email address':t('Email address')}<input required={service!=='callback'} type="email" autoComplete="email" maxLength={254} value={email} onChange={e=>setEmail(e.target.value)}/></label>
     <label lang="en" dir="ltr" className={styles.check}><input type="checkbox" checked={consent} onChange={e=>setConsent(e.target.checked)} required/>I agree to be contacted by WELMITY regarding my enquiry. I’m 18 or older, authorised to share these details and agree to their storage.</label>

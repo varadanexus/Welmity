@@ -83,12 +83,12 @@ const groups=[['Personal',['firstName','First name',80],['lastName','Last name',
  ['Classification',['category','Category',20],['organization','Organisation',150],['language','Preferred language',80],['tags','Tags (comma separated)',160]],
  ['Additional',['notes','Internal notes',600]]] as const;
 function field(item:Detail|undefined,key:string){return String(item?.[key as keyof Detail]??'');}
-function ContactForm({item,sender,matches}:{item?:Detail;sender?:Sender;matches:Match[]}){
+function ContactForm({item,sender,matches,prefill}:{prefill?:string;item?:Detail;sender?:Sender;matches:Match[]}){
  return <>
   {sender&&<p>Review the sender and number. This keeps the original conversation. {sender.provider&&<>Unverified provider name: {sender.provider}</>}</p>}
   {groups.map(([title,...fields])=><fieldset key={title}><legend>{title}</legend>{fields.map(([key,title,max])=><label key={key}>{title}
    {key==='category'||key==='channel'?<select name={key} defaultValue={field(item,key)||(key==='category'?'general':'')}>{(key==='category'?['general','partner','patient']:['','WhatsApp','Email','Phone']).map(v=><option key={v} value={v}>{v||'Not specified'}</option>)}</select>:
-    <input name={key} defaultValue={key==='phone'?item?.phone??sender?.phone:key==='displayName'?item?.preferred:field(item,key)} required={key==='phone'} type={key==='email'?'email':key==='phone'||key==='alternate'?'tel':'text'} readOnly={key==='phone'&&!!(sender||item)} maxLength={max}/>}
+    <input name={key} defaultValue={key==='phone'?item?.phone??sender?.phone??prefill:key==='displayName'?item?.preferred:field(item,key)} required={key==='phone'} type={key==='email'?'email':key==='phone'||key==='alternate'?'tel':'text'} readOnly={key==='phone'&&!!(sender||item)} maxLength={max}/>}
   </label>)}</fieldset>)}
   <small>Use operational details only. Do not enter medical, passport or government ID information.</small>
   {(matches.length>0||item?.directoryKey)&&<label>Directory identity · confirm an exact match<select name="directoryKey" required defaultValue={item?.directoryKey||''}><option value="">Review identity…</option>{matches.map(m=><option key={m.key} value={m.key}>{m.name} · {m.category} · {m.key.split(':')[0]}</option>)}<option value="distinct">Separate identity / remove link</option></select></label>}
@@ -98,7 +98,7 @@ function ContactForm({item,sender,matches}:{item?:Detail;sender?:Sender;matches:
  </>;
 }
 
-export function ContactDrawer({initial,sender,close,changed,edit=false}:{initial:string;sender?:Sender;close:()=>void;changed:()=>void;edit?:boolean}){
+export function ContactDrawer({initial,sender,close,changed,edit=false,prefill}:{prefill?:string;initial:string;sender?:Sender;close:()=>void;changed:()=>void;edit?:boolean}){
  const ref=useRef<HTMLDialogElement>(null),lock=useRef(false);
  const [id,select]=useState(initial),[data,set]=useState<Profile>(),[editing,toggle]=useState(!initial||edit);
  const [section,tab]=useState(0),[busy,working]=useState(false),[error,report]=useState('');
@@ -147,7 +147,7 @@ export function ContactDrawer({initial,sender,close,changed,edit=false}:{initial
   <header><div><small>WHATSAPP · CONTACTS</small><h2>{editing?id?'Edit Contact':'Add Contact':'Contact profile'}</h2></div><button disabled={busy} onClick={close}>Close</button></header>
   <fieldset disabled={busy} className="wcd-body">
    {id&&!item&&!error&&<p>Loading profile…</p>}
-   {editing&&(!id||item)?<form onSubmit={submit} autoComplete="off"><ContactForm item={item} sender={sender} matches={result?.matches??data?.matches??[]}/></form>:item&&data&&<>
+   {editing&&(!id||item)?<form onSubmit={submit} autoComplete="off"><ContactForm prefill={prefill} item={item} sender={sender} matches={result?.matches??data?.matches??[]}/></form>:item&&data&&<>
     <div className="wcd-identity"><Avatar name={item.name}/><div><h3>{item.name||item.phone}</h3>{item.name&&item.phone} · {item.category}</div></div>
     {task&&<Lifecycle task={task} close={()=>act(undefined)} done={()=>{act(undefined);changed();close();}}/>}<div className="wcd-tools"><ContactMenu c={item} view={()=>tab(0)} edit={()=>toggle(true)} act={act}/>{!item.archived&&<button onClick={()=>{reset();toggle(true);}}>Edit Contact</button>}
      {item.conversationId?<a href={thread(item.conversationId)}>Open Conversation <CommandIcon name="arrow" size={16}/></a>:data.canStart&&<button onClick={()=>mutate('start_thread')}>Start Conversation</button>}</div>

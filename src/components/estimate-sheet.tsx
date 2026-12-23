@@ -41,6 +41,7 @@ export default function EstimateSheet({currencies}:{currencies:string[]}){
   {fields.map(([key,label,type])=><div key={key} className="quote-row"><span>{label}</span>{quotes.map((q,i)=>{
    const props={'aria-label':`${label} ${labels[i]}`,value:q[key]||'',autoComplete:'off','data-state':type==='status'?q[key]:undefined};
    const options=key==='currency'?currencies:type==='status'?['Included','Excluded','Partial','N/A']:null;
+   if(key==='currency')return <Choice key={i} label={props['aria-label']} options={currencyChoices()} value={props.value} onChange={v=>change(i,key,v)}/>;
    return options?<select key={i} {...props} onChange={e=>change(i,key,e.target.value)}><option value="">Check</option>{options.map(v=><option key={v}>{v}</option>)}</select>:
     <input key={i} {...props} spellCheck={false} maxLength={150} inputMode={type==='amount'?'decimal':'text'}  onChange={e=>change(i,key,e.target.value)}/>;
   })}</div>)}
@@ -50,4 +51,5 @@ export default function EstimateSheet({currencies}:{currencies:string[]}){
   {scope&&currency&&quotes[1].currency&&quotes[1].currency!==currency&&valid(quotes[1].base)&&valid(quotes[1].extra)&&<Converter source={quotes[1].currency} target={currency} amount={String(+quotes[1].base + +quotes[1].extra)}/>}<div className="form-actions"><button className="btn btn-primary" onClick={download}>Download comparison ↓</button><button className="btn btn-outline" onClick={()=>{setScope(false);setQuotes(blank())}}>Reset worksheet</button></div>
  </div>;
 }
-import {Converter} from './converter';
+import {Converter,currencyChoices} from './converter';
+import {Choice} from './choice';

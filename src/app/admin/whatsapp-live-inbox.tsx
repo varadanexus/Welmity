@@ -433,6 +433,19 @@ export default function WhatsAppLiveInbox(){
   setSelected(id);
  }
 
+ const resolvedLead=useRef('');
+ useEffect(()=>{
+  if(!handoff?.phone||!data||loading||error||resolvedLead.current===handoff.reference)return;
+  resolvedLead.current=handoff.reference;
+  const digits=(v:string)=>v.replace(/\D/g,'');
+  const phone=digits(handoff.phone);
+  if(!/^[1-9]\d{6,14}$/.test(phone)){notify('Check the contact number in Leads.');return}
+  const matches=data.conversations.filter(c=>digits(c.phone)===phone);
+  if(matches.length===1){setSearch('');selectConversation(matches[0].id)}
+  else if(matches.length>1)notify('Multiple conversations found. Verify the recipient before choosing.');
+  else if(data.advanced)show('new');
+  else notify('New chat is not available for this account.');
+ },[data,loading,error,handoff]);
  const canAttach=canFreeform&&!!data?.transport.outboundAttachmentsEnabled&&!sending&&!uncertain;
 
  function cancelMedia(media:PendingMedia){
@@ -867,10 +880,11 @@ export default function WhatsAppLiveInbox(){
   {panel==='templates'&&current?.recipient_id&&!error&&<TemplatePicker mappings={data?.templates??[]} blocked={!canDispatch||sending||uncertain?'Dispatch unavailable.':templateReasons.join(' ')} sendFixed={sendMessage} contact={[current.name,current.phone].filter(Boolean).join(' · ')}
     key={selected+current.recipient_id} conversationId={selected} recipientId={current.recipient_id} close={()=>show('')} done={s=>{show('');notify(s);refresh()}}/>}
   {data?.advanced&&!error&&<>
-   {panel==='new'&&<Sheet title="New conversation" close={()=>show('')}><Picker choose={async c=>{
+   {panel==='new'&&<Sheet title="New conversation" close={()=>show('')}>{handoff?.phone&&<button onClick={()=>show('lead-contact')}>Verify or save {handoff.phone}</button>}<Picker initial={handoff?.phone??''} choose={async c=>{
     const id=c.conversationId||(await post({action:'start_thread',recipientId:c.id,revision:c.revision})).conversationId;
     setSearch('');setFilter('all');selectConversation(id);show('');
    }}/></Sheet>}
+   {panel==='lead-contact'&&handoff?.phone&&<ContactDrawer initial="" prefill={handoff.phone} close={()=>show('new')} changed={()=>{refresh();show('new')}}/>}
    {panel==='alerts'&&<Sheet title="Notification preferences" close={()=>show('')}>
     <p>Generic alerts while the inbox is updating. No message or contact details.</p>
     {['sound','browser'].map(k=><label key={k}><input type="checkbox" checked={pref(k)} disabled={loading} onChange={e=>preference(k,e.target.checked)}/>{k==='sound'?' Notification sounds':' Browser notifications'}</label>)}</Sheet>}

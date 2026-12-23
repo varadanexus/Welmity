@@ -9,7 +9,6 @@ import AmitySandboxPanel from './amity-sandbox-panel';
 import AmityKnowledgePanel from './amity-knowledge-panel';
 import AmityLanguagePanel from './amity-language-panel';
 import AmityEngagementPanel from './amity-engagement-panel';
-import AmityLeadsPanel from './amity-leads-panel';
 import AmityAnalyticsPanel from './amity-analytics-panel';
 import AmityConversionPanel from './amity-conversion-panel';
 import AmityPerformancePanel from './amity-performance-panel';
@@ -20,7 +19,7 @@ type Data={ready:boolean;policy:AmityPolicy|null;catalog:{hospitals:number;docto
 const fmt=(n:number|undefined|null)=>typeof n==='number'?n.toLocaleString():'—';
 const date=(s:string|null|undefined)=>s?new Date(s).toLocaleString():'Not available';
 async function api(body?:object):Promise<Data>{const r=await fetch('/api/welmity-admin'+(body?'':'?module=amity-control'),{cache:'no-store',credentials:'same-origin',...(body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{})});const v=await r.json();if(!r.ok)throw Object.assign(Error(v.error||'Unable to retrieve AMITY AI status.'),{status:r.status});return v;}
-export default function AmityCommand({page}:{page:string}){return page==='amity-enterprise'?<AmityEnterprisePanel/>:page==='amity-safety'?<AmitySafetyPanel/>:page==='amity-performance'?<AmityPerformancePanel/>:page==='amity-conversion'?<AmityConversionPanel/>:page==='amity-analytics'?<AmityAnalyticsPanel/>:page==='amity-leads'?<AmityLeadsPanel/>:page==='amity-engagement'?<AmityEngagementPanel/>:page==='amity-languages'?<AmityLanguagePanel/>:page==='amity-knowledge'?<AmityKnowledgePanel/>:page==='amity-sandbox'?<AmitySandboxPanel/>:page==='amity-personality'?<AmityPersonalityPanel/>:<AmityPolicyPanel page={page}/>;}
+export default function AmityCommand({page}:{page:string}){return page==='amity-enterprise'?<AmityEnterprisePanel/>:page==='amity-safety'?<AmitySafetyPanel/>:page==='amity-performance'?<AmityPerformancePanel/>:page==='amity-conversion'?<AmityConversionPanel/>:page==='amity-analytics'?<AmityAnalyticsPanel/>:page==='amity-engagement'?<AmityEngagementPanel/>:page==='amity-languages'?<AmityLanguagePanel/>:page==='amity-knowledge'?<AmityKnowledgePanel/>:page==='amity-sandbox'?<AmitySandboxPanel/>:page==='amity-personality'?<AmityPersonalityPanel/>:<AmityPolicyPanel page={page}/>;}
 function AmityPolicyPanel({page}:{page:string}){
  const [data,setData]=useState<Data|null>(null),[draft,setDraft]=useState<AmityPolicy|null>(null),[error,setError]=useState(''),[busy,setBusy]=useState(true),[notice,setNotice]=useState('');
  const [version,setVersion]=useState(0);

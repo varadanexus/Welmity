@@ -1,4 +1,6 @@
 'use client';
+import {groupPage} from '../../lib/lead-groups';
+import {Fragment} from 'react';
 import Link from 'next/link';
 import {useEffect,useRef,useState,type ReactNode,type FormEvent} from 'react';
 import {usePathname,useRouter} from 'next/navigation';
@@ -9,7 +11,7 @@ import CommandIcon from './command-icons';
 import {resolvePageHelp} from './command-help';
 
 type Props={actor:CommandActor;workspace:string;page?:string;children:ReactNode;onLogout:()=>void|Promise<void>;onPassword?:()=>void};
-const home:NavItem={id:'command',label:'Command Centre',href:'/admin',icon:'◈',group:'Home'};
+const home:NavItem={id:'command',label:'Command Centre',href:'/admin',icon:'command',group:'Home'};
 function useSpecialLinks(actor:CommandActor,workspace:string){
  const [allowed,setAllowed]=useState<string[]>([]);
  const source=workspace==='all'?[...securityItems,...accountItems]:workspace==='security'?securityItems:workspace==='account'?accountItems:[];
@@ -17,6 +19,7 @@ function useSpecialLinks(actor:CommandActor,workspace:string){
  return source.filter(i=>(!i.ownerOnly||actor.is_owner)&&(!i.probe||allowed.includes(i.id)));
 }
 export default function CommandShell({actor,workspace,page='',children,onLogout,onPassword}:Props){
+ const [expanded,expand]=useState(true);useEffect(()=>{if(groupPage(page)||page==='leads-all')expand(true)},[page]);
  const showSidebar=workspace!=='command';
  const pathname=usePathname(),router=useRouter(),mainRef=useRef<HTMLDivElement>(null);const [collapsed,setCollapsed]=useState(false),[mobile,setMobile]=useState(false),[narrow,setNarrow]=useState(false),[query,setQuery]=useState(''),[searchOpen,setSearchOpen]=useState(false),[profileOpen,setProfileOpen]=useState(false),[helpOpen,setHelpOpen]=useState(false);const navRef=useRef<HTMLButtonElement>(null),searchRef=useRef<HTMLDivElement>(null),profileRef=useRef<HTMLDivElement>(null);
  useEffect(()=>{const reload=(e:PageTransitionEvent)=>{if(e.persisted)window.location.reload()};window.addEventListener('pageshow',reload);return()=>window.removeEventListener('pageshow',reload)},[]);
@@ -24,7 +27,7 @@ export default function CommandShell({actor,workspace,page='',children,onLogout,
  useEffect(()=>{function outside(e:PointerEvent){if(e.target instanceof Node){if(!searchRef.current?.contains(e.target))setSearchOpen(false);if(!profileRef.current?.contains(e.target))setProfileOpen(false)}}function esc(e:KeyboardEvent){if(e.key==='Escape'){setSearchOpen(false);setProfileOpen(false);setHelpOpen(false);if(mobile){setMobile(false);navRef.current?.focus()}}}document.addEventListener('pointerdown',outside);document.addEventListener('keydown',esc);return()=>{document.removeEventListener('pointerdown',outside);document.removeEventListener('keydown',esc)}},[mobile]);
  const visible=visibleDepartments(actor),special=useSpecialLinks(actor,workspace),extraSearch=useSpecialLinks(actor,searchOpen&&query.trim().length>1?'all':'none'),department=departments.find(d=>d.id===workspace);
 
- const navItems:NavItem[]=workspace==='command'?[home,...visible.map(d=>({id:d.id,label:d.title,href:departmentHref(d.id),icon:d.icon,group:d.category}))]:workspace==='security'||workspace==='account'?[home,...special]:[home,...(department&&workspace==='whatsapp-assigned'?departmentItems(actor,workspace):department?[{id:'overview',label:department.title+' overview',href:departmentHref(workspace),icon:'◈',group:'Home'},...departmentItems(actor,workspace)]:[])];
+  const navItems:NavItem[]=workspace==='command'?[home,...visible.map(d=>({id:d.id,label:d.title,href:departmentHref(d.id),icon:d.icon,group:d.category}))]:workspace==='security'||workspace==='account'?[home,...special]:[home,...(department&&workspace==='whatsapp-assigned'?departmentItems(actor,workspace):department?[...(workspace==='leads'?[]:[{id:'overview',label:department.title+' overview',href:departmentHref(workspace),icon:'◈',group:'Home'}]),...departmentItems(actor,workspace)]:[])];
  const active=(i:NavItem)=>i.id==='command'?workspace==='command':workspace==='command'?false:workspace==='security'||workspace==='account'?pathname===i.href: i.id===(page||'overview');
  const pageHelp=resolvePageHelp(workspace,page,pathname);
  const current=navItems.find(active);const searchable=[home,...visible.flatMap(d=>[{id:d.id,label:d.title,href:departmentHref(d.id),icon:d.icon,group:d.category},...departmentItems(actor,d.id)]),{id:'account',label:'My Account',href:'/admin/account',icon:'AD',group:'Account'},...special,...extraSearch];
@@ -38,7 +41,7 @@ export default function CommandShell({actor,workspace,page='',children,onLogout,
   {helpOpen&&<div id="wc-context-help" className="wc-help-panel wc-context-help" role="region" aria-label={"Help for "+pageHelp.title}><span className="wc-help-kicker"><CommandIcon name="help" size={15}/> PAGE HELP</span><h2>{pageHelp.title}</h2><p>{pageHelp.purpose}</p><h3>How to use this page</h3><ol>{pageHelp.actions.map(action=><li key={action}>{action}</li>)}</ol>{pageHelp.note&&<p className="wc-help-note">{pageHelp.note}</p>}<p className="wc-help-sync">Data updates automatically when it is safe to do so; editing is protected. Available actions depend on your permissions.</p><button type="button" onClick={()=>setHelpOpen(false)}>Close</button></div>}
   </header>
   {showSidebar&&narrow&&mobile&&<button className="wc-backdrop" type="button" aria-label="Close navigation" onClick={()=>{setMobile(false);navRef.current?.focus()}}/>}
-  {showSidebar&&<aside id="wc-sidebar" className={'wc-sidebar'+(mobile?' wc-mobile-open':'')}><nav aria-label="Workspace navigation">{[...new Set(navItems.map(i=>i.group))].map(g=><section key={g}><h2>{g}</h2>{navItems.filter(i=>i.group===g).map(i=><Link key={i.id} title={i.label} aria-label={i.label} aria-current={active(i)?'page':undefined} className={active(i)?'wc-nav-current':''} href={i.href} prefetch={false}><i aria-hidden="true"><CommandIcon name={i.id} size={18}/></i><span>{i.label}</span></Link>)}</section>)}</nav><div className="wc-sidebar-footer"><Link href="/admin/account" title="My account" prefetch={false}><i aria-hidden="true"><CommandIcon name="account" size={18}/></i><span>My account</span></Link><a href="/" title="Public website"><i aria-hidden="true"><CommandIcon name="external" size={17}/></i><span>Public website</span></a></div></aside>}
+  {showSidebar&&<aside id="wc-sidebar" className={'wc-sidebar'+(mobile?' wc-mobile-open':'')}><nav aria-label="Workspace navigation">{[...new Set(navItems.map(i=>i.group))].map(g=><section key={g}><h2>{g}</h2>{navItems.filter(i=>i.group===g&&(expanded||!groupPage(i.id))).map(i=><Fragment key={i.id}><Link style={groupPage(i.id)&&!collapsed?{paddingLeft:34}:undefined} title={i.label} aria-label={i.label} aria-current={active(i)?'page':undefined} className={active(i)?'wc-nav-current':''} href={i.href} prefetch={false}><i aria-hidden="true"><CommandIcon name={i.id} size={18}/></i><span>{i.label}</span></Link>{i.id==='leads-all'&&!collapsed&&<button className="lead-expand" aria-label="Toggle lead categories" aria-expanded={expanded} onClick={()=>expand(!expanded)}>{expanded?'−':'+'}</button>}</Fragment>)}</section>)}</nav><div className="wc-sidebar-footer"><Link href="/admin/account" title="My account" prefetch={false}><i aria-hidden="true"><CommandIcon name="account" size={18}/></i><span>My account</span></Link><a href="/" title="Public website"><i aria-hidden="true"><CommandIcon name="external" size={17}/></i><span>Public website</span></a></div></aside>}
   <div className="wc-main" ref={mainRef}>{children}</div>
  </div>;
 }

@@ -1,31 +1,36 @@
+import {classified} from './lead-classification';
 import type {PoolClient} from 'pg';
 import type {DirectoryScope,DirectoryRow,DirectoryCounts,DirectoryDraft} from './contact-directory';
 // Read-through source projection. Standalone business records are separate; never copy AMITY data.
 // Only the explicitly selected contact fields enter the response; no commercial terms, credentials, security numbers or test records.
 const projection=`with directory as (
- select 'amity:'||reference::text as key,'enquiry'::text as category,'amity'::text as source,name,
- null::text as organization,country as location,coalesce(nullif(website_details->>'email',''),case when method='email' then contact end) as email,
- coalesce(nullif(website_details->>'phone',''),case when method in ('phone','whatsapp') then contact end) as phone,null::text as website,method,consent_version as consent,status,
- coalesce(public_reference,reference::text) as reference,case when pc.enquiry is null then expires_at::text else pc.remove_at::text end as expires,updated_at::text as updated
+ select 'amity:'||reference::text as key,'enquiry'::text as category,'amity'::text as source,coalesce(op->>'full_name',name) name,
+ coalesce(op->>'organization_name',to_jsonb(e)#>>'{manual_details,organization}',intake#>>'{preferences,Organisation name,0}') as organization,
+ concat_ws(', ',nullif(coalesce(op->>'city',to_jsonb(e)#>>'{manual_details,city}',intake#>>'{preferences,City,0}'),''),coalesce(op->>'country',country)) as location,
+ nullif(coalesce(op->>'email',to_jsonb(e)#>>'{manual_details,email}',nullif(intake->>'email',''),case when method='email' then contact end),'') as email,
+ nullif(coalesce(op->>'mobile',to_jsonb(e)#>>'{manual_details,mobile}',nullif(intake->>'phone',''),case when method in ('phone','whatsapp') then contact end),'') as phone,
+ coalesce(op->>'website',intake#>>'{preferences,Official website,0}') as website,coalesce(op->>'preferred_contact_method',method) method,
+ case when e.source='manual' or op ?| array['mobile','email','preferred_contact_method'] then null else consent_version end as consent,status,
+ coalesce(public_reference,reference::text) as reference,case when pc.enquiry is null then expires_at::text else pc.remove_at::text end as expires,updated_at::text as updated,${classified('op','pc.enquiry')} lead_group
  from welmity_admin.amity_live_enquiries e left join (select enquiry,remove_at from welmity_admin.patient_coordination_cases) pc on pc.enquiry=e.reference
- where $1::boolean and (expires_at>now() or (pc.enquiry is not null and (pc.remove_at is null or pc.remove_at>now())))
+ cross join lateral (select case when expires_at>now() then to_jsonb(e)->'operational_details' end op,case when expires_at>now() then e.website_details end intake) edits where $1::boolean and e.archived_at is null and e.expires_at>now() and (pc.remove_at is null or pc.remove_at>now())
  union all
- select 'hospital:'||slug,'hospital','hospital-master',name,null,city,null,null,website,null,null,onboarding,slug,null,updated_at::text
+ select 'hospital:'||slug,'hospital','hospital-master',name,null,city,null,null,website,null,null,onboarding,slug,null,updated_at::text,null::text
  from welmity_admin.hospital_master where $1::boolean and onboarding<>'suspended'
  union all
  select 'hospital-business:'||b.id::text,'hospital','hospital-business',coalesce(nullif(trim(b.contact_name),''),h.name),h.name,h.city,
- nullif(trim(b.contact_email),''),nullif(trim(b.contact_phone),''),null,null,null,b.status,b.id::text,null,b.updated_at::text
+ nullif(trim(b.contact_email),''),nullif(trim(b.contact_phone),''),null,null,null,b.status,b.id::text,null,b.updated_at::text,null::text
  from welmity_admin.hospital_commercial b join welmity_admin.hospital_master h on h.slug=b.hospital_slug
  where $1::boolean and b.kind='Business contact' and b.status='active' and h.onboarding<>'suspended' and (b.starts_on is null or b.starts_on<=(now() at time zone 'Asia/Kolkata')::date) and (b.expires_on is null or b.expires_on>=(now() at time zone 'Asia/Kolkata')::date)
  and (nullif(trim(b.contact_email),'') is not null or nullif(trim(b.contact_phone),'') is not null)
  union all
- select 'doctor:'||slug,'doctor','doctor-master',name,null,city,null,null,website,null,null,onboarding,slug,null,updated_at::text
+ select 'doctor:'||slug,'doctor','doctor-master',name,null,city,null,null,website,null,null,onboarding,slug,null,updated_at::text,null::text
  from welmity_admin.doctor_master where $1::boolean and onboarding<>'suspended'
  union all
- select 'staff:'||id::text,'staff','staff-account',display_name,null,null,email,null,null,null,null,'active',id::text,null,null
+ select 'staff:'||id::text,'staff','staff-account',display_name,null,null,email,null,null,null,null,'active',id::text,null,null,null::text
  from welmity_admin.users where $1::boolean and active
  union all
- select 'standalone:'||id::text,category,'standalone',name,nullif(organization,''),nullif(location,''),nullif(email,''),nullif(phone,''),null,nullif(method,'none'),permission,status,id::text,expires_at::text,updated_at::text
+ select 'standalone:'||id::text,category,'standalone',name,nullif(organization,''),nullif(location,''),nullif(email,''),nullif(phone,''),null,nullif(method,'none'),permission,status,id::text,expires_at::text,updated_at::text,null::text
  from welmity_admin.directory_business_contacts where expires_at>now()
 ), normalized as (
  select *,case when trim(email) ~ '^[^[:space:]@]+@[^[:space:]@]+[.][^[:space:]@]+$' then lower(trim(email)) end as email_key,
@@ -39,7 +44,7 @@ export async function listContactDirectory(c:PoolClient,scope:DirectoryScope,own
   return {counts:rows[0],rows:[],total:0};
  }
  const {rows}=await c.query<{total:number;rows:DirectoryRow[]}>(projection+`, filtered as (
- select d.key,d.category,d.source,d.name,d.organization,d.location,d.email,d.phone,d.website,d.method,d.consent,d.status,d.reference,d.expires,d.updated,d.duplicate,s.revision,s.permission_at::text,s.permission_source
+ select d.key,d.category,d.lead_group,d.source,d.name,d.organization,d.location,d.email,d.phone,d.website,d.method,d.consent,d.status,d.reference,d.expires,d.updated,d.duplicate,s.revision,s.permission_at::text,s.permission_source
  from candidates d left join welmity_admin.directory_business_contacts s on d.key='standalone:'||s.id::text
  where (($2='archived' and d.source='standalone' and d.status='archived') or (d.status<>'archived' and ($2='all' or d.category=$2 or ($2='duplicates' and d.duplicate) or ($2='preferences' and (d.email is not null or d.phone is not null)))))
  and ($3='' or strpos(lower(concat_ws(' ',d.name,d.organization,d.location,d.email,d.phone,d.reference,d.source,d.status)),lower($3))>0)

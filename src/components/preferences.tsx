@@ -1,4 +1,5 @@
 'use client';
+import {Choice} from './choice';
 import {useState,useEffect} from 'react';
 import {choices,eligibility,specialities} from '../lib/specialities';
 import type {Service} from '../lib/website-request';
@@ -18,7 +19,7 @@ export function Preferences({service,initial,country=''}:{service:Service;initia
  const travel=service==='travel',cost=service==='cost',compare=service==='compare';
  const [today,setToday]=useState('');
  useEffect(()=>{const now=new Date();setToday(new Date(now.getTime()-now.getTimezoneOffset()*60000).toISOString().slice(0,10))},[]);
- return <>{!travel&&<><label>Medical speciality<select name="Medical speciality" required value={speciality} onChange={e=>setSpeciality(e.target.value)}><option value="">Select</option>{(initial?[initial]:choices).map(v=><option key={v}>{v}</option>)}</select></label>
+ return <>{!travel&&<><label>Medical speciality<Choice label="Medical speciality" name="Medical speciality" required value={speciality} onChange={setSpeciality} options={initial?[initial]:choices}/></label>
  {specialities.find(x=>x.name===speciality)?.restricted&&<p className="wide">{eligibility}</p>}</>}
  {['consult','opinion','speciality','records','hospital','services'].includes(service)&&<><Field label="Preferred destination"/><Field label="Preferred timeframe"/></>}
  {['consult','opinion','speciality','records'].includes(service)&&<><Pick label="Consultation format" values={['In person','Online before travel','No preference']}/><Field label="Subspeciality"/></>}

@@ -31,6 +31,7 @@ const extras:Record<Service,string>={
  travel:journey+'|Budget per night|Hotel category|Number of rooms|Proximity to hospital|Kitchen preference|Accessibility requirements|Check-in date|Check-out date|Number of guests|Dietary preferences|Flexible arrival or departure|Additional stay preferences|Required language|Expected duration|Appointment assistance preference|Airport assistance|Hospital transfers|Local travel preference|Additional practical requirements',stay:''
 };
 extras.stay=extras.travel;
+export function servicePreferences(service:Service){return (common+'|'+extras[service]).split('|').filter(Boolean)}
 const text=(x:unknown,max=120):x is string=>typeof x==='string'&&x.length<=max&&!/[\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/.test(x);
 import {validMobile} from './patient-number';
 import {contextKeys,contextError} from './enquiry-context';
@@ -45,7 +46,7 @@ export function validateWebsite(input:Record<string,unknown>):WebsiteRequest|nul
  if(!text(r.email,254)||!text(r.phone,16)||(!r.email&&!r.phone)||service!=='callback'&&(!r.phone||!r.email))return null;
  if(r.phone&&!validMobile(r.phone)||r.email&&(!/^[\w.!#$%&'*+/=?^`{|}~-]+@[a-z\d-]+(?:\.[a-z\d-]+)+$/i.test(r.email)||r.email.includes('..')))return null;
  if(!p||typeof p!=='object'||Array.isArray(p))return null;
- const keys=new Set((common+'|'+extras[service]).split('|').filter(Boolean));
+ const keys=new Set(servicePreferences(service));
  for(const key of contextKeys)keys.add(key);
  for(const [k,values] of Object.entries(p)){
   if(!keys.has(k)||!Array.isArray(values)||!values.length||values.length>(k==='Assistance'?24:1))return null;

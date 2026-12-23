@@ -2,6 +2,7 @@
 import Link from 'next/link';
 // WELMITY safe background synchronization
 import useSafeRefresh from './use-safe-refresh';
+import {pauseLeadReuse} from './lead-cache';
 import {useEffect,useState,useRef,type FormEvent,type ReactNode} from 'react';
 import {modules,permissions,registers} from '../../lib/admin/modules';
 import CountryPhoneInput from '../../components/country-phone-input';
@@ -33,8 +34,9 @@ import DocumentWorkspace from './document-workspace';
 import DelegatedDocumentWorkspace from './document-delegated';
 import EmailWorkspace from './email-workspace';
 import {clearMailSession} from './zoho-mail-cache';
+import {clearLeadSession,bindLeadSession} from './lead-cache';
 import {canWriteDirectory} from '../../lib/admin/contact-directory';
-type Actor={id:string;email:string;display_name:string;role_name:string;is_owner:boolean;permissions:string[];must_change_password:boolean;document_read?:boolean;whatsapp_staff_read?:boolean;qa_account?:boolean};
+type Actor={leadScope:string;id:string;email:string;display_name:string;role_name:string;is_owner:boolean;permissions:string[];must_change_password:boolean;document_read?:boolean;whatsapp_staff_read?:boolean;qa_account?:boolean};
 type QueueCase={id:string;coordinator:string;version:string;stage:string;due_at:string|null;review_at:string|null;next_action:string|null;reviewable:boolean};
 function QaCaseQueue(){
  const [data,setData]=useState<{rows:QueueCase[];more:boolean;owners?:{id:string;display_name:string}[];history?:{case_id:string;previous_name:string|null;new_name:string;reason:string;created_at:string}[]}|null>(null);
@@ -91,20 +93,35 @@ export default function AdminConsole({workspaceId="command",initialPage="",passw
  const sessionRequest=useRef<AbortController|null>(null),routeRef=useRef(workspaceId);routeRef.current=workspaceId;
  async function session(initial=true){
   sessionRequest.current?.abort();const ac=new AbortController();sessionRequest.current=ac;if(initial)setLoading(true);
-  try{const v=await request('',undefined,ac.signal);if(ac.signal.aborted)return;if(!v.actor)throw Object.assign(Error('Sign in required.'),{status:401});setActor(old=>JSON.stringify(old)===JSON.stringify(v.actor)?old:v.actor);setNotice('');}
-  catch(e){if(ac.signal.aborted)return;clearMailSession();setActor(null);if(routeRef.current!=='command'&&(e as {status?:number}).status===401){window.location.replace('/admin');return;}if((e as {status?:number}).status!==401)setNotice((e as Error).message);}
+   try{const v=await request('',undefined,ac.signal);if(ac.signal.aborted)return;if(!v.actor)throw Object.assign(Error('Sign in required.'),{status:401});if(actor&&JSON.stringify(actor)!==JSON.stringify(v.actor))clearLeadSession(actor.id);bindLeadSession(v.actor.leadScope);setActor(old=>JSON.stringify(old)===JSON.stringify(v.actor)?old:v.actor);setNotice('');}
+   catch(e){if(ac.signal.aborted)return;if(actor)clearLeadSession(actor.id);clearMailSession();setActor(null);if(routeRef.current!=='command'&&(e as {status?:number}).status===401){window.location.replace('/admin');return;}if((e as {status?:number}).status!==401)setNotice((e as Error).message);}
   finally{if(!ac.signal.aborted&&sessionRequest.current===ac)setLoading(false);}
  }
  // One authenticated console for Command Centre and all management routes. The server still authorizes each data request.
- useEffect(()=>{void session();return()=>sessionRequest.current?.abort()},[]);
+ useEffect(()=>{void session();const clear=()=>clearLeadSession();window.addEventListener('pagehide',clear);
+  return()=>{sessionRequest.current?.abort();clear();window.removeEventListener('pagehide',clear)}},[]);
+ useEffect(()=>{
+  if(!actor)return;
+  const ac=new AbortController();let pending=false;
+  const expire=()=>{if(ac.signal.aborted)return;clearLeadSession();setActor(null);window.location.replace('/admin?sessionExpired=1')};
+  async function check(){pauseLeadReuse();if(document.hidden||pending)return;pending=true;
+   try{const v=await request('',undefined,ac.signal);if(v.actor?.leadScope!==actor?.leadScope||v.actor?.must_change_password)expire();else if(!ac.signal.aborted&&!document.hidden)bindLeadSession(v.actor.leadScope)}
+   catch(e){if([401,403].includes((e as {status:number}).status))expire()}finally{pending=false}}
+  const channel=typeof BroadcastChannel==='undefined'?null:new BroadcastChannel('welmity-session');
+  if(channel)channel.onmessage=expire;
+  window.addEventListener('focus',check);document.addEventListener('visibilitychange',check);
+  const timer=setInterval(check,30000);
+  return()=>{ac.abort();channel?.close();clearInterval(timer);window.removeEventListener('focus',check);document.removeEventListener('visibilitychange',check)};
+ },[actor?.leadScope]);
  useEffect(()=>{setChangePassword(false)},[workspaceId,initialPage]);
  useEffect(()=>{if(actor&&workspaceId==='command'&&passwordRequested){setChangePassword(true);window.history.replaceState(null,'','/admin');}},[actor?.id,workspaceId,passwordRequested]);
- async function logout(){try{await request('',{action:'logout'});sessionRequest.current?.abort();clearMailSession();setActor(null);setChangePassword(false);window.location.replace('/admin');}catch(e){setNotice((e as Error).message)}}
+  async function logout(){try{await request('',{action:'logout'});if(typeof BroadcastChannel!=='undefined'){const channel=new BroadcastChannel('welmity-session');channel.postMessage('logout');channel.close()}sessionRequest.current?.abort();if(actor)clearLeadSession(actor.id);clearMailSession();setActor(null);setChangePassword(false);window.location.replace('/admin');}catch(e){setNotice((e as Error).message)}}
  useSafeRefresh(async(mayApply,signal)=>{
   try{const v=await request('',undefined,signal);if(!mayApply())return;
-   if(!v.actor||v.actor.id!==actor?.id||v.actor.must_change_password){window.location.replace('/admin');return;}
-   setActor(old=>JSON.stringify(old)===JSON.stringify(v.actor)?old:v.actor);
-  }catch(e){if(!mayApply())return;const status=(e as {status?:number}).status;if(status===401||status===403){window.location.replace('/admin?sessionExpired=1');return;}throw e;}
+   if(!v.actor||v.actor.id!==actor?.id||v.actor.must_change_password){clearLeadSession();setActor(null);window.location.replace('/admin');return;}
+    if(JSON.stringify(v.actor)!==JSON.stringify(actor)&&actor)clearLeadSession(actor.id);
+    bindLeadSession(v.actor.leadScope);setActor(old=>JSON.stringify(old)===JSON.stringify(v.actor)?old:v.actor);
+   }catch(e){if(!mayApply())return;const status=(e as {status?:number}).status;if(status===401||status===403){if(actor)clearLeadSession(actor.id);window.location.replace('/admin?sessionExpired=1');return;}throw e;}
  },!!actor&&!actor.must_change_password&&!changePassword&&!loading,'actor:'+(actor?.id??''),60000);
  if(loading)return <div className="wa-splash" role="status"><img src="/brand/Welmity_Logo_Horizontal.webp" alt="Welmity" width={280} style={{display:"block",maxWidth:"75vw",height:"auto",margin:"0 auto 16px"}}/><small>Opening administration…</small></div>;
  if(!actor||actor.must_change_password)return <>{notice&&<div className="wa-global-error" role="alert">{notice}</div>}<AccessForm actor={actor} onDone={()=>{setChangePassword(false);if(workspaceId!=='command')window.location.replace('/admin');else void session()}} onLogout={logout}/></>;
@@ -114,9 +131,9 @@ export default function AdminConsole({workspaceId="command",initialPage="",passw
  if(!validWorkspace||!validPage)return <CommandShell actor={actor} workspace="command" page="__unavailable__" onLogout={logout} onPassword={()=>setChangePassword(true)}><section className="wc-home"><div className="wc-empty"><h1>Workspace not available</h1><p>This page is not assigned to your account.</p><Link href="/admin" prefetch={false}>Return to Command Centre →</Link></div></section></CommandShell>;
  const module=initialPage;
  // Key only the content by route and authorization, never the console/shell. Old private rows and drafts are never shown on a different register.
- const contentKey=JSON.stringify([actor.id,actor.is_owner,actor.document_read,[...actor.permissions].sort(),workspaceId,module]);
- if(actor.qa_account===true&&workspaceId==='patients'&&module==='patient-cases'&&canRead(actor,module))return <CommandShell actor={actor} workspace={workspaceId} page={module} onLogout={logout} onPassword={()=>setChangePassword(true)}><QaCaseQueue key={contentKey}/></CommandShell>;
-  return <CommandShell actor={actor} workspace={workspaceId} page={module} onLogout={logout} onPassword={()=>setChangePassword(true)}>{notice&&<p role="alert" className="wa-error">{notice}</p>}<LeadTransfer actor={actor.is_owner?actor.id:''} page={module}>{workspaceId==='call-management'&&actor.is_owner&&<CallRecord/>}{workspaceId==='patients'&&module==='patient-cases'&&actor.is_owner?<Leads userId={actor.id} cases key={contentKey}/>:workspaceId==='leads'&&canRead(actor,module)?<Leads userId={actor.id} page={module} key={contentKey}/>:workspaceId==='amity-ai'&&actor.is_owner?<AmityCommand key={contentKey} page={module}/>:workspaceId==='email'&&actor.is_owner?<EmailWorkspace key={contentKey} page={module}/>:workspaceId==='document-management'&&actor.is_owner?<DocumentWorkspace key={contentKey} page={module}/>:workspaceId==='document-management'&&actor.document_read===true?<DelegatedDocumentWorkspace key={contentKey}/>:workspaceId==='contact-directory'?<ContactDirectory key={contentKey} page={module} owner={actor.is_owner} write={canWriteDirectory(actor)}/>:workspaceId==='whatsapp'&&actor.is_owner?<WhatsAppDashboard key={contentKey} page={module}/>:isCommunicationWorkspace(workspaceId)&&actor.is_owner?<CommunicationsOverview key={contentKey} workspace={workspaceId}/>:<WorkspaceContent key={contentKey} actor={actor} workspaceId={workspaceId} module={module} onAccessDenied={()=>void session(false)}/>}</LeadTransfer></CommandShell>;
+ const contentKey=JSON.stringify([actor.leadScope,actor.id,actor.is_owner,actor.document_read,[...actor.permissions].sort(),workspaceId,module]);
+  if(actor.qa_account===true&&workspaceId==='patients'&&module==='patient-cases'&&canRead(actor,module))return <CommandShell actor={actor} workspace={workspaceId} page={module} onLogout={logout} onPassword={()=>setChangePassword(true)}><QaCaseQueue/></CommandShell>;
+  return <CommandShell actor={actor} workspace={workspaceId} page={module} onLogout={logout} onPassword={()=>setChangePassword(true)}>{notice&&<p role="alert" className="wa-error">{notice}</p>}<LeadTransfer key={actor.leadScope} actor={actor.is_owner?actor.id:''} page={module}>{workspaceId==='call-management'&&actor.is_owner&&<CallRecord/>}{workspaceId==='patients'&&module==='patient-cases'&&actor.is_owner?<Leads owner={actor.is_owner&&!actor.qa_account} permissions={actor.permissions} key={contentKey} userId={actor.id} cases page="patient-cases"/>:workspaceId==='leads'&&canRead(actor,module)?<Leads owner={actor.is_owner&&!actor.qa_account} permissions={actor.permissions} key={contentKey} userId={actor.id} page={module}/>:workspaceId==='amity-ai'&&actor.is_owner?<AmityCommand page={module}/>:workspaceId==='email'&&actor.is_owner?<EmailWorkspace page={module}/>:workspaceId==='document-management'&&actor.is_owner?<DocumentWorkspace page={module}/>:workspaceId==='document-management'&&actor.document_read===true?<DelegatedDocumentWorkspace/>:workspaceId==='contact-directory'?<ContactDirectory page={module} owner={actor.is_owner} write={canWriteDirectory(actor)}/>:workspaceId==='whatsapp'&&actor.is_owner?<WhatsAppDashboard page={module}/>:isCommunicationWorkspace(workspaceId)&&actor.is_owner?<CommunicationsOverview workspace={workspaceId}/>:<WorkspaceContent key={contentKey} actor={actor} workspaceId={workspaceId} module={module} onAccessDenied={()=>void session(false)}/>}</LeadTransfer></CommandShell>;
 }
 function RegisterSkeleton(){return <div className="wa-panel wc-register-skeleton" role="status" aria-live="polite"><div className="wc-register-loading-label"><span className="wc-loading-dot" aria-hidden="true"/>Retrieving records…</div><div className="wc-skeleton-head" aria-hidden="true"><span/><span/><span/><span/></div>{Array.from({length:5},(_,i)=><div className="wc-skeleton-row" key={i} aria-hidden="true"><span/><span/><span/><span/></div>)}</div>}
 function WorkspaceContent({actor,workspaceId,module,onAccessDenied}:{actor:Actor;workspaceId:string;module:string;onAccessDenied:()=>void}){

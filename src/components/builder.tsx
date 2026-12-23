@@ -13,6 +13,7 @@ const support=[
 import Enquiry from './amity-live-enquiry';
 import {countryDialCodes} from './country-dial-codes';
 import {specialities,eligibility,emergency} from '../lib/specialities';
+import {Choice,countries} from './choice';
 import {Converter,Currency,suggest} from './converter';
 import {Email} from './email';
 import {cities} from '../lib/india-cities';
@@ -36,7 +37,7 @@ export function Builder({mode}:{mode:keyof typeof steps}){
  const fields=(keys:string[])=>keys.map(k=>{
  const options:Record<string,readonly string[]>={'Journey type':['One-way','Return','Flexible'],'Hotel category':['Hotel','Serviced apartment','Guesthouse','Extended stay','Accessible room'],[dates]:['Confirmed','Flexible','Undecided'],[spec]:[...specialities.map(x=>x.name),'Not sure yet'],'Preferred consultation method':['Online','In person','Not sure yet'],'Insurance availability':['Yes','No','Not sure yet'],'Enquiring for':['Myself','Parent','Spouse','Child','Other family member','Another person']};
  const type=k===arrival||k===departure||k==='Check-in date'||k==='Check-out date'?'date':/Number of|budget|Budget per|nights/.test(k)?'number':'text';
- return <label key={k}>{k}{options[k]?<select value={data[k]||''} onChange={e=>put(k,e.target.value)}><option value="">Select</option>{options[k].map(x=><option key={x}>{x}</option>)}</select>:<input autoComplete="off" list={/country/i.test(k)?'origins':k===dest?'cities':undefined} type={type} maxLength={100} min={type==='number'?k===pats||k==='Number of rooms'||k==='Number of guests'?1:0:k==='Check-out date'?data['Check-in date']:k===departure?data[arrival]:undefined} step={/budget/i.test(k)?'any':undefined} required={(k===arrival||k===departure)&&data[dates]==='Confirmed'||travel&&k===pats} value={data[k]||''} onChange={e=>put(k,e.target.value)}/>}</label>});
+ return <label key={k}>{k}{options[k]?<select value={data[k]||''} onChange={e=>put(k,e.target.value)}><option value="">Select</option>{options[k].map(x=><option key={x}>{x}</option>)}</select>:/country/i.test(k)||k===dest?<Choice label={k} free options={k===dest?cities.map(([city])=>city):countries} value={data[k]||''} onChange={v=>put(k,v)}/>:<input autoComplete="off" type={type} maxLength={100} min={type==='number'?k===pats||k==='Number of rooms'||k==='Number of guests'?1:0:k==='Check-out date'?data['Check-in date']:k===departure?data[arrival]:undefined} step={/budget/i.test(k)?'any':undefined} required={(k===arrival||k===departure)&&data[dates]==='Confirmed'||travel&&k===pats} value={data[k]||''} onChange={e=>put(k,e.target.value)}/>}</label>});
  const duration=(Date.parse(data[departure])-Date.parse(data[arrival]))/86400000,area=specialities.find(x=>x.name===data[spec]);
  const currency=data.Currency??(suggest(country)||'INR');
  const budget=(k:string)=><>{fields([k])}<Currency value={currency} set={v=>put('Currency',v)} named={!pack}/><Converter source={currency} amount={data[k]||''}/></>;
@@ -49,7 +50,7 @@ export function Builder({mode}:{mode:keyof typeof steps}){
  if(travel)summary.Travellers=[String(+data[pats]+ +data[people])];
  return <>{pack&&<section className="wrap section"><h2>Compare care preferences</h2><p>Choose a starting point, not a fixed package. Services depend on availability and written confirmation. Request a personalised quotation.</p><div className="tiles">{plans.map(([title,...items])=><div className="tile" key={title}><h3>{title}</h3>{items.map(x=><span key={x}>{x}</span>)}<button className="choice" aria-pressed={data.Plan===title} onClick={()=>put('Plan',title)}>Select {title}</button></div>)}</div><h2>Treatment areas</h2><div className="tiles">{areas.map(slug=>{const x=specialities.find(s=>s.slug===slug)!;return <div className="tile" key={slug}><strong>{x.name}</strong><a href={'/specialities/'+slug}>Explore treatment →</a><button className="edit" onClick={()=>{put(spec,x.name);go(0)}}>Request estimate →</button></div>})}</div></section>}
  <section className="wrap section builder" id="request"><div className="layout"><div><p className="eyebrow">Step {index+1} of {labels.length}</p><progress aria-label="Planning progress" value={index+1} max={labels.length}/><h2 id="current-step" tabIndex={-1} ref={node}>{labels[index]}</h2>
- <datalist id="origins">{countryDialCodes.map(([k,v])=><option key={k}>{v}</option>)}</datalist><datalist id="cities">{cities.map(([k])=><option key={k}>{k}</option>)}</datalist>
+
  {!last&&<form key={index} method="post" autoComplete="off" className="planner-step" onSubmit={e=>{e.preventDefault();if(!area?.urgent&&!(duration<0))go(index+1)}}><div className="inputs">
  {plan&&index===0&&<><p className="wide">Choose what you need from a dedicated patient coordinator. Your treating clinician advises on care.</p>{cards(needs)}</>}
  {((plan&&index===1)||(pack&&!index))&&fields([spec,'Treatment or procedure','Preferred hospital','Preferred city',...(plan?['Enquiring for','Preferred consultation method','Expected treatment timeframe']:[])])}

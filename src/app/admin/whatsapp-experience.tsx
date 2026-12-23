@@ -50,11 +50,11 @@ export function Forward({source,chat,recipient,price,close,done}:{source:{id:str
  <p role="status">{busy?'Processing…':notice}</p></>}
  </Sheet>;
 }
-export function Picker({choose,exclude}:{choose:(c:Destination)=>Promise<void>;exclude?:string}){
- const [query,set]=useState(''),[page,go]=useState(0),[items,load]=useState<Destination[]>([]),[more,next]=useState(false),[error,warn]=useState(''),[busy,lock]=useState(false);
+export function Picker({choose,exclude,initial=''}:{initial?:string;choose:(c:Destination)=>Promise<void>;exclude?:string}){
+ const [query,set]=useState(initial),[page,go]=useState(0),[items,load]=useState<Destination[]>([]),[more,next]=useState(false),[error,warn]=useState(''),[busy,lock]=useState(false);
  useEffect(()=>{
   const a=new AbortController();load([]);warn('');next(false);
-  const timer=setTimeout(()=>post({action:'contacts',filter:'granted',page,query},a.signal).then(v=>{if(!a.signal.aborted){load(v.items);next(v.more);if(!v.items.length)warn('No matching contacts.');}}).catch(()=>{if(!a.signal.aborted)warn('Directory unavailable.');}),200);
+  const timer=setTimeout(()=>post({action:'contacts',filter:'granted',page,query},a.signal).then(v=>{if(!a.signal.aborted){const matches:Destination[]=initial&&query===initial?v.items.filter((c:Destination)=>c.phone.replace(/\D/g,'')===initial.replace(/\D/g,'')):v.items;load(matches);next(v.more);if(!matches.length)warn('No matching authorized contacts. Verify the saved number and WhatsApp consent first.');else if(initial&&query===initial&&!v.more&&page===0&&matches.length===1&&matches[0].conversationId&&!matches[0].archived)void choose(matches[0]);}}).catch(()=>{if(!a.signal.aborted)warn('Directory unavailable.');}),200);
   return()=>{clearTimeout(timer);a.abort();};
  },[query,page]);
  return <><input aria-label="Find saved contact" placeholder="Search contacts with consent" maxLength={100} value={query} onChange={e=>{set(e.target.value);go(0);}}/>

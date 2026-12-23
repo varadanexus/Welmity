@@ -3,7 +3,9 @@ const folders = {HERO:'hero', CORPORATE:'corporate', SERVICES:'services', TRAVEL
 type Group = keyof typeof folders;
 export type Slot = `${Group}-${string}`;
 type Approval = {classification:'synthetic'|'authentic';rights:string; approved:boolean; published:boolean};
-const clearances:Partial<Record<Slot,Approval>> = {};
+const clearances:Partial<Record<Slot,Approval>> = {
+ 'HERO-01':{classification:'synthetic',rights:'Owner-directed restoration of existing WELMITY concept for homepage opening only (L14D.5)',approved:true,published:true}
+};
 
 // Explicit review list. No item here grants rights or enables production use.
 const concepts = new Set<Slot>(['HERO-01']);

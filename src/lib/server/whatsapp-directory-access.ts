@@ -14,12 +14,13 @@ export const directoryCandidates=`with candidates as (
      'amity'::text as source,
      reference::text as reference,
      'enquiry'::text as category,
-     name,
-     contact as phone
-    from welmity_admin.amity_live_enquiries
-    where expires_at>now()
+     coalesce(to_jsonb(e)#>>'{operational_details,full_name}',name) name,
+     nullif(coalesce(nullif(coalesce(to_jsonb(e)#>>'{operational_details,whatsapp}',to_jsonb(e)#>>'{manual_details,whatsapp}'),''),to_jsonb(e)#>>'{operational_details,mobile}',to_jsonb(e)#>>'{manual_details,mobile}',nullif(website_details->>'phone',''),case when method<>'email' then contact end),'') as phone
+    from welmity_admin.amity_live_enquiries e
+    where expires_at>now() and archived_at is null
     and status<>'closed'
-    and method in ('phone','whatsapp')
+    and (e.source<>'manual' or to_jsonb(e)#>>'{manual_details,permission}'='granted')
+    and coalesce(to_jsonb(e)#>>'{operational_details,preferred_contact_method}',method) in ('phone','whatsapp')
 
     union all
 

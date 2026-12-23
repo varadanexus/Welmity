@@ -2,13 +2,8 @@
 import {useEffect,useState,type FormEvent} from 'react';
 import {stages,stageLabels,nextStages,summarize,type Stage,type PipelineEdit} from '../../lib/amity-pipeline';
 import './amity-command.css';
-import AmityLivePanel from './amity-live-panel';
 type Row={reference:string;name:string;country:string;method:string;contact:string;relationship:string;language:string;source:string;consent_version:string;created_at:string;stage:Stage;followup_on:string|null;revision:number;stage_updated_at:string};
-export default function AmityLeadsPanel(){
- const [channel,setChannel]=useState<'live'|'test'>('live');
- return <section className="wc-home amity-cc"><div className="wc-page-heading"><div><span className="wc-kicker">WELMITY / AMITY AI / OWNER ONLY</span><h1>Enquiry Management</h1><p>Manage live callback enquiries and isolated fictional workflow tests.</p></div></div><div className="amity-channel-tabs" aria-label="Enquiry channel"><button type="button" aria-pressed={channel==='live'} onClick={()=>setChannel('live')}>Live enquiries</button><button type="button" aria-pressed={channel==='test'} onClick={()=>setChannel('test')}>Test enquiries</button></div>{channel==='live'?<AmityLivePanel mode="leads"/>:<TestEnquiries/>}</section>;
-}
-function TestEnquiries(){
+export default function TestEnquiries(){
  const [rows,setRows]=useState<Row[]>([]),[error,setError]=useState(''),[notice,setNotice]=useState(''),[ready,setReady]=useState(false),[busy,setBusy]=useState(true),[reload,setReload]=useState(0),[today,setToday]=useState(''),[filter,setFilter]=useState('all'),[search,setSearch]=useState(''),[draft,setDraft]=useState<PipelineEdit|null>(null),[saving,setSaving]=useState(false);
  useEffect(()=>{const ac=new AbortController();setBusy(true);setError('');fetch('/api/welmity-admin?module=amity-leads',{credentials:'same-origin',cache:'no-store',signal:ac.signal}).then(async r=>{const v=await r.json();if(!r.ok)throw Error(v.error??'Unable to retrieve test enquiries.');if(!ac.signal.aborted){setRows(v.rows??[]);setReady(v.ready===true);setToday(v.today??'');}}).catch(e=>{if(!ac.signal.aborted){setRows([]);setReady(false);setError(e.message);}}).finally(()=>{if(!ac.signal.aborted)setBusy(false)});return()=>ac.abort()},[reload]);
  const counts=summarize(rows,today),selected=rows.find(r=>r.reference===draft?.reference);
