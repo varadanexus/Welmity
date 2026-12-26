@@ -12,6 +12,9 @@
 .wr-roles .wr-chips button{border-radius:14px;text-align:left;overflow-wrap:anywhere}.wr-roles small{font-size:11px;display:block;margin-top:3px;letter-spacing:.025em}
 .wr-roles .wr-chips b{background:#72c6ba40;padding:2px 6px;border-radius:8px;margin-left:4px}
 .wr-roles .wr-bar{margin:6px 0 12px}.wr-roles .wr-bar strong,.wr-roles footer span{margin-right:auto}
+.wr-roles .wr-scroll details{white-space:normal;text-align:left;min-width:12rem;max-width:min(22rem,68vw)}
+.wr-roles .wr-scroll details div{display:flex;align-items:center;gap:6px;font-weight:400;padding:4px 0}
+.wr-roles .wr-bar a{color:#086e6b;font-size:13px}
 .wr-roles .wr-bar input[type=search]{width:200px}.wr-roles .wr-bar select{flex:1 1 170px}
 .wr-roles section.wp-matrix{padding:0;border:0;background:white;overflow-wrap:anywhere}.wr-roles .wp-heading{margin:14px 0;font-size:13px;flex-wrap:wrap}
 .wr-roles .iam-tabs{padding:10px 0;border-block:1px solid #e0edec}.wr-roles .iam-tabs button{padding:6px 9px;font-size:12px}

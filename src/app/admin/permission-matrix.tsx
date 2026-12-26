@@ -28,11 +28,20 @@ for(const resource of resources.filter(r=>r.route==='/admin/account'||r.group===
  const keys=resource.keys.filter(k=>assignable.includes(k)&&!matrixPages.some(row=>row.keys.includes(k)));
  if(keys.length)matrixPages.push({workspace:resource.workspace,label:resource.label,route:resource.route+'#'+resource.group,keys});
 }
-const matrixKeys=new Set(matrixPages.flatMap(r=>r.keys));
+const scopes=[['Leads','leads.view_assigned','leads.view_all'],['Patient coordination','cases.view_assigned','cases.view_all'],['Inbox','whatsapp-inbox.assigned','whatsapp-inbox.all']];
+const restrictions=[explicitPages,documentExplicit];
+for(const key of assignable){
+ if(restrictions.includes(key)||matrixPages.some(r=>r.keys.includes(key)))continue;
+ const resource=resources.find(r=>r.keys.includes(key)&&!['Compatibility','Operations'].includes(r.group)&&r.workspace!=='Page access');
+ const area=key.split('.')[0],page=key.startsWith('page:')?area.slice(5):'';
+ const department=departments.find(d=>d.id===page.split('/')[0]||d.pages.includes(area));
+ const [workspace,label]=area==='document_ops'?['Document Management','Document registry']:area==='campaign_ops'?['WhatsApp','Campaigns']:area==='cases'?['Patient Operations','Patient coordination']:area==='leads'?['Leads','Lead records']:area.startsWith('org_')?['Administration','Organization']:page? [department?.title??'Security',page.split('/').at(-1)!.replaceAll('-',' ')]:[department?.title??resource?.workspace??'Administration',resource?.label??area.replace(/[-_]/g,' ')];
+ const match=matrixPages.find(r=>r.workspace===workspace&&r.label.toLowerCase()===label.toLowerCase());
+ if(match)match.keys.push(key);else matrixPages.push({workspace,label,route:workspace+'#'+label,keys:[key]});
+}
 export const changePermission=(v:string[],id:string,p:string,on:boolean)=>selection(v,[`${id}.${p}`],on);
 export default function PermissionMatrix({value,onChange,disabled=false,owner=false,roleId,baseline=[],assigned=0,allowed}:{value:string[];onChange:(v:string[])=>void;disabled?:boolean;owner?:boolean;roleId?:string;baseline?:string[];assigned?:number;allowed?:string[]}){
- const [q,search]=useState(''),[ws,select]=useState('Administration'),[showHistory,toggleHistory]=useState(false),[advanced,filter]=useState('');
- const [events,history]=useState<string[]>([]);useEffect(()=>{if(!owner||!showHistory||!roleId)return;const ac=new AbortController();history(['Loading history…']);void fetch('/api/welmity-admin',{method:'POST',credentials:'same-origin',cache:'no-store',signal:ac.signal,headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'role-history',id:roleId})}).then(async r=>{if(!r.ok)throw Error();const data=await r.json();if(!ac.signal.aborted)history(data.events.map((e:{created_at:string;added:string[]|null;removed:string[]|null})=>new Date(e.created_at).toLocaleString()+' · '+(e.added&&e.removed?'Added: '+(e.added.join(', ')||'none')+' · Removed: '+(e.removed.join(', ')||'none'):'Change recorded; historical grant details unavailable.')))}).catch(()=>{if(!ac.signal.aborted)history(['History unavailable.'])});return()=>ac.abort()},[owner,showHistory,roleId]);
+ const [q,search]=useState(''),[ws,select]=useState('Administration');
  const [orgReady,ready]=useState(false);useEffect(()=>{const ac=new AbortController();void fetch('/api/welmity-admin',{method:'POST',credentials:'same-origin',cache:'no-store',signal:ac.signal,headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'organization',op:'ready'})}).then(async r=>{if(r.ok){const x=await r.json();if(!ac.signal.aborted)ready(x.installed===true)}}).catch(()=>{});return()=>ac.abort()},[]);
  const ceiling=new Set(allowed);
  const selectable=(k:string)=>assignable.includes(k)&&(!allowed||ceiling.has(k))&&(orgReady||!k.startsWith('org_'));
@@ -41,56 +50,64 @@ export default function PermissionMatrix({value,onChange,disabled=false,owner=fa
  const grants=new Set(draft);
  const [workspaceQuery,findWorkspace]=useState(''),[warning,warn]=useState('');
  const delta=value.filter(k=>!baseline.includes(k)),removed=baseline.filter(k=>!grants.has(k));
- const action=(k:string)=>k.slice(k.indexOf('.')+1);
+ const action=(k:string)=>{const a=k.slice(k.indexOf('.')+1);return a==='read'?'view':a==='update'?'edit':a};
  const labels:Record<string,string>={read:'View',view:'View',write:'Write',edit:'Edit',update:'Update',audit:'View audit'};
  const title=(k:string)=>labels[k]??k.replaceAll('_',' ').replace(/^./,c=>c.toUpperCase());
  const rows=matrixPages.map(r=>({...r,keys:r.keys.filter(k=>selectable(k)&&(!k.startsWith('page:')||grants.has(explicitPages))&&
-  (owner||!allowed||roleDependencies(k,ceiling).every(selectable)&&(!k.startsWith('page:')||selection(draft,[k],true).every(selectable))))})).filter(r=>r.keys.length);
+  (owner||!allowed||roleDependencies(k,ceiling).every(selectable)&&(!k.startsWith('page:')||selection(draft,[k],true).every(x=>grants.has(x)||selectable(x)))))})).filter(r=>r.keys.length);
  const spaces=[...new Set(rows.map(r=>r.workspace))].filter(w=>w.toLowerCase().includes(workspaceQuery.trim().toLowerCase()));
  const active=spaces.includes(ws)?ws:spaces[0];
  const workspace=rows.filter(r=>r.workspace===active);
  const keys=[...new Set(workspace.flatMap(r=>r.keys))];
  const pages=workspace.filter(r=>[r.label,...r.keys.flatMap(k=>[k,permissionName(k),grantDescription(k)])].join(' ').toLowerCase().includes(q.trim().toLowerCase()));
- const order=['open','view','read','create','edit','update','write','delete','approve','assign','export','send','download','archive','restore','audit'];
- const rank=(k:string)=>order.includes(k)?order.indexOf(k):order.length;
- const columns=[...new Set(keys.map(action))].sort((a,b)=>rank(a)-rank(b)||a.localeCompare(b));
+ const columns=['open','view','create','edit','write','delete'].filter(a=>keys.some(k=>action(k)===a));
  const count=(ids:string[])=>ids.filter(k=>grants.has(k)).length;
- function change(ids:string[],on:boolean){
+ function apply(next:string[],ids:string[],on:boolean){
   if(disabled)return;
-  const next=selection(draft,ids,on);
+  const scope=scopes.find(([,a,b])=>[a,b].some(k=>next.includes(k)!==grants.has(k)&&!ids.includes(k)));
+  if(scope)return warn(`Choose ${scope[0]} record access first. No changes made.`);
+  if(draft.some(k=>!next.includes(k)&&(!selectable(k)||restrictions.includes(k)&&!ids.includes(k))))return warn('This change would remove a protected permission or restriction.');
   if(next.some(k=>!grants.has(k)&&!selectable(k))){warn('A prerequisite is outside your reviewed permission ceiling.');return}
   const extra=on?next.filter(k=>!grants.has(k)&&!ids.includes(k)):value.filter(k=>!next.includes(k)&&!ids.includes(k));
-  if(extra.length&&!confirm(`${on?'Also include prerequisites':'Also remove dependent permissions'}: ${extra.map(permissionName).join(', ')}?`))return;
-  warn('');onChange(next);
+  warn(extra.length?(on?'Also selected: ':'Also removed: ')+extra.map(permissionName).join(', '):'');onChange(next);
  }
+ function change(ids:string[],on:boolean){apply(selection(draft,ids,on),ids,on)}
+ function bulk(ids:string[],on:boolean){
+  const actions=bulkKeys(ids);
+  const next=selection(draft,actions,on);
+  const altered=scopes.find(([,a,b])=>[a,b].some(k=>next.includes(k)!==grants.has(k)));
+  if(altered)return warn(`Choose the ${altered[0]} record scope first. Some actions require broader access. No changes made.`);
+  apply(next,actions,on);
+ }
+ const bulkKeys=(ids:string[])=>ids.filter(k=>!restrictions.includes(k)&&!scopes.some(([,a,b])=>k===a||k===b));
+ const moduleActions=bulkKeys(keys);
  function check(k:string,label:string){return <label key={k} title={permissionName(k)+' · '+grantDescription(k)}><input type="checkbox" aria-label={label+' · '+permissionName(k)} checked={grants.has(k)} disabled={disabled} onChange={e=>change([k],e.target.checked)}/></label>}
- const switches=[explicitPages,documentExplicit].filter(selectable);
- const extraKeys=assignable.filter(k=>selectable(k)&&!switches.includes(k)&&(!matrixKeys.has(k)||k.startsWith('page:')&&!grants.has(explicitPages)));
+ const switches=restrictions.filter(k=>owner&&selectable(k)&&active===(k===explicitPages?'Administration':'Document Management'));
+ const contextual=scopes.filter(([,a,b])=>keys.includes(a)||keys.includes(b));
+ function setScope(a:string,b:string,key:string){
+  const next=selection(key?selection(draft,[key],true):draft,[a,b].filter(k=>k!==key&&grants.has(k)),false);
+  if(key&&!next.includes(key))return warn('This scope requires additional permissions.');
+  apply(next,[a,b],false);
+ }
  return <section className="wp-matrix">
   <div className="wp-heading"><span>{assigned} employees · {delta.length} additions · {removed.length} removals</span><strong role="status">{value.length} selected</strong></div>
   {warning&&<p role="alert">{warning}</p>}
    <div className="wr-bar"><input type="search" aria-label="Find module" placeholder="Find module" value={workspaceQuery} onChange={e=>findWorkspace(e.target.value)}/><select aria-label="Module" value={active??''} onChange={e=>{select(e.target.value);search('')}}>{spaces.map(w=><option key={w}>{w}</option>)}</select><input type="search" placeholder="Search pages or actions" aria-label="Search pages or actions" value={q} onChange={e=>search(e.target.value)}/></div>
-   <div className="wr-bar"><strong>{count(keys)} of {keys.length} in module</strong><button disabled={disabled||!keys.length||count(keys)===keys.length} onClick={()=>{if(confirm(`Grant all applicable permissions in ${active}, including pages hidden by search?`))change(keys,true)}}>Grant all in module</button><button disabled={disabled||!count(keys)} onClick={()=>{if(confirm(`Revoke all applicable permissions in ${active}, including pages hidden by search?`))change(keys,false)}}>Revoke all in module</button></div>
-   <p>Shared grants update every linked row. Page restrictions and resource assignments still apply. Hover over a checkbox for details.</p>
+   <div className="wr-bar"><strong>{count(moduleActions)} of {moduleActions.length} module actions</strong><button disabled={disabled||count(moduleActions)===moduleActions.length} onClick={()=>bulk(keys,true)}>Grant module actions</button><button disabled={disabled||!count(moduleActions)} onClick={()=>bulk(keys,false)}>Revoke module actions</button></div>
+   <div className="wr-bar">{contextual.map(([label,a,b])=><label key={a}>{label} · Records <select disabled={disabled} value={grants.has(b)?b:grants.has(a)?a:''} onChange={e=>setScope(a,b,e.target.value)}><option value="">No access</option>{(keys.includes(a)||grants.has(a))&&<option value={a}>Assigned records only</option>}{(keys.includes(b)||grants.has(b))&&<option value={b}>All authorized records</option>}</select></label>)}
+    {switches.map(k=><span key={k}>{check(k,active)} {k===explicitPages?'Limit access to selected pages':'Limit document actions to selected permissions'}</span>)}
+    {owner&&keys.some(k=>k.startsWith('email-'))&&<a href={moduleHref('email-accounts')}>Assign mailboxes</a>}
+    {owner&&active==='Document Management'&&<a href={moduleHref('documents-registry')}>Assign folders and documents</a>}
+    {owner&&<a href={moduleHref('users')}>Employee assignments</a>}
+   </div>
+   {value.some(k=>!assignable.includes(k))&&<p role="status">This role includes permissions outside this editor. They are retained. If the server cannot validate them, saving is blocked.</p>}
+   <p>Set record access separately. Shared actions affect linked pages. Module buttons include pages hidden by search.</p>
    {pages.length?<div className="wr-scroll" tabIndex={0} role="region" aria-label="Page permissions"><table><thead><tr><th scope="col">Page</th>{columns.map(a=><th key={a} scope="col">{title(a)}</th>)}</tr></thead><tbody>{pages.map(r=>{
-    const n=count(r.keys);
-    return <tr key={r.route}><th scope="row">{r.label}<small>{n}/{r.keys.length} <button disabled={disabled} onClick={()=>change(r.keys,n!==r.keys.length)} aria-label={`${n===r.keys.length?'Clear':'Select all'} · ${r.label}`}>{n===r.keys.length?'Clear':'All'}</button></small></th>{columns.map(a=>{const cell=r.keys.filter(k=>action(k)===a);return <td key={a}>{cell.length?cell.map(k=><span key={k}>{check(k,r.label)}{cell.length>1&&permissionName(k)}</span>):'—'}</td>})}</tr>
+    const actions=bulkKeys(r.keys),n=count(actions);
+    const more=r.keys.filter(k=>!columns.includes(action(k))&&!contextual.some(([,a,b])=>k===a||k===b));
+    return <tr key={r.route}><th scope="row">{r.label}{actions.length>0&&<small>{n}/{actions.length} <button disabled={disabled} onClick={()=>bulk(r.keys,n!==actions.length)} aria-label={`${n===actions.length?'Clear':'Select all'} · ${r.label}`}>{n===actions.length?'Clear':'All'}</button></small>}
+     {!!more.length&&<details><summary>More actions ({count(more)}/{more.length})</summary>{more.map(k=><div key={k}>{check(k,r.label)} {permissionName(k)}</div>)}</details>}
+    </th>{columns.map(a=>{const cell=r.keys.filter(k=>action(k)===a);return <td key={a}>{cell.length?cell.map(k=><span key={k}>{check(k,r.label)}{cell.length>1&&permissionName(k)}</span>):'—'}</td>})}</tr>
    })}</tbody></table></div>:<p>No matching pages in the reviewed scope.</p>}
-  {owner&&roleId&&<details onToggle={e=>toggleHistory(e.currentTarget.open)}><summary>Role history</summary>{events.length?events.map((e,i)=><p key={i}>{e}</p>):<p>No recorded changes.</p>}</details>}
-  {owner&&<details><summary>Resource scopes and exceptional restrictions</summary>
-   <ScopeControls value={value} onChange={onChange} disabled={disabled} selectable={selectable}/>
-   {switches.map(k=><div key={k}>{check(k,'Restrictions')} {permissionName(k)} · {grantDescription(k)}</div>)}
-   <input type="search" aria-label="Find additional permissions" placeholder="Find additional permissions" value={advanced} onChange={e=>filter(e.target.value)}/>
-   {extraKeys.filter(k=>(k+' '+permissionName(k)).toLowerCase().includes(advanced.toLowerCase())).map(k=><div key={k}>{check(k,'Additional permissions')} {permissionName(k)}</div>)}
-  </details>}
  </section>;
-}
-function ScopeControls({value,onChange,disabled,selectable}:{selectable:(key:string)=>boolean;value:string[];onChange:(v:string[])=>void;disabled:boolean}){
- const groups=[['Leads','leads.view_assigned','leads.view_all'],['Synthetic coordination cases','cases.view_assigned','cases.view_all']];
- const setScope=(assigned:string,full:string,mode:'none'|'assigned'|'full')=>{
-  if(mode==='none'){onChange(selection(value,[assigned,full],false));return}
-  const next=selection(value,[mode==='full'?full:assigned],true);
-  onChange(selection(next,[mode==='full'?assigned:full],false));
- };
- return <section className="wa-panel"><p>Record scope controls affect visibility only. They do not grant create, update, assignment, export or other operation permissions. Unsupported workspaces remain governed by their existing resource and database policies.</p>{groups.map(([label,assigned,full])=>{const mode=value.includes(full)?'full':value.includes(assigned)?'assigned':'none';return <fieldset key={label} disabled={disabled||!selectable(assigned)||!selectable(full)}><legend>{label}</legend><label><input type="radio" name={'scope-'+label} checked={mode==='none'} onChange={()=>setScope(assigned,full,'none')}/>No access</label><label><input type="radio" name={'scope-'+label} checked={mode==='assigned'} onChange={()=>setScope(assigned,full,'assigned')}/>Assigned only</label><label><input type="radio" name={'scope-'+label} checked={mode==='full'} onChange={()=>setScope(assigned,full,'full')}/>Full workspace</label></fieldset>})}<p><small>WhatsApp, Email, Documents and organization registers use separate assignment or policy controls and are not changed by these selectors.</small></p></section>;
 }

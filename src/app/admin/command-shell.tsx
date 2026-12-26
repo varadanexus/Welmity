@@ -11,14 +11,16 @@ import CommandIcon from './command-icons';
 import SidebarGroup from './sidebar-group';
 import {administrationItems} from './administration-navigation';
 import {resolvePageHelp} from './command-help';
+import {allowedPage} from '../../lib/admin/page-policy';
+const accessible=(a:CommandActor,href:string)=>!/^\/admin\/(security(?:\/|$)|account$|email-verification$|mobile-verification$)/.test(href)||allowedPage(a,href.slice(7));
 
 type Props={actor:CommandActor;workspace:string;page?:string;children:ReactNode;onLogout:()=>void|Promise<void>;onPassword?:()=>void};
 const home:NavItem={id:'command',label:'Command Centre',href:'/admin',icon:'command',group:'Home'};
 function useSpecialLinks(actor:CommandActor,workspace:string){
  const [allowed,setAllowed]=useState<string[]>([]);
  const source=workspace==='all'?[...securityItems,...accountItems]:workspace==='security'?securityItems:workspace==='account'?accountItems:[];
- useEffect(()=>{const ac=new AbortController();setAllowed([]);const items=(workspace==='all'?[...securityItems,...accountItems]:workspace==='security'?securityItems:workspace==='account'?accountItems:[]).filter(i=>!i.ownerOnly||actor.is_owner);void(async()=>{for(const item of items){if(ac.signal.aborted)return;if(!item.probe)continue;try{const r=await fetch(item.probe,{credentials:'same-origin',cache:'no-store',signal:ac.signal});if(r.ok&&!ac.signal.aborted)setAllowed(a=>[...a,item.id]);void r.body?.cancel().catch(()=>{});}catch{/* unavailable until server confirms */}}})();return()=>ac.abort();},[workspace,actor.id,actor.is_owner]);
- return source.filter(i=>(!i.ownerOnly||actor.is_owner)&&(!i.probe||allowed.includes(i.id)));
+ useEffect(()=>{const ac=new AbortController();setAllowed([]);const items=source.filter(i=>(!i.ownerOnly||actor.is_owner)&&accessible(actor,i.href));void(async()=>{for(const item of items){if(ac.signal.aborted)return;if(!item.probe)continue;try{const r=await fetch(item.probe,{credentials:'same-origin',cache:'no-store',signal:ac.signal});if(r.ok&&!ac.signal.aborted)setAllowed(a=>[...a,item.id]);void r.body?.cancel().catch(()=>{});}catch{/* unavailable until server confirms */}}})();return()=>ac.abort();},[workspace,actor.id,actor.is_owner,actor.permissions]);
+ return source.filter(i=>accessible(actor,i.href)&&(!i.ownerOnly||actor.is_owner)&&(!i.probe||allowed.includes(i.id)));
 }
 export default function CommandShell({actor,workspace,page='',children,onLogout,onPassword}:Props){
  const [expanded,expand]=useState(true);useEffect(()=>{if(groupPage(page)||page==='leads-all')expand(true)},[page]);
@@ -33,9 +35,9 @@ export default function CommandShell({actor,workspace,page='',children,onLogout,
  const active=(i:NavItem)=>i.id==='command'?workspace==='command':workspace==='command'?false:workspace==='security'||workspace==='account'?pathname===i.href:workspace==='administration'&&i.id==='org'?(page==='org'||!!page?.startsWith('org-')):i.id===(page||'overview');
  const pageHelp=resolvePageHelp(workspace,page,pathname ?? '');
  const verified=[...special,...extraSearch];const available=(i:NavItem)=>!i.probe||verified.some(v=>v.href===i.href);
- const grouped=navItems.filter(i=>i.id!=='command');
+ const grouped=navItems.filter(i=>i.id!=='command'&&accessible(actor,i.href));
  const searchable=[home,...administrationItems(actor).filter(i=>!i.planned&&available(i)),...visible.flatMap(d=>[{id:d.id,label:d.title,href:departmentHref(d.id),icon:d.icon,group:d.category},...departmentItems(actor,d.id)]),{id:'account',label:'My Account',href:'/admin/account',icon:'AD',group:'Account'},...verified];
- const searchResults=searchable.filter((i,n,a)=>a.findIndex(x=>x.href===i.href)===n).filter(i=>!query.trim()||(`${i.label} ${i.group}`).toLowerCase().includes(query.trim().toLowerCase())).slice(0,10);
+ const searchResults=searchable.filter((i,n,a)=>accessible(actor,i.href)&&a.findIndex(x=>x.href===i.href)===n).filter(i=>!query.trim()||(`${i.label} ${i.group}`).toLowerCase().includes(query.trim().toLowerCase())).slice(0,10);
  useEffect(()=>{setMobile(false);setSearchOpen(false);setProfileOpen(false);setHelpOpen(false);if(mainRef.current)mainRef.current.scrollTop=0;},[pathname,workspace,page]);
  function searchSubmit(e:FormEvent){e.preventDefault();if(query.trim()&&searchResults[0]){setSearchOpen(false);router.push(searchResults[0].href);}}
  return <div className={'wa-shell wc-shell'+(!showSidebar?' wc-command-home':'')+(showSidebar&&collapsed?' wc-collapsed':'')}>

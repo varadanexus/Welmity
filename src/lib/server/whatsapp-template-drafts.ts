@@ -1,6 +1,6 @@
 import type {PoolClient} from 'pg';
 import {transaction} from '../admin/db';
-import {content,editable,isForm,issues,type Draft,type Diagnostic} from '../admin/whatsapp-template-builder';
+import {content,editable,fixedUtility,isForm,issues,type Draft,type Diagnostic} from '../admin/whatsapp-template-builder';
 import {catalogueIdentity} from './whatsapp-content-api';
 import {inspectSubmission,providerWrite,verifyBinding,templateControl,staffTemplateInfrastructure} from './whatsapp-template-submission';
 
@@ -31,7 +31,7 @@ export async function changeDraft(auth:Auth,b:Record<string,unknown>,staff=false
  const save=action==='save';
  const scoped=async(c:PoolClient,op:string,params:object={})=>(await c.query('select welmity_admin.wa_staff_draft($1,$2) v',[op,JSON.stringify({binding,id:b.id,revision:b.revision,submit:!save,...params})])).rows[0].v;
  if(staff&&action!=='submit'&&!save)stop('invalid');
- if(save&&!isForm(b.form))stop('invalid');
+ if(save&&!(staff?fixedUtility(b.form):isForm(b.form)))stop('invalid');
  if(staff&&save)return run(c=>scoped(c,'save',{form:b.form}));
  if(save&&b.id===undefined)return run(async(c,user)=>(await c.query(`insert into ${table}(binding,owner_id,form) values($1,$2,$3) returning ${columns}`,[binding,user,b.form])).rows[0]);
  if(typeof b.id!=='string'||!/^([a-f0-9]{8}-)([a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(b.id)||!Number.isSafeInteger(b.revision))stop('invalid');
@@ -52,7 +52,7 @@ export async function changeDraft(auth:Auth,b:Record<string,unknown>,staff=false
   if(!editable(current)||(!save&&b.confirm!==true))stop('locked');
   return save?move(current,'draft','saved'):move(current,'deleted','deleted');
  }
- if(!isForm(current.form)||issues(current.form).length)stop('invalid');
+ if(!isForm(current.form)||staff&&!fixedUtility(current.form)||issues(current.form).length)stop('invalid');
  const inspect=async(sid:string)=>{
   const status=await inspectSubmission(current,sid);
   if(!status)stop('unresolved');

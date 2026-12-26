@@ -1,7 +1,7 @@
 'use client';
 import {useEffect,useRef,useState} from 'react';
 import Icon from './command-icons';
-import {editable,issues,kinds,languages,variableIds,fieldsForBody,validSample,workflow,type ButtonSpec,type Draft,type Form} from '../../lib/admin/whatsapp-template-builder';
+import {editable,fixedUtility,issues,kinds,languages,variableIds,fieldsForBody,validSample,workflow,type ButtonSpec,type Draft,type Form} from '../../lib/admin/whatsapp-template-builder';
 
 export function Preview({body,header,footer,buttons,media,fields,raw}:{body:string;header:string;footer:string;buttons:{title:string;type:string}[];media?:string;fields?:Form['fields'];raw?:boolean}){
  function substitute(text:string){
@@ -31,7 +31,7 @@ export function WriteNotice({enabled,infrastructure}:Gate){
   <small>{on?'Only final confirmation submits to Twilio. Approval does not authorize sending.':infrastructure&&enabled===false?'Submissions are disabled in Operations Control. You can still save drafts and preview templates.':'You can still edit and review drafts. Provider submissions are unavailable.'}</small></div>
   <a href="/admin/workspaces/whatsapp?page=whatsapp-operations&section=templates" target="_blank" rel="noopener noreferrer">Manage settings <Icon name="external" size={14}/></a></div>;
 }
-export default function Editor({initial,draft,close,change,enabled,infrastructure,copy,localCopy}:Gate&{initial:Form;draft?:Draft;close:()=>void;change:Change;copy?:boolean;localCopy?:boolean}){
+export default function Editor({initial,draft,close,change,enabled,infrastructure,copy,localCopy,utilityOnly=false}:Gate&{initial:Form;draft?:Draft;close:()=>void;change:(body:Record<string,unknown>)=>Promise<Draft|null>;copy?:boolean;localCopy?:boolean;utilityOnly?:boolean}){
  const dialog=useRef<HTMLDialogElement>(null),area=useRef<HTMLTextAreaElement>(null);
  const [f,set]=useState(()=>{
   const fields=fieldsForBody(initial.body,initial.fields);
@@ -53,6 +53,7 @@ export default function Editor({initial,draft,close,change,enabled,infrastructur
  },[dirty,busy]);
  function leave(){if(busy)return;if(review){check(false);return}if(!dirty||confirm('Discard unsaved template changes?'))close()}
  function patch(v:Partial<Form>){
+  if(utilityOnly&&v.body!==undefined&&/[{}]/.test(v.body)){fail('Use fixed Utility text without variables.');return}
   if(v.body!==undefined)v.fields=fieldsForBody(v.body,f.fields);
   set({...f,...v});fail('');
  }
@@ -72,10 +73,11 @@ export default function Editor({initial,draft,close,change,enabled,infrastructur
   check(true);
  }
  async function perform(action:'save'|'submit'){
+  if(utilityOnly&&!fixedUtility(f)){fail('Use fixed Utility text without variables.');return false}
   wait(true);fail('');
   try{
    const d=await change({action,id:saved?.id,revision:saved?.revision,...(action==='save'?{form:f}:{confirm:true,name:f.name})});
-   if(action==='submit'){close();return}
+   if(action==='submit'||d===null){close();return false}
    store(d);set(d.form);return true;
   }catch(e){fail((e as Error).message)}finally{wait(false)}
  }
@@ -85,7 +87,7 @@ export default function Editor({initial,draft,close,change,enabled,infrastructur
    <small role="status">{busy?'Working…':dirty?'Unsaved changes':saved?`${workflow[saved.state]} · v${saved.revision}`:'New draft'}</small>
    {!review&&<button className="wlt-toggle" onClick={()=>show(!preview)}>{preview?'Editor':'Preview'}</button>}<button aria-label="Close editor" disabled={busy} onClick={leave}><Icon name="wa-close"/></button></header>
   <div className="wlt-work" key={String(review)+preview} data-preview={review?'both':String(preview)}>
-   <div><WriteNotice enabled={enabled} infrastructure={infrastructure}/>{review||locked?<div className="wlt-sheet"><h3>{f.name}</h3><p>{f.category} · {languages[f.language as keyof typeof languages]} · {kinds[f.kind]}</p>
+   <div>{utilityOnly?<p className="wlt-notice">Utility text only. Do not include variables or private information.</p>:<WriteNotice enabled={enabled} infrastructure={infrastructure}/>}{review||locked?<div className="wlt-sheet"><h3>{f.name}</h3><p>{f.category} · {languages[f.language as keyof typeof languages]} · {kinds[f.kind]}</p>
     <p>Revision {saved?.revision} · {saved?.sid?`Reuse ${saved.sid}`:'Create new Twilio content'}</p>
     <h4>Sample values for review</h4>{f.fields.map((v,i)=><p key={i}>{`{{${i+1}}}`} {v.label}: {v.sample}</p>)}{!f.fields.length&&'No variables'}
     <p>Media: none · {f.buttons.length} buttons</p>{f.buttons.map((b,i)=><p key={i}>{types[b.type]} · {b.title} {b.target}</p>)}
@@ -95,11 +97,11 @@ export default function Editor({initial,draft,close,change,enabled,infrastructur
     <div className="wlt-sheet"><h3><span>01</span> Template information</h3>
      <label>Template name<input value={f.name} maxLength={64} placeholder="appointment_reminder" onBlur={()=>mark('name')} onChange={e=>{mark('name');patch({name:e.target.value})}}/></label>
      {(attempted||touched.name)&&errors[0]?.includes('for the name')&&<small className="wlt-error">{errors[0]}</small>}
-     <div className="wlt-pair"><label>Category<select value={f.category} onChange={e=>patch({category:e.target.value as Form['category']})}><option>UTILITY</option><option>MARKETING</option></select></label>
+     <div className="wlt-pair"><label>Category<select disabled={utilityOnly} value={f.category} onChange={e=>patch({category:e.target.value as Form['category']})}><option>UTILITY</option>{!utilityOnly&&<option>MARKETING</option>}</select></label>
       <label>Language<select value={f.language} onChange={e=>patch({language:e.target.value})}>{Object.entries(languages).map(([k,v])=><option key={k} value={k}>{v} · {k}</option>)}</select></label></div>
      <small>{f.category==='UTILITY'?'Use for specific requested updates, not promotions.':'Use for promotions and engagement.'} WhatsApp and Twilio determine the final category. No authentication content.</small>
-     <label>Content type<select value={f.kind} onChange={e=>{const kind=e.target.value as Form['kind'];if(kind==='twilio/text'&&(f.buttons.length||f.header||f.footer)&&!confirm('Remove the header, footer and buttons?'))return;patch({kind,header:'',footer:'',buttons:[]})}}>{Object.entries(kinds).map(([k,v])=><option key={k} value={k}>{v}</option>)}<option disabled>Image / video / document — unavailable</option></select></label>
-     <small>{!card&&'Choose Interactive card for a header, footer and buttons. '}Media requires approved public sample hosting. Private files cannot be used.</small>
+     {!utilityOnly&&<><label>Content type<select value={f.kind} onChange={e=>{const kind=e.target.value as Form['kind'];if(kind==='twilio/text'&&(f.buttons.length||f.header||f.footer)&&!confirm('Remove the header, footer and buttons?'))return;patch({kind,header:'',footer:'',buttons:[]})}}>{Object.entries(kinds).map(([k,v])=><option key={k} value={k}>{v}</option>)}<option disabled>Image / video / document — unavailable</option></select></label>
+     <small>{!card&&'Choose Interactive card for a header, footer and buttons. '}Media requires approved public sample hosting. Private files cannot be used.</small></>}
     </div>
     <div className="wlt-sheet"><h3><span>02</span> Message content</h3>
      {card&&<label>Text header (optional)<input value={f.header} maxLength={60} onChange={e=>patch({header:e.target.value})}/></label>}
@@ -107,14 +109,14 @@ export default function Editor({initial,draft,close,change,enabled,infrastructur
      <div className="wlt-format">{['*','_','~'].map((m,i)=>{
       const title=['Bold','Italic','Strikethrough'][i];
       return <button key={m} aria-label={title} title={title} onMouseDown={e=>e.preventDefault()} onClick={()=>insert(m)}><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={i===0?3:2} aria-hidden="true"><path d={['M7 4h6a4 4 0 0 1 0 8H7zm0 8h7a4 4 0 0 1 0 8H7z','M10 4h10M4 20h10M15 4 9 20','M18 7C17 2 6 2 6 8q0 3 6 4t6 4c0 6-11 5-12 1M2 12h20'][i]}/></svg></button>;
-     })}<button disabled={card||ids.length>=20} onClick={()=>insert()}>Insert Variable</button><small>{f.body.length}/1024</small></div>
+     })}{!utilityOnly&&<button disabled={card||ids.length>=20} onClick={()=>insert()}>Insert Variable</button>}<small>{f.body.length}/1024</small></div>
      <textarea id="wlt-body" dir="auto" ref={area} rows={7} value={f.body} maxLength={1024} onBlur={()=>mark('body')} onChange={e=>{mark('body');patch({body:e.target.value})}}/>
      {(attempted||touched.body)&&errors.filter(e=>/^(Include|Check placeholder|Place a word|Use each|Separate|This editor)/.test(e)).map(e=><small key={e} className="wlt-error">{e}</small>)}
      {card&&<small>Use Text for dynamic variables. Card submissions currently support static content only.</small>}
      {card&&<label>Footer (optional)<input value={f.footer} maxLength={60} onChange={e=>patch({footer:e.target.value})}/></label>}
      {card&&errors.filter(e=>e.startsWith('Header and footer')).map(e=><small key={e} className="wlt-error">{e}</small>)}
     </div>
-    <div className="wlt-sheet wlt-variables"><h3><span>03</span> Variables &amp; Sample Values</h3>
+    {!utilityOnly&&<div className="wlt-sheet wlt-variables"><h3><span>03</span> Variables &amp; Sample Values</h3>
      <small>Sample values are shared with Twilio for template review. Use fictional examples only. Never enter patient, contact, passport or medical information.</small>
      {!ids.length?<div className="wlt-actions"><small>No variables in this message.</small>{!card&&<button onClick={()=>insert()}>Insert Variable</button>}</div>:<>
       <p aria-live="polite">{ids.length} variable{ids.length===1?'':'s'} · {completed} samples completed</p>
@@ -137,7 +139,7 @@ export default function Editor({initial,draft,close,change,enabled,infrastructur
       })}
       <small>Labels stay in WELMITY. Removing a placeholder clears its sample without renumbering the others.</small>
      </>}
-    </div>
+    </div>}
     {card&&<div className="wlt-sheet"><h3><span>04</span> Interactive buttons</h3><small>Up to three replies, or one website and one telephone number.</small>
      {f.buttons.map((b,i)=><div key={i} onBlur={()=>mark('buttons')}><label>{types[b.type]} title<input maxLength={20} value={b.title} onChange={e=>update(i,{title:e.target.value})}/></label>
       {b.type!=='QUICK_REPLY'&&<label>{b.type==='PHONE'?'International phone':'HTTPS destination'}<input value={b.target} maxLength={512} onChange={e=>update(i,{target:e.target.value})}/></label>}
@@ -154,7 +156,7 @@ export default function Editor({initial,draft,close,change,enabled,infrastructur
   </div>
   <footer>{error&&<span role="alert">{error}</span>}
    {review?<><button disabled={busy} onClick={leave}>Back</button><button className="wlt-primary" disabled={!enabled||!infrastructure||busy||!ready} onClick={()=>perform('submit')}>Submit for WhatsApp Approval</button></>:<>
-    {!locked&&<button disabled={busy} onClick={()=>perform('save')}>Save Draft</button>}<button className="wlt-primary" disabled={busy} onClick={openReview}>Review &amp; Submit</button></>}
+    {!locked&&<button disabled={busy} onClick={()=>perform('save')}>Save Draft</button>}{(!utilityOnly||enabled)&&<button className="wlt-primary" disabled={busy} onClick={openReview}>Review &amp; Submit</button>}</>}
   </footer>
  </dialog>;
 }

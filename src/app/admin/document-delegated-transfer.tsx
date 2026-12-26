@@ -1,4 +1,5 @@
 'use client';
+import {Destination,Transfer} from './document-controls';
 import {useEffect,useRef,useState,type FormEvent} from 'react';
 type Folder={id:string;name:string;move:boolean;copy:boolean;upload:boolean};
 type Row={id:string;name:string;folder_id:string;subfolder_name:string|null;revision:string};
@@ -16,5 +17,7 @@ export default function DelegatedTransferPanel({revision,rows,onChanged}:{revisi
   const ac=new AbortController();active.current=ac;setBusy(true);setNotice('');try{const v=await call({action:'drive-delegated-'+operation,confirmed:true,id:row.id,revision:row.revision,policyRevision:revision,targetFolder:target,...(operation==='copy'?{operationId:crypto.randomUUID()}: {})},ac.signal);if(ac.signal.aborted)return;setNotice(v.status==='ready'?'Transfer verified.':'Transfer outcome uncertain. Ask the owner to review; do not retry.');setSelected('');setTarget('');onChanged();}catch(e){if(!ac.signal.aborted){setNotice((e as Error).message+' If a provider operation may have started, ask the owner to review before retrying.');onChanged();}}finally{if(active.current===ac){active.current=null;setBusy(false);}}
  }
  if(!scope?.folders.length)return null;
- return <article className="wk-panel"><h2>Authorized document transfers</h2><p>Department roots only. Both source and destination must permit the operation. Files with version history cannot be moved. Copies include the current file only.</p>{notice&&<p role="status">{notice}</p>}<form onSubmit={e=>void perform(e)}><label>Operation<select value={operation} disabled={busy} onChange={e=>{setOperation(e.target.value==='move'?'move':'copy');setSelected('');setTarget('');}}><option value="copy">Copy</option><option value="move">Move</option></select></label><label>Source document<select value={selected} disabled={busy} onChange={e=>{setSelected(e.target.value);setTarget('');}}><option value="">Select…</option>{eligible.map(r=><option key={r.id} value={r.id}>{r.name}</option>)}</select></label><label>Destination department<select value={target} disabled={busy||!row} onChange={e=>setTarget(e.target.value)}><option value="">Select…</option>{targets.map(f=><option key={f.id} value={f.id}>{f.name}</option>)}</select></label><button className="wa-secondary" disabled={busy||!row||!targets.some(f=>f.id===target)}>{operation==='move'?'Move':'Copy'}</button></form></article>;
+ return <article className="wk-panel"><h2>Department transfers</h2>{notice&&<p role="status">{notice}</p>}
+ <Transfer kind={operation} switchTo={v=>{setOperation(v);setSelected('');setTarget('')}} busy={busy} submit={perform} valid={!!row&&targets.some(f=>f.id===target)} folders={targets} folder={target} choose={setTarget}
+ source={<Destination title="Source document" options={eligible} value={selected} choose={id=>{setSelected(id);setTarget('')}}/>}/></article>;
 }

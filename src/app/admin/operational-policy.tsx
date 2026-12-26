@@ -12,13 +12,19 @@ function ParentNomination({busy,save}:{busy:boolean;save:(b:Record<string,unknow
 }
 export default function OperationalPolicy({area,owner,permissions}:{area:'amity-ai'|'staff'|'email';owner:boolean;permissions:string[]}){
  const [busy,wait]=useState(false),[result,show]=useState('');
+ const [routing,setRouting]=useState<{revision:number;routing:string;paused:boolean}>(),[version,refresh]=useState(0);
+ const inspect=area==='amity-ai'&&(owner||permissions.includes('workspace_summary.ai_config'));
+ useEffect(()=>{if(!inspect)return;const ac=new AbortController();setRouting(undefined);wait(true);
+  void fetch('/api/welmity-admin',{method:'POST',cache:'no-store',credentials:'same-origin',signal:ac.signal,headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'workspace-summary',op:'ai_config'})}).then(async r=>{if(!r.ok)throw Error();const {values}=await r.json();if(!ac.signal.aborted)setRouting(values)}).catch(()=>{if(!ac.signal.aborted)show('Routing status unavailable.')}).finally(()=>{if(!ac.signal.aborted)wait(false)});return()=>ac.abort();
+ },[inspect,version]);
  async function submit(body:Record<string,unknown>){wait(true);show('');try{
   const r=await fetch('/api/welmity-admin',{method:'POST',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
   if(!r.ok)throw Error('Request not completed. Check access, target identifiers, migration availability and recent sign-in.');
   const data=await r.json();if(typeof data.csv==='string'){const url=URL.createObjectURL(new Blob([data.csv],{type:'text/csv;charset=utf-8'}));const a=document.createElement('a');a.href=url;a.download='campaign-outcomes.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);show('Report downloaded.');}else show(data.values?Object.entries(data.values).map(([k,v])=>`${k}: ${v}`).join(' · '):'Change saved.');
- }catch(e){show((e as Error).message)}finally{wait(false)}}
+ }catch(e){show((e as Error).message)}finally{wait(false);if(inspect)refresh(n=>n+1)}}
  return <section className="wa-panel">{area!=='staff'&&<h2>{area==='email'?'Email preparation':'AI routing'}</h2>}
  {area==='staff'&&owner&&<ParentNomination busy={busy} save={submit}/>}
- {area==='amity-ai'&&(owner||permissions.includes('amity_enterprise.pause'))&&<form onSubmit={e=>{e.preventDefault();const rev=Number(new FormData(e.currentTarget).get('revision'));if(window.confirm('Pause AI routing at this revision?'))void submit({action:'pause-ai-routing',revision:rev,confirm:true});}}><label>AI routing revision <input required type="number" min="0" name="revision"/></label><button disabled={busy}>Pause routing</button></form>}
- {(['mail_counts','ai_config'] as const).filter(k=>(k==='mail_counts'?area==='email':area==='amity-ai')&&(owner||permissions.includes('workspace_summary.'+k))).map(k=><button key={k} disabled={busy} onClick={()=>void submit({action:'workspace-summary',op:k})}>{k==='mail_counts'?'Email preparation counts':'AI routing status'}</button>)}<p role="status">{result}</p></section>;
+ {inspect&&<div className="amity-cc-kpis">{[['Revision',routing?.revision],['Routing mode',routing?.routing],['Routing status',routing?(routing.paused?'Paused':'Not paused'):undefined]].map(([label,value])=><article className="wa-panel" key={String(label)}><span>{label}</span><strong>{value??(busy?'…':'—')}</strong></article>)}</div>}
+ {area==='amity-ai'&&(owner||permissions.includes('amity_enterprise.pause'))&&<form className="wa-form" key={routing?.revision} onSubmit={e=>{e.preventDefault();const rev=Number(new FormData(e.currentTarget).get('revision'));if(window.confirm('Pause AI routing at this revision?'))void submit({action:'pause-ai-routing',revision:rev,confirm:true});}}><label>AI routing revision <input required type="number" min="0" name="revision" readOnly={!!routing} defaultValue={routing?.revision}/></label><button disabled={busy||routing?.paused}>Pause routing</button></form>}
+ <p role="status">{result}</p></section>;
 }

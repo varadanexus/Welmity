@@ -30,7 +30,7 @@ export const departments:readonly Department[]=[
  {id:'governance',title:'System Governance',category:'Administration & governance',icon:'SG',description:'Audit history and administrative settings register.',pages:['audit','settings']},
 ];
 export type NavItem={id:string;label:string;href:string;icon:string;group:string;probe?:string;ownerOnly?:boolean;detail?:string;planned?:boolean};
-const canOpenDelegatedDocuments=(actor:CommandActor)=>actor.document_read===true&&!actor.is_owner&&!actor.must_change_password;
+const canOpenDelegatedDocuments=(actor:CommandActor)=>actor.document_read===true&&!actor.is_owner&&!actor.must_change_password&&!actor.qa_account&&allowedPage(actor,'document-management/documents-registry');
 export const canOpenAssignedWhatsApp=(actor:CommandActor)=>actor.whatsapp_staff_read===true&&assignedInboxAccess(actor);
 export const leadPageAccess:Record<string,string|undefined>={'leads-overview':'view_assigned','leads-all':'view_all','leads-patients':'view_all','leads-hospitals':'view_all','leads-referrals':'view_all','leads-concierge':'view_all','leads-others':'view_all','leads-new':'view_all','leads-mine':'view_assigned','leads-followups':'view_assigned','leads-pipeline':'view_assigned','leads-closed':'view_assigned','leads-assignments':'assign','leads-reports':'reports','leads-retention':'settings','leads-activity':'audit','leads-settings':'settings'};
 export const canRead=(actor:CommandActor,id:string)=>{

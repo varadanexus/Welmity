@@ -5,7 +5,6 @@ import CommandIcon from './command-icons';
 import WhatsAppReadiness from './whatsapp-readiness';
 import WhatsAppProviderProbe from './whatsapp-provider-probe';
 import WhatsAppRegister from './whatsapp-register';
-import AssignedInbox from './whatsapp-assigned/assigned-inbox';
 import WhatsAppLiveInbox from './whatsapp-live-inbox';
 import WhatsAppLiveDirectory from './whatsapp-live-directory';
 import WhatsAppLiveTemplates from './whatsapp-live-templates';
@@ -61,21 +60,20 @@ function WhatsAppOverview(){
  </section>;
 }
 
-import {DailyControls} from './whatsapp-assigned/daily-controls';
 export default function WhatsAppDashboard({page='',actor}:{page?:string;actor:CommandActor}){
  if(!page)return <WhatsAppOverview/>;
- if(!actor.is_owner&&(page==='whatsapp-inbox'||page==='whatsapp-live-contacts')&&!actor.whatsapp_staff_read)return <section className="wc-home"><h1>WhatsApp · {page==='whatsapp-inbox'?'Inbox':'Contacts'}</h1><div className="wc-empty" role="status"><h2>Records unavailable</h2><p>Ask the Owner to check the role’s read-access cutover and the inbox and real-contact safety controls. Sending is separate.</p></div></section>;
- if(page==='whatsapp-inbox')return actor.is_owner?<WhatsAppLiveInbox/>:<AssignedInbox embedded staff={actor}/>;
- if(!actor.is_owner&&['whatsapp-operations','whatsapp-live-templates','whatsapp-live-contacts'].includes(page))return <DailyControls key={page} page={page} staff={actor}/>;
- if(page==='whatsapp-live-contacts')return <WhatsAppLiveDirectory/>;
- if(page==='whatsapp-live-templates')return <WhatsAppLiveTemplates/>;
+ if(!actor.is_owner&&(page==='whatsapp-inbox'||page==='whatsapp-live-contacts')&&!actor.whatsapp_staff_read)return <section className="wc-home"><h1>WhatsApp · {page==='whatsapp-inbox'?'Inbox':'Contacts'}</h1><div className="wc-empty" role="status"><h2>Records unavailable</h2><p>Ask your administrator to check your WhatsApp access.</p></div></section>;
+ const staff=actor.is_owner?undefined:actor;
+ if(page==='whatsapp-inbox')return <WhatsAppLiveInbox staff={staff}/>;
+ if(page==='whatsapp-live-contacts')return <WhatsAppLiveDirectory staff={staff}/>;
+ if(page==='whatsapp-live-templates')return <WhatsAppLiveTemplates staff={staff}/>;
  if(page==='whatsapp-campaigns')return <Campaigns actor={actor}/>;
  if(page==='whatsapp-test-inbox')return <WhatsAppRegister mode="inbox"/>;
  if(page==='whatsapp-contacts')return <WhatsAppRegister mode="contacts"/>;
  if(page==='whatsapp-templates')return <WhatsAppTemplates/>;
  if(page==='whatsapp-history')return <WhatsAppHistory/>;
  if(page==='whatsapp-consent')return <WhatsAppConsent/>;
- if(page==='whatsapp-operations')return <WhatsAppOperations/>;
+ if(page==='whatsapp-operations')return <WhatsAppOperations staff={staff}/>;
  if(page==='whatsapp-recipients')return <WhatsAppOperationalRecipients/>;
  const item=whatsappPage(page);
  if(!item)return <section className="wc-home"><p role="alert">Workspace page unavailable.</p></section>;

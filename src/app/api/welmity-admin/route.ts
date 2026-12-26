@@ -594,9 +594,16 @@ async function mailDesk(c:PoolClient,r:NextRequest,b:Record<string,unknown>){
  const m=(await c.query('select id,address,label,signature,active,revision from welmity_admin.email_mailboxes where id=$1 and (address=$2 or $3::boolean) and active for share',[readId,a.email,shared])).rows[0];
  if(!m||a.is_owner)fail(403,'Active assigned mailbox required.');
  const done=async(id:string)=>{await log(c,a.id,'email_'+op,'email',id);return out({ok:true});};
- if(op==='accounts'||op==='signature'||op==='label'){
+ if(op==='accounts'||op==='signature'||op==='label'||op==='details'){
   requireKey('email-accounts.view');if(op==='accounts')return out({account:m,mailbox:m.id});
   if(b.mailbox!==m.id)fail(409,'Mailbox changed.');
+  if(op==='details'){
+   requireKey('email-accounts.label');requireKey('email-accounts.signature');
+   const fields=b.value as {label?:unknown;signature?:unknown}|null;
+   const account=validateEmailAccount({...m,revision:b.revision,label:fields?.label,signature:fields?.signature});
+   if(!account||account.revision===null||!await saveEmailAccount(c,account))fail(409,'Invalid or stale mailbox.');
+   return done(m.id);
+  }
   requireKey(op==='label'?'email-accounts.label':'email-accounts.signature');
   const account=validateEmailAccount({...m,[op]:b.value,revision:b.revision});
   if(!account||account.revision===null||!await saveEmailAccount(c,{...m,revision:account.revision,[op]:account[op]}))fail(409,'Invalid or stale mailbox.');
@@ -1680,11 +1687,22 @@ async function reviewedAdministration(c:PoolClient,r:NextRequest,b:Record<string
    if(op==='edit'&&grants.some(k=>role.permissions.includes(k)&&!submitted.includes(k)))fail(409,'A removed permission is still required. Review the selected actions.');
    if(op==='create'&&Array.isArray(b.permissions)===false)fail(400,'Choose permissions.');
   const selected=new Set(grants),prior=new Set<string>(op==='edit'?role.permissions:[]);
-  if(grants.some(k=>!ordinary.includes(k)||dependencies(k).some(d=>!selected.has(d)))||role?.archived)fail(403,'A permission is unavailable, missing prerequisites or the role is archived.');
+  const retained=(k:string)=>a.is_owner&&op==='edit'&&prior.has(k)&&!registeredIds.includes(k);
+  if([...prior].some(k=>!registeredIds.includes(k)&&!selected.has(k))||grants.some(k=>!retained(k)&&(!ordinary.includes(k)||dependencies(k).some(d=>!selected.has(d))))||role?.archived)fail(403,'A permission is unavailable, missing prerequisites or the role is archived.');
+  if(op!=='duplicate'&&grants.some(k=>!submitted.includes(k)&&['leads.view_assigned','leads.view_all','cases.view_assigned','cases.view_all','whatsapp-inbox.assigned','whatsapp-inbox.all'].includes(k)))fail(400,'Choose record access before saving.');
   // Preserve existing narrowed grants without auto-expanding a legacy role on rename.
   if(op!=='duplicate'&&grants.some(k=>roleDependencies(k,selected).some(d=>!selected.has(d)&&(!prior.has(k)||prior.has(d)||!roleDependencies(k,prior).includes(d)))))fail(400,'Review the missing page or record scope in Effective access before saving.');
    if(!a.is_owner&&grants.some(k=>roleDependencies(k,selected).some(d=>!selected.has(d))))fail(403,'Select the required page and record scope.');
   const name=str(b.name,80,2);
+  if(a.is_owner&&op!=='duplicate'){
+   const hasRead=grants.some(k=>['whatsapp-live-contacts.view','whatsapp-inbox.assigned','whatsapp-inbox.all'].includes(k));
+   if((b.reviewReads===true||b.adoptCatalog===true)&&!cutover)fail(409,'Refresh the role before saving.');
+   if(b.reviewReads===true&&!hasRead||b.adoptCatalog===true&&!grants.some(k=>['hospitals.read','doctors.read','treatments.read','cms.read','media.read','seo.read'].includes(k)))fail(400,'Select the records to enable.');
+   if(op==='edit'&&role.approved&&name===role.name&&grants.length===prior.size&&grants.every(k=>prior.has(k))){
+    if(b.reviewReads===true||b.adoptCatalog===true)await c.query('select welmity_admin.rbac_adopt_v1($1,$2,$3)',[role.id,b.reviewReads===true,b.adoptCatalog===true]);
+    return {ok:true,id:role.id};
+   }
+  }
    if(!a.is_owner){
     if(!cutover||op==='edit'&&(!role.approved||role.occupied))fail(403,'This role cannot be changed under your current authority.');
     target=(await c.query('select welmity_admin.rbac_save_v1($1,$2,$3,$4,$5) id',[role?.id??null,role?.version??null,name,grants,op])).rows[0]?.id;

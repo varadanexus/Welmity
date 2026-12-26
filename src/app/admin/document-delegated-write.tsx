@@ -1,4 +1,5 @@
 'use client';
+import {Destination,FileUpload,Rename} from './document-controls';
 import {useEffect,useRef,useState,type FormEvent} from 'react';
 type Folder={id:string;name:string;upload:boolean;rename:boolean};
 type Row={id:string;name:string;folder_id:string;revision:string;rename:boolean};
@@ -18,5 +19,8 @@ export default function DelegatedWritePanel({revision,rows,onChanged}:{revision:
   }catch(e){if(!ac.signal.aborted){setNotice((e as Error).message+' If a provider write may have started, ask the owner to review before retrying.');onChanged();}}finally{if(active.current===ac){active.current=null;setBusy(false);}}
  }
  if(!scope||!scope.folders.length)return null;
- return <article className="wk-panel"><h2>Authorized document changes</h2><p>Non-confidential documents only. Uploads go to department roots. Rename preserves the extension.</p>{notice&&<p role="status">{notice}</p>}{uploads.length>0&&<form onSubmit={e=>void perform(e,'upload')}><label>Upload department<select value={folder} disabled={busy} onChange={e=>setFolder(e.target.value)}><option value="">Select…</option>{uploads.map(f=><option key={f.id} value={f.id}>{f.name}</option>)}</select></label><input ref={input} type="file" accept=".pdf,.png,.jpg,.jpeg" disabled={busy}/><label><input type="checkbox" checked={attested} disabled={busy} onChange={e=>setAttested(e.target.checked)}/> I confirm the file contains no confidential or patient information.</label><button className="wa-secondary" disabled={busy||!folder||!attested}>Upload</button></form>}{renames.length>0&&<form onSubmit={e=>void perform(e,'rename')}><label>Document<select value={selected} disabled={busy} onChange={e=>{setSelected(e.target.value);setStem(renames.find(r=>r.id===e.target.value)?.name.replace(/\.(pdf|png|jpe?g)$/i,'')??'');}}><option value="">Select…</option>{renames.map(r=><option key={r.id} value={r.id}>{r.name}</option>)}</select></label><label>New name without extension<input value={stem} maxLength={120} disabled={busy||!row} onChange={e=>setStem(e.target.value)}/></label><button className="wa-secondary" disabled={busy||!row||!stem.trim()}>Rename</button></form>}</article>;
+ return <article className="wk-panel"><h2>Non-confidential document storage</h2>{notice&&<p role="status">{notice}</p>}
+ {uploads.length>0&&<FileUpload input={input} busy={busy} attest={attested} check={setAttested} blocked={!folder} submit={e=>void perform(e,'upload')}><Destination options={uploads} value={folder} choose={v=>{setFolder(v);setAttested(false)}}/></FileUpload>}
+ {renames.length>0&&<fieldset disabled={busy}><Destination title="Rename document" options={renames} value={selected} choose={id=>{setSelected(id);setStem(renames.find(r=>r.id===id)?.name.replace(/\.(pdf|png|jpe?g)$/i,'')??'')}}/>
+ {row&&<Rename name={row.name} value={stem} change={setStem} busy={busy} submit={e=>void perform(e,'rename')} cancel={()=>setSelected('')}/>}</fieldset>}</article>;
 }

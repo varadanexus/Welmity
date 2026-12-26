@@ -19,6 +19,9 @@ export const workflow:Record<string,string>={draft:'Local draft',creating:'Creat
 const record=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v);
 const str=(v:unknown,max:number)=>typeof v==='string'&&v.length<=max&&!v.includes('\0');
 // Incomplete copy is allowed in a draft, but never arbitrary provider payloads.
+export function fixedUtility(v:unknown):v is Form{
+ return isForm(v)&&v.category==='UTILITY'&&v.kind==='twilio/text'&&!v.header&&!v.footer&&!v.buttons.length&&!v.fields.length&&!/[{}]/.test(v.body);
+}
 export function isForm(v:unknown):v is Form{
  return record(v)&&Object.keys(v).length===9&&str(v.name,128)&&str(v.body,2048)&&str(v.header,120)&&str(v.footer,120)&&
   typeof v.kind==='string'&&Object.hasOwn(kinds,v.kind)&&typeof v.language==='string'&&Object.hasOwn(languages,v.language)&&

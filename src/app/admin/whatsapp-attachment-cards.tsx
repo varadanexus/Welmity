@@ -6,7 +6,7 @@ import WhatsAppPdfPreviewModal from './whatsapp-pdf-preview-modal';
 export type Attachment={id:string;filename?:string;mime:string;size:number|null;state:'pending'|'working'|'ready'|'failed'|'unsupported'|'removed';retryable:boolean};
 const endpoint='/api/welmity-whatsapp-live';
 const imageTypes=['image/jpeg','image/png','image/webp'];
-export function AttachmentCards({items,disabled=false,previewBlocked=false,conversationId}:{items?:Attachment[];disabled?:boolean;previewBlocked?:boolean;conversationId?:string}){
+export function AttachmentCards({items,disabled=false,previewBlocked=false,conversationId,scoped}:{items?:Attachment[];disabled?:boolean;previewBlocked?:boolean;conversationId?:string;scoped?:{download?:(id:string)=>void}}){
  const [preview,setPreview]=useState<string|null>(null);
  const [pdf,setPdf]=useState<string|null>(null);
  const [retrying,setRetrying]=useState<string|null>(null);
@@ -24,12 +24,12 @@ export function AttachmentCards({items,disabled=false,previewBlocked=false,conve
  }
  if(!items?.length)return null;
  return <div className="wli-attachments">{items.map(a=>{
-   const url=whatsappAttachmentUrl(a.id,conversationId);
+   const url=scoped?'':whatsappAttachmentUrl(a.id,conversationId);
   const image=imageTypes.includes(a.mime);
   return <section key={a.id} className="wli-attachment">
    <strong>{a.state==='removed'?'Expired or removed attachment':image?'Image attachment':a.mime==='application/pdf'?'PDF document':'File attachment'}</strong>
    {a.size&&a.state!=='removed'?<small>{Math.ceil(a.size/1024)} KB</small>:null}
-   {a.state==='ready'?<>
+   {scoped?<div className="wli-attachment-actions">{scoped.download&&<button type="button" disabled={disabled} onClick={()=>scoped.download?.(a.id)}><CommandIcon name="wa-download" size={16}/>Download</button>}</div>:a.state==='ready'?<>
     <small>{a.filename}</small>
     {!disabled&&!previewBlocked&&a.mime.startsWith('audio/')&&<audio controls preload="none" src={url+'&preview=1'}/>}
     {!disabled&&!previewBlocked&&a.mime==='video/mp4'&&<video controls playsInline preload="none" src={url+'&preview=1'}/>}
@@ -43,7 +43,7 @@ export function AttachmentCards({items,disabled=false,previewBlocked=false,conve
     </div>
      {a.mime==='application/pdf'&&pdf===a.id&&pdfAvailable&&<WhatsAppPdfPreviewModal id={a.id} conversationId={conversationId} onClose={()=>setPdf(null)}/>}
    </>:<small>{a.state==='unsupported'?'Unsupported file type or size':a.state==='removed'?'Content unavailable under retention policy':a.state==='failed'?'Storage interrupted':a.state==='working'?'Storing securely…':'Waiting for secure storage'}</small>}
-   {a.state!=='removed'&&a.retryable&&a.state!=='ready'&&<button type="button" disabled={disabled||!!retrying} onClick={()=>void retry(a.id)}>{retrying===a.id?'Requesting…':'Retry storage'}</button>}
+   {!scoped&&a.state!=='removed'&&a.retryable&&a.state!=='ready'&&<button type="button" disabled={disabled||!!retrying} onClick={()=>void retry(a.id)}>{retrying===a.id?'Requesting…':'Retry storage'}</button>}
   </section>;
  })}{notice&&<small role="status">{notice}</small>}</div>;
 }

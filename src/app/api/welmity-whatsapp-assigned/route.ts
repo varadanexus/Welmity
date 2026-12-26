@@ -19,7 +19,7 @@ import {newMediaProof,validOutboundBytes} from '../../../lib/server/whatsapp-out
 import {DefiniteMediaRejection} from '../../../lib/server/whatsapp-live-transport';
 import {sealContactField,sealCustomerProfile,openCustomerProfile} from '../../../lib/server/whatsapp-customer-profile-crypto';
 import {changeDraft} from '../../../lib/server/whatsapp-template-drafts';
-import {isForm} from '../../../lib/admin/whatsapp-template-builder';
+import {fixedUtility} from '../../../lib/admin/whatsapp-template-builder';
 import {sealLivePhone,livePhoneDigest,liveRecipientKeyFingerprint} from '../../../lib/admin/whatsapp-live-recipient-crypto';
 import {NextRequest,NextResponse} from 'next/server';
 import {transaction,adminOrigin} from '../../../lib/admin/db';
@@ -33,6 +33,22 @@ const uuid=(v:string)=>/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f
 type Thread={id:string;reference:string;category:string;status:string;updated_at:string};
 type Stored={id:string;direction:'inbound'|'outbound';provider_message_sid:string;dispatch_request_id:string;body_ciphertext:string;key_fingerprint:string;occurred_at:string;content_removed_at:string|null};
 const project=(t:Thread)=>({id:t.id,reference:t.reference,category:t.category,status:t.status,updatedAt:t.updated_at});
+// Preserve PostgreSQL microseconds. Cursors position a fresh authorized read only.
+const stamp=(s:string)=>/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?(?:Z|[+-]\d\d:\d\d)$/.test(s)&&Number.isFinite(Date.parse(s));
+class StalePage extends Error{}
+function cursor(raw:string|null):{time:string;id:string}|null|false{
+ if(raw===null)return null;
+ const [time,id,...rest]=raw.split('|');
+ return !rest.length&&stamp(time)&&uuid(id)?{time,id}:false;
+}
+function windowPage<T extends {id:string}>(rows:T[],edge:ReturnType<typeof cursor>,seek:boolean,size:number,time:(row:T)=>string){
+ const start=edge&&!seek?rows.findIndex(t=>t.id===edge.id&&time(t)===edge.time)+1:0;
+ if(edge&&!seek&&(!start||start>=100))throw new StalePage();
+ const end=start+size,items=rows.slice(start,Math.min(end,seek?end:100));
+ const limited=!seek&&end>=100&&rows.length>100;
+ const last=items.at(-1);
+ return {items,limited,next:!limited&&last&&rows.length>end?time(last)+'|'+last.id:null};
+}
 export async function GET(r:NextRequest){
  if(adminMaintenanceEnabled())return adminMaintenanceResponse();
 
@@ -53,23 +69,45 @@ export async function GET(r:NextRequest){
    await c.query("select set_config('welmity.whatsapp_actor',$1,true),set_config('welmity.register_session',$2,true)",[staff.id,sha(token)]);
    const mode=await staffReadMode(c);
    if(!mode)return out({error:'Staff read release unavailable.'},403);
-   const reviewed=async()=>(await c.query('select welmity_admin.rbac_inbox_v1($1,$2) v',[id,wide])).rows[0].v;
-   const all=async()=>{await c.query("select set_config('welmity.register_session',$1,true)",[sha(token)]);return (await c.query("select welmity_admin.wa_daily('whatsapp-inbox.all',$1) v",[JSON.stringify({id,all:true})])).rows[0].v;};
-   if(id===null){
-    const v=(mode==='role'?await reviewed():wide?await all():(await c.query('select welmity_admin.whatsapp_live_staff_threads() as value')).rows[0]?.value) as {items:Thread[]}|null;
+   const reviewed=async(target:string|null=id)=>(await c.query('select welmity_admin.rbac_inbox_v1($1,$2) v',[target,wide])).rows[0].v;
+   const all=async(target:string|null=id)=>(await c.query("select welmity_admin.wa_daily('whatsapp-inbox.all',$1) v",[JSON.stringify({id:target,all:true})])).rows[0].v;
+   const workspace=r.nextUrl.searchParams.get('workspace')==='1';
+   const after=cursor(r.nextUrl.searchParams.get('after')),before=cursor(r.nextUrl.searchParams.get('before')),asOf=r.nextUrl.searchParams.get('asOf');
+   if(after===false||before===false||asOf!==null&&!stamp(asOf)||!workspace&&(after||before||asOf)||!id&&(before||asOf))return out({error:'Invalid page.'},400);
+   const features=workspace?(await c.query(`select to_regprocedure('welmity_admin.workspace_threads_v1(boolean,boolean,boolean)') is not null enriched,
+    to_regprocedure('welmity_admin.workspace_threads_page_v1(boolean,boolean,boolean,timestamptz,uuid)') is not null pages,
+    to_regprocedure('welmity_admin.workspace_history_v1(uuid,boolean,timestamptz,uuid,timestamptz)') is not null history`)).rows[0]:undefined;
+   if(asOf&&!features?.history||before&&features?.history&&!asOf)return out({error:'Refresh history.'},409);
+   let sidebar:{items:ReturnType<typeof project>[];hasMore:boolean;next?:string|null;limited?:boolean}={items:[],hasMore:false};
+   if(id===null||workspace){
+    const contacts=permitsCommunication(staff,'whatsapp-live-contacts.view');
+    const args=[wide,contacts,contacts&&permitsCommunication(staff,'whatsapp-live-contacts.profile')];
+    const v=(features?.pages?(await c.query('select welmity_admin.workspace_threads_page_v1($1,$2,$3,$4,$5) v',[...args,after?.time,after?.id])).rows[0].v:
+     features?.enriched?(await c.query('select welmity_admin.workspace_threads_v1($1,$2,$3) v',args)).rows[0].v:mode==='role'?await reviewed(null):wide?await all(null):(await c.query('select welmity_admin.whatsapp_live_staff_threads() as value')).rows[0]?.value) as {items:(Thread&{suffix?:string;last?:Stored;profile?:{id:string;cipher:string;fp:string}})[]}|null;
     if(!v)return out({error:'Assigned inbox unavailable.'},403);
-    return out({ok:true,items:v.items.slice(0,100).map(project),hasMore:v.items.length>100});
+    const threads=windowPage(v.items,after,!!features?.pages,workspace&&!features?.pages?25:100,t=>t.updated_at);
+    sidebar={items:threads.items.map(t=>{
+     let name='',preview='';const m=t.last,p=t.profile;
+     if(p)try{name=openCustomerProfile(p.id,p.cipher,p.fp).displayName}catch{}
+     if(m&&m.content_removed_at===null)try{preview=openInboxText(m.direction==='inbound'?m.provider_message_sid:m.dispatch_request_id,m.body_ciphertext,m.key_fingerprint,m.direction).slice(0,100)}catch{}
+     return {...project(t),...(workspace?{reference:'',name,preview,phone:t.suffix?'•••• '+t.suffix:''}:{})};
+    }),hasMore:workspace?!!threads.next:v.items.length>100,...(workspace?{next:threads.next,limited:threads.limited}:{})};
+    if(!id)return out({ok:true,...sidebar});
    }
-   const v=(mode==='role'?await reviewed():wide?await all():(await c.query('select welmity_admin.whatsapp_live_staff_thread($1::uuid) as value',[id])).rows[0]?.value) as {conversation:Thread & {revision?:number;assigned?:boolean};messages:Stored[]}|null;
+   if(!id)return out({error:'Conversation unavailable.'},404);
+   const v=(features?.history?(await c.query('select welmity_admin.workspace_history_v1($1,$2,$3,$4,$5) v',[id,wide,before?.time,before?.id,asOf])).rows[0].v:
+    mode==='role'?await reviewed():wide?await all():(await c.query('select welmity_admin.whatsapp_live_staff_thread($1::uuid) as value',[id])).rows[0]?.value) as {asOf?:string;conversation:Thread & {revision?:number;assigned?:boolean};messages:Stored[]}|null;
    if(!v)return out({error:'Conversation unavailable.'},404);
-   const messages=v.messages.slice(0,100).reverse().map(m=>{
+   const history=windowPage(v.messages,before,!!features?.history,workspace?50:100,m=>m.occurred_at);
+   const messages=history.items.reverse().map(m=>{
     let text:string|null=null;
     if(m.content_removed_at===null)try{text=openInboxText(m.direction==='inbound'?m.provider_message_sid:m.dispatch_request_id,m.body_ciphertext,m.key_fingerprint,m.direction)}catch{}
     return {id:m.id,direction:m.direction,text,occurredAt:m.occurred_at,contentRemoved:m.content_removed_at!==null};
    });
-   return out({ok:true,conversation:{...project(v.conversation),revision:v.conversation.revision,assigned:v.conversation.assigned},messages,hasOlder:v.messages.length>100});
+   const manage=process.env.WELMITY_WHATSAPP_STAFF_READ_ENABLED==='true';
+   return out({ok:true,...(workspace?{...sidebar,older:history.next,historyLimited:history.limited,asOf:v.asOf,manage,media:permitsCommunication(staff,'whatsapp-inbox.media')&&attachmentsEnabled()}:{}),conversation:{...project(v.conversation),...(workspace?{reference:'',...sidebar.items.find(t=>t.id===id)}:{}),revision:v.conversation.revision,assigned:v.conversation.assigned},messages,hasOlder:workspace?!!history.next:v.messages.length>100});
   });
- }catch{return out({error:'Assigned inbox unavailable.'},503)}
+  }catch(e){return e instanceof StalePage?out({error:'Page changed. Return to the latest entries.'},409):out({error:'Assigned inbox unavailable.'},503)}
 }
 
 function choice(row:Record<string,any>){
@@ -91,15 +129,66 @@ export async function POST(r:NextRequest){
   if(b.query!==undefined&&(typeof b.query!=='string'||b.query.length>120)||b.offset!==undefined&&(!Number.isSafeInteger(b.offset)||b.offset<0||b.offset>1000000))return out({error:'Invalid search.'},400);
   if(['whatsapp-inbox.reply','whatsapp-inbox.attach','whatsapp-inbox.initiate'].includes(key)&&!(template&&b.phase==='options'))return out({error:'Employee sending is disabled.'},403);
   const ctx={id:b.id,revision:b.revision,version:b.version,all:wide,dest:b.dest,attachment:b.attachment,month:b.month,cap:b.cap,daily:b.daily,personal:b.personal,template:b.template,query:b.query,offset:b.offset,...(template||key.startsWith('whatsapp-live-templates.')?catalogueIdentity():{})};
-  let who='';
+  let who='',profiles=false;
   async function access(c:PoolClient){
    const a=(await c.query(`select u.id,r.is_owner,u.must_change_password,${effectiveGrants} permissions from welmity_admin.sessions s join welmity_admin.users u on u.id=s.user_id join welmity_admin.roles r on r.id=u.role_id where s.token_hash=$1 and s.expires_at>clock_timestamp() and u.active and not u.qa_account and not r.is_owner`,[sha(token!)])).rows[0];
    if(!a||who&&who!==a.id||!permitsCommunication(a,key)||inbox&&!(wide?permitsCommunication(a,'whatsapp-inbox.all'):assignedInboxAccess(a)))throw Error();
+   profiles=permitsCommunication(a,'whatsapp-live-contacts.profile');
    who=a.id;await c.query("select set_config('welmity.register_session',$1,true),set_config('welmity.whatsapp_actor',$2,true)",[sha(token!),who]);
    if((inbox||key.startsWith('whatsapp-live-contacts.'))&&!await staffReadReleased(c))throw Error();
    if((inbox||key.startsWith('whatsapp-live-contacts.'))&&!['whatsapp-live-contacts.view','whatsapp-live-contacts.profile','whatsapp-inbox.media','whatsapp-inbox.download'].includes(key)&&process.env.WELMITY_WHATSAPP_STAFF_READ_ENABLED!=='true')throw Error();
   }
   const daily=async(extra:object={},operation:CommunicationAction=key)=>transaction(async c=>{await access(c);return (await c.query('select welmity_admin.wa_daily($1,$2) v',[operation,JSON.stringify({...ctx,confirm:b.confirm===true,...extra})])).rows[0].v;});
+  if(b.directory===true&&(key==='whatsapp-live-contacts.view'||key==='whatsapp-live-contacts.restore')){
+   if(b.id!=null||b.confirm===true||!Number.isSafeInteger(b.offset))throw Error();
+   const manage=process.env.WELMITY_WHATSAPP_STAFF_READ_ENABLED==='true';
+   return out(await transaction(async c=>{
+    await access(c);
+    const normalize=(value:string)=>value.normalize('NFC').trim().toLowerCase().replace(/[_\s]+/g,' ');
+    const term=normalize(b.query??''),inactive=key==='whatsapp-live-contacts.restore';
+    const seek=!!term&&(await c.query("select to_regprocedure('welmity_admin.workspace_contacts_v1(boolean,uuid)') is not null ready")).rows[0].ready;
+    const edge=b.after??null;
+    if(edge!==null&&(!seek||typeof edge!=='string'||!uuid(edge))||seek&&b.offset!==0)throw Error();
+    // Never send profile search terms to SQL. The 152 reader already has a
+    // bounded metadata window; with the proposal seek directly by recipient ID.
+    const rows:{id:string;revision:number;reference:string;category:string;phone_suffix:string;consent_state:string;archived:boolean}[]=seek?
+     (await c.query('select welmity_admin.workspace_contacts_v1($1,$2) v',[inactive,edge])).rows[0].v:
+     (await c.query('select welmity_admin.wa_daily($1,$2) v',[key,JSON.stringify({offset:b.offset})])).rows[0].v;
+    const page=rows.slice(0,term?100:25);
+    const details=new Map<string,{cipher:string;fp:string;revision:number}|null>();
+    const active=page.filter(row=>!row.archived).map(({id,revision})=>({id,revision}));
+    if(profiles&&active.length){
+     // Each candidate still passes the installed profile check in this transaction.
+     await c.query('savepoint contact_profiles');
+     try{
+      const result=await c.query(`select item->>'id' as id,welmity_admin.wa_daily('whatsapp-live-contacts.profile',item) as profile
+       from jsonb_array_elements($1::jsonb) as inputs(item)`,[JSON.stringify(active)]);
+      for(const entry of result.rows)details.set(entry.id,entry.profile);
+     }catch(e){
+       if(term||!['42501','40001','P0001'].includes((e as {code?:string}).code??''))throw e;
+      await c.query('rollback to savepoint contact_profiles');
+      details.clear();
+      await access(c);
+     }
+     await c.query('release savepoint contact_profiles');
+    }
+    const items=[];
+    let examined=0;
+    for(const row of page){
+     examined++;
+     const p=details.get(row.id);
+     let fields:ReturnType<typeof openCustomerProfile>|undefined;
+     if(p)try{fields=openCustomerProfile(row.id,p.cipher,p.fp)}catch{/* Do not offer to replace an unreadable profile. */}
+     if(term&&![row.reference,row.phone_suffix,row.category,row.consent_state,fields?.displayName,fields?.country,fields?.organization,fields?.language].some(value=>value&&normalize(value).includes(term)))continue;
+     items.push({id:row.id,revision:row.revision,category:row.category,archived:row.archived,phone:'•••• '+row.phone_suffix,consent:row.consent_state,name:fields?.displayName??'',country:fields?.country,fields,profileReady:p===null||!!fields,profileRevision:p?.revision??null});
+     if(items.length===25)break;
+    }
+    const more=rows.length>examined;
+    const next=more?(seek?{offset:0,after:page[examined-1].id}:{offset:b.offset+examined}):undefined;
+    const env=environmentStatus();
+    return {items,more,next,examined,manage,start:manage&&env.provider&&env.gates.template,metrics:{total:items.length,active:items.filter(x=>!x.archived).length,granted:items.filter(x=>x.consent==='granted').length}};
+   }));
+  }
   if(key==='whatsapp-operations.resume'){
    const env=environmentStatus();if(!env.provider||!env.gates.outbound||b.confirm!==true)throw Error();
   }
@@ -118,10 +207,14 @@ export async function POST(r:NextRequest){
    return out(await daily({cipher:v.ciphertext,fp:v.keyFingerprint,profileRevision:b.profileRevision}));
   }
   if(key==='whatsapp-live-templates.author'||key==='whatsapp-live-templates.submit'){
-   if(key==='whatsapp-live-templates.author'&&b.action==='list')return out(await daily());
-   if(key==='whatsapp-live-templates.author'?b.action!=='save'||!isForm(b.form)||b.form.category!=='UTILITY'||b.form.kind!=='twilio/text':b.action!=='submit'||b.confirm!==true)throw Error();
-   await changeDraft(async c=>{await access(c);return who;},b,true);
-   return out({ok:true});
+   if(key==='whatsapp-live-templates.author'&&b.action==='list')return out((await daily()).filter((d:{form:unknown})=>fixedUtility(d.form)));
+   if(key==='whatsapp-live-templates.author'?b.action!=='save'||!fixedUtility(b.form):b.action!=='submit'||b.confirm!==true)throw Error();
+   const saved=await changeDraft(async c=>{await access(c);return who;},b,true);
+   if(b.action==='submit')return out({ok:true});
+   // The installed writer acknowledges inserts without returning a revision.
+   if(b.id===undefined&&!saved?.id)return out({ok:true,reopen:true});
+   if(!saved||!uuid(saved.id)||!Number.isSafeInteger(saved.revision))throw Error();
+   return out({ok:true,draft:{id:saved.id,revision:saved.revision,form:b.form,state:'draft',outcome:'saved',sid:null,provider:null,reason:null,created:saved.created??'',updated:saved.updated??''}});
   }
   if(key==='whatsapp-live-templates.enable'||key==='whatsapp-live-templates.disable'){
    if(b.confirm!==true)throw Error();

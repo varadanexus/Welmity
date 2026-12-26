@@ -4,13 +4,15 @@ import {featureNames,messagingKeys,limitKeys,validSettings,budgetRestriction,typ
 import type {BudgetSnapshot} from '../../lib/admin/whatsapp-live-budget-model';
 import {whatsappPageHref} from '../../lib/admin/whatsapp-pages';
 import WhatsAppRehearsalControls from './whatsapp-rehearsal-controls';
-import WhatsAppLiveBudget from './whatsapp-live-budget';
+import WhatsAppLiveBudget,{BudgetIndicators} from './whatsapp-live-budget';
+import {parseBudgetInput} from '../../lib/admin/whatsapp-live-budget-model';
 import WhatsAppLiveUsage from './whatsapp-live-usage';
 import WhatsAppLiveRetention from './whatsapp-live-retention';
 import WhatsAppLiveDispatchReview from './whatsapp-live-dispatch-review';
 import WhatsAppLiveRolePermissions from './whatsapp-live-role-permissions';
 import './whatsapp-operations.css';
 import CampaignOperations from './whatsapp-campaign-operations';
+import {OperationReview,Allocation} from './whatsapp-operation-review';
 
 const tabs={overview:'Overview',messaging:'Messaging Controls',campaigns:'Campaigns',limits:'Limits & Budget',templates:'Templates',attachments:'Attachments & Storage',security:'Security & Compliance',activity:'Activity & Audit',advanced:'Advanced & Diagnostics'};
 type Tab=keyof typeof tabs;
@@ -63,31 +65,93 @@ function TemplateManagement({blocked,changed}:{blocked:boolean;changed:()=>void}
  </section>;
 }
 
-export default function WhatsAppOperations(){
+import type {CommandActor} from './command-navigation';
+import {permitsCommunication,type CommunicationAction} from '../../lib/admin/communication-access';
+type Controls={revision:number;outbound:boolean;daily:number;personal:number;dailyEnabled:boolean;personalEnabled:boolean};
+type Budget={revision:number;month:string;cap:number;used:number;reservations:number;enforced:boolean};
+type Report={dispatch_day:string;status:string;n:number};
+function LimitFields({daily,personal,change,max}:{daily:number;personal:number;change:(key:'daily_limit'|'recipient_daily_limit',value:number)=>void;max?:Controls}){
+ return <div className="woc-grid"><label>Global dispatches per day<input required type="number" min={1} max={max?.daily??100000} value={daily||''} onChange={e=>change('daily_limit',Number(e.target.value))}/></label><label>Dispatches per recipient per day<input required type="number" min={1} max={max?Math.min(max.personal,daily):10000} value={personal||''} onChange={e=>change('recipient_daily_limit',Number(e.target.value))}/></label></div>;
+}
+function ControlSwitch({title,checked,detail,change}:{title:string;checked:boolean;detail?:string;change?:(on:boolean)=>void}){
+ return <label className="woc-switch"><span><strong>{title}</strong>{detail&&<small>{detail}</small>}</span><input type="checkbox" role="switch" disabled={!change} checked={checked} onChange={e=>change?.(e.target.checked)}/></label>;
+}
+export default function WhatsAppOperations({staff}:{staff?:CommandActor}){
+ return <Operations key={staff?JSON.stringify([staff.id,staff.permissions]):'owner'} staff={staff}/>;
+}
+function Operations({staff}:{staff?:CommandActor}){
  const [tab,setTab]=useState<Tab>('overview'),[data,setData]=useState<Snapshot|null>(null),[draft,setDraft]=useState<Settings|null>(null),[reload,refresh]=useState(0),[error,setError]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false),[audit,setAudit]=useState<Entry[]|null>(null),[auditError,setAuditError]=useState(false),[rehearsal,setRehearsal]=useState(false);
- const dialog=useRef<HTMLDialogElement>(null);
+ const [review,stage]=useState<{description:React.ReactNode;apply:()=>void}>(),[allocation,setAllocation]=useState('');
+ const can=(key:CommunicationAction)=>!!staff&&permitsCommunication(staff,key);
+ const sections=(Object.keys(tabs) as Tab[]).filter(k=>!staff||k==='overview'||k==='messaging'&&can('whatsapp-operations.controls')||k==='limits'&&(can('whatsapp-operations.controls')||can('whatsapp-operations.budget'))||k==='activity'&&can('whatsapp-operations.analytics'));
+ const current=sections.includes(tab)?tab:'overview';
+ const [control,setControl]=useState<Controls>(),[budget,setBudget]=useState<Budget>(),[reports,setReports]=useState<Report[]>(),[limits,setLimits]=useState({daily:0,personal:0});
+ const pending=useRef<AbortController|null>(null);
+ async function scoped(key:CommunicationAction,signal:AbortSignal,fields?:object){
+  if(!can(key))throw Error();const r=await fetch('/api/welmity-whatsapp-assigned',{method:'POST',credentials:'same-origin',cache:'no-store',signal,headers:{'Content-Type':'application/json'},body:JSON.stringify({...fields,key,confirm:!!fields})});
+  if(!r.ok)throw Error();return r.json();
+ }
+ useEffect(()=>{if(!staff)return;const ac=new AbortController();setControl(undefined);setBudget(undefined);setReports(undefined);setError('');
+  const reads:Promise<void>[]=[];
+  if(can('whatsapp-operations.controls')&&current!=='activity')reads.push(scoped('whatsapp-operations.controls',ac.signal).then((v:Controls)=>{if(!ac.signal.aborted){setControl(v);setLimits({daily:v.daily,personal:v.personal})}}));
+  if(can('whatsapp-operations.budget')&&['overview','limits'].includes(current))reads.push(scoped('whatsapp-operations.budget',ac.signal).then((v:Budget)=>{if(!ac.signal.aborted){setBudget(v);setAllocation(String(v.cap/10000))}}));
+  if(can('whatsapp-operations.analytics')&&['overview','activity'].includes(current))reads.push(scoped('whatsapp-operations.analytics',ac.signal).then((v:Report[])=>{if(!ac.signal.aborted)setReports(v)}));
+  void Promise.allSettled(reads).then(out=>{if(!ac.signal.aborted&&out.some(v=>v.status==='rejected'))setError('Some controls are unavailable. Check access and refresh.')});return()=>ac.abort();
+ },[staff,current,reload]);
+ useEffect(()=>()=>pending.current?.abort(),[]);
+ function saveScoped(key:CommunicationAction,fields:object,description:string){
+  if(!staff||pending.current||!can(key))return;
+  stage({description,apply:async()=>{
+   if(!can(key)||pending.current)return;
+  const ac=new AbortController();pending.current=ac;setBusy(true);setNotice('');
+  try{await scoped(key,ac.signal,fields);if(!ac.signal.aborted)setNotice('Live settings saved.')}
+  catch{if(!ac.signal.aborted)setNotice('Change not confirmed. Check the current revision and recent sign-in before retrying.')}
+  finally{pending.current=null;if(!ac.signal.aborted){setBusy(false);readAgain()}}
+  }});
+ }
  useEffect(()=>{const sync=()=>setTab(selected());sync();window.addEventListener('popstate',sync);return()=>window.removeEventListener('popstate',sync);},[]);
- useEffect(()=>{const ac=new AbortController();request('operations',ac.signal).then((v:Snapshot)=>{if(!ac.signal.aborted){if(!validSettings(settings(v.control)))throw Error('Invalid live controls snapshot.');setData(v);setDraft(settings(v.control));}}).catch(e=>{if(!ac.signal.aborted)setError(e.message);});return()=>ac.abort();},[reload]);
- useEffect(()=>{if(tab!=='activity')return;const ac=new AbortController();setAuditError(false);request('configuration_audit',ac.signal).then(v=>{if(!ac.signal.aborted)setAudit(v);}).catch(()=>{if(!ac.signal.aborted)setAuditError(true);});return()=>ac.abort();},[tab,reload]);
+ useEffect(()=>{if(staff)return;const ac=new AbortController();request('operations',ac.signal).then((v:Snapshot)=>{if(!ac.signal.aborted){if(!validSettings(settings(v.control)))throw Error('Invalid live controls snapshot.');setData(v);setDraft(settings(v.control));}}).catch(e=>{if(!ac.signal.aborted)setError(e.message);});return()=>ac.abort();},[reload,staff]);
+ useEffect(()=>{if(staff||tab!=='activity')return;const ac=new AbortController();setAuditError(false);request('configuration_audit',ac.signal).then(v=>{if(!ac.signal.aborted)setAudit(v);}).catch(()=>{if(!ac.signal.aborted)setAuditError(true);});return()=>ac.abort();},[tab,reload,staff]);
  const dirty=!!(data&&draft&&JSON.stringify(draft)!==JSON.stringify(settings(data.control)));
  const change=<K extends keyof Settings,>(k:K,v:Settings[K])=>setDraft(s=>s&&({...s,[k]:v}));
  function readAgain(){setError('');setData(null);refresh(n=>n+1);}
  async function mutate(action:Record<string,unknown>){
-  if(busy)return;setBusy(true);setError('');setNotice('');
+  if(staff||busy)return;setBusy(true);setError('');setNotice('');
   try{const r=await fetch(endpoint,{method:'POST',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify(action)});const v=await r.json();if(!r.ok)throw Error(v.error??'Change rejected.');
    const results:Record<string,string>={empty:'No eligible staged upload.',cleanup_deferred:'Staging key removed. Drive trash disabled.',cleanup_no_file:'Staging cleared; no Drive file was reserved.'};
    setNotice(action.action==='save_controls'?'Live settings saved.':results[v.result]??'Cleanup not confirmed. Review storage state before retrying.');readAgain();
   }catch(e){setError(e instanceof Error?e.message:'Result unavailable. Refresh before retrying.');}finally{setBusy(false);}
  }
- function toggle(k:typeof messagingKeys[number]|typeof limitKeys[number]){const f=keyFeatures[k],state=f&&data?.features[f];return <label key={k} className="woc-switch"><span><strong>{labels[k]}</strong>{state&&<small>{state.effective?'Effective now':state.reasons.join(' · ')}</small>}</span><input type="checkbox" role="switch" checked={draft![k]} onChange={e=>change(k,e.target.checked)}/></label>;}
- const save=<div className="woc-actions"><span>{dirty?'Unsaved changes':'No unsaved changes'}</span><button className="wa-secondary" type="button" disabled={!dirty||busy} onClick={()=>data&&setDraft(settings(data.control))}>Cancel changes</button><button className="wwa-primary" type="button" disabled={!dirty||!validSettings(draft)||busy} onClick={()=>dialog.current?.showModal()}>Review and save</button></div>;
+ function toggle(k:typeof messagingKeys[number]|typeof limitKeys[number]){const f=keyFeatures[k],state=f&&data?.features[f];return <ControlSwitch key={k} title={labels[k]} checked={draft![k]} detail={state?state.effective?'Effective now':state.reasons.join(' · '):undefined} change={v=>change(k,v)}/>}
+ const limitsDirty=!!control&&(!control.dailyEnabled||!control.personalEnabled||control.daily!==limits.daily||control.personal!==limits.personal);
+ function reviewOwner(){if(staff||!data||!draft||!validSettings(draft))return;
+  stage({description:<><p>Disabling inbound prevents messages arriving during the pause from reaching the inbox.</p><ul>{Object.entries(draft).filter(([k,v])=>settings(data.control)[k as keyof Settings]!==v).map(([k,v])=><li key={k}>{k.replaceAll('_',' ')}: {String(settings(data.control)[k as keyof Settings])} → {String(v)}</li>)}</ul></>,apply:()=>void mutate({action:'save_controls',revision:data.control.revision,settings:draft,confirm:true})});
+ }
+ const save=<div className="woc-actions"><span>{(staff?limitsDirty:dirty)?'Unsaved changes':'No unsaved changes'}</span><button className="wa-secondary" type="button" disabled={!(staff?limitsDirty:dirty)||busy} onClick={()=>{if(staff&&control)setLimits({daily:control.daily,personal:control.personal});else if(data)setDraft(settings(data.control))}}>Cancel changes</button><button className="wwa-primary" type={staff?'submit':'button'} disabled={busy||(staff?!limitsDirty:!dirty||!validSettings(draft))} onClick={staff?undefined:reviewOwner}>Review and save</button></div>;
  const observed=(f:Feature)=>data?.metrics[({inbound:'lastInbound',outbound:'lastOutbound',freeform:'lastFreeform',template:'lastTemplate',inboundMedia:'lastInboundMedia',outboundMedia:'lastOutboundMedia'} as const)[f]]??null;
  return <section className="wc-home wk-overview wcom wwa woc">
   <header className="wc-page-heading"><div><span className="wc-kicker">WELMITY · LIVE OPERATIONS</span><h1>WhatsApp Operations Control</h1><p>Production messaging, storage and dispatch policy. Authentication messages are managed separately.</p></div><button className="wa-secondary" disabled={busy} onClick={()=>{if(!dirty||window.confirm('Discard unsaved changes?'))readAgain();}}>Refresh</button></header>
-  <nav aria-label="Operations sections" className="woc-tabs">{(Object.keys(tabs) as Tab[]).map(k=><a key={k} href={whatsappPageHref('whatsapp-operations')+'&section='+k} aria-current={tab===k?'page':undefined} onClick={e=>{if(e.metaKey||e.ctrlKey||e.shiftKey||e.altKey)return;e.preventDefault();history.pushState(null,'',e.currentTarget.href);setTab(k);}}>{tabs[k]}</a>)}
-   <select aria-label="Operations section" value={tab} onChange={e=>{const k=e.target.value as Tab;history.pushState(null,'',whatsappPageHref('whatsapp-operations')+'&section='+k);setTab(k)}}>{(Object.keys(tabs) as Tab[]).map(k=><option key={k} value={k}>{tabs[k]}</option>)}</select></nav>
+  <nav aria-label="Operations sections" className="woc-tabs">{sections.map(k=><a key={k} href={whatsappPageHref('whatsapp-operations')+'&section='+k} aria-current={current===k?'page':undefined} onClick={e=>{if(e.metaKey||e.ctrlKey||e.shiftKey||e.altKey)return;e.preventDefault();history.pushState(null,'',e.currentTarget.href);setTab(k);}}>{tabs[k]}</a>)}
+   <select aria-label="Operations section" value={current} onChange={e=>{const k=e.target.value as Tab;history.pushState(null,'',whatsappPageHref('whatsapp-operations')+'&section='+k);setTab(k)}}>{sections.map(k=><option key={k} value={k}>{tabs[k]}</option>)}</select></nav>
   {error&&<p className="wa-error" role="alert">{error}</p>}{notice&&<p className="wwa-success" role="status">{notice}</p>}
-  {!data&&!error&&<div className="woc-skeleton" role="status">Loading live controls…</div>}
+  {!data&&!error&&!budget&&!control&&!reports&&<div className="woc-skeleton" role="status">Loading live controls…</div>}
+  {review&&<OperationReview back={()=>stage(undefined)} apply={()=>{stage(undefined);review.apply()}}>{review.description}</OperationReview>}
+  {current==='messaging'&&(control||data&&draft)&&<section className="wk-panel"><h2>Production messaging</h2>
+   {control?<ControlSwitch title={labels.outbound_enabled} checked={control.outbound} change={can(control.outbound?'whatsapp-operations.stop':'whatsapp-operations.resume')&&!busy&&(control.outbound||can('whatsapp-operations.budget'))?on=>saveScoped(on?'whatsapp-operations.resume':'whatsapp-operations.stop',{revision:control.revision},on?'Resume global outbound messaging within approved limits?':'Stop new outbound messages globally?'):undefined}/>:<><p>Turning off the master switch pauses new outbound sends and inbound ingestion. Authenticated inbound events are acknowledged without storing their content and are not replayed. Existing history, status callbacks, provider media grants and OTP are unaffected.</p>{messagingKeys.map(toggle)}{save}</>}
+  </section>}
+  {current==='limits'&&(control||data&&draft)&&<section className="wk-panel"><h2>Application limits</h2>
+   {control?<><ControlSwitch title={labels.daily_limit_enabled} checked={control.dailyEnabled}/><ControlSwitch title={labels.recipient_limit_enabled} checked={control.personalEnabled}/></>:limitKeys.map(toggle)}
+   <form onSubmit={e=>{e.preventDefault();if(control&&limitsDirty)saveScoped('whatsapp-operations.limits',{revision:control.revision,...limits},`Enforce ${limits.daily} dispatches per day and ${limits.personal} per recipient? Both limits will be enabled.`);else if(!staff&&dirty)reviewOwner()}}>
+    <fieldset disabled={busy||!!staff&&!can('whatsapp-operations.limits')}><LimitFields daily={control?limits.daily:draft!.daily_limit} personal={control?limits.personal:draft!.recipient_daily_limit} max={control} change={(k,n)=>{if(control)setLimits(old=>({...old,[k==='daily_limit'?'daily':'personal']:n}));else change(k,n)}}/>
+    {data&&<><p>{data.metrics.dailyUsed} used · {data.control.daily_limit_enabled?`${Math.max(0,data.control.daily_limit-data.metrics.dailyUsed)} remaining`:'No application limit'} · Daily reset {time(data.dayReset)}</p><p>Monthly reset {time(data.monthReset)}. All reservations remain priced. With a limit disabled: usage tracking active; provider restrictions still apply. Provider charges can continue without an application budget ceiling.</p></>}
+    {(!staff||can('whatsapp-operations.limits'))&&save}</fieldset></form></section>}
+  {staff&&<fieldset disabled={busy}>
+   {current==='overview'&&<div className="woc-grid">{control&&<article className="wk-panel"><h2>Live messaging</h2><strong>Outbound switch: {control.outbound?'On':'Off'}</strong><p>Daily limit: {control.dailyEnabled?control.daily:'Off'} · Per recipient: {control.personalEnabled?control.personal:'Off'}</p></article>}{budget&&<article className="wk-panel"><h2>Monthly estimate</h2><strong>{cost(budget.used)}</strong><small>{budget.reservations} reservations</small></article>}</div>}
+   {current==='limits'&&budget&&<section className="wk-panel wusage"><h2>Monthly reservation budget</h2><BudgetIndicators data={budget} status={budget.enforced?'Enforced':'No application limit'} enforced={budget.enforced}/>
+    {budget.enforced&&(can('whatsapp-operations.increase_budget')||can('whatsapp-operations.reduce_budget'))&&<form className="wwa-operations-form" onSubmit={e=>{e.preventDefault();const cap=parseBudgetInput(allocation,1000000000),key=cap!==null&&cap>budget.cap?'whatsapp-operations.increase_budget':'whatsapp-operations.reduce_budget';if(cap===null||cap===budget.cap||!can(key)){setError('Choose a different allocation within your approved limits.');return}saveScoped(key,{revision:budget.revision,month:budget.month,cap},`${budget.month.slice(0,7)} · Allocation ${cost(budget.cap)} → ${cost(cap)}. This does not cap actual charges.`)}}><Allocation value={allocation} change={setAllocation} disabled={busy}/><button className="wwa-primary">Save budget</button><button type="button" className="wa-secondary" onClick={()=>setAllocation(String(budget.cap/10000))}>Cancel</button></form>}</section>}
+   {reports&&['overview','activity'].includes(current)&&<section className="wk-panel"><h2>Dispatch report · 31 IST days</h2>{reports.length?<div className="wa-table-scroll"><table><thead><tr><th>Day</th><th>Status</th><th>Dispatches</th></tr></thead><tbody>{reports.map(r=><tr key={r.dispatch_day+r.status}><td>{r.dispatch_day}</td><td>{r.status}</td><td>{r.n}</td></tr>)}</tbody></table></div>:<p>No dispatches recorded.</p>}</section>}
+  </fieldset>}
+  {!staff&&<>
   {tab==='templates'&&(data||error)&&<TemplateManagement key={reload} blocked={dirty||busy||!data} changed={readAgain}/>}
    {tab==='campaigns'&&data&&<CampaignOperations key={reload} prerequisites={data.features.template.effective&&data.callbackStatus&&data.control.budget_enabled}/>}
   {data&&draft&&<>
@@ -99,14 +163,13 @@ export default function WhatsAppOperations(){
     <article className="wk-panel"><h2>Daily reservations</h2><strong>{data.metrics.dailyUsed} / {data.control.daily_limit_enabled?data.control.daily_limit:'No application limit'}</strong><small>Resets {time(data.dayReset)}</small></article>
     <article className="wk-panel"><h2>Monthly estimate</h2><strong>{cost(data.budget.used)}</strong><small>Remaining: {!data.control.budget_enabled?'No application limit':cost(data.budget.cap===null||data.budget.used===null?null:Math.max(0,data.budget.cap-data.budget.used))}</small><small>{budgetRestriction(data.budget,data.control.budget_enabled,'freeform')}</small></article>
    </div><article className="wk-panel"><h2>Recent dispatch issues</h2>{data.errors.length?data.errors.map((e,i)=><p key={i}>{time(e.at)} · {e.type} · {e.status}</p>):<p>No failed or uncertain dispatches found.</p>}</article></>}
-   {tab==='messaging'&&<section className="wk-panel"><h2>Production messaging</h2><p>Turning off the master switch pauses new outbound sends and inbound ingestion. Authenticated inbound events are acknowledged without storing their content and are not replayed. Existing history, status callbacks, provider media grants and OTP are unaffected.</p>{messagingKeys.map(toggle)}{save}</section>}
-   {tab==='limits'&&<><section className="wk-panel"><h2>Application limits</h2>{limitKeys.map(toggle)}<div className="woc-grid"><label>Global dispatches per day<input type="number" min={1} max={100000} value={draft.daily_limit||''} onChange={e=>change('daily_limit',Number(e.target.value))}/></label><label>Dispatches per recipient per day<input type="number" min={1} max={10000} value={draft.recipient_daily_limit||''} onChange={e=>change('recipient_daily_limit',Number(e.target.value))}/></label></div><p>{data.metrics.dailyUsed} used · {data.control.daily_limit_enabled?`${Math.max(0,data.control.daily_limit-data.metrics.dailyUsed)} remaining`:'No application limit'} · Daily reset {time(data.dayReset)}</p><p>Monthly reset {time(data.monthReset)}. All reservations remain priced. With a limit disabled: usage tracking active; provider restrictions still apply. Provider charges can continue without an application budget ceiling.</p>{save}</section><WhatsAppLiveBudget reloadKey={reload} enforced={data.control.budget_enabled}/><details><summary>Reservation usage dashboard</summary><WhatsAppLiveUsage reloadKey={reload}/></details></>}
+   {tab==='limits'&&<><WhatsAppLiveBudget reloadKey={reload} enforced={data.control.budget_enabled}/><details><summary>Reservation usage dashboard</summary><WhatsAppLiveUsage reloadKey={reload}/></details></>}
    {tab==='templates'&&<section className="wk-panel"><h2>Approved operational templates</h2><p>Stored approval evidence, not a new provider verification. Authentication templates are separate.</p><ul>{data.templates.map(t=><li key={t.purpose}>{t.purpose.replaceAll('_',' ')} · {t.verified&&t.mapped?'Verified':t.mapped?'Mapped, not verified':'Not mapped'} · {time(t.verifiedAt)}</li>)}</ul><a href={whatsappPageHref('whatsapp-live-templates')}>Open Template Manager</a></section>}
    {tab==='attachments'&&<section className="wk-panel"><h2>Shared Drive storage</h2><p>Inbound: {data.features.inboundMedia.effective?'Enabled':data.features.inboundMedia.reasons.join(' · ')}. Outbound: {data.features.outboundMedia.effective?'Enabled':data.features.outboundMedia.reasons.join(' · ')}.</p><p>Encrypted at rest. Inbound: WhatsApp / Attachments / year / month / conversation. Outbound: WhatsApp / Attachments / outbound / year / month / conversation.</p><p>Inbound: JPEG, PNG, WebP, PDF up to 4 MiB. Outbound: JPEG, PNG and PDF up to 4 MiB; static transparent 512×512 WebP stickers under 100 KB.</p><p>Retention: {data.retentionDays} days. History access remains permission-checked; provider links are scoped, temporary and not shown here.</p><p>{data.metrics.uploadIssues} working or failed uploads · {data.metrics.stagingCandidates} staging candidates. Drive trash: {data.trashEnabled?'Enabled by deployment; cleanup blocked here':'Disabled'}. Permanent deletion is unavailable.</p><button className="wa-secondary" disabled={busy||data.trashEnabled} onClick={()=>{if(window.confirm('Clear one eligible staging record? Sent history and Drive trash are not changed.'))void mutate({action:'cleanup_outbound_upload',metadataOnly:true});}}>Clean one eligible staging record</button><p>Drive: {data.driveEnabled&&data.driveConfigured?'Configured; last storage evidence '+time(data.metrics.lastInboundMedia??data.metrics.lastOutboundMedia):'Not available'}</p></section>}
    {tab==='security'&&<><section className="wk-panel"><h2>Production safeguards</h2><ul><li>Active owner session required to change live settings; sign in again within 10 minutes using your normal authentication and MFA policy.</li><li>Twilio signature and Account SID checks required; configuration {data.callbackConfigured?'present':'unavailable'}. Status callback gate: {data.callbackStatus?'enabled':'disabled'}.</li><li>Recipient consent, verified free-form service window, idempotency and unresolved dispatch protection remain enforced.</li><li>Encrypted storage, scoped five-minute provider media grants, {data.retentionDays}-day retention and configuration audit.</li><li>Infrastructure logging: Not verified.</li></ul></section><details><summary>Role permissions</summary><WhatsAppLiveRolePermissions reloadKey={reload}/></details></>}
    {tab==='activity'&&<><section className="wk-panel"><h2>Configuration audit</h2>{auditError?<p role="alert">Audit unavailable.</p>:!audit?<p role="status">Loading audit…</p>:audit.length===0?<p>No changes recorded yet.</p>:<ul className="woc-audit">{audit.map(a=><li key={a.id}><strong>{a.setting.replaceAll('_',' ')}</strong> · {JSON.stringify(a.previous)} → {JSON.stringify(a.value)}<small>{a.actor} · {time(a.at)} · Revision {a.revision} · {a.outcome}</small></li>)}</ul>}</section><WhatsAppLiveDispatchReview reloadKey={reload}/></>}
    {tab==='advanced'&&<><section className="wk-panel"><h2>Diagnostics</h2><p>Live configuration revision: {data.control.revision}. Deployment gates, legacy real-contact release and callback authorization remain independent of EMS preferences.</p><p>Inbound gateway checks the signed envelope before pause handling. This view does not issue provider requests.</p></section><details><summary>Retention diagnostics</summary><WhatsAppLiveRetention reloadKey={reload}/></details><details onToggle={e=>setRehearsal(e.currentTarget.open)}><summary>Legacy preparation and rehearsal</summary>{rehearsal&&<WhatsAppRehearsalControls/>}</details></>}
-   <dialog ref={dialog} className="woc-dialog"><h2>Apply live settings?</h2><p>Changes take effect for new admissions. Disabling limits or increasing values can increase charges. Turning off inbound means messages received during the pause will not reach the inbox.</p><ul>{Object.entries(draft).filter(([k,v])=>settings(data.control)[k as keyof Settings]!==v).map(([k,v])=><li key={k}>{k.replaceAll('_',' ')}: {String(settings(data.control)[k as keyof Settings])} → {String(v)}</li>)}</ul><div className="woc-actions"><button className="wa-secondary" onClick={()=>dialog.current?.close()}>Back</button><button className="wwa-primary" onClick={()=>{dialog.current?.close();void mutate({action:'save_controls',revision:data.control.revision,settings:draft,confirm:true});}}>Confirm changes</button></div></dialog>
+  </>}
   </>}
  </section>;
 }

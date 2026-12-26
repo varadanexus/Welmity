@@ -6,7 +6,13 @@ export {assignable,dependencies};
 export {evaluateDelegation} from './authorization-delegation';
 export {exceptionIds as exceptionKeys} from './access-registry';
 const human=(s:string)=>s.replace(/[-_]/g,' ').replace(/^./,c=>c.toUpperCase());
-export function permissionName(p:string){const [id,act]=p.split('.');if(id.startsWith('page:'))return 'Open '+id.slice(5).split('/').map(human).join(' / ');if(p==='pages.explicit')return 'Restrict access to selected pages';if(p==='account.view_own_access')return 'View own effective access';return `${modules.find(m=>m[0]===id)?.[1]??human(id)} · ${human(act)}`;}
+export function permissionName(p:string){
+ const [id,act]=p.split('.');if(id.startsWith('page:'))return 'Open '+id.slice(5).split('/').map(human).join(' / ');
+ if(p==='pages.explicit')return 'Restrict access to selected pages';if(p==='account.view_own_access')return 'View own effective access';
+ if(!act)return 'Existing permission';
+ const labels:Record<string,string>={document_ops:'Documents',campaign_ops:'Campaigns',staff_admin:'Staff administration',staff_duty:'Staff duties',workspace_summary:'Workspace overview','whatsapp-live-contacts':'WhatsApp Contacts','whatsapp-live-templates':'WhatsApp Templates','whatsapp-inbox':'WhatsApp Inbox'};
+ return `${labels[id]??modules.find(m=>m[0]===id)?.[1]??human(id)} · ${act==='explicit'?'Limit operations to selected actions':human(act)}`;
+}
 export function grantDescription(k:string){
  if(Object.hasOwn(communicationActions,k))return communicationActions[k as CommunicationAction][1];
  if(Object.hasOwn(operationDescriptions,k))return operationDescriptions[k];
