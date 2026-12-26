@@ -8,7 +8,7 @@ try {
     $env:WELMITY_BOOTSTRAP_OWNER_URL = Read-Private 'Paste Welmity shared pooler owner URL (password included; hidden)'
     $env:WELMITY_BOOTSTRAP_NAME = Read-Host 'Owner display name'
     $env:WELMITY_BOOTSTRAP_EMAIL = Read-Host 'Owner email'
-    $env:WELMITY_BOOTSTRAP_PASSWORD = Read-Private 'Create temporary password (14+ characters; hidden)'
+    $env:WELMITY_BOOTSTRAP_PASSWORD = Read-Private 'Create temporary password (8+ characters, uppercase, lowercase, number and special character; maximum 256 UTF-8 bytes; hidden)'
     node scripts/bootstrap-admin.mjs
     if ($LASTEXITCODE -ne 0) { throw 'Bootstrap failed. Do not retry until diagnosed.' }
 } finally {

@@ -1,4 +1,5 @@
 'use client';
+import PasswordForm from '../../../../components/password-form';
 import Link from 'next/link';
 // WELMITY safe background synchronization
 import useSafeRefresh from '../../use-safe-refresh';
@@ -7,7 +8,8 @@ import './devices.css';
 type Device={id:string;name:string;browser:string;os:string;device:string;created_at:string;expires_at:string;last_login_at:string|null;current_browser:boolean;current_session:boolean;active_sessions:number};
 const endpoint='/api/welmity-admin-devices';
 const time=(v:string|null)=>v?new Date(v).toLocaleString():'Not yet recorded';
-export default function Devices(){const [rows,setRows]=useState<Device[]>([]),[name,setName]=useState(''),[password,setPassword]=useState(''),[code,setCode]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState(''),[note,setNote]=useState(''),[loaded,setLoaded]=useState(false),[refresh,setRefresh]=useState(0),[edit,setEdit]=useState(''),[editName,setEditName]=useState('');
+export default function Devices(){return <PasswordForm>{useDevicesForm()}</PasswordForm>}
+function useDevicesForm(){const [rows,setRows]=useState<Device[]>([]),[name,setName]=useState(''),[password,setPassword]=useState(''),[code,setCode]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState(''),[note,setNote]=useState(''),[loaded,setLoaded]=useState(false),[refresh,setRefresh]=useState(0),[edit,setEdit]=useState(''),[editName,setEditName]=useState('');
  useEffect(()=>{const ac=new AbortController();setLoaded(false);fetch(endpoint,{cache:'no-store',credentials:'same-origin',signal:ac.signal}).then(async r=>{const b=await r.json();if(!r.ok)throw Error(b.error);if(!ac.signal.aborted){setRows(b.devices);setLoaded(true);}}).catch(e=>{if(!ac.signal.aborted){setError(e.message);setRows([])}});return()=>ac.abort()},[refresh]);
  async function action(payload:Record<string,unknown>){setBusy(true);setError('');setNote('');try{const r=await fetch(endpoint,{method:'POST',headers:{'Content-Type':'application/json'},credentials:'same-origin',body:JSON.stringify({...payload,confirm:true})});const b=await r.json();if(!r.ok)throw Error(b.error??'Request failed.');if(b.signedOut){window.location.assign('/admin');return;}setEdit('');if(payload.action==='register')setName('');setNote(payload.action==='remove'?`Device removed. ${b.count} associated session(s) ended.`:'Device updated.');setRefresh(v=>v+1);}catch(e){setError(e instanceof Error?e.message:'Request failed.')}finally{setBusy(false);setPassword('');setCode('');}}
 

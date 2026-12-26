@@ -1,4 +1,5 @@
 'use client';
+import PasswordForm from '../../../../components/password-form';
 import Link from 'next/link';
 // WELMITY safe background synchronization
 import useSafeRefresh from '../../use-safe-refresh';
@@ -6,7 +7,8 @@ import {useEffect,useState,type FormEvent} from 'react';
 import '../security.css';
 import '../authenticator/authenticator.css';
 async function api(body?:Record<string,unknown>,signal?:AbortSignal){const r=await fetch('/api/welmity-admin-mfa-policy',{cache:'no-store',credentials:'same-origin',signal,...(body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{})});const v=await r.json();if(!r.ok)throw Object.assign(Error(v.error??'Request failed.'),{status:r.status});return v;}
-export default function MfaSettings(){const [info,setInfo]=useState<{active:boolean;canActivate:boolean;recoveryCodesEnabled:boolean;requiredByRole?:boolean}|null>(null),[password,setPassword]=useState(''),[code,setCode]=useState(''),[agree,setAgree]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(''),[done,setDone]=useState('');
+export default function MfaSettings(){return <PasswordForm>{useMfaForm()}</PasswordForm>}
+function useMfaForm(){const [info,setInfo]=useState<{active:boolean;canActivate:boolean;recoveryCodesEnabled:boolean;requiredByRole?:boolean}|null>(null),[password,setPassword]=useState(''),[code,setCode]=useState(''),[agree,setAgree]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(''),[done,setDone]=useState('');
  useEffect(()=>{let live=true;api().then(v=>{if(live)setInfo(v)}).catch(e=>{if(live)setError(e.message)});return()=>{live=false}},[]);
  async function submit(e:FormEvent){e.preventDefault();if(!info||busy||!agree)return;setBusy(true);setError('');try{const v=await api({action:info.active?'deactivate':'activate',password,code});setInfo(null);setDone(v.message);}catch(e){setError((e as Error).message)}finally{setPassword('');setCode('');setBusy(false)}}
 

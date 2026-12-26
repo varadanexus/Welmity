@@ -1,4 +1,5 @@
 'use client';
+import PasswordForm from '../../../components/password-form';
 import Link from 'next/link';
 // WELMITY safe background synchronization
 import useSafeRefresh from '../use-safe-refresh';
@@ -6,7 +7,8 @@ import {useEffect,useState,type FormEvent} from 'react';
 import './verification.css';
 type Info={mode:'simulation'|'live';email:string;verified:boolean};
 async function api(body?:Record<string,unknown>,signal?:AbortSignal){const r=await fetch('/api/welmity-admin-email',{cache:'no-store',credentials:'same-origin',signal,...(body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{})});const v=await r.json();if(!r.ok)throw Object.assign(Error(v.error??'Request failed.'),{status:r.status});return v;}
-export default function EmailVerification(){const [info,setInfo]=useState<Info|null>(null),[password,setPassword]=useState(''),[code,setCode]=useState(''),[challenge,setChallenge]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState(''),[message,setMessage]=useState(''),[done,setDone]=useState(false),[loading,setLoading]=useState(true),[cooldown,setCooldown]=useState(0);
+export default function EmailVerification(){return <PasswordForm>{useEmailForm()}</PasswordForm>}
+function useEmailForm(){const [info,setInfo]=useState<Info|null>(null),[password,setPassword]=useState(''),[code,setCode]=useState(''),[challenge,setChallenge]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState(''),[message,setMessage]=useState(''),[done,setDone]=useState(false),[loading,setLoading]=useState(true),[cooldown,setCooldown]=useState(0);
  useEffect(()=>{let active=true;api().then(v=>{if(active)setInfo(v)}).catch(e=>{if(active)setError(e.message)}).finally(()=>{if(active)setLoading(false)});return()=>{active=false}},[]);
  useEffect(()=>{if(cooldown<=0)return;const t=setTimeout(()=>setCooldown(c=>Math.max(0,c-1)),1000);return()=>clearTimeout(t)},[cooldown]);
  async function send(e:FormEvent){e.preventDefault();setBusy(true);setError('');setMessage('');try{const v=await api({action:'request',password});setChallenge(v.challenge);setCode('');setDone(false);setMessage(v.message);setCooldown(60)}catch(e){setError((e as Error).message)}finally{setPassword('');setBusy(false)}}

@@ -1,4 +1,5 @@
 'use client';
+import PasswordForm from '../../../../../components/password-form';
 import Link from 'next/link';
 // WELMITY safe background synchronization
 import useSafeRefresh from '../../../use-safe-refresh';
@@ -8,7 +9,8 @@ import '../../authenticator/authenticator.css';
 import './recovery-codes.css';
 const path='/api/welmity-admin-mfa-recovery-codes';
 async function api(body?:Record<string,unknown>,signal?:AbortSignal){const r=await fetch(path,{cache:'no-store',credentials:'same-origin',signal,...(body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{})});const v=await r.json();if(!r.ok)throw Object.assign(Error(v.error??'Request failed.'),{status:r.status});return v;}
-export default function RecoveryCodes(){
+export default function RecoveryCodes(){return <PasswordForm>{useCodesForm()}</PasswordForm>}
+function useCodesForm(){
  const [info,setInfo]=useState<{remaining:number;total:number}|null>(null),[codes,setCodes]=useState<string[]>([]),[password,setPassword]=useState(''),[code,setCode]=useState(''),[confirm,setConfirm]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(''),[message,setMessage]=useState('');
  useEffect(()=>{let live=true;api().then(v=>{if(live)setInfo(v)}).catch(e=>{if(live)setError(e.message)});const hide=()=>setCodes([]);window.addEventListener('pagehide',hide);return()=>{live=false;window.removeEventListener('pagehide',hide)}},[]);
  async function generate(e:FormEvent){e.preventDefault();if(busy||!confirm)return;setBusy(true);setError('');setMessage('');setCodes([]);try{const v=await api({action:'generate',password,code,confirm});setInfo({remaining:v.remaining,total:v.total});setCodes(v.codes);setMessage('New codes generated. Previous codes are no longer valid.');}catch(e){setError((e as Error).message)}finally{setPassword('');setCode('');setConfirm(false);setBusy(false)}}

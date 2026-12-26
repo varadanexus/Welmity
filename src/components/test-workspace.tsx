@@ -1,11 +1,13 @@
 'use client';
+import PasswordForm from './password-form';
 import {useState,useEffect,useRef} from 'react';
 import {createClient,type SupabaseClient} from '@supabase/supabase-js';
 import type {FormEvent} from 'react';
 const kinds=['Navigation test','Appointment workflow test','Travel workflow test','Partner workflow test'] as const;
 type RequestKind=(typeof kinds)[number];
 type TestRequest={id:string;kind:RequestKind;created_at:string};
-export default function TestWorkspace(){const client=useRef<SupabaseClient|null>(null);const [ready,setReady]=useState(false);const [signedIn,setSignedIn]=useState(false);const [email,setEmail]=useState('');const [password,setPassword]=useState('');const [kind,setKind]=useState<RequestKind>(kinds[0]);const [rows,setRows]=useState<TestRequest[]>([]);const [busy,setBusy]=useState(false);const [message,setMessage]=useState('');
+export default function TestWorkspace(){return <PasswordForm label="Test password">{useTestForm()}</PasswordForm>}
+function useTestForm(){const client=useRef<SupabaseClient|null>(null);const [ready,setReady]=useState(false);const [signedIn,setSignedIn]=useState(false);const [email,setEmail]=useState('');const [password,setPassword]=useState('');const [kind,setKind]=useState<RequestKind>(kinds[0]);const [rows,setRows]=useState<TestRequest[]>([]);const [busy,setBusy]=useState(false);const [message,setMessage]=useState('');
  useEffect(()=>{const url=process.env.NEXT_PUBLIC_SUPABASE_URL;const key=process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;if(!url||!key||!key.startsWith('sb_publishable_')){setMessage('Test workspace is not configured.');return}const c=createClient(url,key,{auth:{persistSession:false,autoRefreshToken:false,detectSessionInUrl:false}});client.current=c;setReady(true);return()=>{client.current=null}},[]);
  async function refresh(c:SupabaseClient){const {data,error}=await c.from('welmity_test_requests').select('id,kind,created_at').order('created_at',{ascending:false}).limit(30);if(error){setRows([]);setMessage('Unable to load test requests. Confirm the migration and test-account authorization.');return false}setRows((data??[]) as TestRequest[]);return true;}
  async function login(e:FormEvent<HTMLFormElement>){e.preventDefault();const c=client.current;if(!c||busy)return;setBusy(true);setMessage('');try{const {data,error}=await c.auth.signInWithPassword({email:email.trim(),password});setPassword('');if(error||!data.user||data.user.app_metadata?.welmity_preview!==true){await c.auth.signOut({scope:'local'});setMessage('Sign-in unavailable. Use an administrator-approved test account.');return}setEmail('');setSignedIn(true);await refresh(c)}catch{setMessage('Sign-in unavailable. Please try again.')}finally{setBusy(false)}}

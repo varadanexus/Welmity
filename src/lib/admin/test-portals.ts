@@ -1,5 +1,6 @@
 import type {PoolClient} from 'pg';
 import {hashPassword} from './security';
+import {meetsPasswordPolicy,passwordHelp} from './password-policy.mjs';
 export const portalKinds=['patient','hospital','referral'] as const;
 export type PortalKind=typeof portalKinds[number];
 export function isPortalKind(v:unknown):v is PortalKind{return typeof v==='string'&&portalKinds.some(k=>k===v)}
@@ -22,7 +23,7 @@ export async function saveTestPortal(c:PoolClient,actor:{id:string;is_owner:bool
  const displayName=typeof b.display_name==='string'?b.display_name.trim():'';
  if((email&&!isTestEmail(email))||(mobile&&!isTestMobile(mobile))||(displayName&&!/^Test [A-Za-z0-9 -]{1,70}$/.test(displayName)))return reject(400,'Use a synthetic name, test-…@example.com and a reserved +12025550100–0199 number.');
  const edit=b.edit===true,p=b.password??'';
- if(typeof p!=='string'||(!edit&&!p)||(p&&(p.length<14||Buffer.byteLength(p)>256)))return reject(400,'Use a unique test password of 14–256 bytes.');
+ if(typeof p!=='string'||(!edit||p!=='')&&!meetsPasswordPolicy(p))return reject(400,'Choose a unique test password. '+passwordHelp);
  const referral=b.kind==='referral',table=referral?'ops_referrals':'ops_cases';
  if(!(await c.query(`select 1 from welmity_admin.${table} where id=$1 and status<>'archived'`,[b.assignment_id])).rowCount)return reject(400,'Select an existing synthetic record.');
  const ph=p?await hashPassword(p):null;

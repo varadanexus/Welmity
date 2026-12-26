@@ -94,6 +94,7 @@ import {listCms,changeCms} from '../../../lib/admin/cms';
 import {adminOrigin,authTransaction,transaction} from '../../../lib/admin/db';
 import {runtimeProfile} from '../../../lib/admin/runtime-profile';
 import {deferredAction} from '../../../lib/admin/initial-release';
+import {meetsPasswordPolicy,passwordHelp} from '../../../lib/admin/password-policy.mjs';
 import {amityOverview,saveAmityPolicy} from '../../../lib/admin/amity-admin';
 import {validatePolicy} from '../../../lib/admin/amity-policy';
 import {personalityOverview,savePersonality} from '../../../lib/admin/amity-personality-db';
@@ -148,7 +149,7 @@ const can=(a:Actor,p:string)=>a.is_owner||a.permissions.includes(p);
 function adminRegisterPage(a:Actor,m:string){return m==='users'||m==='roles'?adminPageAllowed(a,'administration/'+m):m==='audit'?adminPageAllowed(a,'governance/audit'):true;}
 function requirePermission(a:Actor,m:string,write=false){if(!adminRegisterPage(a,m))fail(403,'Page not authorized.');if(!isModule(m)||!can(a,`${m}.read`)||(write&&!can(a,`${m}.write`)))fail(403,'Access denied.');if((m==='portal-accounts'||write&&['users','roles'].includes(m))&&!a.is_owner)fail(403,'Only the owner manages access.');}
 function str(v:unknown,max=150,min=1){if(typeof v!=='string'||v.trim().length<min||v.trim().length>max)fail(400,'Check required fields and lengths.');return v.trim()}
-function password(v:unknown){if(typeof v!=='string'||v.length<14||Buffer.byteLength(v)>256)fail(400,'Use a password of at least 14 characters and at most 256 bytes.');return v}
+function password(v:unknown){if(typeof v!=='string'||!meetsPasswordPolicy(v))fail(400,passwordHelp);return v}
 function email(v:unknown){const e=str(v,254).toLowerCase();if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e))fail(400,'Invalid email.');return e}
 function validated<T>(fn:()=>T):T{try{return fn()}catch(e){fail(400,e instanceof Error?e.message:'Invalid identifier.')}}
 function uuid(v:unknown){const s=str(v,36);if(!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(s))fail(400,'Invalid identifier.');return s}

@@ -2,6 +2,7 @@
 import {useEffect,useRef,useState} from 'react';
 import {fields,type Field} from '../../lib/admin/whatsapp-export';
 import {protect,renderFile} from '../../lib/admin/whatsapp-report';
+import PasswordField from '../../components/password-field';
 import './whatsapp-lifecycle.css';
 import CommandIcon from './command-icons';
 export type Task={op:string;ids:string[];chat?:string;title?:string;filter?:string;query?:string};
@@ -76,7 +77,7 @@ export function Lifecycle({task,close,done}:{task:Task;close:()=>void;done:(mess
  {chat?<><label><input type="checkbox" defaultChecked name="details"/> Include contact details</label><label><input type="checkbox" name="delivery" defaultChecked/> Delivery status</label><label><input type="checkbox" disabled={format!=='zip'} key={format} defaultChecked={format==='zip'} name="attachments"/> Include files (ZIP only · 24 MiB)</label></>:<><h3>Fields</h3><div className="wl-grid">{Object.keys(fields).map(k=><label key={k}><input type="checkbox" checked={columns.includes(k)} onChange={()=>check(toggleId(columns,k))}/>{fields[k as Field]}</label>)}</div>
  <button type="button" onClick={e=>run(e.currentTarget.form!,'preview')}>Preview export</button>{preview&&<section><b>{preview.count} contacts</b>{preview.rows.map((r,i)=><p key={i}>{Object.values(r).join(' · ')}</p>)}</section>}</>}
  <label><input type="checkbox" checked={locked} onChange={e=>encrypt(e.target.checked)}/> Password protection · AES-256 (.wlm)</label>
- {locked&&<><input type="password" autoComplete="new-password" name="password" placeholder="12+ characters"/><details><summary>Unlock an existing export locally</summary><input type="file" name="file" accept=".wlm"/><button type="button" onClick={e=>run(e.currentTarget.form!,'unlock')}>Unlock</button></details></>}
+ {locked&&<><PasswordField label="Export password" autoComplete="new-password" name="password" placeholder="12+ characters" maxLength={undefined}/><details><summary>Unlock an existing export locally</summary><input type="file" name="file" accept=".wlm"/><button type="button" onClick={e=>run(e.currentTarget.form!,'unlock')}>Unlock</button></details></>}
  </>}
  {task.op==='remove'&&<><p>Only WhatsApp details will be hidden. Other modules, consent evidence, accounting and audit records remain. Withdraw granted consent separately first.</p>{dependencies.map((d,i)=><small key={i}>{d}</small>)}<select aria-label="Deletion scope" value={op} onChange={e=>choose(e.target.value)}><option value="remove">Keep conversation as unsaved</option><option value="remove_chat">Recycle contact and conversation</option><option value="archive">Archive instead</option></select></>}
  {bin&&<>{op==='bin'&&<><label>Recovery days · future deletions<input type="number" min={1} max={365} value={days} onChange={e=>period(+e.target.value)}/></label><button type="button" onClick={e=>run(e.currentTarget.form!,'period')}>Save period</button></>}

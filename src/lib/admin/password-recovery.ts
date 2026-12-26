@@ -1,5 +1,6 @@
 import {createHmac} from 'node:crypto';
 import type {LoginChannel} from './otp-login';
+import {meetsPasswordPolicy} from './password-policy.mjs';
 export function recoveryEnabled(channel:LoginChannel,env:Record<string,string|undefined>){return env.NODE_ENV==='development'&&env.WELMITY_ADMIN_ORIGIN==='http://localhost:3000'&&env.WELMITY_ADMIN_RECOVERY_ENABLED==='true'&&(channel==='email'?env.WELMITY_EMAIL_ENABLED==='true':env.WELMITY_WHATSAPP_ENABLED==='true');}
-export function validNewPassword(p:unknown,confirm:unknown):p is string{return typeof p==='string'&&p===confirm&&p.length>=14&&Buffer.byteLength(p)<=256&&p.trim().length>0;}
+export function validNewPassword(p:unknown,confirm:unknown):p is string{return p===confirm&&meetsPasswordPolicy(p);}
 export function recoveryDigest(key:string,channel:LoginChannel,id:string,user:string,browser:string,revision:string,contact:string,code:string){const uuid=/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;if(!/^[A-Za-z0-9_-]{43}$/.test(key)||Buffer.from(key,'base64url').length!==32||!uuid.test(id)||!uuid.test(user)||!/^[a-f0-9]{64}$/.test(browser)||!/^\d{6}$/.test(code)||!contact||contact.length>254)throw Error('Invalid recovery configuration or input');return createHmac('sha256',Buffer.from(key,'base64url')).update(JSON.stringify(['welmity-admin-password-recovery-v1',channel,id,user,browser,revision,contact,code])).digest('hex');}

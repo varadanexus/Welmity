@@ -2,7 +2,7 @@ import {NextRequest,NextResponse} from 'next/server';
 import {adminOrigin,transaction} from '../../../lib/admin/db';
 import {randomInt,randomUUID} from 'node:crypto';
 import type {PoolClient} from 'pg';
-import {sha,token,verifyPassword,dummyHash,hashPassword} from '../../../lib/admin/security';
+import {sha,token,verifyPassword,dummyHash,hashPortalOtp} from '../../../lib/admin/security';
 import {isTestUsername,isTestEmail,isTestMobile,normalizeIdentifier,isPortalKind,readTestPortal} from '../../../lib/admin/test-portals';
 export const runtime='nodejs';export const dynamic='force-dynamic';
 const cookie='welmity_test_portal_session';
@@ -28,7 +28,7 @@ export async function POST(r:NextRequest){try{if(!enabled())return out({error:'T
   if(!await reserve('otp:'+identifier))return out({error:'Too many attempts. Try later.'},429);
   if(b.action==='otp-request'){
    const challenge=randomUUID(),code=String(randomInt(0,1000000)).padStart(6,'0');
-   const hash=await hashPassword(otpPassword(channel,identifier,code));
+   const hash=await hashPortalOtp(otpPassword(channel,identifier,code));
    const issued=await transaction(async c=>{await c.query('select pg_advisory_xact_lock(784392613)');const u=(await c.query(`select id,version from welmity_admin.portal_test_accounts where ${field}=$1 and kind=$2 and active for update`,[identifier,kind])).rows[0];if(!u)return false;await c.query('delete from welmity_admin.portal_test_otp where expires_at<=now() or account_id=$1',[u.id]);await c.query("insert into welmity_admin.portal_test_otp(id,account_id,account_version,code_hash,expires_at) values($1,$2,$3,$4,now()+interval '5 minutes')",[challenge,u.id,u.version,hash]);return true});
    // Never send a message or return the code to the browser. Explicitly enabled local test only.
    if(issued)console.info(`[WELMITY LOCAL TEST OTP] ${challenge}: ${code} (${channel})`);

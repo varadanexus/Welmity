@@ -1,11 +1,13 @@
 'use client';
+import PasswordForm from '../../../components/password-form';
 import {useEffect,useState,type FormEvent} from 'react';
 import Link from 'next/link';
 import CountryPhoneInput from '../../../components/country-phone-input';
 import './test-portal.css';
 type RecordView={username:string;kind:string;reference:string|null;status:string|null;follow_up_on:string|null};
 async function call(body?:Record<string,unknown>){const r=await fetch('/api/welmity-test-portal',{credentials:'same-origin',cache:'no-store',...(body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{})});const v=await r.json();if(!r.ok)throw Object.assign(new Error(v.error??'Request failed'),{status:r.status});return v;}
-export default function TestPortal(){const [record,setRecord]=useState<RecordView|null>(null);const [kind,setKind]=useState('patient');const [username,setUsername]=useState('');const [method,setMethod]=useState<'password'|'otp'|'email-otp'>('password');const [challenge,setChallenge]=useState('');const [code,setCode]=useState('');const [message,setMessage]=useState('');const [password,setPassword]=useState('');const [busy,setBusy]=useState(true);const [error,setError]=useState('');
+export default function TestPortal(){return <PasswordForm label="Portal password">{usePortalForm()}</PasswordForm>}
+function usePortalForm(){const [record,setRecord]=useState<RecordView|null>(null);const [kind,setKind]=useState('patient');const [username,setUsername]=useState('');const [method,setMethod]=useState<'password'|'otp'|'email-otp'>('password');const [challenge,setChallenge]=useState('');const [code,setCode]=useState('');const [message,setMessage]=useState('');const [password,setPassword]=useState('');const [busy,setBusy]=useState(true);const [error,setError]=useState('');
  async function load(){try{const v=await call();setRecord(v.record);setError('')}catch(e){setRecord(null);if((e as {status?:number}).status!==401)setError((e as Error).message)}}
  useEffect(()=>{void load().finally(()=>setBusy(false))},[]);
  async function login(e:FormEvent){e.preventDefault();setBusy(true);setError('');try{if(method!=='password'&&!challenge){const v=await call({action:'otp-request',identifier:username,kind,channel:method==='email-otp'?'email':'mobile'});setChallenge(v.challenge);setMessage(v.message);return}await call(method!=='password'?{action:'otp-check',identifier:username,kind,challenge,code,channel:method==='email-otp'?'email':'mobile'}:{action:'login',identifier:username,kind,password});setPassword('');setChallenge('');setCode('');setMessage('');await load()}catch(e){setError((e as Error).message)}finally{setBusy(false)}}

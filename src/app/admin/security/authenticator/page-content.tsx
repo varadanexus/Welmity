@@ -1,4 +1,5 @@
 'use client';
+import PasswordForm from '../../../../components/password-form';
 import Link from 'next/link';
 // WELMITY safe background synchronization
 import useSafeRefresh from '../../use-safe-refresh';
@@ -7,7 +8,8 @@ import '../security.css';
 import './authenticator.css';
 type Setup={id:string;qr:string;manualKey:string;expiresIn:number};
 async function api(body?:Record<string,unknown>,signal?:AbortSignal){const r=await fetch('/api/welmity-admin-mfa',{cache:'no-store',credentials:'same-origin',signal,...(body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{})});const v=await r.json();if(!r.ok)throw Object.assign(Error(v.error??'Request failed.'),{status:r.status});return v;}
-export default function AuthenticatorSetup(){
+export default function AuthenticatorSetup(){return <PasswordForm>{useSetupForm()}</PasswordForm>}
+function useSetupForm(){
  const [status,setStatus]=useState(''),[password,setPassword]=useState(''),[setup,setSetup]=useState<Setup|null>(null),[code,setCode]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState(''),[message,setMessage]=useState(''),[ready,setReady]=useState(false),[deadline,setDeadline]=useState(0),[now,setNow]=useState(0);
  useEffect(()=>{let active=true;api().then(v=>{if(active){setStatus(v.status);setReady(true)}}).catch(e=>{if(active)setError(e.message)});return()=>{active=false}},[]);
  useEffect(()=>{if(!setup)return;const t=setInterval(()=>setNow(Date.now()),500);return()=>clearInterval(t)},[setup]);
