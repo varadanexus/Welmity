@@ -31,10 +31,11 @@ export async function assess(c:PoolClient,id:string,revision:number,recipient:st
  const entry=await campaignTemplate(c,campaign.template_id),{item}=entry;
  check(item.revision===campaign.template_revision&&item.category.toUpperCase()===campaign.category,'Template changed. Review a new draft revision.');
  const {control,features,callbackStatus}=await readRelease(c);
- const price=(await c.query(budgetSql)).rows[0];
+ const delegated=(await c.query(`select welmity_admin.whatsapp_live_owner() is not true delegated`)).rows[0].delegated;
+ const price=delegated?(await c.query('select welmity_admin.wc_totals($1) totals',[request])).rows[0].totals:(await c.query(budgetSql)).rows[0];
  const budget={...price,ok:true,used:price.used===null?null:Number(price.used)};
  const priced=validBudget(budget)&&budget.revision>0;
- const activity=(await c.query(`select count(*) filter(where dispatch_day=(now() at time zone 'Asia/Kolkata')::date)::int daily,
+ const activity=delegated?price:(await c.query(`select count(*) filter(where dispatch_day=(now() at time zone 'Asia/Kolkata')::date)::int daily,
   count(*) filter(where outcome in ('reserved','uncertain') and message_type='template')::int held_t,
   count(*) filter(where outcome in ('reserved','uncertain') and message_type='freeform')::int held_f
   from welmity_admin.whatsapp_live_dispatch where dispatch_day>=$1::date and dispatch_day<($1::date+interval '1 month') and request_id is distinct from $2::uuid`,[price.month,request])).rows[0];

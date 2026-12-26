@@ -3,7 +3,7 @@ import Link from 'next/link';
 import {useEffect,useState} from 'react';
 import useSafeRefresh from './use-safe-refresh';
 import CommandIcon from './command-icons';
-import {departmentItems,moduleHref,type CommandActor,type Department} from './command-navigation';
+import {workspaceItems as departmentItems,moduleHref,type CommandActor,type Department} from './command-navigation';
 import {summarizeRegister,type Snapshot,type Row} from './department-kpis';
 type Result={key:string;data:Snapshot[];errors:string[];stale:string[];loading:boolean;at:string|null};
 const empty=(key:string):Result=>({key,data:[],errors:[],stale:[],loading:true,at:null});

@@ -1,6 +1,10 @@
+import {adminMaintenanceEnabled,adminMaintenanceResponse} from '../../../lib/admin/maintenance';
+import {emsAdmin,emsPolicy,emsNavigation} from '../../../lib/admin/ems-access-db';
+import {emsAreas,scopedRegister} from '../../../lib/admin/ems-access';
 import {employeeProjection,scopedMutationReady} from '../../../lib/admin/employee-projection';
 import {allowedPage as adminPageAllowed} from '../../../lib/admin/page-policy';
 import {documentOperation,allowedDocumentOperation} from '../../../lib/admin/document-operation-access';
+import {administerDrive,bindDrive,driveAuthority,driveCan,driveFolders,driveMailbox,rootAccess} from '../../../lib/admin/document-access-db';
 import {effectiveGrants,staffProfile,changeTerm} from '../../../lib/admin/staff-access-db';
 import {governance} from '../../../lib/admin/security-governance';
 import {registeredIds} from '../../../lib/admin/access-registry';
@@ -39,6 +43,8 @@ import {directoryModule,canAccessDirectory,canBrowseBusinessLabels,canWriteDirec
 import {emailModule,canAccessEmail,validateEmailQuery,validateEmailDraft,validateEmailAccount,validateEmailRef} from '../../../lib/admin/email-workspace';
 import {emailSnapshot,saveEmailItem,saveEmailAccount,eraseEmailItem,purgeEmailItems} from '../../../lib/admin/email-workspace-db';
 import {zohoConfig,zohoEnabled,probeZoho,zohoReadConfig,zohoReadEnabled,validateZohoRead,readZohoMailbox,zohoSendConfig,zohoSendEnabled,validateZohoSend,sendZohoMail,validateAttachmentQuery,readZohoAttachment,zohoAttachmentsEnabled,attachmentMime,zohoOutgoingAttachmentsEnabled,type OutgoingZohoFile} from '../../../lib/admin/zoho-connectivity';
+import {eraseActiveTemplate} from '../../../lib/admin/email-workspace-db';
+import {communicationKeys,permitsCommunication,type CommunicationAction} from '../../../lib/admin/communication-access';
 import {validateDriveMailSelection,outgoingSizeAllowed} from '../../../lib/admin/document-mail-selection';
 import {validateLocalMailFiles} from '../../../lib/admin/zoho-local-mail-files';
 import {composerRequest,draftValue} from '../../../lib/admin/mail-composer-library';
@@ -128,12 +134,13 @@ import {retentionState,retentionChange,retentionReason,retentionRevision,retenti
 import {lifecycleTarget,isInactiveDocument} from '../../../lib/admin/document-lifecycle';
 import {versionsEnabled,versionUuid,versionFile,sameVersionLocation,canActivateVersion} from '../../../lib/admin/document-versions';
 import {starRequest} from '../../../lib/admin/document-quick-access';
-import {policyRules,policyRevision,delegatedReadEnabled,delegatedScope,sameReadScope,delegatedListRequest,delegatedFileRequest,delegatedLifecycleEnabled,delegatedLifecycleScope,lifecycleListRequest,lifecycleChangeRequest,delegatedWriteEnabled,delegatedWriteScope,delegatedUploadRequest,delegatedRenameRequest,delegatedTransferEnabled,delegatedTransferScope,delegatedTransferRequest,delegatedVersionEnabled,delegatedVersionScope,delegatedVersionRequest,delegatedVersionUploadRequest,delegatedEmailEnabled,delegatedEmailScope,assignedSendingMailbox,delegatedEmailRequest,delegatedIncomingEnabled,subfolderBlock,subfolderBlocks,subfolderBlockKey,subfolderOperationDenial,subfolderOperationDenials,subfolderOperationKey,delegatedSubfolderWriteEnabled,delegatedSubfolderCreateRequest,delegatedSubfolderUploadRequest,delegatedSubfolderTransferEnabled,delegatedSubfolderTransferRequest} from '../../../lib/admin/document-policy-plan';
+import {policyRules,policyRevision,delegatedReadEnabled,delegatedScope,sameReadScope,delegatedListRequest,delegatedFileRequest,delegatedLifecycleEnabled,delegatedLifecycleScope,lifecycleListRequest,lifecycleChangeRequest,delegatedWriteEnabled,delegatedWriteScope,delegatedUploadRequest,delegatedRenameRequest,delegatedTransferEnabled,delegatedTransferScope,delegatedTransferRequest,delegatedVersionEnabled,delegatedVersionScope,delegatedVersionRequest,delegatedVersionUploadRequest,delegatedEmailEnabled,delegatedEmailScope,delegatedEmailRequest,delegatedIncomingEnabled,subfolderBlock,subfolderBlocks,subfolderBlockKey,subfolderOperationDenial,subfolderOperationDenials,subfolderOperationKey,delegatedSubfolderWriteEnabled,delegatedSubfolderCreateRequest,delegatedSubfolderUploadRequest,delegatedSubfolderTransferEnabled,delegatedSubfolderTransferRequest} from '../../../lib/admin/document-policy-plan';
 import {canAccessDocuments} from '../../../lib/admin/document-pages';
 import {randomUUID as driveRegistryUUID} from 'node:crypto';
 import {pilotEnabled,pilotToken,reserveDriveId,validatePilotFile,readLimited,writePilot,verifyRegistered,downloadPilot,publicFolders,departmentEnabled,organizationEnabled,organizationCategories,organizationName,ensureOrganizationFolder,validatedRename,renameRegistered,moveRegistered,registeredCopyName,prepareRegisteredCopy,writeRegisteredCopy,verifyNamedRegistered} from '../../../lib/admin/drive-documents';
 import {modules,permissions,registers,isModule,ownAccess} from '../../../lib/admin/modules';
 import {organizationPages} from '../../../lib/admin/organization-pages';
+import {sendStaffInvitation} from '../../../lib/server/messaging';
 export const runtime='nodejs';
 export const dynamic='force-dynamic';
 const S='welmity_admin.';
@@ -146,7 +153,7 @@ function fail(status:number,message:string):never{throw new HttpError(status,mes
 const out=(data:unknown,status=200)=>NextResponse.json(data,{status,headers:{'Cache-Control':'no-store, private','X-Content-Type-Options':'nosniff','X-Robots-Tag':'noindex, nofollow','Referrer-Policy':'no-referrer','Vary':'Cookie'}});
 function error(e:unknown){if(e instanceof HttpError)return out({error:e.message},e.status);if((e as {code?:string})?.code==='23505')return out({error:'That identifier or name already exists.'},409);if((e as {code?:string})?.code==='23514'||(e as {code?:string})?.code==='22P02')return out({error:'Check the supplied values.'},400);console.error('Welmity admin request failed');return out({error:'Admin service unavailable or not configured.'},503)}
 const can=(a:Actor,p:string)=>a.is_owner||a.permissions.includes(p);
-function adminRegisterPage(a:Actor,m:string){return m==='users'||m==='roles'?adminPageAllowed(a,'administration/'+m):m==='audit'?adminPageAllowed(a,'governance/audit'):true;}
+function adminRegisterPage(a:Actor,m:string){if(scopedRegister(m))return adminPageAllowed(a,emsAreas[m]+'/'+m);return m==='users'||m==='roles'?adminPageAllowed(a,'administration/'+m):m==='audit'?adminPageAllowed(a,'governance/audit'):true;}
 function requirePermission(a:Actor,m:string,write=false){if(!adminRegisterPage(a,m))fail(403,'Page not authorized.');if(!isModule(m)||!can(a,`${m}.read`)||(write&&!can(a,`${m}.write`)))fail(403,'Access denied.');if((m==='portal-accounts'||write&&['users','roles'].includes(m))&&!a.is_owner)fail(403,'Only the owner manages access.');}
 function str(v:unknown,max=150,min=1){if(typeof v!=='string'||v.trim().length<min||v.trim().length>max)fail(400,'Check required fields and lengths.');return v.trim()}
 function password(v:unknown){if(typeof v!=='string'||!meetsPasswordPolicy(v))fail(400,passwordHelp);return v}
@@ -182,43 +189,47 @@ async function actor(c:PoolClient,r:NextRequest,operation:Parameters<typeof qaAc
  if(!qaAccessAllowed(rows[0],operation)||(rows[0].qa_account&&await mfaActive(c,rows[0].id)))fail(403,'Workspace unavailable.');
  if(!rows[0].is_owner&&!qa&&process.env.NODE_ENV==='development'&&process.env.WELMITY_ADMIN_ORIGIN==='http://localhost:3000'&&(await c.query("select to_regprocedure('welmity_admin.governance_activity(text)') is not null ready")).rows[0].ready){const policy=(await c.query('select welmity_admin.governance_activity($1) blocked',[sha(sessionLookupInput(t))])).rows[0];if(policy.blocked&&sensitiveTransfers.has(r))fail(403,'Transfer blocked by role security policy.');}
  const documentKey=documentRequests.get(r);if(documentKey&&!allowedDocumentOperation(rows[0],documentKey))fail(403,'Document operation unavailable.');
+ if(documentKey)await bindDrive(c,rows[0],documentKey,fail);
  if(t.startsWith('M')&&!rows[0].is_owner&&rows[0].email===process.env.WELMITY_ADMIN_OTP_TEST_EMAIL)await touchSession(c,sha(t));return rows[0]}
 // G9B.1. Only authenticated custom-session actors can reach the policy reader.
 // Keep the original owner-only canAccessDocuments guard unchanged in every legacy route.
 async function delegatedDocumentScope(c:PoolClient,a:Actor){
  if(!delegatedReadEnabled()||!pilotEnabled()||a.is_owner||a.must_change_password)return null;
- const all=publicFolders();const enabled=all.filter(f=>departmentEnabled()||f.name==='16 Templates');
+ const all=publicFolders();
  await c.query("select set_config('welmity.drive_policy_reader',$1,true),set_config('welmity.drive_subfolder_context','v2',true)",[a.id]);
  const plan=(await c.query('select revision,rules from welmity_admin.drive_policy_plan where singleton=true')).rows[0];
- return delegatedScope(a,plan,enabled,true,all);
+ const scope=delegatedScope(a,plan,driveFolders(a),true,all);
+ return scope&&{...scope,folders:scope.folders.map(f=>({...f,download:f.download&&driveCan(a,'download')})),access:sha(JSON.stringify(driveAuthority(a)))};
 }
 // G9B.2A: read the same private policy through the restricted runtime. No new grants.
 async function delegatedDocumentLifecycleScope(c:PoolClient,a:Actor){
  if(!delegatedLifecycleEnabled()||!pilotEnabled()||a.is_owner||a.must_change_password)return null;
- const all=publicFolders();const enabled=all.filter(f=>departmentEnabled()||f.name==='16 Templates');
+ const all=publicFolders();
  await c.query("select set_config('welmity.drive_policy_reader',$1,true),set_config('welmity.drive_subfolder_context','v2',true)",[a.id]);
  const plan=(await c.query('select revision,rules from welmity_admin.drive_policy_plan where singleton=true')).rows[0];
- return delegatedLifecycleScope(a,plan,enabled,true,all);
+ const scope=delegatedLifecycleScope(a,plan,driveFolders(a),true,all);
+ return scope&&{...scope,access:sha(JSON.stringify(driveAuthority(a))),folders:scope.folders.map(f=>({...f,archive:f.archive&&(driveCan(a,'archive')||driveCan(a,'recycle')),restore:f.restore&&driveCan(a,'restore')}))};
 }
 // Include the exact registry update timestamp to reject stale lifecycle actions, including archive/restore cycles.
 function lifecycleRevision(row:Parameters<typeof driveMailRevision>[0]&{changed_at:string}){return sha(JSON.stringify([driveMailRevision(row),row.changed_at]));}
 // G9B.3B: only assigned primary inbox, no arbitrary message body, sent folder or mailbox management.
 async function delegatedIncomingScope(c:PoolClient,a:Actor){
  if(!delegatedIncomingEnabled()||!pilotEnabled()||!zohoReadEnabled()||!zohoAttachmentsEnabled()||a.is_owner||a.must_change_password)return null;
- const mailboxId=assignedSendingMailbox(process.env.WELMITY_GDRIVE_DELEGATED_READ_MAILBOXES_JSON,a.id);if(!mailboxId)return null;
+ const mailboxId=driveMailbox(a,'incoming');if(!mailboxId)return null;
  const mailbox=(await c.query('select id,address from welmity_admin.email_mailboxes where id=$1 and active and address=$2',[mailboxId,a.email])).rows[0];
  if(!mailbox||!zohoReadConfig().has(mailbox.address))return null;
  const read=await delegatedDocumentScope(c,a);if(!read||!read.folders.length)return null;
  const write=await delegatedDocumentWriteScope(c,a);
  const folders=write?.revision===read.revision?write.folders.filter(f=>f.upload).map(f=>({id:f.id,name:f.name})):[];
  const nested=process.env.WELMITY_GDRIVE_DELEGATED_SUBFOLDER_INCOMING_ENABLED==='true'&&process.env.WELMITY_GDRIVE_DELEGATED_SUBFOLDER_WRITE_ENABLED==='true'&&organizationEnabled();
- const subfolders:{id:string;department:string;name:string}[]=nested&&folders.length?(await c.query("select drive_id as id,department_id as department,folder_name as name from welmity_admin.drive_folder_registry where department_id=any($1::text[]) and welmity_admin.drive_subfolder_operation_allowed(department_id,drive_id,folder_name,'upload') order by department_id,folder_name limit 1000",[folders.map(f=>f.id)])).rows.map(x=>({id:String(x.id),department:String(x.department),name:String(x.name)})):[];
+ const subfolders:{id:string;department:string;name:string}[]=nested&&folders.length?(await c.query("select drive_id as id,department_id as department,folder_name as name from welmity_admin.drive_folder_registry where department_id=any($1::text[]) and welmity_admin.drive_resource_allowed(department_id,drive_id,null) and welmity_admin.drive_subfolder_operation_allowed(department_id,drive_id,folder_name,'upload') order by department_id,folder_name limit 1000",[folders.map(f=>f.id)])).rows.map(x=>({id:String(x.id),department:String(x.department),name:String(x.name)})):[];
  return {revision:read.revision,mailbox:{id:String(mailbox.id),address:String(mailbox.address)},folders,subfolders};
 }
 async function authorizeIncoming(c:PoolClient,r:NextRequest,mailboxId:string,revision:number,folderId?:string,expectedActor?:string,expectedAddress?:string,subfolderId?:string){
  const a=await actor(c,r),scope=await delegatedIncomingScope(c,a);
  if(!scope||scope.mailbox.id!==mailboxId||expectedActor!==undefined&&a.id!==expectedActor||expectedAddress!==undefined&&scope.mailbox.address!==expectedAddress)fail(403,'Incoming mailbox access denied.');
  if(scope.revision!==revision)fail(409,'Policy changed. Refresh.');if(folderId!==undefined&&!scope.folders.some(f=>f.id===folderId))fail(403,'Destination access denied.');
+ if(folderId!==undefined&&subfolderId===undefined&&!rootAccess(a,folderId))fail(403,'Department destination denied.');
  const subfolder=subfolderId===undefined?null:scope.subfolders.find(f=>f.id===subfolderId&&f.department===folderId);if(subfolderId!==undefined&&!subfolder)fail(403,'Subfolder destination unavailable.');return {a,scope,subfolder};
 }
 
@@ -249,11 +260,11 @@ async function delegatedIncomingSave(file:ReturnType<typeof validatePilotFile>,o
 // No delegated inbox, reply, arbitrary local attachment, mailbox administration or drafts.
 async function delegatedDocumentEmailScope(c:PoolClient,a:Actor){
  if(!delegatedEmailEnabled()||!pilotEnabled()||!departmentEnabled()||!zohoOutgoingAttachmentsEnabled()||a.is_owner||a.must_change_password)return null;
- const mailboxId=assignedSendingMailbox(process.env.WELMITY_GDRIVE_DELEGATED_MAILBOXES_JSON,a.id);if(!mailboxId)return null;
+ const mailboxId=driveMailbox(a,'outgoing');if(!mailboxId)return null;
  const mailbox=(await c.query('select id,address from welmity_admin.email_mailboxes where id=$1 and active and address=$2',[mailboxId,a.email])).rows[0];
  if(!mailbox||!zohoSendConfig().has(mailbox.address))return null;
  const all=publicFolders();await c.query("select set_config('welmity.drive_policy_reader',$1,true)",[a.id]);
- const plan=(await c.query('select revision,rules from welmity_admin.drive_policy_plan where singleton=true')).rows[0];const scope=delegatedEmailScope(a,plan,all,true,all);
+ const plan=(await c.query('select revision,rules from welmity_admin.drive_policy_plan where singleton=true')).rows[0];const scope=delegatedEmailScope(a,plan,driveFolders(a),true,all);
  if(!scope)return null;
  const nested=process.env.WELMITY_GDRIVE_DELEGATED_SUBFOLDER_EMAIL_ENABLED==='true'&&organizationEnabled();
  if(nested)await c.query("select set_config('welmity.drive_subfolder_context','v2',true)");
@@ -271,10 +282,10 @@ async function authorizeDelegatedEmail(c:PoolClient,r:NextRequest,q:NonNullable<
 async function delegatedDocumentVersionScope(c:PoolClient,a:Actor){
  if(!delegatedVersionEnabled()||!pilotEnabled()||!departmentEnabled()||!versionsEnabled()||a.is_owner||a.must_change_password)return null;
  const all=publicFolders();await c.query("select set_config('welmity.drive_policy_reader',$1,true)",[a.id]);
- const plan=(await c.query('select revision,rules from welmity_admin.drive_policy_plan where singleton=true')).rows[0];const scope=delegatedVersionScope(a,plan,all,true,all);if(!scope)return null;
+ const plan=(await c.query('select revision,rules from welmity_admin.drive_policy_plan where singleton=true')).rows[0];const scope=delegatedVersionScope(a,plan,driveFolders(a),true,all);if(!scope)return null;
  const nested=process.env.WELMITY_GDRIVE_DELEGATED_SUBFOLDER_VERSIONS_ENABLED==='true'&&organizationEnabled();
  if(nested)await c.query("select set_config('welmity.drive_subfolder_context','v2',true)");
- return {...scope,nested};
+ return {...scope,nested,folders:scope.folders.map(f=>({...f,upload:f.upload&&(driveCan(a,'version-upload')||driveCan(a,'version-activate'))}))};
 }
 async function authorizeDelegatedVersion(c:PoolClient,r:NextRequest,q:{id:string;policyRevision:number;revision:string},upload=false,expectedActor?:string){
  const a=await actor(c,r);const scope=await delegatedDocumentVersionScope(c,a);if(!scope||expectedActor!==undefined&&a.id!==expectedActor)fail(403,'Version access denied.');if(scope.revision!==q.policyRevision)fail(409,'Policy changed. Refresh.');
@@ -316,29 +327,32 @@ async function delegatedDocumentTransferScope(c:PoolClient,a:Actor){
  if(!delegatedTransferEnabled()||!pilotEnabled()||!departmentEnabled()||a.is_owner||a.must_change_password)return null;
  const all=publicFolders();await c.query("select set_config('welmity.drive_policy_reader',$1,true)",[a.id]);
  const plan=(await c.query('select revision,rules from welmity_admin.drive_policy_plan where singleton=true')).rows[0];
- return delegatedTransferScope(a,plan,all,true,all);
+ const scope=delegatedTransferScope(a,plan,driveFolders(a),true,all);
+ return scope&&{...scope,folders:scope.folders.map(f=>({...f,move:f.move&&(driveCan(a,'move')||driveCan(a,'subfolder-move')),copy:f.copy&&(driveCan(a,'copy')||driveCan(a,'subfolder-copy'))}))};
 }
 async function authorizeDelegatedTransfer(c:PoolClient,r:NextRequest,q:NonNullable<ReturnType<typeof delegatedTransferRequest>>,sourceFolder?:string,expectedActor?:string){
  const a=await actor(c,r);const scope=await delegatedDocumentTransferScope(c,a);
  if(!scope||expectedActor!==undefined&&a.id!==expectedActor)fail(403,'Document transfer access denied.');
  if(scope.revision!==q.policyRevision)fail(409,'Policy changed. Refresh.');
  const allowed=scope.folders.filter(f=>f[q.operation]).map(f=>f.id);
+ if(!rootAccess(a,q.targetFolder))fail(403,'Department destination denied.');
  if(!allowed.length||!scope.folders.some(f=>f.id===q.targetFolder&&f[q.operation]&&f.upload)||sourceFolder!==undefined&&!allowed.includes(sourceFolder))fail(403,'Document transfer access denied.');
  return {a,allowed};
 }
 // G9B.2B: no owner bypass, no delegated provider IDs or caller-defined subfolders.
 async function delegatedDocumentWriteScope(c:PoolClient,a:Actor){
  if(!delegatedWriteEnabled()||!pilotEnabled()||a.is_owner||a.must_change_password)return null;
- const all=publicFolders();const enabled=all.filter(f=>departmentEnabled()||f.name==='16 Templates');
+ const all=publicFolders();
  await c.query("select set_config('welmity.drive_policy_reader',$1,true),set_config('welmity.drive_subfolder_context','v2',true)",[a.id]);
  const plan=(await c.query('select revision,rules from welmity_admin.drive_policy_plan where singleton=true')).rows[0];
- return delegatedWriteScope(a,plan,enabled,true,all);
+ return delegatedWriteScope(a,plan,driveFolders(a),true,all);
 }
 async function authorizeDelegatedWrite(c:PoolClient,r:NextRequest,revision:number,operation:'upload'|'rename',folderId?:string,expectedActor?:string){
  const a=await actor(c,r);const scope=await delegatedDocumentWriteScope(c,a);
  if(!scope||expectedActor!==undefined&&a.id!==expectedActor)fail(403,'Document modification access denied.');
  if(scope.revision!==revision)fail(409,'Policy changed. Refresh.');
  const allowed=scope.folders.filter(f=>f[operation]).map(f=>f.id);
+ if(operation==='upload'&&(!folderId||!rootAccess(a,folderId)))fail(403,'Department upload denied.');
  if(!allowed.length||folderId!==undefined&&!allowed.includes(folderId))fail(403,'Document modification access denied.');
  return {a,allowed};
 }
@@ -373,7 +387,7 @@ async function delegatedNavigation(c:PoolClient,a:Actor){
  if(!delegatedReadEnabled()||!pilotEnabled()||a.is_owner||a.must_change_password)return false;
  // A policy/schema outage must hide delegated navigation, not break the rest of the admin login.
  await c.query('savepoint delegated_navigation');
- try{const v=!!(await delegatedDocumentScope(c,a))?.folders.length;await c.query('release savepoint delegated_navigation');return v;}
+ try{await bindDrive(c,a,'document_ops.list',fail);const v=!!(await delegatedDocumentScope(c,a))?.folders.length;await c.query('release savepoint delegated_navigation');return v;}
  catch{await c.query('rollback to savepoint delegated_navigation');await c.query('release savepoint delegated_navigation');return false;}
 }
 async function staffWhatsAppNavigation(c:PoolClient,a:Actor){
@@ -411,7 +425,7 @@ async function list(c:PoolClient,a:Actor,m:string){if(m==='whatsapp-dashboard'){
  count(*) filter(where status<>'closed' and followup_on<(now() at time zone 'Asia/Kolkata')::date)::int as overdue,
  count(*) filter(where status<>'closed' and followup_on=(now() at time zone 'Asia/Kolkata')::date)::int as "dueToday",
  count(*) filter(where status<>'closed' and followup_on>(now() at time zone 'Asia/Kolkata')::date)::int as upcoming
- from welmity_admin.amity_live_enquiries where expires_at>now()`);return {counts:rows[0]};}if(m==='amity-live-enquiries')fail(410,'Open Leads Workspace.');if(m==='amity-live-activity'){if(!a.is_owner||a.must_change_password)fail(403,'Owner access required.');return listLiveActivity(c);}if(m==='amity-enterprise'){if(!a.is_owner||a.must_change_password)fail(403,'Owner access required.');return enterpriseOverview(c);}if(m==='amity-performance'){if(!a.is_owner)fail(403,'Access denied.');return listAmityPerformance(c);}if(m==='amity-conversion'){if(!canReadReport(a,m))fail(403,'Access denied.');return listAmityConversion(c);}if(m==='amity-analytics'){if(!canReadReport(a,m))fail(403,'Access denied.');return listAmityAnalytics(c);}if(m==='amity-leads'){if(!a.is_owner)fail(403,'Access denied.');return listAmityTestLeads(c);}if(m==='amity-engagement'){if(!a.is_owner)fail(403,'Access denied.');return engagementOverview(c);}if(m==='amity-languages'){if(!a.is_owner)fail(403,'Access denied.');return languageOverview(c);}if(m==='amity-knowledge'){if(!a.is_owner)fail(403,'Access denied.');return knowledgeOverview();}if(m==='amity-personality'){if(!a.is_owner)fail(403,'Access denied.');return personalityOverview(c);}if(m==='amity-control'){if(!a.is_owner)fail(403,'Access denied.');return amityOverview(c);}requirePermission(a,m);const ep=!a.is_owner&&['users','roles','dashboard','audit'].includes(m)?await employeeProjection(c):null;if(m==='portal-accounts')return listTestPortals(c);if(m==='cms')return listCms(c);if(isOperationsModule(m))return listOperations(c,a,m);if(isPricingModule(m))return listPricing(c,m);if(isDoctorModule(m))return listDoctors(c,m);if(isHospitalModule(m))return listHospitals(c,m);if(m==='dashboard'){const stats:{label:string;value:number;module:string}[]=[];for(const [key,label] of modules){if(!adminRegisterPage(a,key))continue;if(key==='patient-cases')continue;if(key==='leads'){if(a.is_owner){const {rows}=await c.query("select count(*)::int as n from welmity_admin.amity_live_enquiries where expires_at>now() and status='new' and to_jsonb(amity_live_enquiries)->>'archived_at' is null");stats.push({label:'New leads',value:rows[0].n,module:key});}continue;}if(key==='directory-business'||!can(a,`${key}.read`)||['dashboard','amity-control','amity-personality','amity-sandbox','amity-knowledge','amity-languages','amity-engagement','amity-leads','amity-analytics','amity-conversion','amity-enterprise','amity-performance','amity-safety','portal-accounts','roles','audit','settings','media','seo','cms','hospital-credentials','hospital-commercial','doctor-credentials','doctor-affiliations','doctor-schedules','doctor-commercial'].includes(key))continue;let q='',params:string[]=[];if(key==='treatments')q='select count(*)::int as n from public.welmity_care_guides';else if(key==='hospitals')q='select count(*)::int as n from welmity_admin.hospital_master';else if(key==='doctors')q='select count(*)::int as n from welmity_admin.doctor_master';else if(key==='treatment-pricing')q="select count(*)::int as n from welmity_admin.treatment_pricing where status<>'archived'";else if(key==='packages')q="select count(*)::int as n from welmity_admin.service_packages where status<>'archived'";else if(isOperationsModule(key))q=`select count(*)::int as n from welmity_admin.${operationsTables[key]} where status<>'archived'`;else if(key==='users')q=`select count(*)::int as n from ${S}users where active ${ep?.restricted?'and welmity_admin.employee_visible(id)':''}`;else{q=`select count(*)::int as n from ${S}records where module=$1 and status<>'archived'`;params=[key]}const {rows}=await c.query(q,params);stats.push({label,value:rows[0].n,module:key})}return {stats}};
+ from welmity_admin.amity_live_enquiries where expires_at>now()`);return {counts:rows[0]};}if(m==='amity-live-enquiries')fail(410,'Open Leads Workspace.');if(m==='amity-live-activity'){if(!a.is_owner||a.must_change_password)fail(403,'Owner access required.');return listLiveActivity(c);}if(m==='amity-enterprise'){if(!a.is_owner||a.must_change_password)fail(403,'Owner access required.');return enterpriseOverview(c);}if(m==='amity-performance'){if(!a.is_owner)fail(403,'Access denied.');return listAmityPerformance(c);}if(m==='amity-conversion'){if(!canReadReport(a,m))fail(403,'Access denied.');return listAmityConversion(c);}if(m==='amity-analytics'){if(!canReadReport(a,m))fail(403,'Access denied.');return listAmityAnalytics(c);}if(m==='amity-leads'){if(!a.is_owner)fail(403,'Access denied.');return listAmityTestLeads(c);}if(m==='amity-engagement'){if(!a.is_owner)fail(403,'Access denied.');return engagementOverview(c);}if(m==='amity-languages'){if(!a.is_owner)fail(403,'Access denied.');return languageOverview(c);}if(m==='amity-knowledge'){if(!a.is_owner)fail(403,'Access denied.');return knowledgeOverview();}if(m==='amity-personality'){if(!a.is_owner)fail(403,'Access denied.');return personalityOverview(c);}if(m==='amity-control'){if(!a.is_owner)fail(403,'Access denied.');return amityOverview(c);}requirePermission(a,m);const ep=!a.is_owner&&['users','roles','dashboard','audit'].includes(m)?await employeeProjection(c):null;if(m==='portal-accounts')return listTestPortals(c);if(m==='cms')return listCms(c);if(isOperationsModule(m))return listOperations(c,a,m);if(isPricingModule(m))return listPricing(c,m);if(isDoctorModule(m))return listDoctors(c,m);if(isHospitalModule(m))return listHospitals(c,m);if(m==='dashboard'){const stats:{label:string;value:number;module:string}[]=[];for(const [key,label] of modules){if(!adminRegisterPage(a,key)||!a.is_owner&&scopedRegister(key))continue;if(key==='patient-cases')continue;if(key==='leads'){if(a.is_owner){const {rows}=await c.query("select count(*)::int as n from welmity_admin.amity_live_enquiries where expires_at>now() and status='new' and to_jsonb(amity_live_enquiries)->>'archived_at' is null");stats.push({label:'New leads',value:rows[0].n,module:key});}continue;}if(key==='directory-business'||!can(a,`${key}.read`)||['dashboard','amity-control','amity-personality','amity-sandbox','amity-knowledge','amity-languages','amity-engagement','amity-leads','amity-analytics','amity-conversion','amity-enterprise','amity-performance','amity-safety','portal-accounts','roles','audit','settings','media','seo','cms','hospital-credentials','hospital-commercial','doctor-credentials','doctor-affiliations','doctor-schedules','doctor-commercial'].includes(key))continue;let q='',params:string[]=[];if(key==='treatments')q='select count(*)::int as n from public.welmity_care_guides';else if(key==='hospitals')q='select count(*)::int as n from welmity_admin.hospital_master';else if(key==='doctors')q='select count(*)::int as n from welmity_admin.doctor_master';else if(key==='treatment-pricing')q="select count(*)::int as n from welmity_admin.treatment_pricing where status<>'archived'";else if(key==='packages')q="select count(*)::int as n from welmity_admin.service_packages where status<>'archived'";else if(isOperationsModule(key))q=`select count(*)::int as n from welmity_admin.${operationsTables[key]} where status<>'archived'`;else if(key==='users')q=`select count(*)::int as n from ${S}users where active ${ep?.restricted?'and welmity_admin.employee_visible(id)':''}`;else{q=`select count(*)::int as n from ${S}records where module=$1 and status<>'archived'`;params=[key]}const {rows}=await c.query(q,params);stats.push({label,value:rows[0].n,module:key})}return {stats}};
  if(m==='treatments')return {rows:(await c.query('select slug,name,category,icon,description,questions,sort_order,published from public.welmity_care_guides order by sort_order,slug limit 500')).rows};
  if(m==='doctors')return {rows:(await c.query('select slug,name,city,description,specialty_slugs,website,verified_at,published from public.welmity_providers where kind=$1 order by name limit 500',['doctor'])).rows};
  if(m==='users'&&ep?.restricted)return {rows:(await c.query('select x from welmity_admin.employee_cards(null) x')).rows.map(r=>r.x),roles:[]};
@@ -438,7 +452,9 @@ async function mutate(c:PoolClient,a:Actor,m:string,b:Record<string,unknown>){re
  if((m==='media'||m==='seo')&&(await c.query("select to_regclass('welmity_admin.register_policy') is not null installed")).rows[0].installed){if(Object.keys(b).some(k=>!['action','edit','module','id','title','status','detail'].includes(k)))fail(400,'Unexpected register field.');const r=await c.query('select welmity_admin.register_edit($1,$2,$3::jsonb) ok',[m,target,JSON.stringify({title,status,...Object.hasOwn(b,'detail')?{detail}:{}})]);if(!r.rows[0].ok)fail(404,'Record not found.');}
  else{const r=await c.query(`update ${S}records set title=$3,status=$4,detail=$5,updated_at=now(),updated_by=$6 where id=$1 and module=$2`,[target,m,title,status,detail,a.id]);if(!r.rowCount)fail(404,'Record not found.')}}else{target=(await c.query(`insert into ${S}records(module,title,status,detail,updated_by) values($1,$2,$3,$4,$5) returning id`,[m,title,status,detail,a.id])).rows[0].id}}
  else fail(403,'Read only module.');await log(c,a.id,action,m,target);return {ok:true}}
-export async function GET(r:NextRequest){try{
+export async function GET(r:NextRequest){
+ if(adminMaintenanceEnabled())return adminMaintenanceResponse();
+try{
  const profile=runtimeProfile();if(profile==='request')fail(403,'Scoped administration is not released.');
  if(profile!=='operations'&&profile!=='transition')fail(403,'Request service required.');
  adminOrigin();return out(await transaction(async c=>{const query=r.nextUrl.searchParams;if([...query.keys()].some(k=>k!=='module')||query.getAll('module').length>1||query.get('module')==='')fail(400,'Invalid module selector.');const m=query.get('module');const a=await actor(c,r,m?'other':'identity',m&&['dashboard','users','roles','audit'].includes(m)?'read':undefined);
@@ -447,7 +463,32 @@ export async function GET(r:NextRequest){try{
   return administrationOverview(c,a);
  }
  if(!m&&a.qa_account)return {actor:{...jsonActor(a),document_read:false,whatsapp_staff_read:false}};
- if(!m)return {actor:{...jsonActor(a),leadScope:leadScope(r,a),document_read:await delegatedNavigation(c,a),whatsapp_staff_read:await staffWhatsAppNavigation(c,a)}};if(a.must_change_password)fail(403,'Change your temporary password first.');if(m==='security-activity')return {rows:(await c.query(`select id,action,created_at,case when action like 'security_notice_%' then target else '' end as target from ${S}audit where actor_id=$1 and module='users' and action=any($2::text[]) order by created_at desc limit 100`,[a.id,["login","login_otp_success_email","login_otp_success_whatsapp","password_changed","password_recovered_email","password_recovered_whatsapp","recovery_otp_requested_email","recovery_otp_requested_whatsapp","recovery_otp_provider_accepted","recovery_otp_delivery_failed","recovery_otp_invalid","recovery_otp_attempts_exhausted","login_otp_attempts_exhausted","security_notice_prepared","security_notice_claimed","security_notice_provider_accepted","security_notice_unknown","mfa_trial_started","mfa_trial_verified","mfa_trial_exhausted","mfa_activated","mfa_deactivated","mfa_settings_invalid","mfa_challenge_started","mfa_challenge_invalid","mfa_challenge_exhausted","mfa_login_success_password","mfa_login_success_email","mfa_login_success_whatsapp","mfa_recovery_codes_generated","mfa_recovery_codes_invalid","mfa_recovery_code_used_password","mfa_recovery_code_used_email","mfa_recovery_code_used_whatsapp","mfa_contact_requested_email","mfa_contact_requested_whatsapp","mfa_contact_provider_accepted","mfa_contact_delivery_failed","mfa_contact_login_email_after_password","mfa_contact_login_whatsapp_after_password","mfa_contact_login_email_after_whatsapp","mfa_contact_login_whatsapp_after_email","session_revoked_other","session_revoked_others","device_registered","device_renamed","device_removed","device_recognized_login","device_unrecognized_login","device_registration_invalid"]])).rows};return list(c,a,m)}))}catch(e){return error(e)}}
+ if(m==='call-management'||m==='follow-up-centre'){
+  const calls=m==='call-management',all=can(a,'leads.view_all');
+  const page=(key:string)=>adminPageAllowed(a,'leads/leads-'+key);
+  const full=all&&page(calls?'all':'followups');
+  if(a.qa_account||a.must_change_password||!all&&!can(a,'leads.view_assigned')||
+   (calls?!can(a,'leads.call')||!can(a,'leads.contact')||!full&&!page('mine'):!can(a,'leads.followups')||!page('followups')))fail(403,'Overview unavailable.');
+  await c.query(`select set_config('welmity.lead_owner',$1,true)`,[a.id]);
+  const columns=calls?`count(*)::int as "phoneOpen",count(*) filter(where status='new')::int as "phoneNew"`:
+   `count(*)::int as open,count(*) filter(where followup_on<(now() at time zone 'Asia/Kolkata')::date)::int as overdue,
+    count(*) filter(where followup_on=(now() at time zone 'Asia/Kolkata')::date)::int as "dueToday",
+    count(*) filter(where followup_on>(now() at time zone 'Asia/Kolkata')::date)::int as upcoming`;
+  const counts=(await c.query(`select count(*)::int as total,${columns} from welmity_admin.amity_live_enquiries
+   where not qa_record and archived_at is null and expires_at>now() and status<>'closed' and ($1::boolean or assigned_to=$2)
+   and ${calls?"method='phone'":"(follow_at is not null or followup_on is not null)"}`,[full,a.id])).rows[0];
+  return {counts};
+ }
+ if(m&&!a.is_owner&&canReadReport(a,m)){
+  if(m==='amity-personality')return personalityOverview(c);
+  if(m==='amity-engagement')return engagementOverview(c);
+  if(m==='amity-knowledge')return {...await knowledgeOverview(),history:[]};
+  if(m==='amity-languages')return languageOverview(c);
+  if(m==='amity-performance')return {...await listAmityPerformance(c),publicControl:null};
+   if(m==='amity-analytics')return listAmityAnalytics(c);
+   if(m==='amity-conversion')return listAmityConversion(c);
+ }
+ if(!m)return {actor:{...jsonActor({...a,...await emsNavigation(c,a)}),leadScope:leadScope(r,a),document_read:await delegatedNavigation(c,a),whatsapp_staff_read:await staffWhatsAppNavigation(c,a)}};if(a.must_change_password)fail(403,'Change your temporary password first.');if(m==='security-activity')return {rows:(await c.query(`select id,action,created_at,case when action like 'security_notice_%' then target else '' end as target from ${S}audit where actor_id=$1 and module='users' and action=any($2::text[]) order by created_at desc limit 100`,[a.id,["login","login_otp_success_email","login_otp_success_whatsapp","password_changed","password_recovered_email","password_recovered_whatsapp","recovery_otp_requested_email","recovery_otp_requested_whatsapp","recovery_otp_provider_accepted","recovery_otp_delivery_failed","recovery_otp_invalid","recovery_otp_attempts_exhausted","login_otp_attempts_exhausted","security_notice_prepared","security_notice_claimed","security_notice_provider_accepted","security_notice_unknown","mfa_trial_started","mfa_trial_verified","mfa_trial_exhausted","mfa_activated","mfa_deactivated","mfa_settings_invalid","mfa_challenge_started","mfa_challenge_invalid","mfa_challenge_exhausted","mfa_login_success_password","mfa_login_success_email","mfa_login_success_whatsapp","mfa_recovery_codes_generated","mfa_recovery_codes_invalid","mfa_recovery_code_used_password","mfa_recovery_code_used_email","mfa_recovery_code_used_whatsapp","mfa_contact_requested_email","mfa_contact_requested_whatsapp","mfa_contact_provider_accepted","mfa_contact_delivery_failed","mfa_contact_login_email_after_password","mfa_contact_login_whatsapp_after_password","mfa_contact_login_email_after_whatsapp","mfa_contact_login_whatsapp_after_email","session_revoked_other","session_revoked_others","device_registered","device_renamed","device_removed","device_recognized_login","device_unrecognized_login","device_registration_invalid"]])).rows};const directory=directoryModule(m);if(!a.is_owner&&directory!==null){const access=await emsPolicy(c,a);if(!access.allows('directory-business')||!canAccessDirectory(a,directory)||directory!=='overview'&&!adminPageAllowed(a,'contact-directory/'+m))fail(403,'Directory unavailable.');return listContactDirectory(c,directory,false,'',0,access.ids('directory-business'))}if(!a.is_owner&&scopedRegister(m)){const policy=await emsPolicy(c,a);if(!policy.allows(m)||m==='directory-business')fail(403,'Register unavailable.');return policy.project(m,await list(c,a,m) as {rows:Record<string,unknown>[];roles?:Record<string,unknown>[]})}return list(c,a,m)}))}catch(e){return error(e)}}
 // Explicit version reservation; no mutation of the current document or existing Drive objects.
 async function versionUpload(r:NextRequest){
  const owner=await transaction(async c=>{const a=await actor(c,r);if(!canAccessDocuments(a)||!pilotEnabled()||!departmentEnabled()||!versionsEnabled())fail(403,'Version storage disabled or access denied.');return a.id;});
@@ -510,15 +551,208 @@ async function persistPilotUpload(r:NextRequest,owner:string,file:ReturnType<typ
  return out({id,status:ready?'ready':'uncertain'},ready?201:202);
 }
 
-export async function POST(r:NextRequest){try{
+type MailAction=Extract<CommunicationAction,`email-${string}`>;
+async function mailReady(c:PoolClient){
+ return (await c.query(`select to_regprocedure('welmity_admin.email_assignment(uuid,integer,uuid,boolean,boolean,timestamptz)') is not null
+  and to_regprocedure('welmity_admin.email_selected()') is not null and to_regprocedure('welmity_admin.email_scope(jsonb)') is not null
+  and exists(select from pg_attribute where attrelid='welmity_admin.email_preparations'::regclass and attname='trashed' and not attisdropped) ready`)).rows[0].ready===true;
+}
+async function mailScope(c:PoolClient,id:string){
+ const ready=await mailReady(c);
+ const saved=ready?(await c.query('select coalesce(welmity_admin.email_selected(),welmity_admin.email_assignment($1::uuid)) v',[id])).rows[0].v:null;
+ const active=saved?.mailbox&&(!saved.expires_at||Date.parse(saved.expires_at)>Date.now());
+ return {ready,readId:active&&saved.read===true?saved.mailbox:null,sendId:active&&saved.send===true?saved.mailbox:null,shared:saved?.shared===true,revision:saved?.revision??0};
+}
+async function mailDesk(c:PoolClient,r:NextRequest,b:Record<string,unknown>){
+ const a=await actor(c,r);
+ if(a.qa_account||a.must_change_password)fail(403,'Access denied.');
+ const op=b.op;
+ if(['choices','choose','pair','business','workspace'].includes(String(op))){
+  if(!a.is_owner&&(!['choices','choose'].includes(String(op))||!communicationKeys.some(k=>k.startsWith('email-')&&permitsCommunication(a,k))))fail(403,'Mailbox permission required.');
+  if(!await mailReady(c))fail(503,'Mailbox authority unavailable.');
+  return out((await c.query('select welmity_admin.email_scope($1::jsonb) v',[JSON.stringify(b)])).rows[0].v);
+ }
+ if(op==='assignments'||op==='assign'){
+  if(!permitsCommunication(a,op==='assign'?'email-accounts.assign':'email-accounts.assignments'))fail(403,'Assignment permission required.');
+  if(!await mailReady(c))fail(503,'Mailbox assignment proposal not installed.');
+  if(op==='assign'){
+   if(typeof b.employee!=='string'||typeof b.read!=='boolean'||typeof b.send!=='boolean'||!Number.isSafeInteger(b.revision)||!((b.read||b.send)?typeof b.mailbox==='string':b.mailbox===null)||(b.expiresAt!==null&&b.expiresAt!==undefined&&(typeof b.expiresAt!=='string'||!Number.isFinite(Date.parse(b.expiresAt)))))fail(400,'Invalid assignment.');
+   await c.query('select welmity_admin.email_assignment($1,$2,$3,$4,$5,$6)',[b.employee,b.revision,b.mailbox,b.read,b.send,b.expiresAt??null]);
+   return out({ok:true});
+  }
+  const rows=(await c.query(`select u.id,u.email,u.display_name,u.active and not u.must_change_password eligible,m.id mailbox,welmity_admin.email_assignment(u.id) saved from welmity_admin.users u join welmity_admin.roles r on r.id=u.role_id left join welmity_admin.email_mailboxes m on m.active and m.address=u.email and u.active and not u.must_change_password where not r.is_owner and not u.qa_account and u.id<>$1 and ($2::boolean or not (r.permissions && array['email-accounts.assign','email-accounts.assign_shared','users.write','roles.write']) and not exists(select from welmity_admin.staff_permission_terms t where t.user_id=u.id and t.effect='grant' and t.permission in ('email-accounts.assign','email-accounts.assign_shared','users.write','roles.write') and t.ends_at>statement_timestamp())) order by u.display_name,u.id`,[a.id,a.is_owner])).rows;
+  await log(c,a.id,'email_assignments_view','email',a.id);
+   return out({rows:rows.filter(x=>!x.saved?.restricted).map(({saved,eligible,...u})=>({...u,choices:eligible?saved?.choices??[]:[],selected:saved?.mailbox??u.mailbox,revision:saved?.revision??0,expiresAt:saved?.expires_at??null,read:eligible&&saved?.read===true,send:eligible&&saved?.send===true}))});
+ }
+ const requireKey=(k:MailAction)=>{if(!permitsCommunication(a,k))fail(403,'Mail permission required.');};
+ if(op==='reports'){
+  requireKey('email-delivery.reports');
+  return out({rows:(await c.query(`select action,count(*)::int n from welmity_admin.audit where actor_id=$1 and module='email' and action in ('zoho_send_accepted','zoho_send_unknown','zoho_send_not_submitted') and created_at>=now()-interval '30 days' group by action`,[a.id])).rows});
+ }
+ await c.query('select pg_advisory_xact_lock(784392635)');
+ const {readId,ready,shared}=await mailScope(c,a.id);
+ const m=(await c.query('select id,address,label,signature,active,revision from welmity_admin.email_mailboxes where id=$1 and (address=$2 or $3::boolean) and active for share',[readId,a.email,shared])).rows[0];
+ if(!m||a.is_owner)fail(403,'Active assigned mailbox required.');
+ const done=async(id:string)=>{await log(c,a.id,'email_'+op,'email',id);return out({ok:true});};
+ if(op==='accounts'||op==='signature'||op==='label'){
+  requireKey('email-accounts.view');if(op==='accounts')return out({account:m,mailbox:m.id});
+  if(b.mailbox!==m.id)fail(409,'Mailbox changed.');
+  requireKey(op==='label'?'email-accounts.label':'email-accounts.signature');
+  const account=validateEmailAccount({...m,[op]:b.value,revision:b.revision});
+  if(!account||account.revision===null||!await saveEmailAccount(c,{...m,revision:account.revision,[op]:account[op]}))fail(409,'Invalid or stale mailbox.');
+  return done(m.id);
+ }
+ if(!ready)fail(503,'Draft folders not installed.');
+ if(op==='drafts'||op==='archive'||op==='trash'){
+  requireKey(op==='drafts'?'email-drafts.view':op==='archive'?'email-archive.view':'email-trash.view');
+  const q=typeof b.search==='string'?b.search.trim().slice(0,120):'';if(q)requireKey('email-drafts.search');
+  const rows=(await c.query(`select id,revision,subject,body,recipient,expires_at from welmity_admin.email_preparations where mailbox_id=$1 and kind='draft' and state=$2 and trashed=$3 and expires_at>now() and strpos(lower(subject||' '||recipient),lower($4))>0 order by updated_at desc limit 500`,[m.id,op==='drafts'?'draft':'archived',op==='trash',q])).rows;
+  await log(c,a.id,'email_'+op+'_view','email',m.id);return out({rows,mailbox:m.id});
+ }
+ if(b.mailbox!==m.id)fail(403,'Mailbox changed.');
+ if(op==='save'){
+  const d=validateEmailDraft({kind:'draft',id:b.id,revision:b.revision,mailboxId:m.id,subject:b.subject,recipient:b.recipient,body:b.body,state:'draft',starred:false,plannedAt:null});
+  if(!d)fail(400,'Invalid draft.');requireKey(d.revision===null?'email-drafts.create':'email-drafts.edit');
+  if(d.revision!==null){const row=(await c.query(`select starred from welmity_admin.email_preparations where id=$1 and mailbox_id=$2 and state='draft' and revision=$3 and kind='draft' for update`,[d.id,m.id,d.revision])).rows[0];if(!row)fail(409,'Draft changed.');d.starred=row.starred;}
+  if(!await saveEmailItem(c,d,false))fail(409,'Draft not saved.');return done(d.id);
+ }
+ if(typeof b.id!=='string'||!Number.isSafeInteger(b.revision))fail(400,'Invalid record.');
+ if(op!=='archiveDraft'&&op!=='trashDraft'&&op!=='restoreArchive'&&op!=='restoreTrash')fail(400,'Invalid action.');
+ requireKey(op==='archiveDraft'?'email-drafts.archive':op==='trashDraft'?'email-drafts.trash':op==='restoreArchive'?'email-archive.restore':'email-trash.restore');
+ const restore=op.startsWith('restore');
+ if(!(await c.query(`update welmity_admin.email_preparations set revision=revision+1,updated_at=now(),state=$4,trashed=$5,expires_at=least(expires_at,now()+interval '7 days') where id=$1 and revision=$2 and mailbox_id=$3 and kind='draft' and expires_at>now() and state=$6 and trashed=$7`,[b.id,b.revision,m.id,restore?'draft':'archived',op==='trashDraft',restore?'archived':'draft',op==='restoreTrash'])).rowCount)fail(409,'Draft unavailable.');return done(b.id);
+}
+async function assignedMail(c:PoolClient,r:NextRequest,key:MailAction,expected?:{actorId:string;id:string;address:string}){
+ const a=await actor(c,r),sending=key==='email-compose.send'||key==='email-inbox.reply';
+ if(a.is_owner||!permitsCommunication(a,key)||expected&&a.id!==expected.actorId)fail(403,'Mail access changed.');
+ const {readId,sendId,revision,shared}=await mailScope(c,a.id);
+ const id=sending?sendId:readId;
+ if(!id||expected&&expected.id!==id||key==='email-inbox.reply'&&(readId!==id||!zohoReadEnabled()))fail(403,'Mailbox not assigned.');
+ const m=(await c.query<{id:string;address:string;label:string}>('select id,address,label from welmity_admin.email_mailboxes where active and id=$1 and (address=$2 or $3::boolean)',[id,a.email,shared])).rows[0];
+ if(key==='email-inbox.reply'&&(!m||!zohoReadConfig().has(m.address)))fail(403,'Inbox not available.');
+ const credential=m&&(sending?zohoSendConfig():zohoReadConfig()).get(m.address);
+ if(!m||!credential||expected&&expected.address!==m.address)fail(403,'Mailbox unavailable.');
+ return {...m,actorId:a.id,credential,revision,attach:permitsCommunication(a,'email-compose.attach')};
+}
+
+// Use the existing gateway, rate limiter, send reservation namespace and audit outcomes.
+async function employeeMail(r:NextRequest,b:Record<string,unknown>){
+ if(b.action==='zoho-attachment-list'||b.action==='zoho-attachment-download'){
+  const q=validateAttachmentQuery(b.query),list=b.action==='zoho-attachment-list';
+  if(!q||list!==(q.attachmentId===null)||!zohoAttachmentsEnabled())fail(403,'Attachment unavailable.');
+  const check=async(c:PoolClient)=>{
+   const m=await assignedMail(c,r,`email-${q.folder}.${list?'attachments':'download'}`);
+   if(m.id!==q.mailboxId||!zohoAttachmentsEnabled())fail(403,'Access changed.');return m;
+  };
+  const m=await transaction(check),authorize=async(c:PoolClient)=>{const current=await check(c);if(current.actorId!==m.actorId||current.revision!==m.revision)fail(403,'Access changed.');};
+  const gateway=zohoProviderGateway(r,m,true,false,authorize,'read');
+  const result=await readZohoAttachment(m.address,m.credential,q,gateway.request);
+  await transaction(async c=>{await authorize(c);await log(c,m.actorId,list?'email_attachment_list':'email_attachment_download','email',m.id);});
+  if(result.kind==='list')return out({rows:result.rows});
+  return new NextResponse(new Uint8Array(result.bytes),{headers:{'Cache-Control':'private, no-store','Content-Disposition':'attachment','Content-Type':'application/octet-stream','X-Content-Type-Options':'nosniff','X-Welmity-Attachment-Mime':result.verifiedMime??'application/octet-stream'}});
+ }
+ const send=b.action==='zoho-send-mail',read=b.action==='zoho-read-mail';
+ const d=send?validateZohoSend(b.message):null,q=read?validateZohoRead(b.query):null;
+ if(d)d.id=d.id.toLowerCase();
+ const sending=send||b.action==='zoho-send-status',folder=q?.folder??b.folder;
+ const files=b.localAttachments===undefined?[]:validateLocalMailFiles(b.localAttachments);
+ const source=b.forward===undefined?null:validateAttachmentQuery(b.forward);
+ if(!files||files.length&&(!d||d.replyId)||b.forward!==undefined&&(!source||!d||d.replyId||source.attachmentId!==null||source.mailboxId!==d.mailboxId)||send&&(!d||Object.keys(b).some(k=>!['action','message','localAttachments','forward'].includes(k)))||read&&(!q||Object.keys(b).length!==2)||!sending&&folder!=='inbox'&&folder!=='sent')fail(400,'Invalid mail operation.');
+ const key:MailAction=sending?(d?.replyId?'email-inbox.reply':'email-compose.send'):folder==='sent'?'email-sent.view':'email-inbox.view';
+ const check=async(c:PoolClient)=>{
+  const m=await assignedMail(c,r,key);
+  if(files.length&&(!m.attach||!zohoLocalAttachmentsEnabled()))fail(403,'Local attachments disabled.');
+  if(source){
+   if(!permitsCommunication(await actor(c,r),'email-compose.forward')||!zohoReadEnabled())fail(403,'Forward unavailable.');
+   await assignedMail(c,r,`email-${source.folder}.view`,m);
+  }
+  return m;
+ };
+ const reservation=await transaction(async c=>{
+  const m=await check(c);
+  if((d||q)&&(d??q)?.mailboxId!==m.id)fail(403,'Mailbox unavailable.');
+  if(d){
+   if(!zohoSendEnabled())fail(403,'Sending disabled.');
+   await c.query('select pg_advisory_xact_lock(784392638)');
+   if((await c.query(`select 1 from welmity_admin.audit where module='email' and lower(target)=$1 and action in ('zoho_send_reserved','zoho_send_accepted','zoho_send_unknown','zoho_send_not_submitted') limit 1`,[d.id])).rowCount)fail(409,'Already reserved. Verify delivery before retrying.');
+   await log(c,m.actorId,'zoho_send_reserved','email',d.id);
+  }else if(q){
+   if(!zohoReadEnabled())fail(403,'Reading disabled.');
+   await log(c,m.actorId,'zoho_read_reserved','email',m.id);
+  }
+  return m;
+ });
+ const {actorId,id,address,label}=reservation,mailboxes=[{id,address,label}];
+ if(!d&&!q){
+  if(sending)return out({enabled:zohoSendEnabled(),mailboxes,outgoingAttachments:false,localAttachments:reservation.attach&&zohoLocalAttachmentsEnabled(),composerLibrary:false});
+  const used=await transaction(async c=>(await c.query(`select count(*)::int n from welmity_admin.audit where module='email' and action='zoho_api_attempt' and created_at>=now()-interval '60 seconds'`)).rows[0].n);
+  return out({enabled:zohoReadEnabled(),mailboxes,used,limit:30,cacheScope:sha(JSON.stringify([key,actorId,id,address,reservation.revision,r.cookies.get(cookieName)?.value,reservation.credential]))});
+ }
+ const authorize=async(c:PoolClient)=>{const m=await check(c);if(m.actorId!==actorId||m.address!==address||m.id!==id||m.revision!==reservation.revision)fail(403,'Access changed.');};
+ const gateway=zohoProviderGateway(r,reservation,!sending,sending,authorize,sending?'send':'read');
+ if(d){
+  let verified=true;
+  if(d.replyId||source){
+   const readCredential=zohoReadConfig().get(address);
+   const inbox=zohoProviderGateway(r,reservation,true,false,authorize,'read');
+   const original=readCredential&&await readZohoMailbox(address,readCredential,{mailboxId:id,folder:source?.folder??'inbox',filter:'all',threadId:null,start:1,messageId:source?.messageId??d.replyId},inbox.request,false,true);
+   verified=original?.ok===true&&original.kind==='message';
+  }
+  const result=verified?await sendZohoMail(address,reservation.credential,d,gateway.request,files,true):'not_submitted';
+  await transaction(c=>log(c,actorId,'zoho_send_'+result,'email',d.id));
+  await transaction(authorize);
+  return out({result,duplicate:false,rateNotice:gateway.state.message});
+ }
+ if(!q)fail(400,'Invalid mail request.');
+ const result=await readZohoMailbox(address,reservation.credential,q,gateway.request,false,true);
+ await transaction(async c=>{await authorize(c);if(!zohoReadEnabled())fail(403,'Reading disabled.');await log(c,actorId,result.ok?'zoho_read_ok':'zoho_read_failed','email',id);});
+ if(!result.ok)fail(gateway.state.message?429:502,gateway.state.message||'Mailbox unavailable.');
+ return out({...result,rateNotice:gateway.state.message});
+}
+export async function POST(r:NextRequest){
+ if(adminMaintenanceEnabled())return adminMaintenanceResponse();
+try{
  const profile=runtimeProfile();if(profile==='request')fail(403,'Scoped administration is not released.');
  if(profile==='worker'||profile==='auth'&&r.nextUrl.search)fail(403,'Operation unavailable in this service.');
- if(r.headers.get('origin')!==adminOrigin().origin)fail(403,'Invalid request origin.');const selectors=[...r.nextUrl.searchParams];if(selectors.length&&(selectors.length!==1||selectors[0][1]!=='1'||!['document-upload','document-version-upload','document-delegated-upload','document-delegated-version-upload','document-delegated-subfolder-upload'].includes(selectors[0][0])))fail(400,'Invalid upload selector.');if(selectors.length)bindDocumentOperation(r,selectors[0][0]);if(r.nextUrl.searchParams.get('document-delegated-version-upload')==='1')return await delegatedVersionUpload(r);if(r.nextUrl.searchParams.get('document-version-upload')==='1')return await versionUpload(r);if(r.nextUrl.searchParams.get('document-delegated-subfolder-upload')==='1')return await delegatedSubfolderUpload(r);if(r.nextUrl.searchParams.get('document-delegated-upload')==='1')return await delegatedPilotUpload(r);if(r.nextUrl.searchParams.get('document-upload')==='1')return await pilotUpload(r);if(!r.headers.get('content-type')?.startsWith('application/json'))fail(415,'JSON required.');const raw=await r.text();if(raw.length>20000)fail(413,'Request too large.');let b:Record<string,unknown>;try{const v:unknown=JSON.parse(raw);if(!v||typeof v!=='object'||Array.isArray(v))throw Error();b=v as Record<string,unknown>}catch{fail(400,'Invalid request.')}
+ if(r.headers.get('origin')!==adminOrigin().origin)fail(403,'Invalid request origin.');const selectors=[...r.nextUrl.searchParams];if(selectors.length&&(selectors.length!==1||selectors[0][1]!=='1'||!['document-upload','document-version-upload','document-delegated-upload','document-delegated-version-upload','document-delegated-subfolder-upload'].includes(selectors[0][0])))fail(400,'Invalid upload selector.');if(selectors.length)bindDocumentOperation(r,selectors[0][0]);if(r.nextUrl.searchParams.get('document-delegated-version-upload')==='1')return await delegatedVersionUpload(r);if(r.nextUrl.searchParams.get('document-delegated-upload')==='1')return await delegatedPilotUpload(r);if(r.nextUrl.searchParams.get('document-version-upload')==='1')return await versionUpload(r);if(r.nextUrl.searchParams.get('document-delegated-subfolder-upload')==='1')return await delegatedSubfolderUpload(r);if(r.nextUrl.searchParams.get('document-upload')==='1')return await pilotUpload(r);if(!r.headers.get('content-type')?.startsWith('application/json'))fail(415,'JSON required.');const raw=await r.text();if(raw.length>4300000)fail(413,'Request too large.');let b:Record<string,unknown>;try{const v:unknown=JSON.parse(raw);if(!v||typeof v!=='object'||Array.isArray(v))throw Error();b=v as Record<string,unknown>}catch{fail(400,'Invalid request.')}
+ if(raw.length>20000&&(b.action!=='zoho-send-mail'||!zohoLocalAttachmentsEnabled()||!Array.isArray(b.localAttachments)||JSON.stringify({...b,localAttachments:null}).length>20000))fail(413,'Request too large.');
+ if(b.action==='zoho-attachment-download'||b.action==='zoho-send-mail'&&b.localAttachments)sensitiveTransfers.add(r);
  const authAction=['login','password','logout'].includes(String(b.action));
+ if(b.action==='leads'&&(b.op==='export'||b.export===true))sensitiveTransfers.add(r);
  if(deferredAction(b.action))fail(403,'Operation not available in this release.');
  if(['staff-profile','staff-rename','staff-revoke-sessions','organization'].includes(String(b.action)))ownerOnlyStaffRequests.add(r);
  if(profile==='auth'&&!authAction||profile==='operations'&&authAction)fail(403,'Operation unavailable in this service.');
- bindDocumentOperation(r,b.action,b.operation);
+  bindDocumentOperation(r,b.action,b.operation);
+  if(b.action==='ems-access')return out(await transaction(async c=>{await lock(c);return emsAdmin(c,await actor(c,r,'other','write'),b,fail)}));
+  if(b.action==='drive-access')return out(await transaction(async c=>{
+   const a=await actor(c,r);if(a.qa_account||!canAccessDocuments(a))fail(403,'Owner access required.');
+   try{return await administerDrive(c,b,fail)}catch(e){
+    const code=(e as {code?:string}).code;
+    if(code==='42501'||code==='P0002')fail(403,'Sign in again and verify resource eligibility.');
+    if(code==='40001'||code==='23505'||code==='40P01')fail(409,'Access changed. Refresh and review.');
+    if(code==='42883'||code==='42P01'||code==='42703')fail(503,'Document access controls unavailable.');
+    throw e;
+   }
+  }));
+  if(b.action==='business-admin'){
+   const result=await transaction(c=>businessAdmin(c,r,b));
+   if(!('dispatch' in result)||!result.dispatch)return out(result);
+   const {address,secret,expires,id}=result.dispatch;
+   let accepted=false;
+   try{
+    await sendStaffInvitation(address,`${adminOrigin().origin}/admin/invitation#${secret}`,expires);
+    accepted=true;
+   }catch{/* Provider errors can contain secrets. Never log or retry them. */}
+   const settled=await transaction(async c=>(await c.query('select welmity_admin.staff_invitation_delivery($1,$2,$3) ok',[id,sha(secret),accepted])).rows[0]?.ok);
+   if(!settled)fail(409,'Invitation changed. Refresh before reissuing.');
+   return out({ok:true,invited:true,id,expires_at:expires,delivery:accepted?'accepted':'failed'},accepted?200:202);
+  }
+  if(b.action==='email-desk')return await transaction(c=>mailDesk(c,r,b));
+  if(typeof b.action==='string'&&['zoho-read-status','zoho-read-mail','zoho-send-status','zoho-send-mail','zoho-attachment-list','zoho-attachment-download'].includes(b.action)){
+  const owner=await transaction(async c=>(await actor(c,r)).is_owner);
+  if(!owner)return await employeeMail(r,b);
+  if(b.action==='zoho-read-status'&&(b.folder==='inbox'||b.folder==='sent'))delete b.folder;
+ }
  if(b.action==='campaign-plan'&&b.op==='export'||['drive-delegated-download','drive-delegated-version-download','drive-delegated-incoming-download'].includes(String(b.action)))sensitiveTransfers.add(r);
  if(b.action==='organization-read')return out(await transaction(async c=>{
   const a=await actor(c,r);
@@ -601,7 +835,7 @@ export async function POST(r:NextRequest){try{
   await checkRegisterDelegation(c,['create','role_edit'].includes(op)?null:uuid(b.id),op==='assign'?[role,uuid(b.destination)]:[role],fail);
   if(!adminEdit&&await layerReady(c)){const ids=[role,...op==='assign'?[uuid(b.destination)]:[]];for(const rid of ids)if(!(await c.query('select welmity_admin.layer_delegation_clear($1,$2) ok',[['create','role_edit'].includes(op)?null:uuid(b.id),rid])).rows[0].ok)fail(403,'Layered access requires owner review.');}
   const ceiling=async(rid:string)=>{const row=(await c.query('select welmity_admin.staff_limit_check($1,$2) who',[rid,op])).rows[0];if(row.who!==a.id)fail(403,'Target outside delegation ceiling.');};await ceiling(role);
-  if(op==='create'){const ph=await hashPassword(password(b.password));const row=(await c.query("insert into welmity_admin.users(display_name,email,role_id,active,password_hash,must_change_password,inactive_reason) values($1,$2,$3,false,$4,true,'invited') returning id",[str(b.name,100),email(b.email),role,ph])).rows[0];await log(c,a.id,'delegated_invitation','users',row.id);return {values:{id:row.id}};}
+   if(op==='create')fail(403,'Use reviewed staff invitations.');
   if(op==='role_edit'){
    if(!a.permissions.includes('roles.read'))fail(403,'Role directory required.');
    const old:string[]=(await c.query('select permissions from welmity_admin.roles where id=$1 and not is_owner for update',[role])).rows[0].permissions;
@@ -771,14 +1005,19 @@ export async function POST(r:NextRequest){try{
   const page=rows.slice(0,100);const history=(await c.query("select action,target,created_at from welmity_admin.audit where module='document-management' and action in ('drive_retention_rule_set','drive_retention_rule_remove','drive_retention_hold_place','drive_retention_hold_release') order by created_at desc limit 30")).rows;
   await again();return {mode:'review-only',revision:row.revision,departments,state,rows:page.map(d=>({...d,...retentionReview(state,d,now,true)})),nextCursor:rows.length>100?page.at(-1)?.id??null:null,history,checkedAt:now.toISOString()};
  }));
- if(b.action==='directory-query')return out(await transaction(async c=>{const a=await actor(c,r);const p=validateDirectoryQuery(b.query);if(!p||Object.keys(b).length!==2)fail(400,'Invalid directory query.');if(!canAccessDirectory(a,p.scope)){
-  if(p.scope==='business'&&canBrowseBusinessLabels(a))return businessLabels(c,p.query,p.offset);
+ if(b.action==='directory-query')return out(await transaction(async c=>{const a=await actor(c,r);const p=validateDirectoryQuery(b.query);if(!p||Object.keys(b).length!==2)fail(400,'Invalid directory query.');const access=await emsPolicy(c,a);if(p.scope!=='overview'&&!adminPageAllowed(a,'contact-directory/'+String((b.query as Record<string,unknown>).module)))fail(403,'Directory page unavailable.');if(!canAccessDirectory(a,p.scope)){
+  if(p.scope==='business'&&canBrowseBusinessLabels(a))return businessLabels(c,p.query,p.offset,access.ids('directory-business'));
   fail(403,'Directory access required.');
- }if(a.is_owner&&!a.must_change_password)await c.query(`select set_config('welmity.lead_owner',$1,true)`,[a.id]);return listContactDirectory(c,p.scope,a.is_owner,p.query,p.offset);}));
- if(b.action==='directory-history')return out(await transaction(async c=>{const a=await actor(c,r);if(!canAccessDirectory(a,'business'))fail(403,'Directory access required.');if(!validId(b.id)||Object.keys(b).length!==2)fail(400,'Invalid contact reference.');return {rows:await businessContactHistory(c,b.id)};}));
- if(b.action==='directory-save')return out(await transaction(async c=>{const a=await actor(c,r);if(!canWriteDirectory(a))fail(403,'Directory write access required.');const p=validateDirectoryDraft(b.contact);if(!p||Object.keys(b).length!==2)fail(400,'Invalid contact or permission details.');if(!await saveBusinessContact(c,p))fail(409,'Contact changed, expired, archived or already exists. Refresh.');await log(c,a.id,p.revision===null?'directory_created':'directory_updated','directory-business',p.id);return {ok:true};}));
- if(b.action==='directory-archive'||b.action==='directory-erase')return out(await transaction(async c=>{const a=await actor(c,r);if(!canWriteDirectory(a))fail(403,'Directory write access required.');if(b.action==='directory-erase'&&!a.is_owner)fail(403,'Only the owner can erase contacts.');const p=validateDirectoryRef(b.contact);if(!p||Object.keys(b).length!==2)fail(400,'Invalid contact reference.');const erased=b.action==='directory-erase';const ok=erased?await eraseBusinessContact(c,p.id,p.revision):await archiveBusinessContact(c,p.id,p.revision);if(!ok)fail(409,'Contact changed or missing. Refresh.');await log(c,a.id,erased?'directory_erased':'directory_archived','directory-business',p.id);return {ok:true};}));
- if(b.action==='directory-purge')return out(await transaction(async c=>{const a=await actor(c,r);if(!a.is_owner||a.must_change_password)fail(403,'Owner access required.');if(Object.keys(b).length!==1)fail(400,'Invalid purge request.');const removed=await purgeBusinessContacts(c);await log(c,a.id,'directory_expired_purged','directory-business',String(removed));return {ok:true,removed};}));
+ }if(a.is_owner&&!a.must_change_password)await c.query(`select set_config('welmity.lead_owner',$1,true)`,[a.id]);if(!access.allows('directory-business'))fail(403,'Contact scope required.');return listContactDirectory(c,p.scope,a.is_owner,p.query,p.offset,access.ids('directory-business'));}));
+ if(b.action==='directory-history')return out(await transaction(async c=>{const a=await actor(c,r);if(!canAccessDirectory(a,'business'))fail(403,'Directory access required.');if(!validId(b.id)||Object.keys(b).length!==2)fail(400,'Invalid contact reference.');if(!(await emsPolicy(c,a)).allows('directory-business','history',b.id))fail(403,'History unavailable.');return {rows:await businessContactHistory(c,b.id)};}));
+ if(b.action==='directory-save')return out(await transaction(async c=>{const a=await actor(c,r);if(!canWriteDirectory(a))fail(403,'Directory write access required.');const p=validateDirectoryDraft(b.contact);if(!p||Object.keys(b).length!==2)fail(400,'Invalid contact or permission details.');const access=await emsPolicy(c,a);if(p.revision===null?access.ids('directory-business')!==null||!access.allows('directory-business','create'):!access.allows('directory-business','edit',p.id))fail(403,'Contact outside scope.');if(!await saveBusinessContact(c,p))fail(409,'Contact changed, expired, archived or already exists. Refresh.');await log(c,a.id,p.revision===null?'directory_created':'directory_updated','directory-business',p.id);return {ok:true};}));
+ if(b.action==='directory-archive'||b.action==='directory-erase'||b.action==='directory-purge')return out(await transaction(async c=>{
+  const a=await actor(c,r),purge=b.action==='directory-purge',erase=b.action==='directory-erase';
+  if(!canAccessDirectory(a,'business')||a.qa_account||!adminPageAllowed(a,'contact-directory/directory-business')||(!purge&&!canWriteDirectory(a))||erase&&!can(a,'directory-business.erase')||purge&&!can(a,'directory-business.purge'))fail(403,'Directory operation denied.');
+  const access=await emsPolicy(c,a);if(purge){if(access.ids('directory-business')!==null||!access.allows('directory-business','purge'))fail(403,'Full purge scope required.');if(Object.keys(b).length!==1)fail(400,'Invalid purge request.');const removed=await purgeBusinessContacts(c);await log(c,a.id,'directory_expired_purged','directory-business',String(removed));return {ok:true,removed};}
+  const p=validateDirectoryRef(b.contact);if(!p||Object.keys(b).length!==2)fail(400,'Invalid contact reference.');
+  if(!access.allows('directory-business',erase?'erase':'archive',p.id))fail(403,'Contact outside scope.');const ok=erase?await eraseBusinessContact(c,p.id,p.revision):await archiveBusinessContact(c,p.id,p.revision);if(!ok)fail(409,'Contact changed or missing. Refresh.');await log(c,a.id,erase?'directory_erased':'directory_archived','directory-business',p.id);return {ok:true};
+ }));
  if(b.action==='drive-delegated-subfolder-transfer-list')return await subfolderTransferList(r,b);
  if(b.action==='drive-delegated-subfolder-move'||b.action==='drive-delegated-subfolder-copy')return await delegatedSubfolderTransfer(r,b);
  if(b.action==='drive-delegated-subfolder-write-list'){if(Object.keys(b).length!==1)fail(400,'Invalid request.');return await delegatedSubfolderWriteList(r);}
@@ -857,7 +1096,7 @@ export async function POST(r:NextRequest){try{
   const row=(await c.query('select rules,revision,updated_at from welmity_admin.drive_policy_plan where singleton=true')).rows[0];if(!row)fail(503,'Policy plan unavailable.');return {mode:'planning-only',liveRead,liveLifecycle,liveWrite,liveTransfer,liveVersions,liveEmail,departments,roles,users,...row};
  }));
  // G9B.3B: inbox attachment workflow. No legacy mail read permissions are relaxed.
- if(b.action==='drive-delegated-incoming-scope')return out(await transaction(async c=>{if(Object.keys(b).length!==1)fail(400,'Invalid request.');const a=await actor(c,r),scope=await delegatedIncomingScope(c,a);if(!scope)fail(403,'Incoming mailbox unavailable.');return scope;}));
+ if(b.action==='drive-delegated-incoming-scope')return out(await transaction(async c=>{if(Object.keys(b).length!==1)fail(400,'Invalid request.');const a=await actor(c,r),scope=await delegatedIncomingScope(c,a);if(!scope)fail(403,'Incoming mailbox unavailable.');return {...scope,folders:scope.folders.filter(f=>rootAccess(a,f.id))};}));
  if(b.action==='drive-delegated-incoming-messages'||b.action==='drive-delegated-incoming-list'||b.action==='drive-delegated-incoming-download'||b.action==='drive-delegated-incoming-save'){
   const messages=b.action==='drive-delegated-incoming-messages',list=b.action==='drive-delegated-incoming-list',save=b.action==='drive-delegated-incoming-save';
   if(Object.keys(b).sort().join(',')!==(save?'action,destination,policyRevision,query':'action,policyRevision,query')||typeof b.policyRevision!=='number'||!Number.isSafeInteger(b.policyRevision)||b.policyRevision<0)fail(400,'Invalid incoming request.');
@@ -939,7 +1178,7 @@ export async function POST(r:NextRequest){try{
  }
  // G9B.2C1: root-only transfers, independent policy confirmation and durable copy reservation.
  if(b.action==='drive-delegated-transfer-scope')return out(await transaction(async c=>{
-  if(Object.keys(b).length!==1)fail(400,'Invalid request.');const a=await actor(c,r);const scope=await delegatedDocumentTransferScope(c,a);if(!scope)fail(403,'Document transfer access denied.');return scope;
+  if(Object.keys(b).length!==1)fail(400,'Invalid request.');const a=await actor(c,r);const scope=await delegatedDocumentTransferScope(c,a);if(!scope)fail(403,'Document transfer access denied.');return {...scope,folders:scope.folders.map(f=>({...f,upload:f.upload&&rootAccess(a,f.id)}))};
  }));
  if(b.action==='drive-delegated-move'||b.action==='drive-delegated-copy'){
   const q=delegatedTransferRequest(b);if(!q)fail(400,'Invalid or unconfirmed transfer.');
@@ -988,7 +1227,7 @@ export async function POST(r:NextRequest){try{
  }
  // G9B.2B: separate staff upload capability and metadata-only rename routes.
  if(b.action==='drive-delegated-write-scope')return out(await transaction(async c=>{
-  if(Object.keys(b).length!==1)fail(400,'Invalid request.');const a=await actor(c,r);const scope=await delegatedDocumentWriteScope(c,a);if(!scope)fail(403,'Document modification access denied.');return scope;
+  if(Object.keys(b).length!==1)fail(400,'Invalid request.');const a=await actor(c,r);const scope=await delegatedDocumentWriteScope(c,a);if(!scope)fail(403,'Document modification access denied.');return {...scope,folders:scope.folders.map(f=>({...f,upload:f.upload&&rootAccess(a,f.id)&&driveCan(a,'upload'),rename:f.rename&&driveCan(a,'rename')}))};
  }));
  if(b.action==='drive-delegated-rename'){
   const q=delegatedRenameRequest(b);if(!q)fail(400,'Invalid or unconfirmed rename.');
@@ -1043,8 +1282,8 @@ export async function POST(r:NextRequest){try{
   const clause=q.view==='favorites'?'and p.starred_at is not null order by p.starred_at desc,d.id':q.view==='recent'?'and p.last_accessed_at is not null order by p.last_accessed_at desc,d.id':q.view==='frequent'?'and p.access_count>0 order by p.access_count desc,p.last_accessed_at desc,d.id':'order by d.updated_at desc,d.id';
   const rows=(await c.query(`select ${fields} from welmity_admin.drive_document_registry d left join welmity_admin.drive_document_preferences p on p.document_id=d.id and p.user_id=$1 where d.status='ready' and d.folder_id=any($2::text[]) and ($3='' or strpos(lower(d.name),lower($3))>0 or strpos(lower(coalesce(d.subfolder_name,'')),lower($3))>0) ${clause} limit 201`,[a.id,allowed,q.query])).rows;
   const counts=(await c.query("select folder_id,count(*)::int as count,coalesce(sum(size_bytes),0)::text as bytes from welmity_admin.drive_document_registry where status='ready' and folder_id=any($1::text[]) group by folder_id",[allowed])).rows;
-  const again=await actor(c,r);const fresh=await delegatedDocumentScope(c,again);if(again.id!==a.id||!fresh||!sameReadScope(scope,fresh))fail(403,'Access changed. Refresh the document list.');
-  return {revision:scope.revision,scopeKey:sha(JSON.stringify([a.id,a.role_id,r.cookies.get(cookieName)?.value,scope.revision])),incomingEnabled:process.env.WELMITY_GDRIVE_DELEGATED_INCOMING_ENABLED==='true',emailEnabled:process.env.WELMITY_GDRIVE_DELEGATED_EMAIL_ENABLED==='true',lifecycleEnabled:process.env.WELMITY_GDRIVE_DELEGATED_LIFECYCLE_ENABLED==='true',subfolderWriteEnabled:process.env.WELMITY_GDRIVE_DELEGATED_SUBFOLDER_WRITE_ENABLED==='true'&&process.env.WELMITY_GDRIVE_ORGANIZATION_ENABLED==='true'&&process.env.WELMITY_GDRIVE_DELEGATED_WRITE_ENABLED==='true',writeEnabled:process.env.WELMITY_GDRIVE_DELEGATED_WRITE_ENABLED==='true',subfolderTransferEnabled:process.env.WELMITY_GDRIVE_DELEGATED_SUBFOLDER_TRANSFER_ENABLED==='true'&&process.env.WELMITY_GDRIVE_ORGANIZATION_ENABLED==='true'&&process.env.WELMITY_GDRIVE_DELEGATED_TRANSFER_ENABLED==='true',transferEnabled:process.env.WELMITY_GDRIVE_DELEGATED_TRANSFER_ENABLED==='true',versionEnabled:process.env.WELMITY_GDRIVE_DELEGATED_VERSIONS_ENABLED==='true'&&process.env.WELMITY_GDRIVE_VERSIONS_ENABLED==='true',folders:scope.folders.map(f=>({...f,count:Number(counts.find(x=>x.folder_id===f.id)?.count??0),bytes:String(counts.find(x=>x.folder_id===f.id)?.bytes??'0')})),truncated:rows.length>200,rows:rows.slice(0,200).map(row=>({id:row.id,name:row.name,mime:row.mime,size_bytes:Number(row.size_bytes),folder_id:row.folder_id,subfolder_name:row.subfolder_name,updated_at:row.updated_at,starred_at:row.starred_at,last_accessed_at:row.last_accessed_at,access_count:row.access_count,revision:driveMailRevision(row),download:row.subfolder_download===true&&scope.folders.some(f=>f.id===row.folder_id&&f.download),rename:row.subfolder_rename===true}))};
+  const again=await actor(c,r);const fresh=await delegatedDocumentScope(c,again);if(again.id!==a.id||!fresh||scope.access!==fresh.access||!sameReadScope(scope,fresh))fail(403,'Access changed. Refresh the document list.');
+  return {revision:scope.revision,scopeKey:sha(JSON.stringify([a.id,a.role_id,r.cookies.get(cookieName)?.value,scope.revision,scope.access])),starEnabled:driveCan(a,'star'),incomingEnabled:driveCan(a,'incoming-scope')&&process.env.WELMITY_GDRIVE_DELEGATED_INCOMING_ENABLED==='true',emailEnabled:driveCan(a,'email-scope')&&process.env.WELMITY_GDRIVE_DELEGATED_EMAIL_ENABLED==='true',lifecycleEnabled:driveCan(a,'lifecycle-list')&&process.env.WELMITY_GDRIVE_DELEGATED_LIFECYCLE_ENABLED==='true',subfolderWriteEnabled:driveCan(a,'subfolder-write-list')&&process.env.WELMITY_GDRIVE_DELEGATED_SUBFOLDER_WRITE_ENABLED==='true'&&process.env.WELMITY_GDRIVE_ORGANIZATION_ENABLED==='true'&&process.env.WELMITY_GDRIVE_DELEGATED_WRITE_ENABLED==='true',writeEnabled:driveCan(a,'write-scope')&&process.env.WELMITY_GDRIVE_DELEGATED_WRITE_ENABLED==='true',subfolderTransferEnabled:driveCan(a,'subfolder-transfer-list')&&process.env.WELMITY_GDRIVE_DELEGATED_SUBFOLDER_TRANSFER_ENABLED==='true'&&process.env.WELMITY_GDRIVE_ORGANIZATION_ENABLED==='true'&&process.env.WELMITY_GDRIVE_DELEGATED_TRANSFER_ENABLED==='true',transferEnabled:driveCan(a,'transfer-scope')&&process.env.WELMITY_GDRIVE_DELEGATED_TRANSFER_ENABLED==='true',versionEnabled:driveCan(a,'version-scope')&&process.env.WELMITY_GDRIVE_DELEGATED_VERSIONS_ENABLED==='true'&&process.env.WELMITY_GDRIVE_VERSIONS_ENABLED==='true',folders:scope.folders.map(f=>({...f,count:Number(counts.find(x=>x.folder_id===f.id)?.count??0),bytes:String(counts.find(x=>x.folder_id===f.id)?.bytes??'0')})),truncated:rows.length>200,rows:rows.slice(0,200).map(row=>({id:row.id,name:row.name,mime:row.mime,size_bytes:Number(row.size_bytes),folder_id:row.folder_id,subfolder_name:row.subfolder_name,updated_at:row.updated_at,starred_at:row.starred_at,last_accessed_at:row.last_accessed_at,access_count:row.access_count,revision:driveMailRevision(row),download:row.subfolder_download===true&&scope.folders.some(f=>f.id===row.folder_id&&f.download),rename:driveCan(a,'rename')&&row.subfolder_rename===true}))};
  }));
  if(b.action==='drive-delegated-download'||b.action==='drive-delegated-star'){
   const q=delegatedFileRequest(b);if(!q)fail(400,'Invalid document reference.');const downloading=b.action==='drive-delegated-download';
@@ -1064,7 +1303,7 @@ export async function POST(r:NextRequest){try{
    await c.query("select set_config('welmity.document_actor',$1,true)",[a.id]);
    if(downloading){await c.query("insert into welmity_admin.drive_document_preferences as p (user_id,document_id,last_accessed_at,access_count) values($1,$2,now(),1) on conflict(user_id,document_id) do update set last_accessed_at=now(),access_count=case when p.access_count<2147483647 then p.access_count+1 else p.access_count end",[a.id,q.id]);await log(c,a.id,'drive_delegated_download_verified','document-management',q.id);}
    else {await c.query("insert into welmity_admin.drive_document_preferences as p (user_id,document_id,starred_at) values($1,$2,case when $3::boolean then now() else null end) on conflict(user_id,document_id) do update set starred_at=case when $3::boolean then coalesce(p.starred_at,now()) else null end",[a.id,q.id,q.starred]);await log(c,a.id,q.starred?'drive_delegated_starred':'drive_delegated_unstarred','document-management',q.id);}
-   const again=await actor(c,r);const fresh=await delegatedDocumentScope(c,again);if(again.id!==a.id||!fresh||!sameReadScope(scope,fresh))fail(403,'Access changed.');
+   const again=await actor(c,r);const fresh=await delegatedDocumentScope(c,again);if(again.id!==a.id||!fresh||scope.access!==fresh.access||!sameReadScope(scope,fresh))fail(403,'Access changed.');
   });
   if(!downloading)return out({ok:true});if(!bytes)fail(502,'Document unavailable.');
   const name=String(reservation.row.name).replace(/[^A-Za-z0-9 ._()-]/g,'_').slice(0,120)||'document';
@@ -1231,7 +1470,29 @@ export async function POST(r:NextRequest){try{
   await transaction(async c=>{const a=await actor(c,r);if(!canAccessDocuments(a)||a.id!==reservation.actorId||!driveEnabled())fail(403,'Owner session or Drive access changed.');await log(c,a.id,reused?'drive_check_cached':result?.verified?'drive_check_verified':result?'drive_check_mapping_mismatch':'drive_check_failed','document-management');});
   if(!result)fail(502,'Google Drive verification failed. Check service-account access, Drive API and root mapping.');return out(result);
  }
- if(b.action==='email-query')return out(await transaction(async c=>{const a=await actor(c,r);if(!canAccessEmail(a))fail(403,'Owner access required.');const p=validateEmailQuery(b.query);if(!p||Object.keys(b).length!==2)fail(400,'Invalid email query.');return emailSnapshot(c,p.mode,p.query,p.offset);}));
+ if(b.action==='email-query')return out(await transaction(async c=>{
+  const a=await actor(c,r),p=validateEmailQuery(b.query);
+  if(!p||Object.keys(b).length!==2)fail(400,'Invalid email query.');
+  if(!canAccessEmail(a)&&(p.mode!=='templates'||!permitsCommunication(a,'email-templates.view')))fail(403,'Email view unavailable.');
+  return emailSnapshot(c,p.mode,p.query,p.offset,!a.is_owner);
+ }));
+ if(b.action==='email-template-save'||b.action==='email-template-erase')return out(await transaction(async c=>{
+  await lock(c);const a=await actor(c,r);
+  if(Object.keys(b).length!==2)fail(400,'Invalid template request.');
+  if(b.action==='email-template-erase'){
+   const ref=validateEmailRef(b.item);if(!ref||!permitsCommunication(a,'email-templates.erase'))fail(403,'Template erase unavailable.');
+   if(!await eraseActiveTemplate(c,ref.id,ref.revision))fail(409,'Template changed or unavailable.');
+   await log(c,a.id,'email_preparation_erased','email',ref.id);
+  }else{
+   const p=validateEmailDraft(b.item);if(!p||p.kind!=='template')fail(400,'Invalid template.');
+   const archive=p.state==='archived';
+   if(!permitsCommunication(a,p.revision===null?'email-templates.create':archive?'email-templates.archive':'email-templates.edit'))fail(403,'Template change unavailable.');
+   if(archive&&!(await c.query(`select 1 from welmity_admin.email_preparations where id=$1 and revision=$2 and kind='template' and state='draft' and subject=$3 and body=$4`,[p.id,p.revision,p.subject,p.body])).rowCount)fail(409,'Save edits before archiving.');
+   if(!await saveEmailItem(c,p,false))fail(409,'Template changed or unavailable.');
+   await log(c,a.id,archive?'email_preparation_archived':p.revision===null?'email_preparation_created':'email_preparation_updated','email',p.id);
+  }
+  return {ok:true};
+ }));
  if(b.action==='email-item-save')return out(await transaction(async c=>{const a=await actor(c,r);if(!canAccessEmail(a))fail(403,'Owner access required.');const p=validateEmailDraft(b.item);if(!p||Object.keys(b).length!==2)fail(400,'Invalid preparation record.');if(!await saveEmailItem(c,p))fail(409,'Record changed, archived, expired, limit reached, mailbox inactive or planned date outside retention. Refresh and review.');await log(c,a.id,p.revision===null?'email_preparation_created':p.state==='archived'?'email_preparation_archived':'email_preparation_updated','email',p.id);return {ok:true};}));
  if(b.action==='email-account-save')return out(await transaction(async c=>{const a=await actor(c,r);if(!canAccessEmail(a))fail(403,'Owner access required.');const p=validateEmailAccount(b.account);if(!p||Object.keys(b).length!==2)fail(400,'Invalid mailbox label.');if(!await saveEmailAccount(c,p))fail(409,'Mailbox label changed, already exists or limit reached. Refresh.');await log(c,a.id,p.revision===null?'email_mailbox_label_created':'email_mailbox_label_updated','email',p.id);return {ok:true};}));
  if(b.action==='email-item-erase')return out(await transaction(async c=>{const a=await actor(c,r);if(!canAccessEmail(a))fail(403,'Owner access required.');const p=validateEmailRef(b.item);if(!p||Object.keys(b).length!==2)fail(400,'Invalid preparation reference.');if(!await eraseEmailItem(c,p.id,p.revision))fail(409,'Record changed or missing. Refresh.');await log(c,a.id,'email_preparation_erased','email',p.id);return {ok:true};}));
@@ -1304,7 +1565,7 @@ export async function POST(r:NextRequest){try{
   const result=await probeZoho(reservation.address,reservation.credential,gateway.request);
   await transaction(async c=>{const a=await actor(c,r);if(!canAccessEmail(a)||a.id!==reservation.actorId)fail(403,'Owner session changed.');await log(c,a.id,'zoho_probe_'+result,'email',reservation.id);});if(gateway.state.message)fail(429,gateway.state.message);return out({result});
  }
- if(b.action==='amity-knowledge-lookup'){await transaction(async c=>{const a=await actor(c,r);if(!a.is_owner||a.must_change_password)fail(403,'Owner access required.');});const query=str(b.query,160);const kind=choice(b.kind,['all','disease','medication','ambiguous']);return out(await lookupKnowledge(query,kind));}
+ if(b.action==='amity-knowledge-lookup'){await transaction(async c=>{const a=await actor(c,r);if(!canReadReport(a,'amity-knowledge')||!can(a,'amity-knowledge.lookup'))fail(403,'Knowledge lookup unavailable.');});const query=str(b.query,160);const kind=choice(b.kind,['all','disease','medication','ambiguous']);return out(await lookupKnowledge(query,kind));}
  if(b.action==='amity-public-control')return out(await transaction(async c=>{const a=await actor(c,r);if(!a.is_owner||a.must_change_password)fail(403,'Owner access required.');return {control:await getPublicControl(c)};}));
  if(b.action==='amity-public-save')return out(await transaction(async c=>{const a=await actor(c,r);if(!a.is_owner||a.must_change_password)fail(403,'Owner access required.');if(Object.keys(b).length!==3)fail(400,'Invalid public control.');const p=validatePublicControl({enabled:b.enabled,revision:b.revision});if(!p)fail(400,'Invalid public control.');const result=await savePublicControl(c,p);if(!result)fail(409,'Control changed. Read current state before trying again.');await log(c,a.id,p.enabled?'public_amity_enabled':'public_amity_disabled','amity-control',String(result.revision));return {control:result};}));
  if(b.action==='amity-performance-control-save')return out(await transaction(async c=>{const a=await actor(c,r);if(!a.is_owner||a.must_change_password)fail(403,'Owner access required.');if(Object.keys(b).length!==3)fail(400,'Invalid performance control.');const p=validatePublicControl({enabled:b.enabled,revision:b.revision});if(!p)fail(400,'Invalid performance control.');const result=await savePerformanceControl(c,p);if(!result)fail(409,'Control changed. Refresh before retrying.');await log(c,a.id,p.enabled?'public_performance_enabled':'public_performance_disabled','amity-control',String(result.revision));return {control:result};}));
@@ -1316,37 +1577,149 @@ export async function POST(r:NextRequest){try{
  if(b.action==='amity-form-metric'){if(process.env.NODE_ENV!=='development'||process.env.AMITY_MANAGED_POLICY!=='true')fail(404,'Local conversion analytics disabled.');const p=validateFormMetric(b.metric);if(!p||Object.keys(b).length!==2)fail(400,'Invalid form metric.');return out(await transaction(async c=>{const a=await actor(c,r);if(!a.is_owner||a.must_change_password)fail(403,'Owner access required.');await recordAmityForm(c,p);return {ok:true};}));}
  if(b.action==='amity-analytics-event'){if(process.env.NODE_ENV!=='development'||process.env.AMITY_MANAGED_POLICY!=='true')fail(404,'Local analytics disabled.');const p=validateAnalytics(b.event);if(!p||Object.keys(b).length!==2)fail(400,'Invalid analytics event.');return out(await transaction(async c=>{const a=await actor(c,r);if(!a.is_owner||a.must_change_password)fail(403,'Owner access required.');await recordAmityAnalytics(c,p);return {ok:true};}));}
  if(b.action==='amity-lead-workflow-save')return out(await transaction(async c=>{const a=await actor(c,r);if(!a.is_owner||a.must_change_password)fail(403,'Owner access required.');if(process.env.NODE_ENV!=='development')fail(403,'Test workflow is local only.');const p=validatePipelineEdit(b.workflow);if(!p)fail(400,'Invalid workflow settings.');const result=await saveAmityTestLead(c,p);if(result==='missing')fail(404,'Test enquiry not found.');if(result==='conflict')fail(409,'Test enquiry changed.');if(result==='transition')fail(400,'Invalid stage transition.');await log(c,a.id,'test_lead_'+p.stage,'amity-leads',p.reference);return {ok:true};}));
- if(b.action==='amity-engagement-save')return out(await transaction(async c=>{await lock(c);const a=await actor(c,r);if(!a.is_owner||a.must_change_password)fail(403,'Owner access required.');const p=validateEngagement(b.engagement);if(!p)fail(400,'Invalid engagement settings.');await saveEngagement(c,p);await log(c,a.id,'engagement_saved','amity-engagement','approved engagement preferences');return {ok:true};}));
- if(b.action==='amity-personality-save')return out(await transaction(async c=>{await lock(c);const a=await actor(c,r);if(!a.is_owner||a.must_change_password)fail(403,'Owner access required.');const p=validatePersonality(b.personality);if(!p)fail(400,'Invalid personality.');await savePersonality(c,p);await log(c,a.id,'personality_saved','amity-personality','communication preferences');return {ok:true};}));
+ if(b.action==='amity-engagement-save'||b.action==='amity-personality-save')return out(await transaction(async c=>{
+  await lock(c);const a=await actor(c,r),page=b.action==='amity-engagement-save'?'amity-engagement':'amity-personality';
+  if(!canReadReport(a,page)||!can(a,page+'.configure'))fail(403,'Configuration permission required.');
+  if(page==='amity-engagement'){const p=validateEngagement(b.engagement);if(!p)fail(400,'Invalid engagement settings.');await saveEngagement(c,p);await log(c,a.id,'engagement_saved',page,'approved engagement preferences');}
+  else{const p=validatePersonality(b.personality);if(!p)fail(400,'Invalid personality.');await savePersonality(c,p);await log(c,a.id,'personality_saved',page,'communication preferences');}
+  return {ok:true};
+ }));
  if(b.action==='amity-policy-save')return out(await transaction(async c=>{const a=await actor(c,r);if(!a.is_owner||a.must_change_password)fail(403,'Owner access required.');const p=validatePolicy(b.policy);if(!p)fail(400,'Invalid AMITY policy.');await saveAmityPolicy(c,p);await log(c,a.id,'policy_saved','amity-control','daily AI limits');return {ok:true};}));
- if(b.action==='save')return out(await transaction(async c=>{await lock(c);const a=await actor(c,r,'other',b.module==='users'||b.module==='roles'?'write':undefined);if(a.must_change_password)fail(403,'Change your temporary password first.');
-  if(b.module==='roles'&&b.edit===true){
-   if(!a.is_owner||a.qa_account)fail(403,'Owner required.');
+  if(b.action==='save'&&b.module==='roles')return out(await transaction(c=>businessAdmin(c,r,{...b,action:'business-admin',op:b.edit===true?'edit':'create',role:b.id})));
+  if(b.action==='save')return out(await transaction(async c=>{await lock(c);const a=await actor(c,r,'other',b.module==='users'||b.module==='roles'?'write':undefined);if(a.must_change_password)fail(403,'Change your temporary password first.');
+   if(b.module==='roles'&&b.edit===true){
+    if(!a.is_owner||a.qa_account)fail(403,'Use business administration for role changes.');
    const expected=b.expectedRole as {name?:unknown;permissions?:unknown;assigned?:unknown;version?:unknown}|undefined;
    const role=(await c.query(`select r.name,r.permissions,${primaryVersion} version,(select count(*)::int from ${S}users u where u.role_id=r.id and not u.qa_account) assigned from ${S}roles r where r.id=$1 and not r.is_owner and not exists(select from ${S}users q where q.role_id=r.id and q.qa_account) for update of r`,[uuid(b.id)])).rows[0];
    if(!role||!expected||expected.version!==role.version||expected.name!==role.name||expected.assigned!==role.assigned||!Array.isArray(expected.permissions)||expected.permissions.some(p=>typeof p!=='string')||JSON.stringify([...expected.permissions].sort())!==JSON.stringify([...role.permissions].sort()))fail(409,'Role or primary assignments changed. Reopen the role and review its impact.');
   }
-  return mutate(c,a,str(b.module,40),b)}));fail(400,'Unknown operation.')}catch(e){return error(e)}}
+  const m=str(b.module,40);if(!a.is_owner&&scopedRegister(m)){requirePermission(a,m,true);await (await emsPolicy(c,a)).write(m,b,fail)}return mutate(c,a,m,b)}));fail(400,'Unknown operation.')}catch(e){return error(e)}}
+
+async function businessAdmin(c:PoolClient,r:NextRequest,b:Record<string,unknown>){
+ await lock(c);
+ const a=await actor(c,r,'other','write'),m=choice(b.module,['users','roles']),op=str(b.op,24);
+  // businessAdmin has its own positive operation allow-list. Do not route this
+  // through the legacy module writer check, which intentionally keeps ordinary
+  // users/roles saves owner-only and would make delegated lifecycle grants
+  // unreachable. Read access and the selected operation are still required.
+  if(!adminRegisterPage(a,m)||!can(a,`${m}.read`))fail(403,'Administration read access required.');
+ if(a.qa_account||a.must_change_password||!a.is_owner&&(await employeeProjection(c,true))?.restricted)fail(403,'Protected administration scope.');
+ if(!(await c.query(`select to_regclass('welmity_admin.business_role_scope') is not null ready`)).rows[0].ready)fail(503,'Business administration proposal not installed.');
+  const allowed:string[]=m==='users'
+    ?['invite','rename','activate','suspend','deactivate','assign','rotate','revoke']
+   :['create','duplicate','edit','archive',...(a.is_owner?['approve','remove','restore']:[])];
+ const ops=allowed.filter(k=>can(a,m+'.'+k));
+  const invitation=m==='users'&&['invite','issue','reissue','cancel','status'].includes(op);
+  if(op!=='inspect'&&!ops.includes(invitation?'invite':op))fail(403,'Administration permission required.');
+ await c.query('select pg_advisory_xact_lock(28410,77)');
+ const me=(await c.query(`select r.permissions,s.created_at>=clock_timestamp()-interval '10 minutes' fresh from welmity_admin.sessions s join welmity_admin.users u on u.id=s.user_id join welmity_admin.roles r on r.id=u.role_id where s.token_hash=current_setting('welmity.register_session',true) and s.expires_at>clock_timestamp() and u.id=$1 and u.active and not u.must_change_password and not u.qa_account and r.id=$2 and r.is_owner=$3 and ($3 or not exists(select from welmity_admin.staff_permission_terms where user_id=u.id)) for share of u,s,r`,[a.id,a.role_id,a.is_owner])).rows[0];
+  if(!me||!a.is_owner&&(!me.permissions.includes(m+'.read')||op!=='inspect'&&!me.permissions.includes(m+'.'+(invitation?'invite':op))))fail(403,'Authority changed.');
+ // Positive list only: no identity, onward administration, releases, mailbox, Drive or assignment-dependent rights.
+  const ordinaryActions=new Set(['read','write','verify','publish','view_assigned','view_all','assign','reassign','update','followups','notes','convert','reports','audit','settings']);
+  const ordinary=assignable.filter(k=>{
+   const [resource,action]=k.split('.');
+   if(!resource||!action||!ordinaryActions.has(action)||resource.startsWith('page:')||resource.startsWith('staff_')||resource.startsWith('campaign_ops')||resource.startsWith('whatsapp-')||resource.startsWith('email-')||resource.startsWith('document_ops')||resource.startsWith('org_')||['users','roles','portal-accounts','account','pages'].includes(resource))return false;
+   return can(a,k)&&(a.is_owner||me.permissions.includes(k));
+  });
+  const roles=(await c.query(`select r.id,r.name,r.permissions,s.approved,s.archived,s.version,r.xmin::text revision,exists(select from welmity_admin.users u where u.role_id=r.id) occupied from welmity_admin.roles r left join welmity_admin.business_role_scope s on s.role_id=r.id where not r.is_owner and r.id<>$1 and not exists(select from welmity_admin.users q where q.role_id=r.id and q.qa_account) order by r.name for share of r`,[a.role_id])).rows.filter(x=>{
+   if(a.is_owner)return true;
+   if(!x.approved||x.archived||!x.permissions.every((p:string)=>ordinary.includes(p)))return false;
+   if(x.permissions.includes('pages.explicit')&&!x.permissions.includes('page:administration/roles.open'))return false;
+   return true;
+  });
+ const people=m==='users'?(await c.query(`select u.id,u.display_name name,u.role_id,u.active,u.inactive_reason,u.xmin::text revision from welmity_admin.users u where u.id<>$1 and not u.qa_account and u.role_id=any($2::uuid[]) and not exists(select from welmity_admin.staff_permission_terms t where t.user_id=u.id) order by u.display_name`,[a.id,roles.filter(x=>x.approved).map(x=>x.id)])).rows:[];
+  const version=sha(JSON.stringify([a.id,me.permissions,roles,people]));
+  const invitationReady=m==='users'&&ops.includes('invite')&&(await c.query(`select to_regprocedure('welmity_admin.staff_invitation_manage(text,uuid,uuid,text,timestamptz)') is not null and to_regprocedure('welmity_admin.staff_invitation_delivery(uuid,text,boolean)') is not null and to_regprocedure('welmity_admin.staff_invitation_complete(text,text,text)') is not null ready`)).rows[0]?.ready===true;
+  if(invitation&&(!invitationReady||!(await c.query(`select to_regprocedure('welmity_admin.staff_invitation_valid(text,text)') is not null and exists(select from pg_trigger where tgrelid='welmity_admin.users'::regclass and tgname='staff_invitation_boundary' and tgenabled in ('O','A') and tgfoid=to_regprocedure('welmity_admin.staff_invitation_guard()')) ready`)).rows[0]?.ready))fail(503,'Invitation proposal unavailable.');
+  if(op==='status'&&invitation){
+   if(b.version!==version)fail(409,'Refresh the staff register.');
+   const rows=(await c.query(`select v from unnest($1::uuid[]) p(id) cross join lateral welmity_admin.staff_invitation_manage('status',p.id,null,null,null) v where v is not null`,[people.map(p=>p.id)])).rows.map(x=>x.v);
+   return {rows};
+  }
+ if(op==='inspect')return {version,ops,roles:roles.map(x=>({...x,permissions:m==='roles'?x.permissions:[]})),people,ordinary:m==='roles'?ordinary:[]};
+ if(!me.fresh||b.confirm!==true||b.version!==version)fail(409,'Sign in again or refresh the reviewed scope.');
+ const role=roles.find(x=>x.id===b.role),person=people.find(x=>x.id===b.employee);
+ let target:string;
+  if(m==='roles'){
+  if(op!=='create'&&!role)fail(403,'Role not available.');
+  if(['approve','archive','remove','restore'].includes(op)){
+   await c.query('select welmity_admin.business_role_change($1,$2,$3)',[role.id,role.version,op]);return {ok:true};
+  }
+   const grants:string[]=op==='duplicate'?role.permissions:Array.isArray(b.permissions)?[...new Set(b.permissions.filter((p):p is string=>typeof p==='string'))]:fail(400,'Choose permissions.');
+   if(op==='create'&&Array.isArray(b.permissions)===false)fail(400,'Choose permissions.');
+  if(grants.some(k=>!ordinary.includes(k)||dependencies(k).some(d=>!grants.includes(d)))||role?.archived)fail(403,'Outside ordinary permission ceiling.');
+   if(grants.includes('pages.explicit')&&!grants.includes('page:administration/roles.open'))fail(403,'Explicit role access requires the role administration page grant.');
+  const name=str(b.name,80,2);
+   if(op==='edit'){
+    if(!a.is_owner&&(role.occupied||!role.approved))fail(403,'Only approved unassigned roles can be edited here.');
+   target=role.id;
+   await c.query('update welmity_admin.roles set name=$2,permissions=$3 where id=$1',[target,name,grants]);
+   }else{
+    target=(await c.query('insert into welmity_admin.roles(name,permissions) values($1,$2) returning id',[name,grants])).rows[0].id;
+    // Only the role initializer trigger can create the unapproved scope.
+    if(!(await c.query('select 1 from welmity_admin.business_role_scope where role_id=$1 and not approved and not archived',[target])).rowCount)fail(503,'Role initialization unavailable.');
+   }
+  await c.query(`insert into welmity_admin.audit(actor_id,module,action,target,access_change) values($1,'roles',$2,$3,$4)`,[a.id,'business_'+op,target,JSON.stringify({added:grants.filter(k=>op!=='edit'||!role.permissions.includes(k)),removed:op==='edit'?role.permissions.filter((k:string)=>!grants.includes(k)):[]})]);
+  return {ok:true};
+ }
+  if((op==='invite'||op==='assign')&&(!role?.approved||role.archived))fail(403,'Select an approved, active role.');
+  if(op==='invite'){
+   const name=str(b.name??b.display_name,100),em=email(b.email);
+   if(Object.hasOwn(b,'qa_account')||Object.hasOwn(b,'password')||Object.hasOwn(b,'username')||Object.hasOwn(b,'mobile_e164'))fail(403,'Delegated invitations cannot set protected identity or credentials.');
+   if((await c.query(`select 1 from ${S}users where lower(email)=lower($1)`,[em])).rowCount)fail(409,'An employee with that email already exists.');
+   // Never accept a delegated password or serialize the post-commit delivery payload.
+    const temporary=await hashPassword('Aa1!'+token());
+   target=(await c.query(`insert into ${S}users(display_name,email,role_id,active,password_hash,must_change_password,qa_account,qa_mfa_exempt,qa_status,inactive_reason) values($1,$2,$3,false,$4,true,false,false,'not_qa','invited') returning id`,[name,em,role.id,temporary])).rows[0].id;
+   await log(c,a.id,'business_invite','users',target);
+    return prepareInvitation(c,'issue',target,null);
+  }else{
+  if(!person)fail(403,'Employee not eligible.');target=person.id;
+  if(!(await c.query('select from welmity_admin.users where id=$1 and xmin::text=$2 and not qa_account for update',[target,person.revision])).rowCount)fail(409,'Employee changed.');
+  if(invitation){
+   if(person.active||person.inactive_reason!=='invited')fail(409,'Account no longer invited.');
+   return prepareInvitation(c,op,target,op==='issue'?null:uuid(b.id));
+  }
+  if(person.inactive_reason==='invited'&&op!=='revoke')fail(409,'Complete the invitation first.');
+  if(op==='rename')await c.query('update welmity_admin.users set display_name=$2 where id=$1',[target,str(b.name,100)]);
+  else if(op==='assign')await c.query('update welmity_admin.users set role_id=$2 where id=$1',[target,role.id]);
+  else if(op==='rotate')await c.query('update welmity_admin.users set must_change_password=true where id=$1',[target]);
+  else if(op!=='revoke'){
+   if(op==='activate'?person.active||person.inactive_reason!=='suspended':!person.active)fail(409,'Not an eligible lifecycle transition.');
+   await c.query('update welmity_admin.users set active=$2,inactive_reason=$3 where id=$1',[target,op==='activate',op==='activate'?null:op==='suspend'?'suspended':'deactivated']);
+  }
+  if(op!=='rename')await c.query('delete from welmity_admin.sessions where user_id=$1',[target]);
+ }
+ await log(c,a.id,'business_'+op,m,target);return {ok:true};
+}
+
+async function prepareInvitation(c:PoolClient,op:string,id:string,prior:string|null){
+ const secret=token(),expires=new Date(Date.now()+72*3600000).toISOString();
+ const value=(await c.query('select welmity_admin.staff_invitation_manage($1,$2,$3,$4,$5) v',[op,id,prior,sha(secret),expires])).rows[0]?.v;
+ if(!value)fail(409,'Invitation changed. Refresh the staff register.');
+ if(op==='cancel')return {ok:true};
+ if(typeof value.email!=='string')fail(503,'Invitation unavailable.');
+ return {dispatch:{address:value.email as string,secret,expires,id}};
+}
 
 // G9C.3A: subfolder create/upload use a distinct authorization path. Registered, single-level folders only.
 async function delegatedSubfolderWriteScope(c:PoolClient,a:Actor){
  if(!delegatedSubfolderWriteEnabled()||!organizationEnabled())return null;
  const scope=await delegatedDocumentWriteScope(c,a);if(!scope)return null;
- const folders=scope.folders.filter(f=>f.upload).map(f=>({id:f.id,name:f.name,categories:organizationCategories(f.id)}));
+ const folders=scope.folders.filter(f=>f.upload).map(f=>({id:f.id,name:f.name,categories:rootAccess(a,f.id)&&driveCan(a,'subfolder-create')?organizationCategories(f.id):[]}));
  if(!folders.length)return null;return {revision:scope.revision,folders};
 }
 async function authorizeSubfolderWrite(c:PoolClient,r:NextRequest,revision:number,department:string,subfolder?:string,expectedActor?:string){
  const a=await actor(c,r),scope=await delegatedSubfolderWriteScope(c,a);
  if(!scope||expectedActor!==undefined&&a.id!==expectedActor||!scope.folders.some(f=>f.id===department))fail(403,'Subfolder write access denied.');
  if(scope.revision!==revision)fail(409,'Policy changed. Refresh.');
- if(subfolder===undefined)return {a,folder:null};
- const row=(await c.query("select drive_id,department_id,folder_name from welmity_admin.drive_folder_registry where department_id=$1 and drive_id=$2 and welmity_admin.drive_subfolder_operation_allowed(department_id,drive_id,folder_name,'upload')",[department,subfolder])).rows[0];
+ if(subfolder===undefined){if(!rootAccess(a,department))fail(403,'Department creation denied.');return {a,folder:null};}
+ const row=(await c.query("select drive_id,department_id,folder_name from welmity_admin.drive_folder_registry where department_id=$1 and drive_id=$2 and welmity_admin.drive_resource_allowed(department_id,drive_id,null) and welmity_admin.drive_subfolder_operation_allowed(department_id,drive_id,folder_name,'upload')",[department,subfolder])).rows[0];
  if(!row)fail(403,'Destination unavailable or restricted.');
  return {a,folder:{id:String(row.drive_id),name:String(row.folder_name),department:String(row.department_id)}};
 }
 async function delegatedSubfolderWriteList(r:NextRequest){return out(await transaction(async c=>{
  const a=await actor(c,r),scope=await delegatedSubfolderWriteScope(c,a);if(!scope)fail(403,'Subfolder write unavailable.');
- const folders=(await c.query("select drive_id as id,department_id as department,folder_name as name from welmity_admin.drive_folder_registry where department_id=any($1::text[]) and welmity_admin.drive_subfolder_operation_allowed(department_id,drive_id,folder_name,'upload') order by department_id,folder_name limit 1001",[scope.folders.map(f=>f.id)])).rows;
+ const folders=(await c.query("select drive_id as id,department_id as department,folder_name as name from welmity_admin.drive_folder_registry where department_id=any($1::text[]) and welmity_admin.drive_resource_allowed(department_id,drive_id,null) and welmity_admin.drive_subfolder_operation_allowed(department_id,drive_id,folder_name,'upload') order by department_id,folder_name limit 1001",[scope.folders.map(f=>f.id)])).rows;
  if(folders.length>1000)fail(409,'Too many destinations. Ask the owner to review.');
  const again=await actor(c,r),fresh=await delegatedSubfolderWriteScope(c,again);if(again.id!==a.id||!fresh||fresh.revision!==scope.revision||JSON.stringify(fresh.folders)!==JSON.stringify(scope.folders))fail(403,'Access changed. Refresh.');
  return {...scope,subfolders:folders};
@@ -1395,6 +1768,7 @@ type SubfolderTransferRequest=NonNullable<ReturnType<typeof delegatedSubfolderTr
 type SubfolderTransferLocation={folder_id:string;subfolder_id:string|null;subfolder_name:string|null};
 async function subfolderTransferScope(c:PoolClient,r:NextRequest,operation:'move'|'copy',revision?:number,expectedActor?:string){
  const a=await actor(c,r);if(!delegatedSubfolderTransferEnabled()||!organizationEnabled())fail(403,'Subfolder transfer unavailable.');
+ if(!driveCan(a,'subfolder-'+operation))fail(403,'Transfer operation unavailable.');
  const scope=await delegatedDocumentTransferScope(c,a);if(!scope||expectedActor!==undefined&&a.id!==expectedActor)fail(403,'Subfolder transfer access denied.');if(revision!==undefined&&scope.revision!==revision)fail(409,'Policy changed. Refresh.');
  // Scope authenticates and sets the reader GUC; v2 permits explicit operation-specific SQL guards.
  await c.query("select set_config('welmity.drive_subfolder_context','v2',true)");
@@ -1403,8 +1777,8 @@ async function subfolderTransferScope(c:PoolClient,r:NextRequest,operation:'move
 const sameTransferLocation=(a:SubfolderTransferLocation,b:SubfolderTransferLocation)=>a.folder_id===b.folder_id&&a.subfolder_id===b.subfolder_id&&a.subfolder_name===b.subfolder_name;
 async function subfolderTransferDestination(c:PoolClient,q:SubfolderTransferRequest,scope:Awaited<ReturnType<typeof subfolderTransferScope>>):Promise<SubfolderTransferLocation>{
  if(!scope.destinations.some(f=>f.id===q.targetFolder))fail(403,'Destination unavailable.');
- if(q.targetSubfolder===null)return {folder_id:q.targetFolder,subfolder_id:null,subfolder_name:null};
- const row=(await c.query("select drive_id,folder_name from welmity_admin.drive_folder_registry where department_id=$1 and drive_id=$2 and welmity_admin.drive_subfolder_operation_allowed(department_id,drive_id,folder_name,$3) and welmity_admin.drive_subfolder_operation_allowed(department_id,drive_id,folder_name,'upload')",[q.targetFolder,q.targetSubfolder,q.operation])).rows[0];
+ if(q.targetSubfolder===null){if(!rootAccess(scope.a,q.targetFolder))fail(403,'Department destination denied.');return {folder_id:q.targetFolder,subfolder_id:null,subfolder_name:null};}
+ const row=(await c.query("select drive_id,folder_name from welmity_admin.drive_folder_registry where department_id=$1 and drive_id=$2 and welmity_admin.drive_resource_allowed(department_id,drive_id,null) and welmity_admin.drive_subfolder_operation_allowed(department_id,drive_id,folder_name,$3) and welmity_admin.drive_subfolder_operation_allowed(department_id,drive_id,folder_name,'upload')",[q.targetFolder,q.targetSubfolder,q.operation])).rows[0];
  if(!row)fail(403,'Destination unavailable.');return {folder_id:q.targetFolder,subfolder_id:String(row.drive_id),subfolder_name:String(row.folder_name)};
 }
 async function subfolderTransferLookup(c:PoolClient,r:NextRequest,q:SubfolderTransferRequest,expectedActor?:string,locked=false){
@@ -1419,9 +1793,9 @@ async function subfolderTransferList(r:NextRequest,b:Record<string,unknown>){
  if(Object.keys(b).sort().join(',')!=='action,operation'||b.operation!=='move'&&b.operation!=='copy')fail(400,'Invalid transfer scope.');const operation=b.operation;
  return out(await transaction(async c=>{const scope=await subfolderTransferScope(c,r,operation);
  const rows=(await c.query("select id,name,mime,size_bytes,sha256,folder_id,subfolder_id,subfolder_name,version_no,status,drive_id from welmity_admin.drive_document_registry where status='ready' and folder_id=any($1::text[]) and welmity_admin.drive_subfolder_operation_allowed(folder_id,subfolder_id,subfolder_name,$2) order by name,id limit 201",[scope.sources,operation])).rows;
- const folders=(await c.query("select department_id as department,drive_id as id,folder_name as name from welmity_admin.drive_folder_registry where department_id=any($1::text[]) and welmity_admin.drive_subfolder_operation_allowed(department_id,drive_id,folder_name,$2) and welmity_admin.drive_subfolder_operation_allowed(department_id,drive_id,folder_name,'upload') order by department_id,folder_name limit 1001",[scope.destinations.map(f=>f.id),operation])).rows;
+ const folders=(await c.query("select department_id as department,drive_id as id,folder_name as name from welmity_admin.drive_folder_registry where department_id=any($1::text[]) and welmity_admin.drive_resource_allowed(department_id,drive_id,null) and welmity_admin.drive_subfolder_operation_allowed(department_id,drive_id,folder_name,$2) and welmity_admin.drive_subfolder_operation_allowed(department_id,drive_id,folder_name,'upload') order by department_id,folder_name limit 1001",[scope.destinations.map(f=>f.id),operation])).rows;
  if(folders.length>1000)fail(409,'Too many destinations. Ask the owner to review.');const fresh=await subfolderTransferScope(c,r,operation,scope.revision,scope.a.id);if(JSON.stringify(fresh.sources)!==JSON.stringify(scope.sources)||JSON.stringify(fresh.destinations)!==JSON.stringify(scope.destinations))fail(403,'Access changed. Refresh.');
- return {revision:scope.revision,departments:scope.destinations.map(f=>({id:f.id,name:f.name})),subfolders:folders,truncated:rows.length>200,rows:rows.slice(0,200).map(row=>({id:String(row.id),name:String(row.name),folder_id:String(row.folder_id),subfolder_name:row.subfolder_name===null?null:String(row.subfolder_name),revision:driveMailRevision(row)}))};
+ return {revision:scope.revision,departments:scope.destinations.filter(f=>rootAccess(scope.a,f.id)||folders.some(x=>x.department===f.id)).map(f=>({id:f.id,name:f.name,root:rootAccess(scope.a,f.id)})),subfolders:folders,truncated:rows.length>200,rows:rows.slice(0,200).map(row=>({id:String(row.id),name:String(row.name),folder_id:String(row.folder_id),subfolder_name:row.subfolder_name===null?null:String(row.subfolder_name),revision:driveMailRevision(row)}))};
  }));
 }
 async function delegatedSubfolderTransfer(r:NextRequest,b:Record<string,unknown>){

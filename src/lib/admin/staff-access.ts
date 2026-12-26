@@ -1,3 +1,4 @@
+import {communicationActions,type CommunicationAction} from './communication-access';
 import {modules} from './modules';
 import {operationDescriptions} from './delegated-operations';
 import {assignableIds as assignable, prerequisites as dependencies} from './access-registry';
@@ -7,6 +8,7 @@ export {exceptionIds as exceptionKeys} from './access-registry';
 const human=(s:string)=>s.replace(/[-_]/g,' ').replace(/^./,c=>c.toUpperCase());
 export function permissionName(p:string){const [id,act]=p.split('.');if(id.startsWith('page:'))return 'Open '+id.slice(5).split('/').map(human).join(' / ');if(p==='pages.explicit')return 'Restrict access to selected pages';if(p==='account.view_own_access')return 'View own effective access';return `${modules.find(m=>m[0]===id)?.[1]??human(id)} · ${human(act)}`;}
 export function grantDescription(k:string){
+ if(Object.hasOwn(communicationActions,k))return communicationActions[k as CommunicationAction][1];
  if(Object.hasOwn(operationDescriptions,k))return operationDescriptions[k];
  const [id,act]=k.split('.'),name=modules.find(m=>m[0]===id)?.[1]??human(id);
  if(id.startsWith('org_')){if(id==='org_chart')return 'View the full dated reporting chart, including position, unit, occupant and manager labels. Does not open the underlying registers.';if(id==='org_overview')return 'View organization-wide staffing counts and unit distribution. Requires the underlying register reads; recent changes also require history access.';if(id==='org_change_events')return 'Read audited changes only for registers this role may read.';const subject=human(id.slice(4));return `${({read:'Read records in',create:'Create records in',revise:'Change editable fields in',close:'Close an effective term in'} as Record<string,string>)[act]} ${subject}. ${act==='create'&&id==='org_memberships'?'Includes active staff name lookup. ':''}Does not grant role administration.`;}
@@ -31,4 +33,13 @@ export function grantDescription(k:string){
  const actions:Record<string,string>={read:'Read records',write:'Save records',verify:'Verify records',publish:'Publish',assign:'Assign records',reassign:'Change existing assignments',update:'Update records',followups:'Manage follow-ups',notes:'Manage notes',convert:'Convert leads',export:'Export data',reports:'View reports',audit:'View activity and audit records',settings:'Access settings'};
  return `${actions[act]??human(act)}: ${name}. Other operation and record checks still apply.`;
 }
-export function selection(value:string[],keys:string[],on:boolean){const s=new Set(value);for(const k of keys.filter(p=>assignable.includes(p))){if(on){s.add(k);dependencies(k).forEach(d=>s.add(d));}else{s.delete(k);for(const x of s)if(dependencies(x).includes(k))s.delete(x);}}return [...s];}
+export function selection(value:string[],keys:string[],on:boolean){
+ const s=new Set(value),seen=new Set<string>();
+ function visit(k:string){
+  if(seen.has(k)||!assignable.includes(k))return;
+  seen.add(k);
+  if(on){dependencies(k).forEach(visit);s.add(k)}
+  else {s.delete(k);for(const x of s)if(dependencies(x).includes(k))visit(x)}
+ }
+ keys.forEach(visit);return [...s];
+}

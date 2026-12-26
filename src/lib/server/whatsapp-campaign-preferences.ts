@@ -30,7 +30,9 @@ export async function preferences(c:PoolClient,owner:string,b:Record<string,any>
   return {ok:true};
  }
  keys(b,['id','op','group',...change?['purpose','state','source','reference','policy','notes','previous','confirm']:[]]);
- const r=(await c.query(`select id,phone_digest,phone_suffix,key_fingerprint,phone_ciphertext,archived from welmity_admin.whatsapp_live_recipients where id=$1${change?' for update':''}`,[b.id])).rows[0];
+ const staff=owner!==(await c.query("select current_setting('welmity.whatsapp_actor') actor")).rows[0].actor;
+ if(staff&&change)await c.query('select welmity_admin.wc_preference_lock($1,$2)',[b.id,b.state]);
+ const r=(await c.query(`select id,phone_digest,phone_suffix,key_fingerprint,phone_ciphertext,archived from welmity_admin.whatsapp_live_recipients where id=$1${change&&!staff?' for update':''}`,[b.id])).rows[0];
  if(!r)fail(404,'Recipient unavailable.');
  const events=(await c.query(`select id,purpose,state,source,recorded_at,actor,evidence_ciphertext from welmity_admin.wa_preference_events where destination=$1 order by recorded_at desc,id desc`,[r.phone_digest])).rows;
  if(!change)return {events:events.map(({evidence_ciphertext,...e})=>({...e,evidence:evidence_ciphertext?JSON.parse(openContactField('preference/'+e.id,evidence_ciphertext)):null}))};
@@ -49,6 +51,6 @@ export async function preferences(c:PoolClient,owner:string,b:Record<string,any>
  check([reference,policy].every(v=>typeof v==='string'&&/^[-a-zA-Z0-9_.:/]{3,100}$/.test(v))&&typeof notes==='string'&&notes.length<=300&&!/[\p{Cc}]/u.test(notes)&&(source!=='other'||notes.trim()),'Provide an evidence reference, policy version and reason for other restrictions.');
  const id=randomUUID();
  await c.query(`insert into welmity_admin.wa_preference_events(id,destination,purpose,state,source,actor,evidence_ciphertext) values($1,$2,$3,$4,$5,$6,$7)`,
-  [id,r.phone_digest,purpose,state,source,owner,sealContactField('preference/'+id,JSON.stringify({reference,policy,notes}))]);
+  [id,r.phone_digest,purpose,state,source,(await c.query("select current_setting('welmity.whatsapp_actor') actor")).rows[0].actor,sealContactField('preference/'+id,JSON.stringify({reference,policy,notes}))]);
  return {ok:true};
 }

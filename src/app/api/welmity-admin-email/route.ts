@@ -1,3 +1,4 @@
+import {adminMaintenanceEnabled,adminMaintenanceResponse} from '../../../lib/admin/maintenance';
 import {NextRequest,NextResponse} from 'next/server';
 import {mfaSessionToken} from '../../../lib/admin/mfa-policy';
 import {randomUUID} from 'node:crypto';
@@ -21,8 +22,12 @@ async function reserve(id:string,operation:'request'|'check'){
  return transaction(async c=>{let allowed=true;for(const [bucket,max] of [[`admin-email:${operation}:global`,operation==='request'?30:200],[`admin-email:${operation}:${id}`,operation==='request'?5:25]] as const){const r=await c.query(`insert into ${S}login_limits as lim(bucket,attempts,expires_at) values($1,1,now()+interval '15 minutes') on conflict(bucket) do update set attempts=case when lim.expires_at<=now() then 1 else least(lim.attempts+1,100000) end,expires_at=case when lim.expires_at<=now() then excluded.expires_at else lim.expires_at end returning attempts`,[bucket]);if(r.rows[0].attempts>max)allowed=false;}return allowed});
 }
 function error(e:unknown){if(e instanceof RequestError)return out({error:e.message},e.status);console.error('Welmity admin email verification request failed');return out({error:'Email verification unavailable.'},503)}
-export async function GET(r:NextRequest){try{const m=mode(),s=sessionHash(r);const u=await transaction(c=>user(c,s,m));return out({mode:m,email:u.email,verified:m==='live'&&!!u.email_verified_at})}catch(e){return error(e)}}
-export async function POST(r:NextRequest){try{
+export async function GET(r:NextRequest){
+ if(adminMaintenanceEnabled())return adminMaintenanceResponse();
+try{const m=mode(),s=sessionHash(r);const u=await transaction(c=>user(c,s,m));return out({mode:m,email:u.email,verified:m==='live'&&!!u.email_verified_at})}catch(e){return error(e)}}
+export async function POST(r:NextRequest){
+ if(adminMaintenanceEnabled())return adminMaintenanceResponse();
+try{
  const m=mode(),s=sessionHash(r);if(r.headers.get('origin')!==adminOrigin().origin)fail(403,'Invalid request origin.');if(!r.headers.get('content-type')?.startsWith('application/json'))fail(415,'JSON required.');
  const raw=await r.text();if(raw.length>2000)fail(413,'Request too large.');let b:Record<string,unknown>;try{const v:unknown=JSON.parse(raw);if(!v||typeof v!=='object'||Array.isArray(v))throw Error();b=v as Record<string,unknown>}catch{fail(400,'Invalid request.')}
  const pepper=process.env.WELMITY_ADMIN_OTP_PEPPER??'';

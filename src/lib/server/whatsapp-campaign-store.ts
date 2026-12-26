@@ -20,7 +20,7 @@ async function templates(c:PoolClient,id:string|null=null):Promise<Option[]>{
   variables:s.variables?.length??0,reason:t.reason,individual:t.category==='utility'&&t.enabled&&!t.reason
  }));
 }
-async function read(c:PoolClient,group:boolean,id:string):Promise<Draft>{
+export async function readCampaignDraft(c:PoolClient,group:boolean,id:string):Promise<Draft>{
  const r=(await c.query(`select * from ${schema}${group?'audience_groups':'campaigns'} where id=$1`,[id])).rows[0];
  if(!r)fail(404,'Record unavailable.');
  const base={...blank,id,name:r.name,description:r.description,revision:r.revision};
@@ -61,7 +61,8 @@ async function directory(c:PoolClient,group:boolean,b:Record<string,any>){
  return {...stats,items};
 }
 
-export async function campaignRequest(c:PoolClient,owner:string,b:Record<string,any>){
+export async function campaignRequest(c:PoolClient,owner:string,b:Record<string,any>,staff=false){
+ const read=readCampaignDraft;
  check(b&&typeof b==='object'&&!Array.isArray(b));
  const {op,group,page=0}=b;
   if(op==='reauthorize')fail(403,'Campaign reauthorization is not in this release.');
@@ -147,6 +148,7 @@ export async function campaignRequest(c:PoolClient,owner:string,b:Record<string,
  const create=!d.id||op==='duplicate';
  const cols=['name','description'],values:unknown[]=[d.name.trim(),d.description.trim()];
  if(!group){cols.push('category','reference','tags','template_id','template_revision','zone','intended_at','step');values.push(d.category,d.reference,d.tags,d.template?.id??null,d.template?.revision??null,d.zone,intended,d.step)}
+ if(staff&&create){cols.push('id');values.push((await c.query('select welmity_admin.wc_seed() id')).rows[0].id)}
  const params=cols.map((_,i)=>'$'+(i+1));
  const result=create?await c.query(`insert into ${table}(${cols},owner_id) values(${params},$${cols.length+1}) returning id,revision`,[...values,owner]):
   await c.query(`update ${table} set ${cols.map((k,i)=>k+'='+params[i])},revision=revision+1 where id=$${cols.length+1} and revision=$${cols.length+2} returning id,revision`,[...values,d.id,d.revision]);

@@ -1,3 +1,4 @@
+import {adminMaintenanceEnabled,adminMaintenanceResponse} from '../../../lib/admin/maintenance';
 import {NextRequest,NextResponse} from 'next/server';
 import {randomUUID} from 'node:crypto';
 import type {PoolClient} from 'pg';
@@ -21,8 +22,12 @@ type Account={id:string;email:string;mobile_e164:string|null;email_verified_at:D
 async function account(c:PoolClient,channel:LoginChannel,identifier:string):Promise<Account|null>{if(!allowlisted(channel,identifier,process.env))return null;const u=(await c.query<Account>(`select u.id,u.email,u.mobile_e164,u.email_verified_at,u.mobile_verified_at, u.xmin::text||':'||r.xmin::text as revision from ${S}users u join ${S}roles r on r.id=u.role_id where u.email=$1 and u.active and not u.qa_account and not u.must_change_password and not r.is_owner`,[process.env.WELMITY_ADMIN_OTP_TEST_EMAIL])).rows[0];if(!u)return null;if(channel==='email'?u.email!==identifier||!u.email_verified_at:u.mobile_e164!==identifier||!u.mobile_verified_at)return null;return u;}
 async function reserve(operation:'request'|'check'){return transaction(async c=>{let allowed=true;for(const [bucket,max] of [[`admin-otp-login:${operation}:global`,operation==='request'?12:100],[`admin-otp-login:${operation}:test-account`,operation==='request'?5:25]] as const){const r=await c.query(`insert into ${S}login_limits as lim(bucket,attempts,expires_at) values($1,1,now()+interval '15 minutes') on conflict(bucket) do update set attempts=case when lim.expires_at<=now() then 1 else least(lim.attempts+1,100000) end,expires_at=case when lim.expires_at<=now() then excluded.expires_at else lim.expires_at end returning attempts`,[bucket]);if(r.rows[0].attempts>max)allowed=false;}return allowed;});}
 function browserCookie(r:NextResponse,t:string){r.cookies.set(preCookie,t,{httpOnly:true,sameSite:'strict',secure:false,path:prePath,maxAge:t?300:0});return r;}
-export async function GET(){return out({email:channelEnabled('email',process.env),whatsapp:channelEnabled('whatsapp',process.env)});}
-export async function POST(r:NextRequest){try{
+export async function GET(){
+ if(adminMaintenanceEnabled())return adminMaintenanceResponse();
+return out({email:channelEnabled('email',process.env),whatsapp:channelEnabled('whatsapp',process.env)});}
+export async function POST(r:NextRequest){
+ if(adminMaintenanceEnabled())return adminMaintenanceResponse();
+try{
  if(r.headers.get('origin')!==adminOrigin().origin)fail(403,'Invalid request origin.');if(!r.headers.get('content-type')?.startsWith('application/json'))fail(415,'JSON required.');const raw=await r.text();if(raw.length>2000)fail(413,'Request too large.');let b:Record<string,unknown>;try{const v:unknown=JSON.parse(raw);if(!v||typeof v!=='object'||Array.isArray(v))throw Error();b=v as Record<string,unknown>}catch{fail(400,'Invalid request.')}
  const channel=b.channel;if(!isChannel(channel)||!channelEnabled(channel,process.env))fail(404,'OTP sign-in disabled.');const identifier=normalizeOtpLogin(channel,b.identifier);if(!identifier)fail(400,'Enter a valid email address or international mobile number.');const key=process.env.WELMITY_ADMIN_OTP_PEPPER??'';
  if(b.action==='request'){

@@ -2,10 +2,10 @@ import {classified} from './lead-classification';
 import type {PoolClient} from 'pg';
 import type {DirectoryScope,DirectoryRow,DirectoryCounts,DirectoryDraft} from './contact-directory';
 // Separate projection: neither the search predicate nor pagination can observe hidden fields.
-export async function businessLabels(c:PoolClient,query:string,offset:number){
- const {rows}=await c.query(`with matches as (select name,organization from welmity_admin.directory_business_contacts where category='business' and status='active' and expires_at>statement_timestamp() and strpos(lower(concat_ws(' ',name,organization)),lower($1))>0),
+export async function businessLabels(c:PoolClient,query:string,offset:number,ids:string[]|null){
+ const {rows}=await c.query(`with matches as (select name,organization from welmity_admin.directory_business_contacts where ($3::text[] is null or id::text=any($3)) and category='business' and status='active' and expires_at>statement_timestamp() and strpos(lower(concat_ws(' ',name,organization)),lower($1))>0),
  page as (select name,organization from matches order by lower(name),name,organization limit 50 offset $2)
- select (select count(*)::int from matches) total,coalesce((select jsonb_agg(to_jsonb(page) order by lower(name),name,organization) from page),'[]'::jsonb) labels`,[query,offset]);
+ select (select count(*)::int from matches) total,coalesce((select jsonb_agg(to_jsonb(page) order by lower(name),name,organization) from page),'[]'::jsonb) labels`,[query,offset,ids]);
  return {total:rows[0].total,labels:rows[0].labels,rows:[],counts:null};
 }
 // Read-through source projection. Standalone business records are separate; never copy AMITY data.
@@ -38,15 +38,15 @@ const projection=`with directory as (
  from welmity_admin.users where $1::boolean and active
  union all
  select 'standalone:'||id::text,category,'standalone',name,nullif(organization,''),nullif(location,''),nullif(email,''),nullif(phone,''),null,nullif(method,'none'),permission,status,id::text,expires_at::text,updated_at::text,null::text
- from welmity_admin.directory_business_contacts where expires_at>now()
+ from welmity_admin.directory_business_contacts where expires_at>now() and ($1::boolean or current_setting('welmity.ems_contacts',true)::jsonb ? id::text or current_setting('welmity.ems_contacts',true)='null')
 ), normalized as (
  select *,case when trim(email) ~ '^[^[:space:]@]+@[^[:space:]@]+[.][^[:space:]@]+$' then lower(trim(email)) end as email_key,
  case when regexp_replace(trim(phone),'[() .-]','','g') ~ '^[+][1-9][0-9]{6,14}$' then regexp_replace(trim(phone),'[() .-]','','g') end as phone_key from directory
 ), candidates as (
  select *,(status<>'archived' and ((email_key is not null and count(*) filter(where status<>'archived') over(partition by email_key)>1) or (phone_key is not null and count(*) filter(where status<>'archived') over(partition by phone_key)>1))) as duplicate from normalized
 )`;
-export async function listContactDirectory(c:PoolClient,scope:DirectoryScope,owner:boolean,query='',offset=0){
- if(scope==='overview'||scope==='settings'){
+export async function listContactDirectory(c:PoolClient,scope:DirectoryScope,owner:boolean,query='',offset=0,ids:string[]|null=[]){
+ await c.query("select set_config('welmity.ems_contacts',$1,true)",[JSON.stringify(ids)]);if(scope==='overview'||scope==='settings'){
   const {rows}=await c.query<DirectoryCounts>(projection+` select count(*) filter(where status<>'archived')::int as total,count(*) filter(where category='enquiry')::int as enquiry,count(*) filter(where category='hospital')::int as hospital,count(*) filter(where category='doctor')::int as doctor,count(*) filter(where category='staff')::int as staff,count(*) filter(where category='referral' and status='active')::int as referral,count(*) filter(where category='business' and status='active')::int as business,count(*) filter(where status<>'archived' and (email_key is not null or phone_key is not null))::int as reachable,count(*) filter(where duplicate)::int as duplicates,count(*) filter(where category='enquiry' and status<>'closed')::int as callback,count(*) filter(where source='standalone' and consent='opt_out' and status='active')::int as optouts,count(*) filter(where source='standalone' and status='archived')::int as archived from candidates`,[owner]);
   return {counts:rows[0],rows:[],total:0};
  }

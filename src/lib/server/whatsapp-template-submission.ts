@@ -7,6 +7,7 @@ import {getMetadata,whatsappProviderProbeConfigured} from './whatsapp-provider-p
 if(typeof window!=='undefined')throw Error('Server only');
 const base='https://content.twilio.com/v1/Content';
 const infrastructure=()=>process.env.WELMITY_WHATSAPP_TEMPLATE_WRITES_ENABLED==='true'&&whatsappProviderProbeConfigured();
+export const staffTemplateInfrastructure=infrastructure;
 export async function templateControl(c:PoolClient){
  const {rows}=await c.query(`select revision,template_creation_enabled as application
   from welmity_admin.whatsapp_live_release_control where singleton`);

@@ -1,6 +1,23 @@
 'use client';
 import {useState} from 'react';
-import {Modal} from './whatsapp-campaign-controls';
+import {Modal,request,useCampaignRights,useData} from './whatsapp-campaign-controls';
+import type {Source} from '../../lib/admin/whatsapp-campaign';
+type Person={id:string;name:string;generation:string|null;eligible:boolean};
+export function Collaborators({target,changed}:{target:Source;changed:()=>void}){
+ const can=useCampaignRights(),{data,state,reload}=useData<{people:Person[]}>({op:'collaborators',group:false,target});
+ const [employee,set]=useState(''),[busy,lock]=useState(false),[error,warn]=useState('');
+ async function save(op:string,prior?:Person){
+  if(busy||!confirm(`${op.toUpperCase()} campaign access? Removing a participant can stop remaining sends.`))return;
+  lock(true);warn('');try{
+   await request({op,group:false,target,employee:op==='unassign'?undefined:employee,previous:prior?.id,generation:prior?.generation,confirm:true});set('');changed();
+  }catch(e){warn((e as Error).message)}finally{lock(false);reload()}
+ }
+ return <details><summary>Campaign assignments</summary>{state}{error&&<p role="alert">{error}</p>}{data&&<fieldset disabled={busy}>
+ {(can('assign')||can('reassign'))&&<label>Eligible employee<select value={employee} onChange={e=>set(e.target.value)}><option value="">Choose employee</option>{data.people.filter(p=>!p.generation&&p.eligible).map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label>}
+ {can('assign')&&<button disabled={!employee} onClick={()=>save('assign')}>Assign</button>}
+ {data.people.filter(p=>p.generation).map(p=><p key={p.id}>{p.name} {can('reassign')&&<button disabled={!employee} onClick={()=>save('reassign',p)}>Replace</button>} {can('unassign')&&<button onClick={()=>save('unassign',p)}>Revoke</button>}</p>)}
+ </fieldset>}</details>;
+}
 import {managementRequest} from './campaign-management-request';
 import CampaignReviewGate from './campaign-review-gate';
 type Run={id:string;name:string;state:string;updated_at:string;held_at:string|null;reason:string|null};

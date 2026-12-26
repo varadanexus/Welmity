@@ -1,3 +1,4 @@
+import {allowedPage} from './page-policy';
 import {employeeProjection} from './employee-projection';
 import {manualLead} from './manual-lead';
 import {leadFields} from './lead-fields';
@@ -38,7 +39,7 @@ const due=`${active} and due<=now()`;
 const views={all:'true',incoming:`${active} and (status='new' or assigned_to is null)`,inactive:`archived_at is not null or status='closed'`,new:`archived_at is null and status='new'`,unassigned:`${active} and assigned_to is null`,mine:`${active} and assigned_to=$1`,followups:`${active} and due is not null`,qualified:`archived_at is null and status='qualified'`,converted:'case_id is not null',closed:`archived_at is null and status='closed' and case_id is null`,archived:'archived_at is not null'};
 const dateOK=(s:string)=>/^20\d\d-\d\d-\d\d$/.test(s)&&Number.isFinite(Date.parse(s))&&new Date(s).toISOString().slice(0,10)===s;
 const eligible=`select u.id,u.display_name from welmity_admin.users u join welmity_admin.roles r on r.id=u.role_id where welmity_admin.lead_scope_matches(u.qa_account) and u.active and not u.must_change_password and (r.is_owner or r.permissions @> array['leads.view_assigned']::text[] or r.permissions @> array['leads.view_all']::text[])`;
-const eligibleCoordinator=eligible+` and (not u.qa_account or (not r.is_owner and u.qa_status='active' and r.permissions && array['cases.view_all','cases.view_assigned']::text[]))`;
+const eligibleCoordinator=eligible+` and (r.is_owner or r.permissions && array['cases.view_all','cases.view_assigned']::text[]) and (not u.qa_account or (not r.is_owner and u.qa_status='active'))`;
 const can=(a:Owner,p:string)=>a.is_owner||a.permissions?.includes(p)===true;
 const canViewAll=(a:Owner)=>can(a,'leads.view_all');
 const canViewAssigned=(a:Owner)=>canViewAll(a)||can(a,'leads.view_assigned');
@@ -48,7 +49,24 @@ export function csvCell(v:unknown){
  return '"'+(/^\s*[=+@-]/.test(s)?"'":'')+s.replaceAll('"','""')+'"';
 }
 export async function leadRequest(db:PoolClient,a:Owner,b:Record<string,unknown>,fail:Reject){
- try{return await executeLeadRequest(db,a,b,fail)}catch(error){
+ try{
+  const delegated=!a.is_owner&&!a.qa_account;
+  if(delegated&&typeof b.op!=='string')fail(400,'Invalid operation.');
+  const result=await executeLeadRequest(db,a,b,fail);
+  if(delegated){
+   function redact(value:unknown){
+    if(!value||typeof value!=='object'||value instanceof Date)return;
+    const row=value as Record<string,unknown>;
+    if(row.reference&&(!can(a,'leads.contact')||!row.contact_until)){
+     for(const key of ['phone','whatsapp','email','original_contact','manual_details','website_details','operational_details','address','fields'])delete row[key];
+     row.fields=[];row.editable=false;
+    }
+    Object.values(row).forEach(redact);
+   }
+   redact(result);
+  }
+  return result;
+ }catch(error){
   const sql=error as {code?:string;where?:string;constraint?:string};
   if(sql.code==='23505'&&b.op==='create')fail(409,'Already submitted. Check All Leads.');
   if(sql.code==='42501'&&/row-level security/.test(String(error)))fail(403,'Operation not permitted.');
@@ -58,11 +76,12 @@ export async function leadRequest(db:PoolClient,a:Owner,b:Record<string,unknown>
  }
 }
 async function executeLeadRequest(db:PoolClient,a:Owner,b:Record<string,unknown>,fail:Reject,prepared?:boolean):Promise<Record<string,unknown>>{
- if(a.must_change_password||!canViewAssigned(a))fail(403,'Leads access denied.');
+ if(a.must_change_password)fail(403,'Leads access denied.');
  if(b.op==='case-queue'||b.op==='case-review'||b.op==='case-reassign'||b.op==='case-transition'){
   const all=can(a,'cases.view_all');
-  if(a.qa_account!==true||a.is_owner||(!all&&!can(a,'cases.view_assigned')))fail(403,'Case access denied.');
-  const scope=`c.qa_record and ($1::boolean or c.coordinator=$2) and (c.remove_at is null or c.remove_at>now())`;
+  const qa=a.qa_account===true,partition=qa?'qa_record':'not qa_record';
+  if(!allowedPage({...a,permissions:a.permissions??[]},'patients/patient-cases')||qa&&!canViewAssigned(a)||a.is_owner||(!all&&!can(a,'cases.view_assigned')))fail(403,'Case access denied.');
+  const scope=`${qa?'c.qa_record':'not c.qa_record'} and ($1::boolean or c.coordinator=$2) and (c.remove_at is null or c.remove_at>now())`;
   if(b.op!=='case-queue'){
    requireLead(a,'cases.update',fail);
    if(b.op==='case-reassign'&&(!all||!can(a,'cases.assign')))fail(403,'Case assignment denied.');
@@ -75,8 +94,8 @@ async function executeLeadRequest(db:PoolClient,a:Owner,b:Record<string,unknown>
    if(!current)fail(409,'Case changed or unavailable. Refresh first.');
    if(b.op==='case-reassign'){
     if(!uuid(b.coordinator)||current.coordinator===b.coordinator||typeof b.reason!=='string'||!b.reason.trim()||b.reason.length>500||/[\u0000-\u001f]/.test(b.reason))return fail(400,'Select a different coordinator and give a reason.');
-    if(!(await db.query(eligibleCoordinator+' and u.qa_account and u.id=$1 for share of u,r',[b.coordinator])).rowCount)fail(400,'Coordinator unavailable.');
-    const changed=await db.query(`update welmity_admin.patient_coordination_cases set coordinator=$2,updated_at=now() where id=$1 and qa_record and closed_at is null`,[b.id,b.coordinator]);
+    if(!(await db.query(eligibleCoordinator+(qa?' and u.qa_account':" and not u.qa_account")+' and u.id=$1 for share of u,r',[b.coordinator])).rowCount)fail(400,'Coordinator unavailable.');
+    const changed=await db.query(`update welmity_admin.patient_coordination_cases set coordinator=$2,updated_at=now() where id=$1 and ${partition} and closed_at is null`,[b.id,b.coordinator]);
     if(changed.rowCount!==1)fail(409,'Case unavailable.');
     await db.query(`insert into welmity_admin.case_assignment_history(case_id,previous_coordinator,new_coordinator,reason,actor_id) values($1,$2,$3,$4,$5)`,[b.id,current.coordinator,b.coordinator,b.reason.trim(),a.id]);
    }else{
@@ -88,26 +107,27 @@ async function executeLeadRequest(db:PoolClient,a:Owner,b:Record<string,unknown>
     const due=closed?null:b.due??null;
     if(!closed&&(!next||next.length>300||/[\u0000-\u001f]/.test(next)))fail(400,'Enter a short next action.');
     if((b.stage==='follow_up'&&!due)||(due!==null&&(typeof due!=='string'||!Number.isFinite(Date.parse(due))||Date.parse(due)<=Date.now()||new Date(due).toISOString()!==due)))fail(400,'Choose a future date.');
-    const changed=await db.query(`update welmity_admin.patient_coordination_cases set stage=$2,next_action=$3,due_at=$4,closed_at=case when $5 then now() end,updated_at=now() where id=$1 and qa_record and closed_at is null`,[b.id,b.stage,next,due,closed]);
+    const changed=await db.query(`update welmity_admin.patient_coordination_cases set stage=$2,next_action=$3,due_at=$4,closed_at=case when $5 then now() end,updated_at=now() where id=$1 and ${partition} and closed_at is null`,[b.id,b.stage,next,due,closed]);
     if(changed.rowCount!==1)fail(409,'Case unavailable.');
    }
-   await db.query(`insert into welmity_admin.audit(actor_id,module,action,target) values($1,'patient-cases',$2,$3)`,[a.id,b.op==='case-reassign'?'qa_case_reassigned':'qa_case_'+b.stage,b.id]);
+   await db.query(`insert into welmity_admin.audit(actor_id,module,action,target) values($1,'patient-cases',$2,$3)`,[a.id,(qa?'qa_case_':'case_')+(b.op==='case-reassign'?'reassigned':b.stage),b.id]);
    return {ok:true};
   }
   if(b.op==='case-review'){
    const reviewed=await db.query(`update welmity_admin.patient_coordination_cases c set review_at=now(),updated_at=now()
     where ${scope} and c.id=$3 and c.xmin::text=$4 and c.closed_at is null and c.policy_version is not null`,[all,a.id,b.id,b.version]);
    if(reviewed.rowCount!==1)fail(409,'Case changed or unavailable. Refresh first.');
-   await db.query(`insert into welmity_admin.audit(actor_id,module,action,target) values($1,'patient-cases','qa_case_review',$2)`,[a.id,b.id]);
+   await db.query(`insert into welmity_admin.audit(actor_id,module,action,target) values($1,'patient-cases','${qa?'qa_case_review':'case_review'}',$2)`,[a.id,b.id]);
    return {ok:true};
   }
   const result=await db.query(`select c.id,c.coordinator,c.stage,c.next_action,c.due_at,c.review_at,c.closed_at,c.xmin::text as version,
    c.policy_version is not null and c.closed_at is null as reviewable
    from welmity_admin.patient_coordination_cases c where ${scope}
    order by c.closed_at nulls first,c.due_at nulls last,c.id limit 101`,[all,a.id]);
-  await db.query(`insert into welmity_admin.audit(actor_id,module,action,target) values($1,'patient-cases','qa_case_queue',$2)`,[a.id,String(Math.min(100,result.rows.length))]);
+  await db.query(`insert into welmity_admin.audit(actor_id,module,action,target) values($1,'patient-cases','${qa?'qa_case_queue':'case_queue'}',$2)`,[a.id,String(Math.min(100,result.rows.length))]);
   const queue={rows:result.rows.slice(0,100),more:result.rows.length>100};
   if(!all||!can(a,'cases.assign'))return queue;
+  if(!qa)return {...queue,owners:(await db.query(eligibleCoordinator+" and not u.qa_account order by u.display_name")).rows};
   const owners=(await db.query(eligibleCoordinator+' and u.qa_account order by u.display_name')).rows;
   const history=(await db.query(`select h.case_id,h.reason,h.created_at,prev.display_name previous_name,recipient.display_name new_name
    from welmity_admin.case_assignment_history h join welmity_admin.patient_coordination_cases c on c.id=h.case_id
@@ -116,25 +136,56 @@ async function executeLeadRequest(db:PoolClient,a:Owner,b:Record<string,unknown>
    where c.qa_record and h.case_id=any($1::uuid[]) and (c.remove_at is null or c.remove_at>now()) order by h.created_at desc limit 500`,[queue.rows.map(row=>row.id)])).rows;
   return {...queue,owners,history};
  }
+  if(!canViewAssigned(a))fail(403,'Lead access denied.');
   if(a.qa_account&&!['list','detail','save-changes','overview','assignments','reports','export','assign','bulk-assign','status','priority','schedule','complete','note','proposal','convert','case','review','archive','restore','edit'].includes(String(b.op)))fail(403,'Unavailable for QA accounts.');
  if(prepared===undefined)await db.query(`select set_config('welmity.lead_owner',$1,true)`,[a.id]);
   const operational=prepared??(await db.query(`select 1 from information_schema.columns where table_schema='welmity_admin' and table_name='amity_live_enquiries' and column_name='operational_details'`)).rowCount===1;
   const ep=!a.is_owner&&!a.qa_account&&['activity','export','list','assignments','reports','overview','detail'].includes(String(b.op))?await employeeProjection(db):null;
-  const scoped=ep?.restricted===true;
+  const delegated=!a.is_owner&&!a.qa_account,contact=!delegated||can(a,'leads.contact'),scoped=ep?.restricted===true;
   const employeeName=scoped?((ep.name??0)>=2?'u.display_name':ep.name===1?"'••••'::text":'null::text'):'u.display_name';
-  const items=scoped?`select * from (${projection(operational).replace('u.display_name coordinator',employeeName+' coordinator')}) emp_scope where (assigned_to is null or welmity_admin.employee_visible(assigned_to)) and (case_owner is null or welmity_admin.employee_visible(case_owner))`:projection(operational);
+  const sourceRows=scoped?`select * from (${projection(operational).replace('u.display_name coordinator',employeeName+' coordinator')}) emp_scope where (assigned_to is null or welmity_admin.employee_visible(assigned_to)) and (case_owner is null or welmity_admin.employee_visible(case_owner))`:projection(operational);
+  const casePage=allowedPage({...a,permissions:a.permissions??[]},'patients/patient-cases');
+  const caseAccess=casePage&&(can(a,'cases.view_all')||can(a,'cases.view_assigned'));
+  const page=typeof b.workspacePage==='string'?b.workspacePage:'';
+  let predicate='true';
+  if(delegated){
+   const fixed:Record<string,string>={overview:'leads-overview',reports:'leads-reports',activity:'leads-activity',assignments:'leads-assignments',create:'leads-all'};
+   const group=page.slice(6);
+   if(!allowedPage({...a,permissions:a.permissions??[]},'leads/'+page))fail(403,'Lead page unavailable.');
+   if(Object.hasOwn(fixed,String(b.op))){if(page!==fixed[String(b.op)])fail(403,'Wrong lead page.');}
+   else if(page==='leads-mine')predicate="assigned_to::text=current_setting('welmity.lead_owner')";
+   else if(page==='leads-followups')predicate=views.followups;
+   else if(page==='leads-closed')predicate=views.inactive;
+   else if(page==='leads-pipeline')predicate=active;
+   else if(page==='leads-assignments'&&can(a,'leads.assign'))predicate='assigned_to is not null';
+   else if(page==='leads-overview'&&b.op==='detail')predicate='true';
+   else if(!canViewAll(a))fail(403,'Full lead access required.');
+   else if(page==='leads-new')predicate=views.incoming;
+   else if(page.startsWith('leads-')&&Object.hasOwn(leadGroups,group))predicate=`business='${group}'`;
+   else if(page!=='leads-all')fail(403,'Lead page unavailable.');
+  }
+  const items=delegated?`select * from (${sourceRows}) retained where (${predicate}) and (case_id is null or (${caseAccess&&can(a,'cases.view_all')?'true':caseAccess?"case_owner::text=current_setting('welmity.lead_owner')":'false'}))`:sourceRows;
+  if(delegated&&prepared===undefined&&!['overview','reports','activity','assignments','create','list','export'].includes(String(b.op))){
+   const ids=b.op==='bulk-assign'?b.ids:[b.id];
+   if(!Array.isArray(ids)||!ids.length||ids.length>100||!ids.every(uuid))return fail(400,'Invalid record selection.');
+   if(b.op!=='detail')await db.query('select reference from welmity_admin.amity_live_enquiries where reference=any($1::uuid[]) order by reference for update',[ids]);
+   if((await db.query(`select reference from (${items}) i where reference=any($1::uuid[]) and ($2::boolean or assigned_to=$3)`,[ids,canViewAll(a),a.id])).rowCount!==ids.length)fail(403,'Record outside current page or scope.');
+  }
   const eligibleReaders=eligible.replace('u.display_name',employeeName+' as display_name')+(scoped?' and welmity_admin.employee_visible(u.id)':'');
-  const manualReady=async():Promise<boolean>=>a.is_owner&&!a.qa_account&&(await db.query("select to_regprocedure('welmity_admin.create_manual_lead(uuid,uuid,jsonb)') is not null ready")).rows[0].ready;
+  const creator=a.is_owner?'create_manual_lead':'ems_create_lead';
+  const manualReady=async():Promise<boolean>=>!a.qa_account&&(a.is_owner||contact&&can(a,'leads.create')&&canViewAll(a)&&page==='leads-all')&&(await db.query(`select to_regprocedure('welmity_admin.${creator}(uuid,uuid,jsonb)') is not null ready`)).rows[0].ready;
   if(b.op==='create'){
    if(!b.leadScope)fail(403,'Session required.');
-   if(!a.is_owner||a.qa_account)fail(403,'Owner creation access required.');
+   if(!await manualReady())fail(403,'Creation unavailable.');
    if(!uuid(b.token))fail(400,'Missing creation token.');
    const p=manualLead(b.fields,fail);
-   if(!await manualReady())fail(409,'Manual creation requires the approved database migration.');
+   if(p.assigned)requireLead(a,'leads.assign',fail);
+   if(p.note)requireLead(a,'leads.notes',fail);
+   if(p.due)requireLead(a,'leads.followups',fail);
    if(p.assigned&&!(await db.query(eligible+' and u.id=$1 for share of u,r',[p.assigned])).rowCount)fail(409,'Coordinator unavailable.');
    await db.query('select pg_advisory_xact_lock(784392703)');
    if((await db.query(`select 1 from (${items}) i where lower(email)=nullif($1,'') or phone=any($2::text[]) or whatsapp=any($2::text[]) limit 1`,[p.email,[p.mobile,p.whatsapp].filter(Boolean)])).rowCount)fail(409,'Possible duplicate. Review existing contacts before adding a lead.');
-   return (await db.query('select welmity_admin.create_manual_lead($1,$2,$3::jsonb) reference',[a.id,b.token,JSON.stringify(p)])).rows[0];
+   return (await db.query(`select welmity_admin.${creator}($1,$2,$3::jsonb) reference`,[a.id,b.token,JSON.stringify(p)])).rows[0];
   }
  const audit=(action:string,target:string)=>db.query(`insert into welmity_admin.audit(actor_id,module,action,target) values($1,'leads',$2,$3)`,[a.id,action,target]);
   if(b.op==='overview'||b.op==='assignments'||b.op==='reports'||b.op==='activity'){
@@ -153,14 +204,14 @@ async function executeLeadRequest(db:PoolClient,a:Owner,b:Record<string,unknown>
     return {groups:await groups(),metrics,pipeline,sources,countries,recent};
    }
    if(b.op==='assignments'){
-    const workload=(await db.query(`select u.id,${employeeName} display_name,count(e.reference) filter(where e.archived_at is null and e.status<>'closed')::int active,count(e.reference) filter(where e.follow_at<=now() and e.archived_at is null and e.status<>'closed')::int overdue from welmity_admin.users u left join welmity_admin.amity_live_enquiries e on e.assigned_to=u.id join welmity_admin.roles r on r.id=u.role_id where welmity_admin.lead_scope_matches(u.qa_account) and u.active and not u.must_change_password and (r.is_owner or r.permissions @> array['leads.view_assigned']::text[] or r.permissions @> array['leads.view_all']::text[]) ${scoped?'and welmity_admin.employee_visible(u.id)':''} group by u.id,u.display_name order by active desc,display_name,u.id`,[])).rows;
+    const workload=!canViewAll(a)?[]:(await db.query(`select u.id,${employeeName} display_name,count(e.reference) filter(where e.archived_at is null and e.status<>'closed')::int active,count(e.reference) filter(where e.follow_at<=now() and e.archived_at is null and e.status<>'closed')::int overdue from welmity_admin.users u left join welmity_admin.amity_live_enquiries e on e.assigned_to=u.id join welmity_admin.roles r on r.id=u.role_id where welmity_admin.lead_scope_matches(u.qa_account) and u.active and not u.must_change_password and (r.is_owner or r.permissions @> array['leads.view_assigned']::text[] or r.permissions @> array['leads.view_all']::text[]) ${scoped?'and welmity_admin.employee_visible(u.id)':''} group by u.id,u.display_name order by active desc,display_name,u.id`,[])).rows;
      const queue=(await db.query(`with items as (${items}) select * from items where ${scope} and assigned_to is not null order by due nulls last,created_at desc limit 100`,args)).rows;
     return {groups:await groups(),workload,queue};
    }
    if(b.op==='reports'){
      const funnel=(await db.query(`with items as (${items}) select status,count(*)::int count from items where ${scope} group by status order by status`,args)).rows;
      const followups=(await db.query(`with items as (${items}) select count(*) filter(where due::date=now()::date)::int today,count(*) filter(where due<now())::int overdue,count(*) filter(where due is not null and due>now())::int upcoming,count(*) filter(where due is null)::int unscheduled from items where ${scope}`,args)).rows[0];
-    const employees=(await db.query(`select ${employeeName} display_name,count(e.reference)::int assigned,count(e.reference) filter(where e.status='qualified')::int qualified,count(e.reference) filter(where e.status='closed')::int closed from welmity_admin.users u left join welmity_admin.amity_live_enquiries e on e.assigned_to=u.id where welmity_admin.lead_scope_matches(u.qa_account) and u.active ${scoped?'and welmity_admin.employee_visible(u.id)':''} group by u.id,u.display_name order by assigned desc,display_name,u.id`,[])).rows;
+    const employees=!canViewAll(a)?[]:(await db.query(`select ${employeeName} display_name,count(e.reference)::int assigned,count(e.reference) filter(where e.status='qualified')::int qualified,count(e.reference) filter(where e.status='closed')::int closed from welmity_admin.users u left join welmity_admin.amity_live_enquiries e on e.assigned_to=u.id where welmity_admin.lead_scope_matches(u.qa_account) and u.active ${scoped?'and welmity_admin.employee_visible(u.id)':''} group by u.id,u.display_name order by assigned desc,display_name,u.id`,[])).rows;
      const sources=(await db.query(`with items as (${items}) select channel,count(*)::int count from items where ${scope} group by channel order by count desc`,args)).rows;
      const countries=(await db.query(`with items as (${items}) select country,count(*)::int count from items where ${scope} group by country order by count desc limit 20`,args)).rows;
     return {groups:await groups(),funnel,followups,employees,sources,countries};
@@ -176,7 +227,7 @@ async function executeLeadRequest(db:PoolClient,a:Owner,b:Record<string,unknown>
     const result=(await db.query(`with visible as (
       select reference::text ref,case_id::text case_ref,code,contact_until,least(contact_until,expires_at) deadline from (${items}) i where $1::boolean or assigned_to=$2::uuid
     ), events as (
-      select h.id,h.action,${scoped?'null::text':'h.detail'} detail,h.created_at,h.actor_id,'activity' kind,v.ref target,v.code
+      select h.id,h.action,${scoped||!contact?'null::text':delegated?'case when v.contact_until>now() then h.detail end':'h.detail'} detail,h.created_at,h.actor_id,'activity' kind,v.ref target,v.code
       from welmity_admin.lead_activity h join visible v on v.ref=h.enquiry::text where v.contact_until is not null or h.action<>'note'
       union all
       select a.id,a.action,null::text,a.created_at,a.actor_id,'audit',a.target,v.code
@@ -201,7 +252,7 @@ async function executeLeadRequest(db:PoolClient,a:Owner,b:Record<string,unknown>
     const keys=['id','kind','action','display_name','created_at','code','target'];
     return {csv:[keys.join(','),...result.rows.map((r:Record<string,unknown>)=>keys.map(k=>csvCell(r[k])).join(','))].join('\r\n')};
   }
-  if(b.op==='bulk-assign'){
+  if(b.op==='bulk-assign'){if(delegated)requireLead(a,'leads.bulk_assign',fail);
    requireLead(a,'leads.assign',fail);
    if(!Array.isArray(b.ids)||b.ids.length<1||b.ids.length>100||b.ids.some(v=>!uuid(v)))fail(400,'Choose between 1 and 100 valid leads.');
    if(typeof b.reason!=='string'||b.reason.trim().length<1||b.reason.trim().length>500)fail(400,'A bulk assignment reason is required.');
@@ -209,7 +260,7 @@ async function executeLeadRequest(db:PoolClient,a:Owner,b:Record<string,unknown>
    if(b.assignee&&!(await db.query(eligible+' and u.id=$1',[b.assignee])).rowCount)fail(400,'Employee unavailable.');
    await db.query('select pg_advisory_xact_lock(784392699)');
    const ids=b.ids as string[];const rows=(await db.query(`select reference,assigned_to,revision from welmity_admin.amity_live_enquiries where reference=any($1::uuid[]) and archived_at is null and expires_at>now() and status<>'closed' and ($2::boolean or assigned_to=$3) for update`,[ids,canViewAll(a),a.id])).rows;
-   if(rows.length!==ids.length)fail(409,'One or more leads changed or are unavailable. Refresh and retry.');
+   if(delegated&&rows.some(r=>r.assigned_to))requireLead(a,'leads.reassign',fail);if(rows.length!==ids.length)fail(409,'One or more leads changed or are unavailable. Refresh and retry.');
    for(const row of rows){await db.query('insert into welmity_admin.lead_assignment_history(enquiry,previous_assignee,new_assignee,reason,actor_id) values($1,$2,$3,$4,$5)',[row.reference,row.assigned_to,b.assignee||null,b.reason.trim(),a.id]);}
    await db.query('update welmity_admin.amity_live_enquiries set assigned_to=$1,updated_at=now(),revision=revision+1 where reference=any($2::uuid[])',[b.assignee||null,ids]);
    await db.query(`insert into welmity_admin.lead_activity(enquiry,actor_id,action,detail) select reference,$1,'assign',$2 from welmity_admin.amity_live_enquiries where reference=any($3::uuid[])`,[a.id,`Bulk assignment: ${b.assignee||'Unassigned'}`,ids]);
@@ -242,12 +293,13 @@ async function executeLeadRequest(db:PoolClient,a:Owner,b:Record<string,unknown>
    if(changes.has('assign')&&changes.has('status')&&!canViewAll(a))return fail(409,'Save status before transferring ownership.');
    let revision=Number(b.revision);
    for(const op of order){const change=changes.get(op);if(!change)continue;
-    await executeLeadRequest(db,a,{...change,op,id,revision},fail,operational);revision++;
+    await executeLeadRequest(db,a,{...change,op,id,revision,workspacePage:page},fail,operational);revision++;
    }
    if(changes.has('assign')&&!canViewAll(a)&&changes.get('assign')?.value!==a.id)return {transferred:true};
-   return executeLeadRequest(db,a,{op:'detail',id,section:'saved'},fail,operational);
+   if(delegated&&!(await db.query(`select 1 from (${items}) i where reference=$1`,[id])).rowCount)return {transferred:true};
+   return executeLeadRequest(db,a,{op:'detail',id,section:'saved',workspacePage:page},fail,operational);
   }
-  if(b.op==='edit'){
+  if(b.op==='edit'){if(!contact)fail(403,'Contact editing unavailable.');
    requireLead(a,'leads.update',fail);
    if(!uuid(id)||!Object.hasOwn(b,'fields')||!b.fields||typeof b.fields!=='object'||Array.isArray(b.fields)||!Object.hasOwn(b,'revision')||!Number.isSafeInteger(b.revision))fail(400,'Invalid lead edit.');
    const fields=b.fields as Record<string,unknown>;
@@ -289,9 +341,9 @@ async function executeLeadRequest(db:PoolClient,a:Owner,b:Record<string,unknown>
   if(!f||typeof f!=='object'||Array.isArray(f)||Object.entries(f).some(([k,v])=>!['view','sort','search','business','country','category','channel','page','priority','status','from','to','assigned_to'].includes(k)||typeof v!=='string'||v.length>254)||!Object.hasOwn(views,f.view)||!Object.hasOwn(orders,f.sort)||f.from&&!dateOK(f.from)||f.to&&!dateOK(f.to)||f.from&&f.to&&f.from>f.to||!Number.isSafeInteger(b.offset)||Number(b.offset)<0||Number(b.offset)>100000)fail(400,'Invalid filters.');
   const args:unknown[]=[a.id];
   function bind(value:string){return '$'+args.push(value);}
-   const where=[views[f.view as keyof typeof views]];
+   const where=[`(${views[f.view as keyof typeof views]})`];
    if(!canViewAll(a))where.push('assigned_to=$1');
-  if(f.search)where.push(`strpos(lower(concat_ws(' ',code,name,organization,city,designation,phone,email,country,category)),lower(${bind(f.search.trim())}::text))>0`);
+  if(f.search)where.push(`strpos(lower(concat_ws(' ',code,name,organization,city,designation,${contact?'case when contact_until>now() then phone end,case when contact_until>now() then email end,':''}country,category)),lower(${bind(f.search.trim())}::text))>0`);
   for(const k of ['business','country','category','channel','page','priority','status','assigned_to'])if(f[k])where.push(`lower(${k}::text)=lower(${bind(f[k])}::text)`);
   if(f.from)where.push(`created_at>=(${bind(f.from)}::date::timestamp at time zone 'UTC')`);
   if(f.to)where.push(`created_at<((${bind(f.to)}::date+1)::timestamp at time zone 'UTC')`);
@@ -318,19 +370,19 @@ async function executeLeadRequest(db:PoolClient,a:Owner,b:Record<string,unknown>
  if(b.op==='detail'){
     const summary=b.section==='overview',history=!b.section||b.section==='history',workflow=!b.section||b.section==='workflow';
     const scopeArgs=[id,canViewAll(a),a.id];
-    const visible=`i.reference=$1 and ($2::boolean or i.assigned_to=$3 or i.case_owner=$3)`;
+    const visible=`i.reference=$1 and ($2::boolean or i.assigned_to=$3 ${delegated?'':'or i.case_owner=$3'})`;
     const lead=summary?(await db.query(`select i.*,e.expires_at>now() editable,e.source='manual' and (to_jsonb(e)#>>'{manual_details,permission}') is distinct from 'granted' blocked from (${items}) i join welmity_admin.amity_live_enquiries e on e.reference=i.reference where ${visible}`,scopeArgs)).rows[0]:(await db.query(`select i.*,e.relationship,${business.replaceAll('c.id','i.case_id')} original_business,case when e.expires_at>now() then to_jsonb(e)->'manual_details' end manual_details,e.consent_version,case when e.expires_at>now() then e.website_details end website_details,e.name original_name,e.country original_country,e.language original_language,e.method original_method,e.contact original_contact,case when e.expires_at>now() then to_jsonb(e)->'operational_details' end operational_details,e.expires_at>now() editable from (${items}) i join welmity_admin.amity_live_enquiries e on e.reference=i.reference where ${visible}`,scopeArgs)).rows[0];
   if(!lead)fail(404,'Lead unavailable.');
    const assignedScope=canViewAll(a)||lead.assigned_to===a.id;
-   const activity=history?(await db.query(`select h.action,${scoped?'null::text':'h.detail'} detail,h.created_at,${employeeName} display_name from welmity_admin.lead_activity h join welmity_admin.users u on u.id=h.actor_id where h.enquiry=$1 ${scoped?'and welmity_admin.employee_visible(h.actor_id)':''} and ($2::boolean or h.action<>'note') order by h.created_at desc limit 100`,[id,lead.editable])).rows:[];
-    const assignments=history?(await db.query(`select h.previous_assignee,h.new_assignee,${scoped?'null::text':'h.reason'} reason,h.created_at,${employeeName} display_name,${employeeName.replace('u.','old.')} previous_name,${employeeName.replace('u.','new.')} new_name from welmity_admin.lead_assignment_history h join welmity_admin.users u on u.id=h.actor_id left join welmity_admin.users old on old.id=h.previous_assignee left join welmity_admin.users new on new.id=h.new_assignee where h.enquiry=$1 ${scoped?'and welmity_admin.employee_visible(u.id) and (h.previous_assignee is null or welmity_admin.employee_visible(h.previous_assignee)) and (h.new_assignee is null or welmity_admin.employee_visible(h.new_assignee))':''} order by h.created_at desc limit 100`,[id])).rows:[];
-    const caseAssignments=history?(await db.query(`select h.previous_coordinator previous_assignee,h.new_coordinator new_assignee,${scoped?'null::text':'h.reason'} reason,h.created_at,${employeeName} display_name,${employeeName.replace('u.','old.')} previous_name,${employeeName.replace('u.','new.')} new_name from welmity_admin.case_assignment_history h join welmity_admin.patient_coordination_cases c on c.id=h.case_id join welmity_admin.users u on u.id=h.actor_id left join welmity_admin.users old on old.id=h.previous_coordinator left join welmity_admin.users new on new.id=h.new_coordinator where c.enquiry=$1 ${scoped?'and welmity_admin.employee_visible(u.id) and (h.previous_coordinator is null or welmity_admin.employee_visible(h.previous_coordinator)) and (h.new_coordinator is null or welmity_admin.employee_visible(h.new_coordinator))':''} order by h.created_at desc limit 100`,[id])).rows:[];
+   const activity=history&&(!delegated||lead.contact_until&&contact&&can(a,'leads.audit'))?(await db.query(`select h.action,${scoped?'null::text':'h.detail'} detail,h.created_at,${employeeName} display_name from welmity_admin.lead_activity h join welmity_admin.users u on u.id=h.actor_id where h.enquiry=$1 ${scoped?'and welmity_admin.employee_visible(h.actor_id)':''} and ($2::boolean or h.action<>'note') order by h.created_at desc limit 100`,[id,lead.editable])).rows:[];
+    const assignments=history&&(!delegated||lead.contact_until&&contact&&can(a,'leads.audit'))?(await db.query(`select h.previous_assignee,h.new_assignee,${scoped?'null::text':'h.reason'} reason,h.created_at,${employeeName} display_name,${employeeName.replace('u.','old.')} previous_name,${employeeName.replace('u.','new.')} new_name from welmity_admin.lead_assignment_history h join welmity_admin.users u on u.id=h.actor_id left join welmity_admin.users old on old.id=h.previous_assignee left join welmity_admin.users new on new.id=h.new_assignee where h.enquiry=$1 ${scoped?'and welmity_admin.employee_visible(u.id) and (h.previous_assignee is null or welmity_admin.employee_visible(h.previous_assignee)) and (h.new_assignee is null or welmity_admin.employee_visible(h.new_assignee))':''} order by h.created_at desc limit 100`,[id])).rows:[];
+    const caseAssignments=history&&(!delegated||lead.contact_until&&contact&&caseAccess&&can(a,'leads.audit'))?(await db.query(`select h.previous_coordinator previous_assignee,h.new_coordinator new_assignee,${scoped?'null::text':'h.reason'} reason,h.created_at,${employeeName} display_name,${employeeName.replace('u.','old.')} previous_name,${employeeName.replace('u.','new.')} new_name from welmity_admin.case_assignment_history h join welmity_admin.patient_coordination_cases c on c.id=h.case_id join welmity_admin.users u on u.id=h.actor_id left join welmity_admin.users old on old.id=h.previous_coordinator left join welmity_admin.users new on new.id=h.new_coordinator where c.enquiry=$1 ${scoped?'and welmity_admin.employee_visible(u.id) and (h.previous_coordinator is null or welmity_admin.employee_visible(h.previous_coordinator)) and (h.new_coordinator is null or welmity_admin.employee_visible(h.new_coordinator))':''} order by h.created_at desc limit 100`,[id])).rows:[];
    // A locking SELECT would also require UPDATE visibility. Recheck the scoped
    // row after loading history so a concurrent transfer cannot return stale detail.
     if(!(await db.query(`select 1 from (${items}) i where ${visible} and i.revision=$4 and i.case_owner is not distinct from $5::uuid`,[...scopeArgs,lead.revision,lead.case_owner])).rowCount)fail(404,'Lead unavailable.');
    await audit('lead_view',id);
-    if(lead.operational_details?.business==='review')lead.operational_details.business='others';
-    const fields=summary?[]:leadFields({...lead,business:lead.original_business,name:lead.original_name,country:lead.original_country,method:lead.original_method,language:lead.original_language,contact:lead.original_contact});
+    if(delegated&&(!contact||!lead.contact_until)){for(const k of ['original_contact','manual_details','website_details','operational_details','email','phone','whatsapp'])delete lead[k];lead.editable=false}if(lead.operational_details?.business==='review')lead.operational_details.business='others';
+    const fields=summary||delegated&&(!contact||!lead.contact_until)?[]:leadFields({...lead,business:lead.original_business,name:lead.original_name,country:lead.original_country,method:lead.original_method,language:lead.original_language,contact:lead.original_contact});
     const owners=workflow&&(can(a,'leads.assign')||can(a,'cases.assign'))?(await db.query(eligibleReaders)).rows:[];
     const terms=workflow&&can(a,'leads.convert')?(await db.query(`select version,review_days,closed_days from welmity_admin.case_policy where effective<=(now() at time zone 'UTC')::date order by version desc limit 1`)).rows[0]:undefined;
     return {owners,terms,lead:{...lead,fields,handoff:a.is_owner&&lead.editable&&!lead.blocked&&(!lead.manual_details||lead.manual_details.permission==='granted'),editable:assignedScope&&operational&&lead.editable&&!lead.archived_at&&can(a,'leads.update')},activity,assignments,caseAssignments};
@@ -339,8 +391,8 @@ async function executeLeadRequest(db:PoolClient,a:Owner,b:Record<string,unknown>
    requireLead(a,'leads.convert',fail);
    await db.query('select pg_advisory_xact_lock(784392699)');
   }
-  const row=(await db.query(`select e.*,c.policy_version,c.review_at,c.closed_at,c.id case_id,c.coordinator case_owner ${base} where e.reference=$1 and ($2::boolean or e.assigned_to=$3 or c.coordinator=$3) and ((c.id is null and e.expires_at>now()) or (c.id is not null and (c.remove_at is null or c.remove_at>now()))) for update of e`,[id,canViewAll(a),a.id])).rows[0];
- if(!row||row.revision!==b.revision||Boolean(row.archived_at)!==(b.op==='restore'))fail(409,'Record changed or unavailable. Refresh first.');
+  const row=(await db.query(`select e.*,c.policy_version,c.review_at,c.closed_at,c.id case_id,c.coordinator case_owner ${base} where e.reference=$1 and ($2::boolean or e.assigned_to=$3 ${delegated?'':'or c.coordinator=$3'}) and ((c.id is null and e.expires_at>now()) or (c.id is not null and (c.remove_at is null or c.remove_at>now()))) for update of e`,[id,canViewAll(a),a.id])).rows[0];
+ if(delegated&&row&&((row.case_id||b.op==='convert')&&(!caseAccess||row.case_id&&!can(a,'cases.view_all')&&row.case_owner!==a.id)))fail(403,'Case scope required.');if(!row||row.revision!==b.revision||Boolean(row.archived_at)!==(b.op==='restore'))fail(409,'Record changed or unavailable. Refresh first.');
  if(b.op==='convert'||b.op==='adopt'){
   const v=(await db.query(`select max(version) v from welmity_admin.case_policy where effective<=(now() at time zone 'UTC')::date`)).rows[0].v;
   if(!v||v!==b.version||b.consent!==true)fail(409,'Confirm separate coordination consent under the current approved policy.');
@@ -359,7 +411,7 @@ async function executeLeadRequest(db:PoolClient,a:Owner,b:Record<string,unknown>
  if(typeof value!=='string'||value.length>2000)fail(400,'Invalid value.');
  let patch:string,args:unknown[]=[id],detail=value.trim();
  switch(b.op){
-  case 'assign':
+  case 'assign':if(delegated&&row.assigned_to)requireLead(a,'leads.reassign',fail);
     requireLead(a,'leads.assign',fail);
     if(typeof b.reason!=='string'||b.reason.trim().length<1||b.reason.trim().length>500)fail(400,'A reassignment reason is required.');
    if(value&&(!uuid(value)||!(await db.query(eligible+' and u.id=$1 for share of u,r',[value])).rowCount))fail(400,'Coordinator unavailable.');
@@ -429,7 +481,7 @@ async function executeLeadRequest(db:PoolClient,a:Owner,b:Record<string,unknown>
   }
   case 'call':
    if(row.source==='manual'&&row.manual_details?.permission!=='granted')fail(409,'Contact permission unavailable.');
-   if(!a.is_owner||+row.expires_at<=Date.now())fail(403,'Call unavailable.');
+   if(!contact||!can(a,'leads.call')||+row.expires_at<=Date.now())fail(403,'Call unavailable.');
    if(!['Reached','No answer','Call back requested','Wrong number','Declined'].includes(value))fail(400,'Invalid call result.');
    patch='priority=priority';break;
   case 'handoff':
@@ -437,11 +489,11 @@ async function executeLeadRequest(db:PoolClient,a:Owner,b:Record<string,unknown>
    if(row.source==='manual'&&row.manual_details?.permission!=='granted')fail(409,'Contact permission unavailable.');
    if(!['email','whatsapp','contact-directory','call-management'].includes(value))fail(400,'Invalid channel.');
    patch='priority=priority';detail='Opened '+value+'; no delivery implied';break;
-  case 'archive':
+  case 'archive':if(delegated)requireLead(a,'leads.archive',fail);
     requireLead(a,'leads.update',fail);
    if((await db.query('select 1 from welmity_admin.patient_coordination_cases where enquiry=$1 and closed_at is null',[id])).rowCount)fail(409,'Close the active case before archiving.');
    patch='archived_at=now()';detail='Archived';break;
-  case 'restore':requireLead(a,'leads.update',fail);patch='archived_at=null';detail='Restored';break;
+  case 'restore':if(delegated)requireLead(a,'leads.archive',fail);requireLead(a,'leads.update',fail);patch='archived_at=null';detail='Restored';break;
   default:return fail(400,'Invalid lead operation.');
  }
  if(row.status==='closed'&&!['archive','restore','note','case','call','handoff'].includes(String(b.op)))fail(409,'Closed lead.');

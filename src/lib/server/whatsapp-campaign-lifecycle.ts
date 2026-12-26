@@ -13,8 +13,8 @@ export async function lifecycle(c:PoolClient,owner:string,b:Record<string,any>){
  check(b.group===false);
  if(b.op==='controls'){
   keys(b,['op','group']);
-  const history=(await c.query(`select recorded_at,revision,setting,previous_value,new_value,case when actor_id=$1 then 'You' else 'Admin '||left(actor_id::text,8) end actor
-   from welmity_admin.whatsapp_live_configuration_events where setting like 'campaign.%' order by revision desc,setting limit 100`,[owner])).rows;
+  const history=(await c.query(`select recorded_at,revision,setting,previous_value,new_value,case when actor_id::text=current_setting('welmity.whatsapp_actor',true) then 'You' else 'Admin '||left(actor_id::text,8) end actor
+   from welmity_admin.whatsapp_live_configuration_events where setting like 'campaign.%' order by revision desc,setting limit 100`)).rows;
   return {settings:await controls(c),capable:capable(),history};
  }
  check(b.confirm===true,'Explicit confirmation required.');

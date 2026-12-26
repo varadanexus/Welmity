@@ -1,3 +1,4 @@
+import {staffCommunicationPage} from '../../lib/admin/communication-access';
 import {canReadReport} from '../../lib/admin/report-access';
 import {allowedPage,summaryPages} from '../../lib/admin/page-policy';
 import {orgAllows} from '../../lib/admin/org-grants';
@@ -37,10 +38,12 @@ export const canRead=(actor:CommandActor,id:string)=>{
  if(space&&!allowedPage(actor,space.id+'/'+id))return false;
  if(id==='directory-business'&&canBrowseBusinessLabels(actor))return true;
  if(actor.must_change_password||!departments.some(d=>d.pages.includes(id))&&!modules.some(m=>m[0]===id))return false;
- if(id==='whatsapp-campaigns'&&!actor.is_owner)return !actor.qa_account&&actor.permissions.includes('campaign_ops.view');
+ if(!actor.is_owner&&(emailPage(id)||whatsappPage(id)))return staffCommunicationPage(actor,id);
  if(id.startsWith('leads-')&&!Object.hasOwn(leadPageAccess,id))return false;
  if(canReadReport(actor,id))return true;
  const organization=organizationPages.find(p=>p.id===id);if(organization)return organization.sections.some(t=>orgAllows(actor,t.replace(/^org_/,'')))||(id==='org-profile'&&orgAllows(actor,'overview'));
+ if(!actor.is_owner&&!actor.qa_account&&id==='patient-cases')return actor.permissions.some(p=>p==='cases.view_all'||p==='cases.view_assigned');
+ if(!actor.is_owner&&!actor.qa_account&&id.startsWith('leads-')&&(id==='leads-retention'||!actor.permissions.some(p=>p==='leads.view_all'||p==='leads.view_assigned')))return false;
  if(actor.qa_account===true){
   if(actor.must_change_password||actor.is_owner)return false;
   if(id==='patient-cases')return actor.permissions.some(p=>p==='cases.view_all'||p==='cases.view_assigned');
@@ -54,13 +57,23 @@ export const departmentFor=(id:string)=>departments.find(d=>d.pages.includes(id)
 export function departmentHref(id:string){return id==='whatsapp-assigned'?'/admin/whatsapp-assigned':id==='security'?'/admin/security':'/admin/workspaces/'+id;}
 export function moduleHref(id:string){if(id==='amity-leads')return '/admin/workspaces/leads?page=leads-all';if(id==='whatsapp-assigned-read')return '/admin/whatsapp-assigned';const d=departmentFor(id);return d?departmentHref(d.id)+'?page='+encodeURIComponent(id):'/admin';}
 export function canOpenDepartment(actor:CommandActor,d:Department){
+ if(!actor.is_owner&&!actor.qa_account&&(d.id==='call-management'||d.id==='follow-up-centre')){
+  return d.id==='call-management'?actor.permissions.includes('leads.call')&&actor.permissions.includes('leads.contact')&&(canRead(actor,'leads-all')||canRead(actor,'leads-mine')):actor.permissions.includes('leads.followups')&&canRead(actor,'leads-followups');
+ }
  if(actor.qa_account===true)return (d.id==='leads'||d.id==='patients')&&d.pages.some(p=>canRead(actor,p));
  if(!actor.must_change_password&&((d.id==='email'&&allowedPage(actor,summaryPages.email)&&actor.permissions.includes('workspace_summary.mail_counts'))||(d.id==='amity-ai'&&allowedPage(actor,summaryPages['amity-ai'])&&actor.permissions.some(k=>k==='workspace_summary.ai_config'||k==='amity_enterprise.pause'))))return true;
- if(d.id==='whatsapp'&&!actor.is_owner)return canRead(actor,'whatsapp-campaigns');
+ if((d.id==='whatsapp'||d.id==='email')&&!actor.is_owner)return d.pages.some(p=>canRead(actor,p));
  return d.id==='whatsapp-assigned'?canOpenAssignedWhatsApp(actor):d.id==='document-management'?canAccessDocuments(actor)||canOpenDelegatedDocuments(actor):d.id==='contact-directory'?(canAccessDirectory(actor,'overview')||canBrowseBusinessLabels(actor)):isCommunicationWorkspace(d.id)?actor.is_owner&&!actor.must_change_password:d.id==='security'||d.pages.some(p=>canRead(actor,p));
 }
-export function visibleDepartments(actor:CommandActor){return departments.filter(d=>canOpenDepartment(actor,d));}
-export function departmentItems(actor:CommandActor,id:string):NavItem[]{if(id==='whatsapp-assigned')return canOpenAssignedWhatsApp(actor)?[{id:'whatsapp-assigned-read',label:'Assigned conversations',href:'/admin/whatsapp-assigned',icon:'whatsapp',group:'WhatsApp'}]:[];if(id==='whatsapp')return whatsappPages.filter(p=>actor.is_owner?canAccessWhatsApp(actor):p.id==='whatsapp-campaigns'&&canRead(actor,p.id)).map(p=>({id:p.id,label:p.label,href:moduleHref(p.id),icon:p.icon,group:p.group,ownerOnly:p.id!=='whatsapp-campaigns'}));if(id==='document-management')return documentPages.filter(p=>canRead(actor,p.id)).map(p=>({id:p.id,label:p.title,href:moduleHref(p.id),icon:p.icon,group:'Document storage',ownerOnly:p.id!=='documents-registry'}));if(id==='email')return canAccessEmail(actor)?emailPages.map(p=>({id:p.id,label:p.title,href:moduleHref(p.id),icon:p.icon,group:p.group,ownerOnly:true})):[];if(id==='contact-directory')return directoryPages.filter(p=>canAccessDirectory(actor,p.scope)||p.scope==='business'&&canBrowseBusinessLabels(actor)).map(p=>({id:p.id,label:p.title,href:moduleHref(p.id),icon:p.icon,group:'Directory records',ownerOnly:['enquiry','hospital','doctor','staff'].includes(p.scope)}));const d=departments.find(d=>d.id===id);if(!d)return [];const leadGroups:Record<string,string>={ 'leads-overview':'Home','leads-all':'Lead Management','leads-patients':'Lead Management','leads-hospitals':'Lead Management','leads-referrals':'Lead Management','leads-concierge':'Lead Management','leads-others':'Lead Management','leads-new':'Lead Management','leads-mine':'Lead Management','leads-followups':'Lead Management','leads-pipeline':'Lead Management','leads-closed':'Lead Management','leads-assignments':'Team Management','leads-reports':'Team Management','leads-retention':'Administration','leads-activity':'Administration','leads-settings':'Administration'};return d.pages.filter(p=>canRead(actor,p)).flatMap(p=>{const org=organizationPages.find(x=>x.id===p);if(org)return [{id:p,label:org.label,href:moduleHref(p),icon:'departments',group:'Organization Structure'}];const m=modules.find(m=>m[0]===p);return m?[{id:p,label:m[1],href:moduleHref(p),icon:m[3],group:leadGroups[p]??'Workspace records'}]:[]});}
+export function visibleDepartments(actor:CommandActor){return departments.filter(d=>canOpenDepartment(actor,d)&&(d.id!=='whatsapp-assigned'||!canRead(actor,'whatsapp-inbox')));}
+export function departmentItems(actor:CommandActor,id:string):NavItem[]{if(id==='whatsapp-assigned')return canOpenAssignedWhatsApp(actor)?[{id:'whatsapp-assigned-read',label:'Assigned conversations',href:'/admin/whatsapp-assigned',icon:'whatsapp',group:'WhatsApp'}]:[];if(id==='whatsapp')return whatsappPages.filter(p=>actor.is_owner?canAccessWhatsApp(actor):p.id==='whatsapp-campaigns'&&canRead(actor,p.id)).map(p=>({id:p.id,label:p.label,href:moduleHref(p.id),icon:p.icon,group:p.group,ownerOnly:p.id!=='whatsapp-campaigns'}));if(id==='document-management')return documentPages.filter(p=>canRead(actor,p.id)).map(p=>({id:p.id,label:p.title,href:moduleHref(p.id),icon:p.icon,group:'Document storage',ownerOnly:p.id!=='documents-registry'}));if(id==='email')return emailPages.filter(p=>canRead(actor,p.id)).map(p=>({id:p.id,label:p.title,href:moduleHref(p.id),icon:p.icon,group:p.group,ownerOnly:!canRead(actor,p.id)}));if(id==='contact-directory')return directoryPages.filter(p=>canRead(actor,p.id)).map(p=>({id:p.id,label:p.title,href:moduleHref(p.id),icon:p.icon,group:'Directory records',ownerOnly:['enquiry','hospital','doctor','staff'].includes(p.scope)}));const d=departments.find(d=>d.id===id);if(!d)return [];const leadGroups:Record<string,string>={ 'leads-overview':'Home','leads-all':'Lead Management','leads-patients':'Lead Management','leads-hospitals':'Lead Management','leads-referrals':'Lead Management','leads-concierge':'Lead Management','leads-others':'Lead Management','leads-new':'Lead Management','leads-mine':'Lead Management','leads-followups':'Lead Management','leads-pipeline':'Lead Management','leads-closed':'Lead Management','leads-assignments':'Team Management','leads-reports':'Team Management','leads-retention':'Administration','leads-activity':'Administration','leads-settings':'Administration'};return d.pages.filter(p=>canRead(actor,p)).flatMap(p=>{const org=organizationPages.find(x=>x.id===p);if(org)return [{id:p,label:org.label,href:moduleHref(p),icon:'departments',group:'Organization Structure',ownerOnly:false}];const item=emailPage(p);return [{id:p,label:item?.title??p,href:moduleHref(p),icon:item?.icon??'◇',group:item?.group??leadGroups[p]??d.title,ownerOnly:false}];});}
+export function workspaceItems(actor:CommandActor,id:string):NavItem[]{
+ if(!actor.is_owner&&(id==='email'||id==='whatsapp')){
+  const pages=id==='email'?emailPages:whatsappPages;
+  return pages.filter(p=>canRead(actor,p.id)).map(p=>({id:p.id,label:'label' in p?p.label:p.title,href:moduleHref(p.id),icon:p.icon,group:p.group}));
+ }
+ return departmentItems(actor,id);
+}
 export const securityItems:readonly NavItem[]=[
  {id:'security-overview',label:'Security Overview',href:'/admin/security',icon:'security',group:'Overview'},
  {id:'security-activity',label:'Security Activity',href:'/admin/security/activity',icon:'audit',group:'Overview'},

@@ -1,5 +1,7 @@
 'use client';
-import {useEffect,useRef,useState,type ReactNode} from 'react';
+import {createContext,useContext,useEffect,useRef,useState,type ReactNode} from 'react';
+export const CampaignRights=createContext<(action:string)=>boolean>(()=>true);
+export const useCampaignRights=()=>useContext(CampaignRights);
 import Icon from './command-icons';
 
 export async function request<T>(body:object,signal?:AbortSignal):Promise<T>{

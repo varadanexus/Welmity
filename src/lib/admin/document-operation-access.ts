@@ -5,6 +5,13 @@ const uploadSelectors=['document-delegated-upload','document-delegated-version-u
 const selectors=new Map<string,string>([...operations.map(op=>['drive-delegated-'+op,'document_ops.'+op] as const),...uploadSelectors.map(s=>[s,'document_ops.'+s.slice('document-delegated-'.length)] as const)]);
 const lifecycle=new Set(['archive','recycle','restore']);
 export const documentGrants=[documentExplicit,...selectors.values(),...Array.from(lifecycle,op=>'document_ops.'+op)];
+export const documentOperations=documentGrants.filter(k=>k!==documentExplicit).map(k=>k.slice('document_ops.'.length));
+export type DocumentResource={kind:string;id:string;department:string|null;child:string|null;ends:string|null;active:boolean};
+export type DocumentAuthority={mode:'none'|'assigned'|'full';generation:string|null;active:boolean;ends:string|null;operations:string[];resources:DocumentResource[]};
+export function documentLocation(scope:DocumentAuthority,department:string,child:string|null=null,id?:string){
+ return scope.active&&(scope.mode==='full'||scope.mode==='assigned'&&scope.resources.some(x=>x.active&&x.department===department&&(
+  x.kind==='folder'||x.kind==='subfolder'&&x.child===child||x.kind==='document'&&x.child===child&&x.id===id)));
+}
 export function documentOperation(selector:unknown,operation?:unknown):string|null{
  if(typeof selector!=='string')return null;
  if(selector==='drive-delegated-lifecycle-change'&&typeof operation==='string'&&lifecycle.has(operation))return 'document_ops.'+operation;

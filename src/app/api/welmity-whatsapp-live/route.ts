@@ -1,3 +1,4 @@
+import {adminMaintenanceEnabled,adminMaintenanceResponse} from '../../../lib/admin/maintenance';
 import {RequestError,fail,directoryCandidates,verifiedNumber,matchesFor,extraFields,contactInfo} from '../../../lib/server/whatsapp-directory-access';
 import {normalizeDirectoryPhone} from '../../../lib/admin/whatsapp-directory-matching';
 import {openContactField,sealContactField} from '../../../lib/server/whatsapp-customer-profile-crypto';
@@ -830,6 +831,8 @@ async function saveDispatchReview(r:NextRequest,b:Record<string,unknown>){
 }
 
 export async function GET(r:NextRequest){
+ if(adminMaintenanceEnabled())return adminMaintenanceResponse();
+
 
 
  try{
@@ -998,6 +1001,8 @@ async function uploadLiveOutbound(r:NextRequest){
 }
 
 export async function POST(r:NextRequest){
+ if(adminMaintenanceEnabled())return adminMaintenanceResponse();
+
  try{
   sameOrigin(r);
   if(r.nextUrl.searchParams.get('view')==='outbound_upload')return await uploadLiveOutbound(r);

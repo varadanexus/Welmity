@@ -1,3 +1,4 @@
+import {adminMaintenanceEnabled,adminMaintenanceResponse} from '../../../lib/admin/maintenance';
 import {NextRequest,NextResponse} from 'next/server';
 import {withAutoAlerts} from '../../../lib/admin/auto-alert-delivery';
 import type {PoolClient} from 'pg';
@@ -15,8 +16,12 @@ function error(e:unknown){if(e instanceof Denied)return out({error:e.message},e.
 function gate(){if(!devicesEnabled(process.env)||adminOrigin().origin!=='http://localhost:3000')fail(404,'Device recognition trial disabled.');}
 function cookie(r:NextResponse,name:string,value:string,maxAge:number){r.cookies.set(name,value,{httpOnly:true,sameSite:'strict',secure:false,path:'/',maxAge});}
 async function account(c:PoolClient,r:NextRequest){const t=r.cookies.get('welmity_admin_session')?.value;if(!mfaSessionToken(t,process.env))fail(401,'Sign in with MFA first.');const hash=sha(t);const u=(await c.query<Factor&{id:string;email:string;verified:boolean;is_owner:boolean;password_hash:string}>(`select u.id,u.email,u.email_verified_at is not null as verified,r.is_owner,u.password_hash,a.factor_id,a.encrypted_secret,a.last_step,(extract(epoch from clock_timestamp())*1000)::bigint::text as now_ms from welmity_admin.sessions s join welmity_admin.users u on u.id=s.user_id join welmity_admin.roles r on r.id=u.role_id join welmity_admin.admin_mfa_active a on a.user_id=u.id where s.token_hash=$1 and s.expires_at>clock_timestamp() and u.active and not u.must_change_password for update of u,r,a`,[hash])).rows[0];if(!u||!mfaEligible(process.env,u.email,u.verified,u.is_owner))fail(403,'Account not eligible for this trial.');return {...u,hash};}
-export async function GET(r:NextRequest){try{gate();return out(await transaction(async c=>{await mfaLock(c);const u=await account(c,r);return {devices:await listDevices(c,u.id,u.factor_id,u.hash,r.cookies.get(deviceCookie)?.value)};}));}catch(e){return error(e)}}
-export async function POST(r:NextRequest){try{gate();if(r.headers.get('origin')!=='http://localhost:3000')fail(403,'Invalid request origin.');if(!r.headers.get('content-type')?.startsWith('application/json'))fail(415,'JSON required.');const raw=await r.text();if(raw.length>2000)fail(413,'Request too large.');let b:Record<string,unknown>;try{const v=JSON.parse(raw);if(!v||typeof v!=='object'||Array.isArray(v))throw Error();b=v;}catch{fail(400,'Invalid request.');}
+export async function GET(r:NextRequest){
+ if(adminMaintenanceEnabled())return adminMaintenanceResponse();
+try{gate();return out(await transaction(async c=>{await mfaLock(c);const u=await account(c,r);return {devices:await listDevices(c,u.id,u.factor_id,u.hash,r.cookies.get(deviceCookie)?.value)};}));}catch(e){return error(e)}}
+export async function POST(r:NextRequest){
+ if(adminMaintenanceEnabled())return adminMaintenanceResponse();
+try{gate();if(r.headers.get('origin')!=='http://localhost:3000')fail(403,'Invalid request origin.');if(!r.headers.get('content-type')?.startsWith('application/json'))fail(415,'JSON required.');const raw=await r.text();if(raw.length>2000)fail(413,'Request too large.');let b:Record<string,unknown>;try{const v=JSON.parse(raw);if(!v||typeof v!=='object'||Array.isArray(v))throw Error();b=v;}catch{fail(400,'Invalid request.');}
  const action=b.action,id=b.id,name=deviceName(b.name),password=b.password,code=b.code,deviceToken=r.cookies.get(deviceCookie)?.value;
  if(b.confirm!==true||(action!=='register'&&action!=='rename'&&action!=='remove'))fail(400,'Confirm a valid device action.');
  if(action==='register'){

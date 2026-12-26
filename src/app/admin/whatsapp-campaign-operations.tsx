@@ -1,7 +1,7 @@
 'use client';
 import {useState} from 'react';
 import Icon from './command-icons';
-import {request,useData} from './whatsapp-campaign-controls';
+import {request,useData,useCampaignRights} from './whatsapp-campaign-controls';
 type Settings={revision:number;enabled:boolean;stopped:boolean;marketing:boolean;scheduled:boolean;maximum:number;per_hour:number;maximum_enabled:boolean;hour_enabled:boolean};
 type Change={recorded_at:string;actor:string;setting:string;previous_value:boolean|number;new_value:boolean|number;revision:number};
 type Snapshot={settings:Settings;history:Change[];capable:boolean};
@@ -10,11 +10,12 @@ const limits=[['maximum_enabled','maximum','Recipients per campaign',5000,'Eligi
 const time=(v:string)=>new Date(v).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'})+' IST';
 const display=(v:boolean|number)=>typeof v==='boolean'?v?'On':'Off':v.toLocaleString('en-IN');
 export default function CampaignOperations({prerequisites}:{prerequisites:boolean}){
- const {data,state,reload}=useData<Snapshot>({op:'controls',group:false});
- return <>{state}{data&&<Panel key={data.settings.revision} snapshot={data} prerequisites={prerequisites} reload={reload}/>}</>;
+ const {data,state,reload}=useData<Snapshot & {prerequisites?:boolean}>({op:'controls',group:false});
+ return <>{state}{data&&<Panel key={data.settings.revision} snapshot={data} prerequisites={data.prerequisites??prerequisites} reload={reload}/>}</>;
 }
 function Panel({snapshot,prerequisites,reload}:{snapshot:Snapshot;prerequisites:boolean;reload:()=>void}){
  const {settings:v,capable,history}=snapshot;
+ const can=useCampaignRights();
  const [draft,set]=useState(v),[busy,lock]=useState(false),[error,warn]=useState('');
  const active=capable&&prerequisites&&v.enabled&&!v.stopped;
  const changes=[...permissions.map(([k,label])=>[k,label] as const),...limits.flatMap(([flag,k,label])=>[[flag,label+' limit'],[k,label]] as const)]
@@ -31,10 +32,10 @@ function Panel({snapshot,prerequisites,reload}:{snapshot:Snapshot;prerequisites:
   <small>Revision {v.revision} · {history[0]?`${time(history[0].recorded_at)} · ${history[0].actor}`:'No recorded changes'}</small>
   <section className="woc-stop"><h3><Icon name="alerts"/> {v.stopped?'Campaign execution stopped':'Emergency stop released'}</h3>
    <p>{v.stopped?'New campaign submissions are blocked.':'Stop new campaign submissions immediately.'} Messages already accepted by the provider cannot be recalled.</p>
-   <button type="button" disabled={busy} onClick={()=>apply(v.stopped?'releaseStop':'emergency')}>{v.stopped?'Review and Release Emergency Stop':'Emergency Stop'}</button></section>
+   <button type="button" disabled={busy||!can(v.stopped?'release':'emergency')} onClick={()=>apply(v.stopped?'releaseStop':'emergency')}>{v.stopped?'Review and Release Emergency Stop':'Emergency Stop'}</button></section>
   {error&&<p role="alert">{error} <button onClick={reload}>Reload settings</button></p>}
-  <form onSubmit={e=>{e.preventDefault();void apply('saveControls')}}><fieldset disabled={busy}><legend>Campaign permissions</legend>
-   <small>Switches show configured permissions. Individual Inbox messaging is independent. Changes require a recent owner sign-in.</small>
+  <form onSubmit={e=>{e.preventDefault();void apply('saveControls')}}><fieldset disabled={busy||!can('configure')}><legend>Campaign permissions</legend>
+   <small>Individual Inbox messaging is independent. Changes require recent sign-in. Delegates must retain enforced limits.</small>
    {permissions.map(([k,label,hint,icon])=>{
     const reason=v.stopped?'Emergency stop active':!capable?'Infrastructure disabled':!prerequisites?'Check template, callback and budget controls':k!=='enabled'&&!draft.enabled?'Enable campaign execution first':'';
     return <label key={k} className="woc-switch"><Icon name={icon}/><span><strong>{label}</strong><small>{hint} Effective: {display(active&&v[k])}. {reason}</small></span>

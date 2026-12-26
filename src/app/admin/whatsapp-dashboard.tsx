@@ -5,6 +5,7 @@ import CommandIcon from './command-icons';
 import WhatsAppReadiness from './whatsapp-readiness';
 import WhatsAppProviderProbe from './whatsapp-provider-probe';
 import WhatsAppRegister from './whatsapp-register';
+import AssignedInbox from './whatsapp-assigned/assigned-inbox';
 import WhatsAppLiveInbox from './whatsapp-live-inbox';
 import WhatsAppLiveDirectory from './whatsapp-live-directory';
 import WhatsAppLiveTemplates from './whatsapp-live-templates';
@@ -60,9 +61,11 @@ function WhatsAppOverview(){
  </section>;
 }
 
+import {DailyControls} from './whatsapp-assigned/daily-controls';
 export default function WhatsAppDashboard({page='',actor}:{page?:string;actor:CommandActor}){
  if(!page)return <WhatsAppOverview/>;
- if(page==='whatsapp-inbox')return <WhatsAppLiveInbox/>;
+ if(page==='whatsapp-inbox')return actor.is_owner?<WhatsAppLiveInbox/>:<AssignedInbox embedded staff={actor}/>;
+ if(!actor.is_owner&&['whatsapp-operations','whatsapp-live-templates','whatsapp-live-contacts'].includes(page))return <DailyControls key={page} page={page} staff={actor}/>;
  if(page==='whatsapp-live-contacts')return <WhatsAppLiveDirectory/>;
  if(page==='whatsapp-live-templates')return <WhatsAppLiveTemplates/>;
  if(page==='whatsapp-campaigns')return <Campaigns actor={actor}/>;

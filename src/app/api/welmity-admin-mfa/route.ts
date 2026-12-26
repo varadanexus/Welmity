@@ -1,3 +1,4 @@
+import {adminMaintenanceEnabled,adminMaintenanceResponse} from '../../../lib/admin/maintenance';
 import {NextRequest,NextResponse} from 'next/server';
 import {randomUUID} from 'node:crypto';
 import type {PoolClient} from 'pg';
@@ -18,8 +19,12 @@ async function account(c:PoolClient,r:NextRequest):Promise<Account>{const t=r.co
 async function lock(c:PoolClient){await c.query('select pg_advisory_xact_lock(784392613)');}
 async function audit(c:PoolClient,id:string,action:string){await c.query(`insert into welmity_admin.audit(actor_id,action,module,target) values($1,$2,'users','')`,[id,action]);}
 async function reserve(r:NextRequest,action:'start'|'confirm'){return transaction(async c=>{await lock(c);const u=await account(c,r);const bucket=`admin-mfa-enrollment:${action}:${u.id}`;const row=(await c.query<{attempts:number}>(`insert into welmity_admin.login_limits as lim(bucket,attempts,expires_at) values($1,1,clock_timestamp()+interval '15 minutes') on conflict(bucket) do update set attempts=case when lim.expires_at<=clock_timestamp() then 1 else least(lim.attempts+1,100000) end,expires_at=case when lim.expires_at<=clock_timestamp() then excluded.expires_at else lim.expires_at end returning attempts`,[bucket])).rows[0];return row.attempts<=(action==='start'?5:15);});}
-export async function GET(r:NextRequest){try{gate();return out(await transaction(async c=>{await lock(c);const u=await account(c,r);if(await mfaActive(c,u.id))return {status:'active',expiresAt:null,enforced:true};const row=(await c.query<{status:string;expires_at:Date}>(`select status,expires_at from welmity_admin.admin_mfa_enrollment where user_id=$1 and account_revision=$2 and expires_at>clock_timestamp()`,[u.id,u.revision])).rows[0];return {status:row?.status??'not_started',expiresAt:row?.expires_at??null,enforced:false};}));}catch(e){return error(e)}}
-export async function POST(r:NextRequest){try{
+export async function GET(r:NextRequest){
+ if(adminMaintenanceEnabled())return adminMaintenanceResponse();
+try{gate();return out(await transaction(async c=>{await lock(c);const u=await account(c,r);if(await mfaActive(c,u.id))return {status:'active',expiresAt:null,enforced:true};const row=(await c.query<{status:string;expires_at:Date}>(`select status,expires_at from welmity_admin.admin_mfa_enrollment where user_id=$1 and account_revision=$2 and expires_at>clock_timestamp()`,[u.id,u.revision])).rows[0];return {status:row?.status??'not_started',expiresAt:row?.expires_at??null,enforced:false};}));}catch(e){return error(e)}}
+export async function POST(r:NextRequest){
+ if(adminMaintenanceEnabled())return adminMaintenanceResponse();
+try{
  gate();if(r.headers.get('origin')!=='http://localhost:3000')fail(403,'Invalid request origin.');if(!r.headers.get('content-type')?.startsWith('application/json'))fail(415,'JSON required.');const raw=await r.text();if(raw.length>2000)fail(413,'Request too large.');let b:Record<string,unknown>;try{const v:unknown=JSON.parse(raw);if(!v||typeof v!=='object'||Array.isArray(v))throw Error();b=v as Record<string,unknown>;}catch{fail(400,'Invalid request.');}
  const action=b.action;if(action!=='start'&&action!=='confirm')fail(400,'Unknown operation.');if(!await reserve(r,action))fail(429,'Too many attempts. Try again later.');const key=process.env.WELMITY_ADMIN_MFA_ENCRYPTION_KEY??'';
  if(action==='start'){

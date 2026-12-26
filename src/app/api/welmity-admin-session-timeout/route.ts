@@ -1,3 +1,4 @@
+import {adminMaintenanceEnabled,adminMaintenanceResponse} from '../../../lib/admin/maintenance';
 import {NextRequest,NextResponse} from 'next/server';
 import {authTransaction as transaction,adminOrigin} from '../../../lib/admin/db';
 import {sha} from '../../../lib/admin/security';
@@ -24,5 +25,9 @@ async function handle(r:NextRequest,extend:boolean){try{
  return out({managed:true,expiresAt:expires.toISOString(),absoluteAt:row.trial_absolute_until.toISOString(),serverNow:now.toISOString(),idleMinutes:row.trial_idle_minutes});
  });
  }catch{console.error('Welmity session timeout unavailable');return out({error:'Session timeout unavailable.'},503);}}
-export function GET(r:NextRequest){return handle(r,false);}
-export function POST(r:NextRequest){return handle(r,true);}
+export function GET(r:NextRequest){
+ if(adminMaintenanceEnabled())return adminMaintenanceResponse();
+return handle(r,false);}
+export function POST(r:NextRequest){
+ if(adminMaintenanceEnabled())return adminMaintenanceResponse();
+return handle(r,true);}

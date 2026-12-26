@@ -1,3 +1,4 @@
+import {adminMaintenanceEnabled,adminMaintenanceResponse} from '../../../lib/admin/maintenance';
 import {NextRequest,NextResponse} from 'next/server';
 import {withAutoAlerts} from '../../../lib/admin/auto-alert-delivery';
 import {authTransaction as transaction} from '../../../lib/admin/db';
@@ -16,8 +17,12 @@ import {sendWhatsAppTemplateOtp} from '../../../lib/server/whatsapp-messaging';
 import {pendingHash,mfaLock,finishMfa,pendingCookie,clearPending} from '../../../lib/admin/mfa-enforcement';
 export const runtime='nodejs';export const dynamic='force-dynamic';
 const out=(v:unknown,status=200)=>NextResponse.json(v,{status,headers:{'Cache-Control':'no-store, private','X-Content-Type-Options':'nosniff','X-Robots-Tag':'noindex, nofollow','Referrer-Policy':'no-referrer'}});
-export async function GET(r:NextRequest){try{if(!mfaLocal(process.env))return out({recoveryCodes:false,contacts:{}});const pending=r.cookies.get(pendingCookie)?.value;const options=validBrowserToken(pending)?await transaction(async c=>{await mfaLock(c);const policy=await pendingRolePolicy(c,sha(pending));return {recoveryCodes:recoveryCodesEnabled(process.env)&&methodAllowed(policy,'recovery'),contacts:contactMfaEnabled(process.env)?await contactOptions(c,pending):{}}}):{recoveryCodes:recoveryCodesEnabled(process.env),contacts:{}};return out(options);}catch{return out({error:'MFA options unavailable.'},503)}}
-export async function POST(r:NextRequest){try{
+export async function GET(r:NextRequest){
+ if(adminMaintenanceEnabled())return adminMaintenanceResponse();
+try{if(!mfaLocal(process.env))return out({recoveryCodes:false,contacts:{}});const pending=r.cookies.get(pendingCookie)?.value;const options=validBrowserToken(pending)?await transaction(async c=>{await mfaLock(c);const policy=await pendingRolePolicy(c,sha(pending));return {recoveryCodes:recoveryCodesEnabled(process.env)&&methodAllowed(policy,'recovery'),contacts:contactMfaEnabled(process.env)?await contactOptions(c,pending):{}}}):{recoveryCodes:recoveryCodesEnabled(process.env),contacts:{}};return out(options);}catch{return out({error:'MFA options unavailable.'},503)}}
+export async function POST(r:NextRequest){
+ if(adminMaintenanceEnabled())return adminMaintenanceResponse();
+try{
  const production=productionTotp(process.env);
  if(!production&&!mfaLocal(process.env))return out({error:'MFA disabled.'},404);
  if(r.headers.get('origin')!==process.env.WELMITY_ADMIN_ORIGIN)return out({error:'Invalid request origin.'},403);

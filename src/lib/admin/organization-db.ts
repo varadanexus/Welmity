@@ -8,7 +8,9 @@ export async function organization(c:PoolClient,sessionHash:string,actor:OrgActo
  const uuid=(v:unknown)=>typeof v==='string'&&/^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i.test(v);
  await c.query("select set_config('welmity.org_session',$1,true)",[sessionHash]);
  try{
- if((!actor.is_owner||b.op!=='save')&&await orgInstalled(c))return orgOperations(c,actor,b,fail);
+ if(b.op==='save'&&!(await c.query("select to_regprocedure('welmity_admin.org_assignment_ready()') is not null ready")).rows[0]?.ready)fail(503,'Organization assignment safeguards unavailable.');
+ if(b.op==='save'&&(await c.query('select welmity_admin.org_assignment_ready() ready')).rows[0]?.ready!==true)fail(503,'Organization assignment safeguards incomplete.');
+ if((!actor.is_owner||b.op!=='save')&&await orgInstalled(c))return await orgOperations(c,actor,b,fail);
  if(!actor.is_owner)return fail(403,'Delegated organization access is not installed.');
  if(b.op==='ready')return {installed:false};
  const org=(await c.query('select welmity_admin.org_discover() as id')).rows[0].id as string|null;

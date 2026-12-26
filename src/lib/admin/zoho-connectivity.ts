@@ -58,11 +58,11 @@ async function stageOutgoingFile(host:string,accountId:string,headers:Record<str
  return {storeName,attachmentName,attachmentPath};
 }
 
-export async function sendZohoMail(address:string,c:Credential,d:ZohoSendInput,request:typeof fetch=fetch,files:OutgoingZohoFile[]=[]):Promise<'accepted'|'not_submitted'|'unknown'>{
+export async function sendZohoMail(address:string,c:Credential,d:ZohoSendInput,request:typeof fetch=fetch,files:OutgoingZohoFile[]=[],primaryOnly=false):Promise<'accepted'|'not_submitted'|'unknown'>{
  let submitted=false;
  try{const token=await accessToken(c,request),host=hosts[c.region][1];const headers={Accept:'application/json',Authorization:'Zoho-oauthtoken '+token};
  const identity=verifyAccount(await jsonResponse(await request(host+'/api/accounts',{method:'GET',headers,signal:AbortSignal.timeout(5000),redirect:'error',cache:'no-store'})),address);
- if(!identity)return 'not_submitted';
+ if(!identity||primaryOnly&&identity.alias)return 'not_submitted';
  const attachments:Awaited<ReturnType<typeof stageOutgoingFile>>[]=[];
  if(files.length){if(!zohoOutgoingAttachmentsEnabled()||d.replyId||files.length>3||files.reduce((n,f)=>n+f.bytes.length,0)>6*1024*1024||new Set(files.map(f=>f.name.toLowerCase())).size!==files.length)return 'not_submitted';for(const file of files)attachments.push(await stageOutgoingFile(host,identity.accountId,headers,file,request));}
  const params={fromAddress:address,toAddress:d.to,...(d.cc?{ccAddress:d.cc}:{}),...(d.bcc?{bccAddress:d.bcc}:{}),subject:d.subject,content:d.format==='formatted'?formattedMail(d.content):d.content,mailFormat:d.format==='formatted'?'html':'plaintext',encoding:'UTF-8',askReceipt:'no',...(d.replyId?{action:'reply'}:{}),...(attachments.length?{attachments}:{})};
@@ -165,7 +165,7 @@ export async function readZohoAttachment(address:string,c:Credential,q:Attachmen
  if(size!==row.size)throw Error('Attachment size mismatch.');const bytes=Buffer.concat(chunks);return {kind:'file' as const,row,bytes,verifiedMime:attachmentMatches(row.name,bytes)?row.mime:null};
 }
 
-export async function readZohoMailbox(address:string,c:Credential,q:ZohoReadRequest,request:typeof fetch=fetch,cacheMetadata=false){
+export async function readZohoMailbox(address:string,c:Credential,q:ZohoReadRequest,request:typeof fetch=fetch,cacheMetadata=false,textOnly=false){
  const metadataKey=createHash('sha256').update(JSON.stringify([address,c])).digest('hex');
  try{
  const token=await accessToken(c,request);
@@ -189,7 +189,7 @@ export async function readZohoMailbox(address:string,c:Credential,q:ZohoReadRequ
   const v=payload(await get(base+'/folders/'+folderId+'/messages/'+q.messageId+'/content'));
   if(!object(v)||typeof v.content!=='string')throw Error('content');
   // HTML is untrusted transport data. It is never rendered directly into the admin document.
-  const html=v.content.length<=300000&&/<(?:html|body|div|p|table|span|img|h[1-6]|br|a|ul|ol|b|strong|i|em|font|center)\b/i.test(v.content)?v.content:null;
+  const html=!textOnly&&v.content.length<=300000&&/<(?:html|body|div|p|table|span|img|h[1-6]|br|a|ul|ol|b|strong|i|em|font|center)\b/i.test(v.content)?v.content:null;
   const inlineImages=html?await inlineRasterImages(html,base+'/folders/'+folderId+'/messages/'+q.messageId,get,request,hosts[c.region][1],token):{};
   return {ok:true as const,kind:'message' as const,body:plainMail(v.content,24000),html,inlineImages,truncated:v.content.length>24000};
  }

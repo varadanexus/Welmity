@@ -2,7 +2,7 @@ import type {PoolClient} from 'pg';
 import {transaction} from '../admin/db';
 import {content,editable,isForm,issues,type Draft,type Diagnostic} from '../admin/whatsapp-template-builder';
 import {catalogueIdentity} from './whatsapp-content-api';
-import {inspectSubmission,providerWrite,verifyBinding,templateControl} from './whatsapp-template-submission';
+import {inspectSubmission,providerWrite,verifyBinding,templateControl,staffTemplateInfrastructure} from './whatsapp-template-submission';
 
 type Auth=(c:PoolClient)=>Promise<string>;
 export class DraftError extends Error{}
@@ -23,22 +23,27 @@ export async function drafts(c:PoolClient){
  order by d.updated desc`,[binding,otp]);
  return {drafts:rows.rows};
 }
-export async function changeDraft(auth:Auth,b:Record<string,unknown>){
+export async function changeDraft(auth:Auth,b:Record<string,unknown>,staff=false){
  const {binding,otp}=catalogueIdentity(),action=b.action;
  const run=<T>(fn:(c:PoolClient,user:string)=>Promise<T>)=>transaction(async c=>{
   const user=await auth(c);if(catalogueIdentity().binding!==binding)stop('identity');return fn(c,user);
  });
  const save=action==='save';
+ const scoped=async(c:PoolClient,op:string,params:object={})=>(await c.query('select welmity_admin.wa_staff_draft($1,$2) v',[op,JSON.stringify({binding,id:b.id,revision:b.revision,submit:!save,...params})])).rows[0].v;
+ if(staff&&action!=='submit'&&!save)stop('invalid');
  if(save&&!isForm(b.form))stop('invalid');
+ if(staff&&save)return run(c=>scoped(c,'save',{form:b.form}));
  if(save&&b.id===undefined)return run(async(c,user)=>(await c.query(`insert into ${table}(binding,owner_id,form) values($1,$2,$3) returning ${columns}`,[binding,user,b.form])).rows[0]);
  if(typeof b.id!=='string'||!/^([a-f0-9]{8}-)([a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(b.id)||!Number.isSafeInteger(b.revision))stop('invalid');
  const current=await run(async c=>{
+  if(staff)return await scoped(c,'read') as Draft & {settled:boolean};
   const row=(await c.query(`select ${columns},${evidence} from ${table} d where id=$1 and revision=$2 and binding=$3 and state<>'deleted'`,[b.id,b.revision,binding])).rows[0] as Draft & {settled:boolean};
   if(!row)stop('conflict');return row;
  });
  // Every transition is fenced by the revision captured by the caller or preceding transaction.
  const move=(d:Draft,state:string,outcome:string,sid=d.sid,diagnostic?:Diagnostic)=>run(async c=>{
   if(diagnostic)await c.query(`select set_config('welmity.template_diagnostic',$1,true)`,[JSON.stringify(diagnostic)]);
+  if(staff)return await scoped(c,'move',{revision:d.revision,state,outcome,sid}) as Draft;
   const r=await c.query(`update ${table} set state=$4,outcome=$5,content_sid=$6,form=coalesce($7::jsonb,form)
    where binding=$1 and id=$2 and revision=$3 returning ${columns}`,[binding,d.id,d.revision,state,outcome,sid,save?b.form:null]);
   if(!r.rowCount)stop('conflict');return {...r.rows[0],diagnostic} as Draft;
@@ -79,8 +84,10 @@ export async function changeDraft(auth:Auth,b:Record<string,unknown>){
   return move(current,'created','retryable',sid,proof);
  }
  if(action!=='submit'||b.confirm!==true||b.name!==current.form.name)stop('confirmation');
+ if(staff&&(!editable(current)||current.sid))stop('locked');
  // Fresh owner transaction per admission. Never use catalogue snapshots or the browser's state.
  const authorized=(reservation?:Draft)=>run(async c=>{
+  if(staff)return await scoped(c,'gate',{revision:reservation?.revision??current.revision,state:reservation?.state??current.state,held:!!reservation})===true&&staffTemplateInfrastructure();
   if(reservation){
    const held=await c.query(`select 1 from ${table} where binding=$1 and id=$2 and revision=$3 and state=$4
     and updated_at>clock_timestamp()-interval '30 seconds'`,[binding,reservation.id,reservation.revision,reservation.state]);
@@ -93,7 +100,7 @@ export async function changeDraft(auth:Auth,b:Record<string,unknown>){
  if(!editable(current)&&!current.retryEligible)stop('locked');
  let d:Draft=current;
  if(!d.sid){
-  const duplicate=await run(async c=>(await c.query(`select 1 from welmity_admin.whatsapp_live_templates t
+  const duplicate=await run(async c=>staff?scoped(c,'duplicate'):(await c.query(`select 1 from welmity_admin.whatsapp_live_templates t
     join welmity_admin.whatsapp_live_template_versions v on v.template_id=t.id and v.revision=t.revision
     where t.binding=$1 and v.snapshot->>'whatsappName'=$2 limit 1`,[binding,d.form.name])).rowCount);
   if(duplicate)stop('duplicate');
@@ -106,7 +113,7 @@ export async function changeDraft(auth:Auth,b:Record<string,unknown>){
   const existing=await inspect(d.sid);if(existing)return existing;
  }
  // Keep the committed SID and resumable state if access changed during creation or inspection.
- if(!await authorized())stop('disabled');
+ if(!await authorized(staff?d:undefined))stop('disabled');
  d=await move(d,'approving','reserved');
  const result=await providerWrite(d,()=>authorized(d));
  return move(d,result.outcome==='accepted'?'submitted':result.outcome==='uncertain'?'approval_unknown':'approval_failed',result.outcome,d.sid,result.diagnostic);

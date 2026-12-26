@@ -6,6 +6,7 @@ export const emailPages=[
  {id:'email-scheduled',title:'Scheduled',icon:'schedules',group:'Mailbox',mode:'scheduled'},
  {id:'email-starred',title:'Starred',icon:'email',group:'Mailbox',mode:'starred'},
  {id:'email-archive',title:'Archive',icon:'audit',group:'Mailbox',mode:'archive'},
+ {id:'email-trash',title:'Trash',icon:'audit',group:'Mailbox',mode:'trash'},
  {id:'email-templates',title:'Templates',icon:'cms',group:'Configuration',mode:'templates'},
  {id:'email-delivery',title:'Delivery history',icon:'audit',group:'Monitoring',mode:'delivery'},
  {id:'email-accounts',title:'Email accounts',icon:'users',group:'Configuration',mode:'accounts'},

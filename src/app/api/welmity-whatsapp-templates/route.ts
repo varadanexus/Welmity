@@ -1,3 +1,4 @@
+import {adminMaintenanceEnabled,adminMaintenanceResponse} from '../../../lib/admin/maintenance';
 import {NextRequest,NextResponse} from 'next/server';
 import {choices,configure,MessagingError} from '../../../lib/server/whatsapp-template-access';
 import type {PoolClient} from 'pg';
@@ -39,6 +40,8 @@ async function owner(c:PoolClient,r:NextRequest){
  return String(actor.id);
 }
 export async function GET(r:NextRequest){
+ if(adminMaintenanceEnabled())return adminMaintenanceResponse();
+
  try{
   if(r.nextUrl.searchParams.get('view')==='management')return response(await transaction(async c=>{
    await c.query('set transaction isolation level repeatable read, read only');
@@ -68,6 +71,8 @@ export async function GET(r:NextRequest){
  }catch(e){return error(e)}
 }
 export async function POST(r:NextRequest){
+ if(adminMaintenanceEnabled())return adminMaintenanceResponse();
+
  try{
   if(r.headers.get('origin')!==adminOrigin().origin)throw new AccessDenied();
   if(r.headers.get('x-welmity-action')==='messaging'){

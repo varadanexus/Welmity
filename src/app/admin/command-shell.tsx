@@ -4,7 +4,7 @@ import {Fragment} from 'react';
 import Link from 'next/link';
 import {useEffect,useRef,useState,type ReactNode,type FormEvent} from 'react';
 import {usePathname,useRouter} from 'next/navigation';
-import {accountItems,securityItems,departments,departmentHref,departmentItems,visibleDepartments, type CommandActor,type NavItem} from './command-navigation';
+import {accountItems,securityItems,departments,departmentHref,workspaceItems as departmentItems,visibleDepartments, type CommandActor,type NavItem} from './command-navigation';
 import './admin.css';
 import './command-centre.css';
 import CommandIcon from './command-icons';

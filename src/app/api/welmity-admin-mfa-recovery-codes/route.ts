@@ -1,3 +1,4 @@
+import {adminMaintenanceEnabled,adminMaintenanceResponse} from '../../../lib/admin/maintenance';
 import {NextRequest,NextResponse} from 'next/server';
 import type {PoolClient} from 'pg';
 import {authTransaction as transaction,adminOrigin} from '../../../lib/admin/db';
@@ -19,8 +20,12 @@ async function account(c:PoolClient,r:NextRequest):Promise<Account>{
  const u=(await c.query<Account>(`select u.id,u.email,u.email_verified_at is not null as verified,r.is_owner,u.password_hash,a.factor_id,a.encrypted_secret,a.last_step,(extract(epoch from clock_timestamp())*1000)::bigint::text as now_ms from ${S}sessions s join ${S}users u on u.id=s.user_id join ${S}roles r on r.id=u.role_id join ${S}admin_mfa_active a on a.user_id=u.id where s.token_hash=$1 and s.expires_at>clock_timestamp() and u.active and not u.must_change_password for update of u,r,a`,[sha(t)])).rows[0];
  if(!u||!mfaEligible(process.env,u.email,u.verified,u.is_owner))fail(403,'Account not eligible for recovery codes.');return u;
 }
-export async function GET(r:NextRequest){try{gate();return out(await transaction(async c=>{await mfaLock(c);const u=await account(c,r);const row=(await c.query<{remaining:number;total:number}>(`select count(*) filter(where used_at is null)::int as remaining,count(*)::int as total from ${S}admin_mfa_recovery_codes where factor_id=$1`,[u.factor_id])).rows[0];return row;}));}catch(e){return error(e)}}
-export async function POST(r:NextRequest){try{
+export async function GET(r:NextRequest){
+ if(adminMaintenanceEnabled())return adminMaintenanceResponse();
+try{gate();return out(await transaction(async c=>{await mfaLock(c);const u=await account(c,r);const row=(await c.query<{remaining:number;total:number}>(`select count(*) filter(where used_at is null)::int as remaining,count(*)::int as total from ${S}admin_mfa_recovery_codes where factor_id=$1`,[u.factor_id])).rows[0];return row;}));}catch(e){return error(e)}}
+export async function POST(r:NextRequest){
+ if(adminMaintenanceEnabled())return adminMaintenanceResponse();
+try{
  gate();if(r.headers.get('origin')!=='http://localhost:3000')fail(403,'Invalid request origin.');if(!r.headers.get('content-type')?.startsWith('application/json'))fail(415,'JSON required.');const raw=await r.text();if(raw.length>2000)fail(413,'Request too large.');let b:Record<string,unknown>;try{const v=JSON.parse(raw);if(!v||typeof v!=='object'||Array.isArray(v))throw Error();b=v;}catch{fail(400,'Invalid request.')}
  const password=b.password,code=b.code;if(b.action!=='generate'||b.confirm!==true||typeof password!=='string'||Buffer.byteLength(password)>256||typeof code!=='string'||!/^\d{6}$/.test(code))fail(400,'Current password, fresh authenticator code and confirmation required.');
  const result=await transaction(async c=>{await mfaLock(c);const u=await account(c,r);if(!await mfaReserve(c,u.id,'manage'))return {state:'limited'} as const;

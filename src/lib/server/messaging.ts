@@ -54,6 +54,11 @@ export async function checkWhatsAppOtp(verificationSid: string, code: string): P
   const v = await verifyPost('VerificationCheck', {VerificationSid:verificationSid, Code:code});
   return v.sid === verificationSid && v.status === 'approved' && v.valid === true && v.channel === 'whatsapp';
 }
+export async function sendStaffInvitation(to:string,completionUrl:string,expiresAt:string):Promise<void>{
+  if(!/^https?:\/\//.test(completionUrl)||completionUrl.length>2048)throw new Error('Invalid invitation URL.');
+  if(process.env.NODE_ENV!=='development'||process.env.WELMITY_ADMIN_ORIGIN!=='http://localhost:3000')throw new Error('Invitation delivery disabled');
+  return sendTransactionalEmail(to,{subject:'Your WELMITY staff invitation',textbody:`WELMITY staff invitation\n\nComplete your secure invitation before ${expiresAt}.\n${completionUrl}\n\nIf you did not expect this invitation, contact the WELMITY owner.`,htmlbody:`<!doctype html><html><body><h1>WELMITY staff invitation</h1><p>Complete your secure invitation before ${expiresAt}.</p><p><a href="${completionUrl}">Complete invitation</a></p><p>If you did not expect this invitation, contact the WELMITY owner.</p></body></html>`});
+}
 // Fixed inline public brand image only: no tracking pixel, recipient-specific URL or private patient data.
 export const EMAIL_LOGO_CID = 'welmity-brand-logo';
 export const EMAIL_LOGO_URL = `cid:${EMAIL_LOGO_CID}`;
