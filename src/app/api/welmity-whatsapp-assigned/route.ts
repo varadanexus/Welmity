@@ -1,5 +1,5 @@
 import {adminMaintenanceEnabled,adminMaintenanceResponse} from '../../../lib/admin/maintenance';
-import {effectiveGrants,staffReadReleased} from '../../../lib/admin/staff-access-db';
+import {effectiveGrants,staffReadMode,staffReadReleased} from '../../../lib/admin/staff-access-db';
 
 import {assignedInboxAccess,communicationKeys,permitsCommunication,type CommunicationAction} from '../../../lib/admin/communication-access';
 import {randomBytes,randomUUID,createHmac,createHash} from 'node:crypto';
@@ -37,7 +37,6 @@ export async function GET(r:NextRequest){
  if(adminMaintenanceEnabled())return adminMaintenanceResponse();
 
  try{
-  if(process.env.WELMITY_WHATSAPP_STAFF_READ_ENABLED!=='true')return out({error:'Assigned inbox unavailable.'},403);
   const origin=r.headers.get('origin'),site=r.headers.get('sec-fetch-site');
   if((origin&&origin!==adminOrigin().origin)||(site&&site!=='same-origin'&&site!=='none'))return out({error:'Assigned inbox unavailable.'},403);
   const token=r.cookies.get('welmity_admin_session')?.value;
@@ -51,15 +50,17 @@ export async function GET(r:NextRequest){
    const wide=r.nextUrl.searchParams.get('scope')==='all';
    // The assigned read release and current role permission are both required.
    if(!staff||(wide?!permitsCommunication(staff,'whatsapp-inbox.all'):!assignedInboxAccess(staff)))return out({error:'Assigned inbox unavailable.'},403);
-   await c.query("select set_config('welmity.whatsapp_actor',$1,true)",[staff.id]);
-   if(!await staffReadReleased(c))return out({error:'Staff read release unavailable.'},403);
+   await c.query("select set_config('welmity.whatsapp_actor',$1,true),set_config('welmity.register_session',$2,true)",[staff.id,sha(token)]);
+   const mode=await staffReadMode(c);
+   if(!mode)return out({error:'Staff read release unavailable.'},403);
+   const reviewed=async()=>(await c.query('select welmity_admin.rbac_inbox_v1($1,$2) v',[id,wide])).rows[0].v;
    const all=async()=>{await c.query("select set_config('welmity.register_session',$1,true)",[sha(token)]);return (await c.query("select welmity_admin.wa_daily('whatsapp-inbox.all',$1) v",[JSON.stringify({id,all:true})])).rows[0].v;};
    if(id===null){
-    const v=(wide?await all():(await c.query('select welmity_admin.whatsapp_live_staff_threads() as value')).rows[0]?.value) as {items:Thread[]}|null;
+    const v=(mode==='role'?await reviewed():wide?await all():(await c.query('select welmity_admin.whatsapp_live_staff_threads() as value')).rows[0]?.value) as {items:Thread[]}|null;
     if(!v)return out({error:'Assigned inbox unavailable.'},403);
     return out({ok:true,items:v.items.slice(0,100).map(project),hasMore:v.items.length>100});
    }
-   const v=(wide?await all():(await c.query('select welmity_admin.whatsapp_live_staff_thread($1::uuid) as value',[id])).rows[0]?.value) as {conversation:Thread & {revision?:number;assigned?:boolean};messages:Stored[]}|null;
+   const v=(mode==='role'?await reviewed():wide?await all():(await c.query('select welmity_admin.whatsapp_live_staff_thread($1::uuid) as value',[id])).rows[0]?.value) as {conversation:Thread & {revision?:number;assigned?:boolean};messages:Stored[]}|null;
    if(!v)return out({error:'Conversation unavailable.'},404);
    const messages=v.messages.slice(0,100).reverse().map(m=>{
     let text:string|null=null;
@@ -92,10 +93,11 @@ export async function POST(r:NextRequest){
   const ctx={id:b.id,revision:b.revision,version:b.version,all:wide,dest:b.dest,attachment:b.attachment,month:b.month,cap:b.cap,daily:b.daily,personal:b.personal,template:b.template,query:b.query,offset:b.offset,...(template||key.startsWith('whatsapp-live-templates.')?catalogueIdentity():{})};
   let who='';
   async function access(c:PoolClient){
-   if((inbox||key.startsWith('whatsapp-live-contacts.'))&&process.env.WELMITY_WHATSAPP_STAFF_READ_ENABLED!=='true')throw Error();
    const a=(await c.query(`select u.id,r.is_owner,u.must_change_password,${effectiveGrants} permissions from welmity_admin.sessions s join welmity_admin.users u on u.id=s.user_id join welmity_admin.roles r on r.id=u.role_id where s.token_hash=$1 and s.expires_at>clock_timestamp() and u.active and not u.qa_account and not r.is_owner`,[sha(token!)])).rows[0];
    if(!a||who&&who!==a.id||!permitsCommunication(a,key)||inbox&&!(wide?permitsCommunication(a,'whatsapp-inbox.all'):assignedInboxAccess(a)))throw Error();
    who=a.id;await c.query("select set_config('welmity.register_session',$1,true),set_config('welmity.whatsapp_actor',$2,true)",[sha(token!),who]);
+   if((inbox||key.startsWith('whatsapp-live-contacts.'))&&!await staffReadReleased(c))throw Error();
+   if((inbox||key.startsWith('whatsapp-live-contacts.'))&&!['whatsapp-live-contacts.view','whatsapp-live-contacts.profile','whatsapp-inbox.media','whatsapp-inbox.download'].includes(key)&&process.env.WELMITY_WHATSAPP_STAFF_READ_ENABLED!=='true')throw Error();
   }
   const daily=async(extra:object={},operation:CommunicationAction=key)=>transaction(async c=>{await access(c);return (await c.query('select welmity_admin.wa_daily($1,$2) v',[operation,JSON.stringify({...ctx,confirm:b.confirm===true,...extra})])).rows[0].v;});
   if(key==='whatsapp-operations.resume'){

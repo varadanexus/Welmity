@@ -64,7 +64,7 @@ function WhatsAppOverview(){
 import {DailyControls} from './whatsapp-assigned/daily-controls';
 export default function WhatsAppDashboard({page='',actor}:{page?:string;actor:CommandActor}){
  if(!page)return <WhatsAppOverview/>;
- if(!actor.is_owner&&(page==='whatsapp-inbox'||page==='whatsapp-live-contacts')&&!actor.whatsapp_staff_read)return <section className="wc-home"><h1>WhatsApp · {page==='whatsapp-inbox'?'Inbox':'Contacts'}</h1><div className="wc-empty" role="status"><h2>Staff read access is not ready</h2><p>Your role includes this page. Ask the Owner to check the staff-read deployment switch, inbox and real-contact controls, and the current role’s assigned-read plan and release revision. Refresh after access is confirmed. Sending is a separate release.</p></div></section>;
+ if(!actor.is_owner&&(page==='whatsapp-inbox'||page==='whatsapp-live-contacts')&&!actor.whatsapp_staff_read)return <section className="wc-home"><h1>WhatsApp · {page==='whatsapp-inbox'?'Inbox':'Contacts'}</h1><div className="wc-empty" role="status"><h2>Records unavailable</h2><p>Ask the Owner to check the role’s read-access cutover and the inbox and real-contact safety controls. Sending is separate.</p></div></section>;
  if(page==='whatsapp-inbox')return actor.is_owner?<WhatsAppLiveInbox/>:<AssignedInbox embedded staff={actor}/>;
  if(!actor.is_owner&&['whatsapp-operations','whatsapp-live-templates','whatsapp-live-contacts'].includes(page))return <DailyControls key={page} page={page} staff={actor}/>;
  if(page==='whatsapp-live-contacts')return <WhatsAppLiveDirectory/>;

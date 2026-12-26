@@ -1,7 +1,7 @@
 import type {PoolClient} from 'pg';
 import {cmsFields} from '../cms-fields';
 import {allowedPage} from './page-policy';
-import {emsAreas,emsOptions,scopedRegister,type Limit} from './ems-access';
+import {emsAreas,emsOptions,ordinaryCatalogs,scopedRegister,type Limit} from './ems-access';
 type Actor={id:string;is_owner:boolean;qa_account?:boolean;must_change_password:boolean;permissions:string[]};
 type Row=Record<string,unknown>;
 type Reject=(status:number,message:string)=>never;
@@ -42,6 +42,16 @@ export async function emsAdmin(c:PoolClient,a:Actor,b:Row,fail:Reject){
 }
 export async function emsPolicy(c:PoolClient,a:Actor){
  const state=a.is_owner||a.qa_account||a.must_change_password?{} as Record<string,Limit>:await limits(c,a.id);
+ if(!a.is_owner&&!a.qa_account&&!a.must_change_password&&ordinaryCatalogs.some(m=>!state[m]&&a.permissions.includes(m+'.read'))){
+  const reviewed=(await c.query(`select b.version,r.permissions from welmity_admin.sessions s join welmity_admin.users u on u.id=s.user_id join welmity_admin.roles r on r.id=u.role_id join welmity_admin.business_role_scope b on b.role_id=r.id
+   where s.token_hash=current_setting('welmity.register_session',true) and u.id=$1 and s.expires_at>clock_timestamp() and u.active and not u.qa_account and not u.must_change_password and not r.is_owner and b.approved and not b.archived and to_jsonb(b)->>'catalog_defaults'='true'`,[a.id])).rows[0];
+  if(reviewed)for(const m of ordinaryCatalogs){
+   const has=(verb:string)=>a.permissions.includes(m+'.'+verb)&&reviewed.permissions.includes(m+'.'+verb);
+   if(Object.hasOwn(state,m)||!has('read'))continue;
+   const operations=emsOptions(m).filter(op=>op==='read'||op==='detail'||(op==='publish'||op==='verify'?has(op):op!=='history'&&has('write')));
+   state[m]={active:true,mode:'full',operations,resources:[],ends:null,generation:reviewed.version+':'+m};
+  }
+ }
  function allows(m:string,op='read',id?:unknown){
   if(a.is_owner)return true;
   const s=state[m];

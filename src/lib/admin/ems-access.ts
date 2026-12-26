@@ -5,6 +5,7 @@ export const emsAreas:Record<string,string>={
  packages:'pricing','treatment-pricing':'pricing',enquiries:'patients',cases:'patients',referrals:'referrals','directory-business':'contact-directory'
 };
 export const scopedRegister=(m:string)=>Object.hasOwn(emsAreas,m);
+export const ordinaryCatalogs=['hospitals','doctors','treatments','cms','media','seo'];
 export type Limit={mode:'none'|'assigned'|'full';resources:string[];operations:string[];generation:string;ends:string|null;active:boolean};
 export function emsOptions(m:string){
  const ops=['read','edit'];

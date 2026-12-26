@@ -17,6 +17,8 @@
 .wr-roles .iam-tabs{padding:10px 0;border-block:1px solid #e0edec}.wr-roles .iam-tabs button{padding:6px 9px;font-size:12px}
 .wr-roles p{font-size:13px;line-height:1.55}.wr-roles footer{padding-top:14px;border-top:1px solid #deedeb;margin-top:15px}
 .wr-roles .wr-scroll{overflow:auto;max-height:54dvh;border:1px solid #cbe2df;border-radius:10px;isolation:isolate}
+.wr-roles summary{cursor:pointer;color:#086e6b;font-weight:600;padding:10px 0}.wr-roles .wr-scroll tbody :is(td,th){padding:4px 9px}.wr-roles .wr-scroll th small{display:inline;margin-left:8px}.wr-roles .wr-scroll th button{padding:1px 5px}
+.wr-roles .wr-staff{min-width:930px;width:100%;border-collapse:collapse}.wr-staff :is(td,th){text-align:left;border-bottom:1px solid #dbe9e8;padding:11px 9px}.wr-staff th{background:#e6f5f3;color:#165957}.wr-staff td{vertical-align:middle}.wr-staff small{color:#476978}.wr-staff .wr-context{background:#f3fbfa;padding:14px}.wr-staff .wr-context button{margin:3px}.wr-roles .wr-bar label{min-width:0}.wr-roles .wr-bar input{max-width:100%}
 .wr-roles .wr-scroll table{border-collapse:separate;border-spacing:0;width:max-content;min-width:100%;table-layout:auto;color:#214e54;font-size:13px}
 .wr-roles .wr-scroll :is(td,th){text-align:center;padding:7px 10px;min-width:72px;border-bottom:1px solid #e2eeee;background:white;white-space:nowrap}
 .wr-roles .wr-scroll th:first-child{position:sticky;left:0;z-index:1;text-align:left;min-width:180px;max-width:240px;white-space:normal;box-shadow:1px 0 #d4e6e6}

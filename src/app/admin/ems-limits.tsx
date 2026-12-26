@@ -7,7 +7,7 @@ export default function EmsLimits({rows,request}:{rows:Row[];request:(path:strin
  const [employee,select]=useState(''),[workspace,choose]=useState('cms'),[filter,find]=useState('');
  const employees=rows.filter(r=>!r.is_owner&&!r.qa_account);
  return <details className="wa-panel"><summary>Operational record access</summary>
- <p>These limits narrow role permissions and page access. No entry means no register access. Creation and purge require full scope. Linked records require their own read access.</p>
+  <p>Explicit limits override role defaults. Without a limit, only Owner-reviewed catalog roles can access ordinary registers. Sensitive records and linked records require their own access.</p>
  <input type="search" placeholder="Find employee" value={filter} onChange={e=>{find(e.target.value);select('')}}/>
  <select aria-label="Employee" value={employee} onChange={e=>select(e.target.value)}><option value="">Select employee</option>{employees.filter(r=>String(r.display_name).toLowerCase().includes(filter.toLowerCase())).map(r=><option key={String(r.id)} value={String(r.id)}>{String(r.display_name)} · {String(r.role_name)} · {String(r.id).slice(0,8)}</option>)}</select>
  <select aria-label="Operational register" value={workspace} onChange={e=>choose(e.target.value)}>{Object.keys(emsAreas).map(k=><option key={k} value={k}>{k.replaceAll('-',' ')}</option>)}</select>

@@ -8,7 +8,7 @@ import {administerDrive,bindDrive,driveAuthority,driveCan,driveFolders,driveMail
 import {effectiveGrants,staffProfile,changeTerm,staffReadReleased} from '../../../lib/admin/staff-access-db';
 import {governance} from '../../../lib/admin/security-governance';
 import {registeredIds,roleDependencies} from '../../../lib/admin/access-registry';
-import {dependencies,assignable} from '../../../lib/admin/staff-access';
+import {dependencies,assignable,selection} from '../../../lib/admin/staff-access';
 import {allowsOperation} from '../../../lib/admin/operation-contract';
 import {staffDuty,checkRegisterDelegation} from '../../../lib/admin/staff-duty';
 import {layerDev,layerPermissions,manageLayers,layerReady} from '../../../lib/admin/staff-layers';
@@ -391,7 +391,7 @@ async function delegatedNavigation(c:PoolClient,a:Actor){
  catch{await c.query('rollback to savepoint delegated_navigation');await c.query('release savepoint delegated_navigation');return false;}
 }
 async function staffWhatsAppNavigation(c:PoolClient,a:Actor){
- if(process.env.WELMITY_WHATSAPP_STAFF_READ_ENABLED!=='true'||a.is_owner||a.must_change_password)return false;
+ if(a.is_owner||a.must_change_password)return false;
  // An unavailable read plan must not suppress the authorized workspace.
  await c.query('savepoint whatsapp_staff_navigation');
  try{
@@ -1616,24 +1616,37 @@ async function reviewedAdministration(c:PoolClient,r:NextRequest,b:Record<string
     ?['invite','rename','activate','suspend','deactivate','assign','rotate','revoke']
    :['create','duplicate','edit','archive',...(a.is_owner?['approve','remove','restore']:[])];
  const ops=allowed.filter(k=>can(a,m+'.'+k));
-  const approveOnSave=b.approveOnSave===true;
-  if(approveOnSave&&(!a.is_owner||m!=='roles'||!['create','edit'].includes(op)||!ops.includes('approve')))fail(403,'Only the Owner can save and approve a role.');
+  const cutover=(await c.query("select to_regprocedure('welmity_admin.rbac_save_v1(uuid,uuid,text,text[],text)') is not null and to_regprocedure('welmity_admin.rbac_ordinary_v1(text[],text[])') is not null ready")).rows[0]?.ready===true;
+  if(!a.is_owner&&!cutover&&m==='roles')for(const k of ['create','edit','duplicate']){const i=ops.indexOf(k);if(i>=0)ops.splice(i,1)}
+  const deliveryReady=process.env.NODE_ENV==='development'&&process.env.WELMITY_ADMIN_ORIGIN==='http://localhost:3000';
+  if(!deliveryReady&&['invite','issue','reissue'].includes(op))fail(403,'Invitation delivery is disabled.');
   const invitation=m==='users'&&['invite','issue','reissue','cancel','status'].includes(op);
   if(op!=='inspect'&&!ops.includes(invitation?'invite':op))fail(403,'Administration permission required.');
  await c.query('select pg_advisory_xact_lock(28410,77)');
  const me=(await c.query(`select r.permissions,s.created_at>=clock_timestamp()-interval '10 minutes' fresh from welmity_admin.sessions s join welmity_admin.users u on u.id=s.user_id join welmity_admin.roles r on r.id=u.role_id where s.token_hash=current_setting('welmity.register_session',true) and s.expires_at>clock_timestamp() and u.id=$1 and u.active and not u.must_change_password and not u.qa_account and r.id=$2 and r.is_owner=$3 and ($3 or not exists(select from welmity_admin.staff_permission_terms where user_id=u.id)) for share of u,r`,[a.id,a.role_id,a.is_owner])).rows[0];
   if(!me||!a.is_owner&&(!me.permissions.includes(m+'.read')||op!=='inspect'&&!me.permissions.includes(m+'.'+(invitation?'invite':op))))fail(403,'Authority changed.');
+  const explicitDelegate=!a.is_owner&&me.permissions.includes('pages.explicit');
+  if(!a.is_owner&&(m==='roles'||explicitDelegate||invitation||op==='assign')&&!(await c.query(`select 1 from welmity_admin.business_role_scope b where b.role_id=$1 and b.approved and not b.archived and not exists(select from welmity_admin.users q where q.role_id=b.role_id and q.qa_account)`,[a.role_id])).rowCount)fail(403,'An active, eligible administrator role is required.');
+  if(explicitDelegate&&!me.permissions.includes(`page:administration/${m}.open`))fail(403,'Administration page not assigned.');
+  if(explicitDelegate&&m==='users'&&!cutover&&ops.includes('invite')){
+   if(invitation)fail(403,'Page-scoped invitations require the updated invitation policy.');
+   ops.splice(ops.indexOf('invite'),1);
+  }
  // Positive list only: no identity, onward administration, releases, mailbox, Drive or assignment-dependent rights.
   const ordinaryActions=new Set(['read','write','verify','publish','view_assigned','view_all','assign','reassign','update','followups','notes','convert','reports','audit','settings']);
   const ordinary=a.is_owner?assignable:assignable.filter(k=>{
+   if(explicitDelegate&&(k==='pages.explicit'||/^page:(hospitals|doctors|treatments|patients|referrals|pricing|website|governance|amity-ai|leads)\//.test(k)||k==='page:contact-directory/directory-business.open'))return can(a,k)&&me.permissions.includes(k);
    const [resource,action]=k.split('.');
    if(!resource||!action||!ordinaryActions.has(action)||resource.startsWith('page:')||resource.startsWith('staff_')||resource.startsWith('campaign_ops')||resource.startsWith('whatsapp-')||resource.startsWith('email-')||resource.startsWith('document_ops')||resource.startsWith('org_')||['users','roles','portal-accounts','account','pages'].includes(resource))return false;
    return can(a,k)&&me.permissions.includes(k);
   });
-  const roles=(await c.query(`select r.id,r.name,r.permissions,s.approved,s.archived,s.version,r.xmin::text revision,(select count(*)::int from welmity_admin.users u where u.role_id=r.id) assigned_count,exists(select from welmity_admin.users u where u.role_id=r.id) occupied from welmity_admin.roles r left join welmity_admin.business_role_scope s on s.role_id=r.id where not r.is_owner and r.id<>$1 and not exists(select from welmity_admin.users q where q.role_id=r.id and q.qa_account) order by r.name for share of r`,[a.role_id])).rows.filter(x=>{
+  const directory=(await c.query(`select r.id,r.name,r.permissions,s.approved,s.archived,s.version,coalesce((to_jsonb(s)->>'role_reads')::boolean,false) role_reads,coalesce((to_jsonb(s)->>'catalog_defaults')::boolean,false) catalog_defaults,r.xmin::text revision,(select count(*)::int from welmity_admin.users u where u.role_id=r.id) assigned_count,exists(select from welmity_admin.users u where u.role_id=r.id) occupied from welmity_admin.roles r left join welmity_admin.business_role_scope s on s.role_id=r.id where not r.is_owner and r.id<>$1 and not exists(select from welmity_admin.users q where q.role_id=r.id and q.qa_account) order by r.name for share of r`,[a.role_id])).rows;
+  const roles=directory.filter(x=>{
    if(a.is_owner)return true;
-   if(!x.approved||x.archived||!x.permissions.every((p:string)=>ordinary.includes(p)))return false;
-   if(x.permissions.includes('pages.explicit')&&!x.permissions.includes('page:administration/roles.open'))return false;
+   if(!x.approved||x.archived||x.catalog_defaults||x.role_reads||!x.permissions.every((p:string)=>ordinary.includes(p)))return false;
+   if(explicitDelegate&&x.permissions.length&&!x.permissions.includes('pages.explicit'))return false;
+   const targetGrants=new Set<string>(x.permissions);
+   if(x.permissions.some((k:string)=>roleDependencies(k,targetGrants).some(d=>!targetGrants.has(d))))return false;
    return true;
   });
  const people=m==='users'?(await c.query(`select u.id,u.display_name name,u.role_id,u.active,u.inactive_reason,u.xmin::text revision,
@@ -1641,7 +1654,7 @@ async function reviewedAdministration(c:PoolClient,r:NextRequest,b:Record<string
    from welmity_admin.users u where u.id<>$1 and not u.qa_account and u.role_id=any($2::uuid[])
    and ($4::boolean or not exists(select from welmity_admin.staff_permission_terms t where t.user_id=u.id)) order by u.display_name,u.id`,
    [a.id,roles.map(x=>x.id),roles.filter(x=>x.approved&&!x.archived).map(x=>x.id),a.is_owner])).rows:[];
-  const version=sha(JSON.stringify([a.id,a.role_id,a.is_owner,a.is_owner?null:me.permissions,ops,ordinary,roles,people]));
+  const version=sha(JSON.stringify([a.id,a.role_id,a.is_owner,a.is_owner?null:me.permissions,cutover,ops,ordinary,roles,people]));
   const invitationReady=m==='users'&&ops.includes('invite')&&(await c.query(`select to_regprocedure('welmity_admin.staff_invitation_manage(text,uuid,uuid,text,timestamptz)') is not null and to_regprocedure('welmity_admin.staff_invitation_delivery(uuid,text,boolean)') is not null and to_regprocedure('welmity_admin.staff_invitation_complete(text,text,text)') is not null ready`)).rows[0]?.ready===true;
   if(invitation&&(!invitationReady||!(await c.query(`select to_regprocedure('welmity_admin.staff_invitation_valid(text,text)') is not null and exists(select from pg_trigger where tgrelid='welmity_admin.users'::regclass and tgname='staff_invitation_boundary' and tgenabled in ('O','A') and tgfoid=to_regprocedure('welmity_admin.staff_invitation_guard()')) ready`)).rows[0]?.ready))fail(503,'Invitation proposal unavailable.');
   if(op==='status'&&invitation){
@@ -1649,7 +1662,7 @@ async function reviewedAdministration(c:PoolClient,r:NextRequest,b:Record<string
    const rows=(await c.query(`select v from unnest($1::uuid[]) p(id) cross join lateral welmity_admin.staff_invitation_manage('status',p.id,null,null,null) v where v is not null`,[people.filter(p=>p.invitation_eligible).map(p=>p.id)])).rows.map(x=>x.v);
    return {rows};
   }
- if(op==='inspect')return {version,ops,roles:roles.map(x=>({...x,permissions:m==='roles'?x.permissions:[]})),people,ordinary:m==='roles'?ordinary:[]};
+ if(op==='inspect')return {version,ops,cutover,invitationReady,deliveryReady,roles:(m==='roles'?directory:roles).map(x=>({...x,manageable:roles.includes(x),permissions:m==='roles'?x.permissions:[]})),people,ordinary:m==='roles'?ordinary:[]};
  if(!me.fresh||b.confirm!==true||b.version!==version)fail(409,'Sign in again or refresh the reviewed scope.');
  const role=roles.find(x=>x.id===b.role),person=people.find(x=>x.id===b.employee);
  let target:string;
@@ -1658,16 +1671,25 @@ async function reviewedAdministration(c:PoolClient,r:NextRequest,b:Record<string
   if(['approve','archive','remove','restore'].includes(op)){
    await c.query('select welmity_admin.business_role_change($1,$2,$3)',[role.id,role.version,op]);return {ok:true};
   }
-   const grants:string[]=op==='duplicate'?role.permissions:Array.isArray(b.permissions)&&b.permissions.every((p:unknown):p is string=>typeof p==='string')?[...new Set<string>(b.permissions)]:fail(400,'Choose permissions.');
+   const submitted:string[]=op==='duplicate'?role.permissions:Array.isArray(b.permissions)&&b.permissions.every((p:unknown):p is string=>typeof p==='string')?[...new Set<string>(b.permissions)]:fail(400,'Choose permissions.');
+   if(explicitDelegate&&!submitted.includes('pages.explicit')){
+    if(op==='duplicate'&&submitted.length)fail(403,'Cannot duplicate a broader role.');
+    if(op==='duplicate')submitted.push('pages.explicit');else submitted.unshift('pages.explicit');
+   }
+   const grants=op==='duplicate'?submitted:selection(submitted,submitted.filter(k=>op!=='edit'||!role.permissions.includes(k)),true);
+   if(op==='edit'&&grants.some(k=>role.permissions.includes(k)&&!submitted.includes(k)))fail(409,'A removed permission is still required. Review the selected actions.');
    if(op==='create'&&Array.isArray(b.permissions)===false)fail(400,'Choose permissions.');
   const selected=new Set(grants),prior=new Set<string>(op==='edit'?role.permissions:[]);
   if(grants.some(k=>!ordinary.includes(k)||dependencies(k).some(d=>!selected.has(d)))||role?.archived)fail(403,'A permission is unavailable, missing prerequisites or the role is archived.');
   // Preserve existing narrowed grants without auto-expanding a legacy role on rename.
   if(op!=='duplicate'&&grants.some(k=>roleDependencies(k,selected).some(d=>!selected.has(d)&&(!prior.has(k)||prior.has(d)||!roleDependencies(k,prior).includes(d)))))fail(400,'Review the missing page or record scope in Effective access before saving.');
-   if(!a.is_owner&&grants.includes('pages.explicit')&&!grants.includes('page:administration/roles.open'))fail(403,'Explicit role access requires the role administration page grant.');
+   if(!a.is_owner&&grants.some(k=>roleDependencies(k,selected).some(d=>!selected.has(d))))fail(403,'Select the required page and record scope.');
   const name=str(b.name,80,2);
-   if(op==='edit'){
-    if(!a.is_owner&&(role.occupied||!role.approved))fail(403,'Only approved unassigned roles can be edited here.');
+   if(!a.is_owner){
+    if(!cutover||op==='edit'&&(!role.approved||role.occupied))fail(403,'This role cannot be changed under your current authority.');
+    target=(await c.query('select welmity_admin.rbac_save_v1($1,$2,$3,$4,$5) id',[role?.id??null,role?.version??null,name,grants,op])).rows[0]?.id;
+    if(!target)fail(409,'Role changed. Review the current role.');
+   }else if(op==='edit'){
    target=role.id;
    await c.query('update welmity_admin.roles set name=$2,permissions=$3 where id=$1',[target,name,grants]);
    }else{
@@ -1676,14 +1698,15 @@ async function reviewedAdministration(c:PoolClient,r:NextRequest,b:Record<string
     if(!(await c.query('select 1 from welmity_admin.business_role_scope where role_id=$1 and not approved and not archived',[target])).rowCount)fail(503,'Role initialization unavailable.');
    }
   await c.query(`insert into welmity_admin.audit(actor_id,module,action,target,access_change) values($1,'roles',$2,$3,$4)`,[a.id,'business_'+op,target,JSON.stringify({added:grants.filter(k=>op!=='edit'||!role.permissions.includes(k)),removed:op==='edit'?role.permissions.filter((k:string)=>!grants.includes(k)):[]})]);
-  if(approveOnSave){
+  if(a.is_owner){
    // The save trigger rotates the version. Never reuse the pre-edit approval token.
    const scope=(await c.query('select version from welmity_admin.business_role_scope where role_id=$1 and not approved and not archived',[target])).rows[0];
    if(!scope?.version)fail(409,'The saved role scope is unavailable. Refresh the register.');
    await c.query("select welmity_admin.business_role_change($1,$2,'approve')",[target,scope.version]);
+   if(cutover&&op!=='duplicate'&&(b.reviewReads===true||b.adoptCatalog===true))await c.query('select welmity_admin.rbac_adopt_v1($1,$2,$3)',[target,b.reviewReads===true,b.adoptCatalog===true]);
    if(!(await c.query('select 1 from welmity_admin.business_role_scope where role_id=$1 and approved and not archived',[target])).rowCount)fail(409,'Approval did not complete.');
   }
-  return {ok:true};
+  return {ok:true,id:target};
  }
   if((op==='invite'||op==='assign')&&(!role||role.archived||((op==='invite'||!a.is_owner)&&!role.approved)))fail(403,'Select an eligible, active role.');
   if(op==='invite'){
@@ -1710,7 +1733,7 @@ async function reviewedAdministration(c:PoolClient,r:NextRequest,b:Record<string
    if(op==='activate'?person.active||person.inactive_reason!=='suspended':!person.active)fail(409,'Not an eligible lifecycle transition.');
    await c.query('update welmity_admin.users set active=$2,inactive_reason=$3 where id=$1',[target,op==='activate',op==='activate'?null:op==='suspend'?'suspended':'deactivated']);
   }
-  if(op!=='rename')await c.query('delete from welmity_admin.sessions where user_id=$1',[target]);
+  if(op!=='rename'&&op!=='assign')await c.query('delete from welmity_admin.sessions where user_id=$1',[target]);
  }
  await log(c,a.id,'business_'+op,m,target);return {ok:true};
 }
