@@ -24,3 +24,26 @@
 .wa-role-modal .wp-tools input{width:0;min-width:0;flex:1 1 220px}
 .wa-role-modal .wa-form>footer{box-sizing:border-box;margin:0;padding:14px 0;flex-shrink:0}
 @media(max-width:600px){.wa-role-modal .wa-form>footer{padding:12px 0}.wp-group-toggle{flex-wrap:wrap}.wp-group-toggle small{margin-left:auto}}
+
+.wa-role-modal .wa-form>.wp-matrix{flex:none;color:#123852;line-height:1.55;overflow-wrap:anywhere}
+.wa-role-modal .wp-matrix p,.wa-role-modal .wp-heading span{font-size:13px;color:#496476}
+.wa-role-modal .wp-heading,.wa-role-modal .wp-bulk,.wa-role-modal footer.wa-actions{display:flex;align-items:center;flex-wrap:wrap;gap:10px}
+.wa-role-modal footer.wa-actions{justify-content:flex-end;border-top:1px solid #dce6e9}
+.wa-role-modal footer .wa-error{flex-basis:100%;max-height:12vh;overflow:auto}
+.wa-role-modal .iam-tabs,.wa-role-modal .wp-bulk{padding:10px 0;border-bottom:1px solid #dce6e9}
+.wa-role-modal .iam-tabs button,.wa-role-modal .iam-split nav button{font-size:13px;font-weight:600;border-radius:9px;padding:9px 12px}
+.wa-role-modal .iam-split nav button{width:100%;margin:3px 0;text-align:left}
+.wa-role-modal button[aria-pressed=true]{background:#0c4655;color:white;box-shadow:inset 0 -3px #1cb9ab}
+.wa-role-modal .wp-group-toggle{cursor:pointer;box-sizing:border-box;overflow-wrap:anywhere}
+.wa-role-modal .wp-group-toggle::before{content:'+';color:#007a78;font-size:18px}
+.wa-role-modal details[open]>.wp-group-toggle::before{content:'−'}
+.wa-role-modal .wp-group>.wa-check,.wa-role-modal .wp-group>p{margin:12px 16px}
+.wa-role-modal .wp-group .wp-grant{display:flex;align-items:flex-start;gap:12px;padding:14px 16px;border-top:1px solid #e5edef;cursor:pointer}
+.wa-role-modal .wp-grant:hover,.wa-role-modal .wp-grant:has(:checked){background:#effaf8}
+.wa-role-modal .wp-grant small{display:block;font-size:12px;color:#506877;font-weight:400;margin-top:4px}
+.wa-role-modal .wp-grant em{margin-left:8px;font:600 11px system-ui;color:#875316;background:#fff5df;padding:3px 7px;border-radius:12px}
+.wa-role-modal .wp-matrix fieldset{border:1px solid #dce6e9;border-radius:10px;padding:14px;margin:12px 0}
+.wa-role-modal .wp-matrix fieldset label{display:inline-flex;align-items:center;margin:5px 16px 5px 0}
+.wa-role-modal .wp-matrix input:is([type=radio],[type=checkbox]){width:18px;height:18px;flex:none;margin:1px;accent-color:#007a78;cursor:pointer}
+.wa-role-modal .wp-matrix :focus-visible{outline:3px solid #008c8a;outline-offset:2px}
+@media(max-width:700px){.wa-role-modal .wa-form{padding:14px}.wa-role-modal .iam-split{grid-template-columns:1fr}.wa-role-modal .iam-split nav{max-height:145px}.wa-role-modal .iam-split section{max-height:none}.wa-role-modal footer.wa-actions{position:static}.wa-role-modal .iam-tabs{flex-wrap:nowrap;overflow-x:auto}.wa-role-modal .iam-tabs button{white-space:nowrap}}

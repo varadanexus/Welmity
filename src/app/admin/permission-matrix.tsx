@@ -1,58 +1,63 @@
 'use client';
 import {useState,useEffect} from 'react';
+import {departments} from './command-navigation';
 import {resources} from './access-catalog';
 import {assignable,selection,permissionName,grantDescription,dependencies} from '../../lib/admin/staff-access';
 import './permissions.css';
 export const changePermission=(v:string[],id:string,p:string,on:boolean)=>selection(v,[`${id}.${p}`],on);
 export default function PermissionMatrix({value,onChange,disabled=false,roleId,baseline=[],assigned=0,allowed}:{value:string[];onChange:(v:string[])=>void;disabled?:boolean;roleId?:string;baseline?:string[];assigned?:number;allowed?:string[]}){
- const [q,search]=useState(''),[ws,select]=useState('Administration'),[tab,open]=useState('Page & action permissions'),[group,focus]=useState(''),[expanded,expand]=useState(true);
+ const [q,search]=useState(''),[ws,select]=useState('Administration'),[tab,open]=useState('Page & action permissions'),[advanced,filter]=useState('');
  const [events,history]=useState<string[]>([]);useEffect(()=>{if(tab!=='History'||!roleId)return;const ac=new AbortController();history(['Loading history…']);void fetch('/api/welmity-admin',{method:'POST',credentials:'same-origin',cache:'no-store',signal:ac.signal,headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'role-history',id:roleId})}).then(async r=>{if(!r.ok)throw Error();const data=await r.json();if(!ac.signal.aborted)history(data.events.map((e:{created_at:string;added:string[]|null;removed:string[]|null})=>new Date(e.created_at).toLocaleString()+' · '+(e.added&&e.removed?'Added: '+(e.added.join(', ')||'none')+' · Removed: '+(e.removed.join(', ')||'none'):'Change recorded; historical grant details unavailable.')))}).catch(()=>{if(!ac.signal.aborted)history(['History unavailable.'])});return()=>ac.abort()},[tab,roleId]);
  const [orgReady,ready]=useState(false);useEffect(()=>{const ac=new AbortController();void fetch('/api/welmity-admin',{method:'POST',credentials:'same-origin',cache:'no-store',signal:ac.signal,headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'organization',op:'ready'})}).then(async r=>{if(r.ok){const x=await r.json();if(!ac.signal.aborted)ready(x.installed===true)}}).catch(()=>{});return()=>ac.abort()},[]);
   const selectable=(k:string)=>assignable.includes(k)&&(allowed?allowed.includes(k):true)&&(orgReady||!k.startsWith('org_'));
- const found=resources.filter(r=>[r.workspace,r.group,r.label,r.route,r.status,...r.keys,...r.keys.map(permissionName),...r.keys.map(grantDescription),...r.operations??[]].join(' ').toLowerCase().includes(q.trim().toLowerCase()));
- const eligible=assignable.filter(k=>selectable(k)&&!['pages.explicit','document_ops.explicit'].includes(k));
+ const eligible=[...new Set(assignable.filter(k=>selectable(k)&&!['pages.explicit','document_ops.explicit'].includes(k)))];
  const bulk=(label:string,ids:string[])=>{
-  const available=[...new Set(ids.filter(k=>eligible.includes(k)))],count=available.filter(k=>value.includes(k)).length;
-  return <label><input type="checkbox" disabled={disabled||!available.length} checked={!!count&&count===available.length} ref={node=>{if(node)node.indeterminate=count>0&&count<available.length}} onChange={e=>onChange(selection(value,available,e.target.checked))}/>{label} · {count}/{available.length}</label>;
+  const available=ids.filter(k=>eligible.includes(k)),count=available.filter(k=>value.includes(k)).length;
+  return available.length?<label className="wa-check"><input type="checkbox" disabled={disabled} checked={count===available.length} ref={node=>{if(node)node.indeterminate=count>0&&count<available.length}} onChange={e=>onChange(selection(value,available,e.target.checked))}/>{label} · {count}/{available.length}</label>:null;
  };
  const delta=value.filter(k=>!baseline.includes(k)),removed=baseline.filter(k=>!value.includes(k));
- const spaces=[...new Set(found.map(r=>r.workspace))],active=spaces.includes(ws)?ws:spaces[0];const all=found.filter(r=>r.workspace===active),rows=all.filter(r=>!group||!all.some(x=>x.group===group)||r.group===group);
- const keys=[...new Set(rows.flatMap(r=>r.keys).filter(k=>eligible.includes(k)))],n=keys.filter(k=>value.includes(k)).length,cols=[...new Set(rows.flatMap(r=>r.keys.map(k=>k.split('.')[1])))];
- const inventory=tab==='Technical inventory';
- return <section className="wp-matrix"><nav aria-label="Role configuration" className="iam-tabs">{['General','Page & action permissions','Record scopes','Field restrictions','Delegation','Effective access','Change review','History'].map(t=><button type="button" key={t} aria-pressed={t===tab} onClick={()=>open(t)}>{t}</button>)}</nav>
- {tab==='General'&&<p>{assigned} internal staff assigned. Edit the role name above. A template replaces the draft selection; it does not change a role until saved.</p>}
-  {tab==='Record scopes'&&<ScopeControls value={value} onChange={onChange} disabled={disabled}/>} 
- {tab==='Field restrictions'&&<p>Staff mobile number and session indicators are projected only for the owner. Linked synthetic enquiry identifiers require enquiry read access. There is no generic medical, financial, document or contact unmask grant.</p>}
-  <p role="status">{assigned} affected employees · +{delta.length} / −{removed.length} <button type="button" onClick={()=>open('Change review')}>Review changes</button></p>
-  {tab==='Effective access'&&<><p>Role preview only. Account status, page restrictions, exceptions and resource assignments still apply.</p>{value.length?value.map(k=>{const missing=dependencies(k).filter(d=>!value.includes(d));return <div key={k}>{permissionName(k)} · {!selectable(k)?'Protected or unavailable':missing.length?'Missing '+missing.map(permissionName).join(', '):'Role prerequisites met'}</div>}):'No role grants.'}</>}
-  {tab==='Page & action permissions'&&<section className="iam-grant-list">
-   <input type="search" placeholder="Search permission names and descriptions" aria-label="Search permissions" value={q} onChange={e=>{search(e.target.value);focus('')}}/>
-   <nav className="iam-tabs" aria-label="Workspaces">{spaces.map(w=><button key={w} type="button" aria-pressed={w===active} onClick={()=>{select(w);focus('')}}>{w}</button>)}</nav>
-   <button type="button" onClick={()=>open('Technical inventory')}>Technical inventory</button>
-   {bulk('All eligible business grants',eligible)} <button type="button" disabled={disabled} onClick={()=>onChange(selection(value,eligible,false))}>Clear eligible selection</button>
-   <p>Bulk changes preserve restriction switches. Selecting a permission includes its prerequisites. Clearing one also removes dependent actions. Review sensitive permissions before saving.</p>
-   {bulk(active||'Workspace',resources.filter(r=>r.workspace===active).flatMap(r=>r.keys))}
-   {rows.filter(r=>r.keys.some(selectable)).map((r,i)=><details key={r.route+i} open={!!q.trim()}><summary>{r.group} · {r.label} · {r.keys.filter(k=>value.includes(k)).length} selected</summary>
-    {bulk('Page',r.keys)}{r.keys.filter(selectable).map(k=><label key={k} style={{display:'block',padding:'0.65rem',borderBottom:'1px solid #8294a333'}}>
-     <input type="checkbox" checked={value.includes(k)} disabled={disabled} onChange={e=>onChange(selection(value,[k],e.target.checked))}/> <strong>{permissionName(k)}</strong> {!/\.(view|read|open|view_assigned)$/.test(k)&&<small> · Sensitive</small>}
-     <br/>{grantDescription(k)}<br/><small>Scope: {k.startsWith('whatsapp-campaigns.')?'Campaign workspace and resource grants':k.startsWith('email-')?'Authorized mailbox or shared library':k.startsWith('whatsapp-inbox.')?'Released assigned or full inbox':k.startsWith('document_ops.')?'Approved folders and document policy':k.endsWith('.view_assigned')?'Assigned only':k.endsWith('.view_all')?'Full eligible workspace':'Existing workspace and record policy'}{dependencies(k).length?' · Requires '+dependencies(k).map(permissionName).join(', '):''}</small>
-    </label>)}</details>)}
-  </section>}
- {tab==='History'&&<section><h3>Recorded role changes</h3>{!roleId?'Save the role before viewing its history.':events.length?events.map((e,i)=><p key={i}>{e}</p>):'No changes recorded in the latest 50 events.'}</section>}
- {tab==='Delegation'&&<p>Role permissions alone do not nominate employees or authorize onward delegation. Staff duties also require an eligible target, a current owner nomination and its operation and duration limits. Root ownership and credential transfer cannot be delegated.</p>}
-  {tab==='Change review'&&<><p>{assigned} assigned internal staff may be affected on their next authorized request.</p>{[['Add',value.filter(k=>!baseline.includes(k))],['Remove',baseline.filter(k=>!value.includes(k))]].map(([label,items])=><p key={String(label)}><strong>{label}: </strong>{(items as string[]).map(permissionName).join(', ')||'None'}</p>)}</>}
-  {inventory&&<details open><summary>Registered routes and actions</summary>{rows.map((r,i)=><p key={i}>{r.label} · {r.status} · {r.route} · {r.operations?.join(', ')}</p>)}</details>}
-  {false&&<>
- {tab==='Page & action permissions'&&<><input type="search" aria-label="Find pages, grants and API operations" placeholder="Search workspaces, routes or actions" value={q} onChange={e=>{search(e.target.value);focus('')}}/><div className="iam-split"><nav aria-label="Workspaces">{spaces.map(w=><details key={w} open={w===active&&expanded}><summary onClick={e=>{e.preventDefault();expand(w===active?!expanded:true);select(w);focus('')}}>{w}</summary>{[...new Set(found.filter(r=>r.workspace===w).map(r=>r.group))].map(g=><button type="button" key={g} aria-pressed={w===active&&g===group} onClick={()=>{select(w);focus(group===g?'':g)}}>{g}</button>)}</details>)}</nav><section><h3>{active??'No matching resources'}</h3><label><input type="checkbox" checked={!!keys.length&&keys.length===n} ref={el=>{if(el)el.indeterminate=n>0&&n<keys.length}} disabled={!keys.length||disabled} onChange={e=>onChange(selection(value,keys,e.target.checked))}/> Select applicable grants · {n}/{keys.length}</label><div className="wp-table-scroll"><table className="wp-table"><thead><tr><th>Resource</th>{cols.map(c=><th key={c}>{c.replaceAll('_',' ')}</th>)}</tr></thead><tbody>{rows.map((r,i)=><tr key={r.label+i}><th>{r.label}<small>{r.status}</small>{(r.route||r.keys.length>0||!!r.operations?.length)&&<details><summary>Technical details</summary><small>{r.route}</small>{r.keys.join(' · ')}<small>{r.operations?.join(' · ')}</small></details>}</th>{cols.map(c=>{const cell=r.keys.filter(v=>v.split('.')[1]===c);return <td key={c}>{cell.length?cell.map(k=><label key={k}><input aria-label={permissionName(k)} type="checkbox" checked={value.includes(k)} disabled={disabled||!selectable(k)} onChange={e=>onChange(selection(value,[k],e.target.checked))}/><small>{grantDescription(k)}{!orgReady&&k.startsWith('org_')?' Unavailable until the owner installs the authorization migration.':''}</small>{dependencies(k).length>0&&<small>Requires {dependencies(k).map(permissionName).join(', ')}</small>}</label>):<span aria-label="Not applicable">—</span>}</td>})}</tr>)}</tbody></table></div></section></div></>}
-  </>}
+ const groups=new Map<string,Map<string,string[]>>();
+ for(const key of new Set(assignable.filter(selectable))){
+  const page=key.startsWith('page:')?key.slice(5,-5):'';
+  const [area,id]=page.split('/'),moduleId=key.split('.')[0];
+  const dept=departments.find(d=>page?d.id===area:d.pages.includes(moduleId));
+  const resource=resources.find(r=>r.keys.includes(key)&&!r.route.startsWith('/api/'))??resources.find(r=>r.keys.includes(key));
+  const nav=page&&id?resources.find(r=>r.workspace===dept?.title&&r.route.split('?page=')[1]?.split('&')[0]===id):undefined;
+  const workspace=dept?.title??(page?'Personal account & security':key==='pages.explicit'?'Administration':moduleId==='document_ops'?'Document Management':resource?.workspace==='Existing role grants'?'Administration':resource?.workspace??'Administration');
+  const label=page?(nav?.label??permissionName(key).slice(5)):key==='pages.explicit'?'Page restrictions':moduleId==='document_ops'?'Document operations':resource&&resource.route.startsWith('/admin/workspaces/')?resource.label:permissionName(key).split(' · ')[0];
+  if(![workspace,label,permissionName(key),grantDescription(key)].join(' ').toLowerCase().includes(q.trim().toLowerCase()))continue;
+  const pages=groups.get(workspace)??new Map<string,string[]>();pages.set(label,[...(pages.get(label)??[]),key]);groups.set(workspace,pages);
+ }
+ const spaces=[...groups.keys()],active=groups.has(ws)?ws:spaces[0],pages=groups.get(active);
+ const inventory=tab==='Advanced';
+ return <section className="wp-matrix">
+  <div className="wp-heading"><div><h3>Access configuration</h3><p>{assigned} employees · {delta.length} additions · {removed.length} removals</p></div><span className="wp-count" role="status">{value.length} selected</span></div>
+  <nav aria-label="Role configuration" className="iam-tabs">{['General','Page & action permissions','Record scopes','Field restrictions','Delegation','Effective access','Change review','History','Advanced'].map(t=><button type="button" key={t} aria-pressed={t===tab} onClick={()=>open(t)}>{t}</button>)}</nav>
+  {tab==='General'&&<p>Set the role name above. Use page and action permissions to define access, then review changes before saving. Approval is separate from assignment.</p>}
+  {tab==='Record scopes'&&<ScopeControls value={value} onChange={onChange} disabled={disabled} selectable={selectable}/>}
+  {tab==='Field restrictions'&&<p>Staff mobile and session indicators are Owner-only. Linked synthetic enquiries require enquiry read access. No generic medical, financial, document or contact unmask grant exists.</p>}
+  {tab==='Effective access'&&<><p>Role preview only. Account status, page restrictions, exceptions and resource assignments still apply.</p>{value.length?value.map(k=>{const missing=dependencies(k).filter(d=>!value.includes(d));return <p key={k}>{permissionName(k)} · {!selectable(k)?'Protected or unavailable':missing.length?'Missing '+missing.map(permissionName).join(', '):'Role prerequisites met'}</p>}):'No role grants.'}</>}
+  {tab==='Page & action permissions'&&<>
+   <div className="wp-tools"><input type="search" placeholder="Search modules, pages and actions" aria-label="Search permissions" value={q} onChange={e=>search(e.target.value)}/><button type="button" className="wa-secondary" onClick={()=>open('Change review')}>Review changes</button></div>
+   <div className="wp-bulk">{bulk('All eligible permissions',eligible)}<button type="button" className="wa-secondary" disabled={disabled} onClick={()=>onChange(selection(value,eligible,false))}>Clear eligible selection</button></div>
+   <p>Bulk changes preserve restriction switches. Prerequisites are included automatically. Removing a prerequisite removes dependent actions.</p>
+   <div className="iam-split"><nav aria-label="Workspaces">{spaces.map(w=><button key={w} type="button" aria-pressed={w===active} onClick={()=>select(w)}>{w}</button>)}</nav>
+    <section key={active}>{pages?<><div className="wp-heading"><h3>{active}</h3>{bulk(q?'Matching grants':'Workspace',[...pages.values()].flat())}</div>
+     {[...pages].map(([label,keys])=><details key={label} className="wp-group" open={!!q.trim()}><summary className="wp-group-toggle"><strong>{label}</strong><small>{keys.filter(k=>value.includes(k)).length} / {keys.length} selected</small></summary>
+      {keys.length>1&&bulk('Select page',keys)}{keys.map(k=><label className="wp-grant" key={k}><input type="checkbox" checked={value.includes(k)} disabled={disabled} onChange={e=>onChange(selection(value,[k],e.target.checked))}/><span><strong>{permissionName(k)}</strong>{!/\.(view|read|open|view_assigned)$/.test(k)&&<em>Sensitive</em>}<small>{grantDescription(k)}</small>{dependencies(k).length>0&&<small>Requires {dependencies(k).map(permissionName).join(', ')}</small>}</span></label>)}
+     </details>)}</>:<p className="wp-empty">No matching permissions.</p>}</section>
+   </div></>}
+  {tab==='History'&&<section><h3>Recorded role changes</h3>{!roleId?'Save the role before viewing its history.':events.length?events.map((e,i)=><p key={i}>{e}</p>):'No changes recorded in the latest 50 events.'}</section>}
+  {tab==='Delegation'&&<p>Staff duties require an eligible target, current Owner nomination and operation and duration limits. Role grants alone do not authorize onward delegation. Ownership and credentials cannot be delegated.</p>}
+  {tab==='Change review'&&<><p>{assigned} employees may be affected on their next authorized request.</p><p><strong>Add: </strong>{delta.map(permissionName).join(', ')||'None'}</p><p><strong>Remove: </strong>{removed.map(permissionName).join(', ')||'None'}</p></>}
+  {inventory&&<><h3>Technical inventory</h3><input type="search" aria-label="Search technical inventory" value={advanced} onChange={e=>filter(e.target.value)}/>{resources.filter(r=>[r.workspace,r.label,r.route,...r.keys,...r.operations??[]].join(' ').toLowerCase().includes(advanced.toLowerCase())).map((r,i)=><details className="wp-group" key={i}><summary className="wp-group-toggle">{r.workspace} · {r.label}</summary><p>{r.status} · {r.route} · {r.keys.join(', ')} · {r.operations?.join(', ')}</p></details>)}</>}
  </section>;
 }
-
-function ScopeControls({value,onChange,disabled}:{value:string[];onChange:(v:string[])=>void;disabled:boolean}){
+function ScopeControls({value,onChange,disabled,selectable}:{selectable:(key:string)=>boolean;value:string[];onChange:(v:string[])=>void;disabled:boolean}){
  const groups=[['Leads','leads.view_assigned','leads.view_all'],['Synthetic coordination cases','cases.view_assigned','cases.view_all']];
  const setScope=(assigned:string,full:string,mode:'none'|'assigned'|'full')=>{
-  const next=value.filter(k=>k!==assigned&&k!==full);
-  if(mode==='assigned')next.push(assigned);if(mode==='full')next.push(full);onChange(next);
+  const next=selection(value,mode==='none'?[assigned,full]:[mode==='full'?assigned:full],false);
+  onChange(mode==='none'?next:selection(next,[mode==='full'?full:assigned],true));
  };
- return <section className="wa-panel"><p>Record scope controls affect visibility only. They do not grant create, update, assignment, export or other operation permissions. Unsupported workspaces remain governed by their existing resource and database policies.</p>{groups.map(([label,assigned,full])=>{const mode=value.includes(full)?'full':value.includes(assigned)?'assigned':'none';return <fieldset key={label} disabled={disabled}><legend>{label}</legend><label><input type="radio" name={'scope-'+label} checked={mode==='none'} onChange={()=>setScope(assigned,full,'none')}/>No access</label><label><input type="radio" name={'scope-'+label} checked={mode==='assigned'} onChange={()=>setScope(assigned,full,'assigned')}/>Assigned only</label><label><input type="radio" name={'scope-'+label} checked={mode==='full'} onChange={()=>setScope(assigned,full,'full')}/>Full workspace</label></fieldset>})}<p><small>WhatsApp, Email, Documents and organization registers use separate assignment or policy controls and are not changed by these selectors.</small></p></section>;
+ return <section className="wa-panel"><p>Record scope controls affect visibility only. They do not grant create, update, assignment, export or other operation permissions. Unsupported workspaces remain governed by their existing resource and database policies.</p>{groups.map(([label,assigned,full])=>{const mode=value.includes(full)?'full':value.includes(assigned)?'assigned':'none';return <fieldset key={label} disabled={disabled||!selectable(assigned)||!selectable(full)}><legend>{label}</legend><label><input type="radio" name={'scope-'+label} checked={mode==='none'} onChange={()=>setScope(assigned,full,'none')}/>No access</label><label><input type="radio" name={'scope-'+label} checked={mode==='assigned'} onChange={()=>setScope(assigned,full,'assigned')}/>Assigned only</label><label><input type="radio" name={'scope-'+label} checked={mode==='full'} onChange={()=>setScope(assigned,full,'full')}/>Full workspace</label></fieldset>})}<p><small>WhatsApp, Email, Documents and organization registers use separate assignment or policy controls and are not changed by these selectors.</small></p></section>;
 }

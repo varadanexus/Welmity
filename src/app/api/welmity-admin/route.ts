@@ -582,7 +582,7 @@ async function mailDesk(c:PoolClient,r:NextRequest,b:Record<string,unknown>){
   }
   const rows=(await c.query(`select u.id,u.email,u.display_name,u.active and not u.must_change_password eligible,m.id mailbox,welmity_admin.email_assignment(u.id) saved from welmity_admin.users u join welmity_admin.roles r on r.id=u.role_id left join welmity_admin.email_mailboxes m on m.active and m.address=u.email and u.active and not u.must_change_password where not r.is_owner and not u.qa_account and u.id<>$1 and ($2::boolean or not (r.permissions && array['email-accounts.assign','email-accounts.assign_shared','users.write','roles.write']) and not exists(select from welmity_admin.staff_permission_terms t where t.user_id=u.id and t.effect='grant' and t.permission in ('email-accounts.assign','email-accounts.assign_shared','users.write','roles.write') and t.ends_at>statement_timestamp())) order by u.display_name,u.id`,[a.id,a.is_owner])).rows;
   await log(c,a.id,'email_assignments_view','email',a.id);
-   return out({rows:rows.filter(x=>!x.saved?.restricted).map(({saved,eligible,...u})=>({...u,choices:eligible?saved?.choices??[]:[],selected:saved?.mailbox??u.mailbox,revision:saved?.revision??0,expiresAt:saved?.expires_at??null,read:eligible&&saved?.read===true,send:eligible&&saved?.send===true}))});
+   return out({rows:rows.filter(x=>!x.saved?.restricted).map(({saved,eligible,...u})=>({...u,choices:eligible?saved?.choices??[]:[],eligible,selected:saved?.mailbox??null,revision:saved?.revision??0,expiresAt:saved?.expires_at??null,read:eligible&&saved?.read===true,send:eligible&&saved?.send===true}))});
  }
  const requireKey=(k:MailAction)=>{if(!permitsCommunication(a,k))fail(403,'Mail permission required.');};
  if(op==='reports'){
@@ -1596,6 +1596,13 @@ try{
   const m=str(b.module,40);if(!a.is_owner&&scopedRegister(m)){requirePermission(a,m,true);await (await emsPolicy(c,a)).write(m,b,fail)}return mutate(c,a,m,b)}));fail(400,'Unknown operation.')}catch(e){return error(e)}}
 
 async function businessAdmin(c:PoolClient,r:NextRequest,b:Record<string,unknown>){
+ // UPDATE RLS on sessions is trial-only. Lock the principal and role, then
+ // recheck the bound session after any waits before returning or committing.
+ const result=await reviewedAdministration(c,r,b);
+ if(!(await c.query(`select 1 from welmity_admin.sessions where token_hash=current_setting('welmity.register_session',true) and expires_at>clock_timestamp()`)).rowCount)fail(401,'Session expired.');
+ return result;
+}
+async function reviewedAdministration(c:PoolClient,r:NextRequest,b:Record<string,unknown>){
  await lock(c);
  const a=await actor(c,r,'other','write'),m=choice(b.module,['users','roles']),op=str(b.op,24);
   // businessAdmin has its own positive operation allow-list. Do not route this
@@ -1612,28 +1619,32 @@ async function businessAdmin(c:PoolClient,r:NextRequest,b:Record<string,unknown>
   const invitation=m==='users'&&['invite','issue','reissue','cancel','status'].includes(op);
   if(op!=='inspect'&&!ops.includes(invitation?'invite':op))fail(403,'Administration permission required.');
  await c.query('select pg_advisory_xact_lock(28410,77)');
- const me=(await c.query(`select r.permissions,s.created_at>=clock_timestamp()-interval '10 minutes' fresh from welmity_admin.sessions s join welmity_admin.users u on u.id=s.user_id join welmity_admin.roles r on r.id=u.role_id where s.token_hash=current_setting('welmity.register_session',true) and s.expires_at>clock_timestamp() and u.id=$1 and u.active and not u.must_change_password and not u.qa_account and r.id=$2 and r.is_owner=$3 and ($3 or not exists(select from welmity_admin.staff_permission_terms where user_id=u.id)) for share of u,s,r`,[a.id,a.role_id,a.is_owner])).rows[0];
+ const me=(await c.query(`select r.permissions,s.created_at>=clock_timestamp()-interval '10 minutes' fresh from welmity_admin.sessions s join welmity_admin.users u on u.id=s.user_id join welmity_admin.roles r on r.id=u.role_id where s.token_hash=current_setting('welmity.register_session',true) and s.expires_at>clock_timestamp() and u.id=$1 and u.active and not u.must_change_password and not u.qa_account and r.id=$2 and r.is_owner=$3 and ($3 or not exists(select from welmity_admin.staff_permission_terms where user_id=u.id)) for share of u,r`,[a.id,a.role_id,a.is_owner])).rows[0];
   if(!me||!a.is_owner&&(!me.permissions.includes(m+'.read')||op!=='inspect'&&!me.permissions.includes(m+'.'+(invitation?'invite':op))))fail(403,'Authority changed.');
  // Positive list only: no identity, onward administration, releases, mailbox, Drive or assignment-dependent rights.
   const ordinaryActions=new Set(['read','write','verify','publish','view_assigned','view_all','assign','reassign','update','followups','notes','convert','reports','audit','settings']);
-  const ordinary=assignable.filter(k=>{
+  const ordinary=a.is_owner?assignable:assignable.filter(k=>{
    const [resource,action]=k.split('.');
    if(!resource||!action||!ordinaryActions.has(action)||resource.startsWith('page:')||resource.startsWith('staff_')||resource.startsWith('campaign_ops')||resource.startsWith('whatsapp-')||resource.startsWith('email-')||resource.startsWith('document_ops')||resource.startsWith('org_')||['users','roles','portal-accounts','account','pages'].includes(resource))return false;
-   return can(a,k)&&(a.is_owner||me.permissions.includes(k));
+   return can(a,k)&&me.permissions.includes(k);
   });
-  const roles=(await c.query(`select r.id,r.name,r.permissions,s.approved,s.archived,s.version,r.xmin::text revision,exists(select from welmity_admin.users u where u.role_id=r.id) occupied from welmity_admin.roles r left join welmity_admin.business_role_scope s on s.role_id=r.id where not r.is_owner and r.id<>$1 and not exists(select from welmity_admin.users q where q.role_id=r.id and q.qa_account) order by r.name for share of r`,[a.role_id])).rows.filter(x=>{
+  const roles=(await c.query(`select r.id,r.name,r.permissions,s.approved,s.archived,s.version,r.xmin::text revision,(select count(*)::int from welmity_admin.users u where u.role_id=r.id) assigned_count,exists(select from welmity_admin.users u where u.role_id=r.id) occupied from welmity_admin.roles r left join welmity_admin.business_role_scope s on s.role_id=r.id where not r.is_owner and r.id<>$1 and not exists(select from welmity_admin.users q where q.role_id=r.id and q.qa_account) order by r.name for share of r`,[a.role_id])).rows.filter(x=>{
    if(a.is_owner)return true;
    if(!x.approved||x.archived||!x.permissions.every((p:string)=>ordinary.includes(p)))return false;
    if(x.permissions.includes('pages.explicit')&&!x.permissions.includes('page:administration/roles.open'))return false;
    return true;
   });
- const people=m==='users'?(await c.query(`select u.id,u.display_name name,u.role_id,u.active,u.inactive_reason,u.xmin::text revision from welmity_admin.users u where u.id<>$1 and not u.qa_account and u.role_id=any($2::uuid[]) and not exists(select from welmity_admin.staff_permission_terms t where t.user_id=u.id) order by u.display_name`,[a.id,roles.filter(x=>x.approved).map(x=>x.id)])).rows:[];
-  const version=sha(JSON.stringify([a.id,me.permissions,roles,people]));
+ const people=m==='users'?(await c.query(`select u.id,u.display_name name,u.role_id,u.active,u.inactive_reason,u.xmin::text revision,
+   u.role_id=any($3::uuid[]) and not exists(select from welmity_admin.staff_permission_terms t where t.user_id=u.id) invitation_eligible
+   from welmity_admin.users u where u.id<>$1 and not u.qa_account and u.role_id=any($2::uuid[])
+   and ($4::boolean or not exists(select from welmity_admin.staff_permission_terms t where t.user_id=u.id)) order by u.display_name,u.id`,
+   [a.id,roles.map(x=>x.id),roles.filter(x=>x.approved&&!x.archived).map(x=>x.id),a.is_owner])).rows:[];
+  const version=sha(JSON.stringify([a.id,a.role_id,a.is_owner,a.is_owner?null:me.permissions,ops,ordinary,roles,people]));
   const invitationReady=m==='users'&&ops.includes('invite')&&(await c.query(`select to_regprocedure('welmity_admin.staff_invitation_manage(text,uuid,uuid,text,timestamptz)') is not null and to_regprocedure('welmity_admin.staff_invitation_delivery(uuid,text,boolean)') is not null and to_regprocedure('welmity_admin.staff_invitation_complete(text,text,text)') is not null ready`)).rows[0]?.ready===true;
   if(invitation&&(!invitationReady||!(await c.query(`select to_regprocedure('welmity_admin.staff_invitation_valid(text,text)') is not null and exists(select from pg_trigger where tgrelid='welmity_admin.users'::regclass and tgname='staff_invitation_boundary' and tgenabled in ('O','A') and tgfoid=to_regprocedure('welmity_admin.staff_invitation_guard()')) ready`)).rows[0]?.ready))fail(503,'Invitation proposal unavailable.');
   if(op==='status'&&invitation){
    if(b.version!==version)fail(409,'Refresh the staff register.');
-   const rows=(await c.query(`select v from unnest($1::uuid[]) p(id) cross join lateral welmity_admin.staff_invitation_manage('status',p.id,null,null,null) v where v is not null`,[people.map(p=>p.id)])).rows.map(x=>x.v);
+   const rows=(await c.query(`select v from unnest($1::uuid[]) p(id) cross join lateral welmity_admin.staff_invitation_manage('status',p.id,null,null,null) v where v is not null`,[people.filter(p=>p.invitation_eligible).map(p=>p.id)])).rows.map(x=>x.v);
    return {rows};
   }
  if(op==='inspect')return {version,ops,roles:roles.map(x=>({...x,permissions:m==='roles'?x.permissions:[]})),people,ordinary:m==='roles'?ordinary:[]};
@@ -1645,10 +1656,10 @@ async function businessAdmin(c:PoolClient,r:NextRequest,b:Record<string,unknown>
   if(['approve','archive','remove','restore'].includes(op)){
    await c.query('select welmity_admin.business_role_change($1,$2,$3)',[role.id,role.version,op]);return {ok:true};
   }
-   const grants:string[]=op==='duplicate'?role.permissions:Array.isArray(b.permissions)?[...new Set(b.permissions.filter((p):p is string=>typeof p==='string'))]:fail(400,'Choose permissions.');
+   const grants:string[]=op==='duplicate'?role.permissions:Array.isArray(b.permissions)&&b.permissions.every((p:unknown):p is string=>typeof p==='string')?[...new Set<string>(b.permissions)]:fail(400,'Choose permissions.');
    if(op==='create'&&Array.isArray(b.permissions)===false)fail(400,'Choose permissions.');
-  if(grants.some(k=>!ordinary.includes(k)||dependencies(k).some(d=>!grants.includes(d)))||role?.archived)fail(403,'Outside ordinary permission ceiling.');
-   if(grants.includes('pages.explicit')&&!grants.includes('page:administration/roles.open'))fail(403,'Explicit role access requires the role administration page grant.');
+  if(grants.some(k=>!ordinary.includes(k)||dependencies(k).some(d=>!grants.includes(d)))||role?.archived)fail(403,'A permission is unavailable, missing prerequisites or the role is archived.');
+   if(!a.is_owner&&grants.includes('pages.explicit')&&!grants.includes('page:administration/roles.open'))fail(403,'Explicit role access requires the role administration page grant.');
   const name=str(b.name,80,2);
    if(op==='edit'){
     if(!a.is_owner&&(role.occupied||!role.approved))fail(403,'Only approved unassigned roles can be edited here.');
@@ -1662,7 +1673,7 @@ async function businessAdmin(c:PoolClient,r:NextRequest,b:Record<string,unknown>
   await c.query(`insert into welmity_admin.audit(actor_id,module,action,target,access_change) values($1,'roles',$2,$3,$4)`,[a.id,'business_'+op,target,JSON.stringify({added:grants.filter(k=>op!=='edit'||!role.permissions.includes(k)),removed:op==='edit'?role.permissions.filter((k:string)=>!grants.includes(k)):[]})]);
   return {ok:true};
  }
-  if((op==='invite'||op==='assign')&&(!role?.approved||role.archived))fail(403,'Select an approved, active role.');
+  if((op==='invite'||op==='assign')&&(!role||role.archived||((op==='invite'||!a.is_owner)&&!role.approved)))fail(403,'Select an eligible, active role.');
   if(op==='invite'){
    const name=str(b.name??b.display_name,100),em=email(b.email);
    if(Object.hasOwn(b,'qa_account')||Object.hasOwn(b,'password')||Object.hasOwn(b,'username')||Object.hasOwn(b,'mobile_e164'))fail(403,'Delegated invitations cannot set protected identity or credentials.');
@@ -1673,7 +1684,7 @@ async function businessAdmin(c:PoolClient,r:NextRequest,b:Record<string,unknown>
    await log(c,a.id,'business_invite','users',target);
     return prepareInvitation(c,'issue',target,null);
   }else{
-  if(!person)fail(403,'Employee not eligible.');target=person.id;
+  if(!person||invitation&&!person.invitation_eligible)fail(403,'Employee not eligible.');target=person.id;
   if(!(await c.query('select from welmity_admin.users where id=$1 and xmin::text=$2 and not qa_account for update',[target,person.revision])).rowCount)fail(409,'Employee changed.');
   if(invitation){
    if(person.active||person.inactive_reason!=='invited')fail(409,'Account no longer invited.');

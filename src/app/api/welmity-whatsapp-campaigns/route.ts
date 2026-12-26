@@ -40,12 +40,14 @@ export async function POST(r:NextRequest){
    }
    if(!validAdminSessionToken(token,process.env.NODE_ENV,adminOrigin().origin,process.env.WELMITY_ADMIN_OTP_LOGIN_ENABLED))fail(401,'Sign in first.');
     if(!['authority','reauthorize','saveControls','releaseStop','emergency','launch','pause','resume','cancel','preferenceChange','campaignGrant','assign','reassign','unassign'].includes(body?.op))await c.query('set transaction isolation level repeatable read');
+   // Session UPDATE RLS is trial-only. wc_open/wc_admin lock the live session as definer.
    const user=(await c.query(`select u.id,r.is_owner,u.must_change_password,u.qa_account,${effectiveGrants} permissions,
     to_regprocedure('welmity_admin.wc_open(text,text,uuid,boolean)') is not null installed
     from welmity_admin.sessions s join welmity_admin.users u on u.id=s.user_id
     join welmity_admin.roles r on r.id=u.role_id where s.token_hash=$1 and s.expires_at>clock_timestamp()
-    and u.active and not u.qa_account and not u.must_change_password for share of s,u,r`,[sha(token)])).rows[0];
-   if(!user||!permitsCommunication(user,'whatsapp-campaigns.view'))fail(403,'Campaign access required.');
+    and u.active and not u.qa_account and not u.must_change_password for share of u,r`,[sha(token)])).rows[0];
+   if(!user)fail(401,'An active administration session is required.');
+   if(!permitsCommunication(user,'whatsapp-campaigns.view'))fail(403,'Campaign access required.');
    const owner=user.id;
    if(['saveControls','releaseStop','launch','resume'].includes(body?.op)&&!(await c.query(`select 1 from welmity_admin.sessions where user_id=$1 and token_hash=$2 and created_at>=clock_timestamp()-interval '10 minutes' and expires_at>clock_timestamp()`,[owner,sha(token)])).rowCount)fail(403,'Sign in again before enabling or launching campaigns.');
    await c.query("select set_config('welmity.whatsapp_actor',$1,true)",[owner]);
