@@ -68,7 +68,7 @@ const utilities=[['For partners','/partners'],['Contact us','/contact']];
 function Utilities(){const {t}=useLanguage();return <>{utilities.map(([label,url])=><Link key={url} href={url}>{t(label)}</Link>)}</>}
 export function SiteHeader(){
  const {t}=useLanguage();
- const path=usePathname();
+ const path=usePathname() ?? '';
  const [open,setOpen]=useState(-1);
  const [hash,setHash]=useState('');
  useEffect(()=>{const sync=()=>setHash(location.hash);sync();window.addEventListener('hashchange',sync);return()=>window.removeEventListener('hashchange',sync)},[path,open]);

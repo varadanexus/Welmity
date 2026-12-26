@@ -25,5 +25,7 @@ export const permissions = [...modules.filter(m=>!['patient-cases','leads','lead
  'leads.view_all','leads.view_assigned','leads.assign','leads.reassign','leads.update','leads.followups','leads.notes','leads.convert','leads.export','leads.reports','leads.audit','leads.settings',
  'cases.view_all','cases.view_assigned','cases.assign','cases.update',
  'retention.publish','cms.publish','hospitals.verify','hospitals.publish','hospital-credentials.verify','doctors.verify','doctors.publish','doctor-credentials.verify','doctor-affiliations.verify'];
+export const ownAccess='account.view_own_access';
+permissions.push(ownAccess);
 export const registers = ['cms','media','seo','settings'];
 export const isModule = (s:string)=>modules.some(m=>m[0]===s);

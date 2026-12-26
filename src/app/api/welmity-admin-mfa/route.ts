@@ -2,7 +2,7 @@ import {NextRequest,NextResponse} from 'next/server';
 import {randomUUID} from 'node:crypto';
 import type {PoolClient} from 'pg';
 import QRCode from 'qrcode';
-import {adminOrigin,transaction} from '../../../lib/admin/db';
+import {adminOrigin,authTransaction as transaction} from '../../../lib/admin/db';
 import {mfaActive} from '../../../lib/admin/mfa-enforcement';
 import {sha,verifyPassword} from '../../../lib/admin/security';
 import {validAdminSessionToken} from '../../../lib/admin/otp-login';

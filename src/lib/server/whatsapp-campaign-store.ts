@@ -64,6 +64,7 @@ async function directory(c:PoolClient,group:boolean,b:Record<string,any>){
 export async function campaignRequest(c:PoolClient,owner:string,b:Record<string,any>){
  check(b&&typeof b==='object'&&!Array.isArray(b));
  const {op,group,page=0}=b;
+  if(op==='reauthorize')fail(403,'Campaign reauthorization is not in this release.');
  check(typeof group==='boolean'&&Number.isSafeInteger(page)&&page>=0&&page<=100000);
  if(op==='list')return directory(c,group,{...b,page});
  if(op==='summary')return summaryReport(c,owner,b);

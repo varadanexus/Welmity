@@ -2,7 +2,7 @@ import {NextRequest,NextResponse} from 'next/server';
 import {withAutoAlerts} from '../../../lib/admin/auto-alert-delivery';
 import {recordOwnerPolicyAlert} from '../../../lib/admin/auto-alert-audit';
 import type {PoolClient} from 'pg';
-import {transaction,adminOrigin} from '../../../lib/admin/db';
+import {authTransaction as transaction,adminOrigin} from '../../../lib/admin/db';
 import {sha,verifyPassword} from '../../../lib/admin/security';
 import {validBrowserToken} from '../../../lib/admin/otp-login';
 import {mfaLock,mfaReserve} from '../../../lib/admin/mfa-enforcement';

@@ -1,6 +1,6 @@
 import {randomUUID} from 'node:crypto';
 import type {PoolClient} from 'pg';
-import {transaction} from './db';
+import {authTransaction as transaction} from './db';
 import {noticeEnabled,type SecurityNotice,type SecurityNoticeKind} from './security-notice';
 import {sendSecurityNotice} from '../server/messaging';
 

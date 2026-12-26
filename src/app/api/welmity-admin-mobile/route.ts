@@ -2,7 +2,7 @@ import {NextRequest,NextResponse} from 'next/server';
 import {mfaSessionToken} from '../../../lib/admin/mfa-policy';
 import {randomUUID} from 'node:crypto';
 import type {PoolClient} from 'pg';
-import {adminOrigin,transaction} from '../../../lib/admin/db';
+import {adminOrigin,authTransaction as transaction} from '../../../lib/admin/db';
 import {sha,verifyPassword} from '../../../lib/admin/security';
 import {makeOtp,validOtp,validChallenge,sameDigest} from '../../../lib/admin/email-otp';
 import {mobileVerificationEnabled,eligibleMobile,mobileOtpDigest} from '../../../lib/admin/mobile-otp';

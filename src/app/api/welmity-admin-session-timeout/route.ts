@@ -1,5 +1,5 @@
 import {NextRequest,NextResponse} from 'next/server';
-import {transaction,adminOrigin} from '../../../lib/admin/db';
+import {authTransaction as transaction,adminOrigin} from '../../../lib/admin/db';
 import {sha} from '../../../lib/admin/security';
 import {mfaSessionToken,mfaEligible} from '../../../lib/admin/mfa-policy';
 import {sessionTimeoutEnabled} from '../../../lib/admin/session-timeout-policy';

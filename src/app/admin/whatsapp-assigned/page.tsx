@@ -1,4 +1,7 @@
-import AssignedInbox from './assigned-inbox';
-import CommandProtected from '../command-protected';
+import Content from './page-content';
+import {requireStaticPage} from '@/lib/admin/page-identity';
 export const metadata={title:'Assigned conversations | WELMITY',robots:{index:false,follow:false}};
-export default function Page(){return <CommandProtected workspace="whatsapp-assigned"><AssignedInbox/></CommandProtected>}
+export default async function Page(){
+ await requireStaticPage('whatsapp-assigned');
+ return <Content/>;
+}

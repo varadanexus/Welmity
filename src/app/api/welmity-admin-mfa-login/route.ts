@@ -1,6 +1,6 @@
 import {NextRequest,NextResponse} from 'next/server';
 import {withAutoAlerts} from '../../../lib/admin/auto-alert-delivery';
-import {transaction} from '../../../lib/admin/db';
+import {authTransaction as transaction} from '../../../lib/admin/db';
 import {deviceCookie} from '../../../lib/admin/device-policy';
 import {sha} from '../../../lib/admin/security';
 import {productionTotp,validBrowserToken} from '../../../lib/admin/otp-login';

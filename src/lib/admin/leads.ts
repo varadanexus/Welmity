@@ -1,3 +1,4 @@
+import {employeeProjection} from './employee-projection';
 import {manualLead} from './manual-lead';
 import {leadFields} from './lead-fields';
 import {validMobile} from '../patient-number';
@@ -118,7 +119,11 @@ async function executeLeadRequest(db:PoolClient,a:Owner,b:Record<string,unknown>
   if(a.qa_account&&!['list','detail','save-changes','overview','assignments','reports','export','assign','bulk-assign','status','priority','schedule','complete','note','proposal','convert','case','review','archive','restore','edit'].includes(String(b.op)))fail(403,'Unavailable for QA accounts.');
  if(prepared===undefined)await db.query(`select set_config('welmity.lead_owner',$1,true)`,[a.id]);
   const operational=prepared??(await db.query(`select 1 from information_schema.columns where table_schema='welmity_admin' and table_name='amity_live_enquiries' and column_name='operational_details'`)).rowCount===1;
-  const items=projection(operational);
+  const ep=!a.is_owner&&!a.qa_account&&['activity','export','list','assignments','reports','overview','detail'].includes(String(b.op))?await employeeProjection(db):null;
+  const scoped=ep?.restricted===true;
+  const employeeName=scoped?((ep.name??0)>=2?'u.display_name':ep.name===1?"'••••'::text":'null::text'):'u.display_name';
+  const items=scoped?`select * from (${projection(operational).replace('u.display_name coordinator',employeeName+' coordinator')}) emp_scope where (assigned_to is null or welmity_admin.employee_visible(assigned_to)) and (case_owner is null or welmity_admin.employee_visible(case_owner))`:projection(operational);
+  const eligibleReaders=eligible.replace('u.display_name',employeeName+' as display_name')+(scoped?' and welmity_admin.employee_visible(u.id)':'');
   const manualReady=async():Promise<boolean>=>a.is_owner&&!a.qa_account&&(await db.query("select to_regprocedure('welmity_admin.create_manual_lead(uuid,uuid,jsonb)') is not null ready")).rows[0].ready;
   if(b.op==='create'){
    if(!b.leadScope)fail(403,'Session required.');
@@ -148,14 +153,14 @@ async function executeLeadRequest(db:PoolClient,a:Owner,b:Record<string,unknown>
     return {groups:await groups(),metrics,pipeline,sources,countries,recent};
    }
    if(b.op==='assignments'){
-    const workload=(await db.query(`select u.id,u.display_name,count(e.reference) filter(where e.archived_at is null and e.status<>'closed')::int active,count(e.reference) filter(where e.follow_at<=now() and e.archived_at is null and e.status<>'closed')::int overdue from welmity_admin.users u left join welmity_admin.amity_live_enquiries e on e.assigned_to=u.id join welmity_admin.roles r on r.id=u.role_id where welmity_admin.lead_scope_matches(u.qa_account) and u.active and not u.must_change_password and (r.is_owner or r.permissions @> array['leads.view_assigned']::text[] or r.permissions @> array['leads.view_all']::text[]) group by u.id,u.display_name order by active desc,u.display_name`,[])).rows;
+    const workload=(await db.query(`select u.id,${employeeName} display_name,count(e.reference) filter(where e.archived_at is null and e.status<>'closed')::int active,count(e.reference) filter(where e.follow_at<=now() and e.archived_at is null and e.status<>'closed')::int overdue from welmity_admin.users u left join welmity_admin.amity_live_enquiries e on e.assigned_to=u.id join welmity_admin.roles r on r.id=u.role_id where welmity_admin.lead_scope_matches(u.qa_account) and u.active and not u.must_change_password and (r.is_owner or r.permissions @> array['leads.view_assigned']::text[] or r.permissions @> array['leads.view_all']::text[]) ${scoped?'and welmity_admin.employee_visible(u.id)':''} group by u.id,u.display_name order by active desc,display_name,u.id`,[])).rows;
      const queue=(await db.query(`with items as (${items}) select * from items where ${scope} and assigned_to is not null order by due nulls last,created_at desc limit 100`,args)).rows;
     return {groups:await groups(),workload,queue};
    }
    if(b.op==='reports'){
      const funnel=(await db.query(`with items as (${items}) select status,count(*)::int count from items where ${scope} group by status order by status`,args)).rows;
      const followups=(await db.query(`with items as (${items}) select count(*) filter(where due::date=now()::date)::int today,count(*) filter(where due<now())::int overdue,count(*) filter(where due is not null and due>now())::int upcoming,count(*) filter(where due is null)::int unscheduled from items where ${scope}`,args)).rows[0];
-    const employees=(await db.query(`select u.display_name,count(e.reference)::int assigned,count(e.reference) filter(where e.status='qualified')::int qualified,count(e.reference) filter(where e.status='closed')::int closed from welmity_admin.users u left join welmity_admin.amity_live_enquiries e on e.assigned_to=u.id where welmity_admin.lead_scope_matches(u.qa_account) and u.active group by u.id,u.display_name order by assigned desc,u.display_name`,[])).rows;
+    const employees=(await db.query(`select ${employeeName} display_name,count(e.reference)::int assigned,count(e.reference) filter(where e.status='qualified')::int qualified,count(e.reference) filter(where e.status='closed')::int closed from welmity_admin.users u left join welmity_admin.amity_live_enquiries e on e.assigned_to=u.id where welmity_admin.lead_scope_matches(u.qa_account) and u.active ${scoped?'and welmity_admin.employee_visible(u.id)':''} group by u.id,u.display_name order by assigned desc,display_name,u.id`,[])).rows;
      const sources=(await db.query(`with items as (${items}) select channel,count(*)::int count from items where ${scope} group by channel order by count desc`,args)).rows;
      const countries=(await db.query(`with items as (${items}) select country,count(*)::int count from items where ${scope} group by country order by count desc limit 20`,args)).rows;
     return {groups:await groups(),funnel,followups,employees,sources,countries};
@@ -171,14 +176,14 @@ async function executeLeadRequest(db:PoolClient,a:Owner,b:Record<string,unknown>
     const result=(await db.query(`with visible as (
       select reference::text ref,case_id::text case_ref,code,contact_until,least(contact_until,expires_at) deadline from (${items}) i where $1::boolean or assigned_to=$2::uuid
     ), events as (
-      select h.id,h.action,h.detail,h.created_at,h.actor_id,'activity' kind,v.ref target,v.code
+      select h.id,h.action,${scoped?'null::text':'h.detail'} detail,h.created_at,h.actor_id,'activity' kind,v.ref target,v.code
       from welmity_admin.lead_activity h join visible v on v.ref=h.enquiry::text where v.contact_until is not null or h.action<>'note'
       union all
       select a.id,a.action,null::text,a.created_at,a.actor_id,'audit',a.target,v.code
       from welmity_admin.audit a left join visible v on v.ref=a.target or v.case_ref=a.target
       where a.module='leads' and (v.ref is not null or ($1 and exists(select from welmity_admin.users au where au.id=a.actor_id and welmity_admin.lead_scope_matches(au.qa_account)) and a.action in ('case_policy_published','lead_bulk_assign','lead_export','lead_activity_export')))
     ), named as (
-      select e.*,coalesce(u.display_name,'System') display_name from events e left join welmity_admin.users u on u.id=e.actor_id
+      select e.*,${scoped?employeeName:"coalesce(u.display_name,'System')"} display_name from events e left join welmity_admin.users u on u.id=e.actor_id ${scoped?'where welmity_admin.employee_visible(e.actor_id) and e.code is not null':''}
     ), matched as (
       select * from named where ($3::text='' or strpos(lower(concat_ws(' ',action,replace(action,'_',' '),detail,display_name,target,code)),lower($3))>0)
       and ($4::text='' or action=$4) and ($5::uuid is null or actor_id=$5)
@@ -302,7 +307,7 @@ async function executeLeadRequest(db:PoolClient,a:Owner,b:Record<string,unknown>
   const result=(await db.query(sql,args)).rows[0];
   if(!exporting){
    const terms=can(a,'leads.convert')?(await db.query(`select version,review_days,closed_days from welmity_admin.case_policy where effective<=(now() at time zone 'UTC')::date order by version desc limit 1`)).rows[0]:undefined;
-   return {...result,manualReady:await manualReady(),terms,owners:can(a,'leads.assign')||can(a,'cases.assign')?(await db.query(eligible)).rows:[]};
+   return {...result,manualReady:await manualReady(),terms,owners:can(a,'leads.assign')||can(a,'cases.assign')?(await db.query(eligibleReaders)).rows:[]};
   }
   if(result.total>500)fail(400,'Narrow the filters to 500 leads or fewer.');
   await audit('lead_export',String(result.total));
@@ -317,16 +322,16 @@ async function executeLeadRequest(db:PoolClient,a:Owner,b:Record<string,unknown>
     const lead=summary?(await db.query(`select i.*,e.expires_at>now() editable,e.source='manual' and (to_jsonb(e)#>>'{manual_details,permission}') is distinct from 'granted' blocked from (${items}) i join welmity_admin.amity_live_enquiries e on e.reference=i.reference where ${visible}`,scopeArgs)).rows[0]:(await db.query(`select i.*,e.relationship,${business.replaceAll('c.id','i.case_id')} original_business,case when e.expires_at>now() then to_jsonb(e)->'manual_details' end manual_details,e.consent_version,case when e.expires_at>now() then e.website_details end website_details,e.name original_name,e.country original_country,e.language original_language,e.method original_method,e.contact original_contact,case when e.expires_at>now() then to_jsonb(e)->'operational_details' end operational_details,e.expires_at>now() editable from (${items}) i join welmity_admin.amity_live_enquiries e on e.reference=i.reference where ${visible}`,scopeArgs)).rows[0];
   if(!lead)fail(404,'Lead unavailable.');
    const assignedScope=canViewAll(a)||lead.assigned_to===a.id;
-   const activity=history?(await db.query(`select h.action,h.detail,h.created_at,u.display_name from welmity_admin.lead_activity h join welmity_admin.users u on u.id=h.actor_id where h.enquiry=$1 and ($2::boolean or h.action<>'note') order by h.created_at desc limit 100`,[id,lead.editable])).rows:[];
-    const assignments=history?(await db.query(`select h.previous_assignee,h.new_assignee,h.reason,h.created_at,u.display_name,old.display_name previous_name,new.display_name new_name from welmity_admin.lead_assignment_history h join welmity_admin.users u on u.id=h.actor_id left join welmity_admin.users old on old.id=h.previous_assignee left join welmity_admin.users new on new.id=h.new_assignee where h.enquiry=$1 order by h.created_at desc limit 100`,[id])).rows:[];
-    const caseAssignments=history?(await db.query(`select h.previous_coordinator previous_assignee,h.new_coordinator new_assignee,h.reason,h.created_at,u.display_name,old.display_name previous_name,new.display_name new_name from welmity_admin.case_assignment_history h join welmity_admin.patient_coordination_cases c on c.id=h.case_id join welmity_admin.users u on u.id=h.actor_id left join welmity_admin.users old on old.id=h.previous_coordinator left join welmity_admin.users new on new.id=h.new_coordinator where c.enquiry=$1 order by h.created_at desc limit 100`,[id])).rows:[];
+   const activity=history?(await db.query(`select h.action,${scoped?'null::text':'h.detail'} detail,h.created_at,${employeeName} display_name from welmity_admin.lead_activity h join welmity_admin.users u on u.id=h.actor_id where h.enquiry=$1 ${scoped?'and welmity_admin.employee_visible(h.actor_id)':''} and ($2::boolean or h.action<>'note') order by h.created_at desc limit 100`,[id,lead.editable])).rows:[];
+    const assignments=history?(await db.query(`select h.previous_assignee,h.new_assignee,${scoped?'null::text':'h.reason'} reason,h.created_at,${employeeName} display_name,${employeeName.replace('u.','old.')} previous_name,${employeeName.replace('u.','new.')} new_name from welmity_admin.lead_assignment_history h join welmity_admin.users u on u.id=h.actor_id left join welmity_admin.users old on old.id=h.previous_assignee left join welmity_admin.users new on new.id=h.new_assignee where h.enquiry=$1 ${scoped?'and welmity_admin.employee_visible(u.id) and (h.previous_assignee is null or welmity_admin.employee_visible(h.previous_assignee)) and (h.new_assignee is null or welmity_admin.employee_visible(h.new_assignee))':''} order by h.created_at desc limit 100`,[id])).rows:[];
+    const caseAssignments=history?(await db.query(`select h.previous_coordinator previous_assignee,h.new_coordinator new_assignee,${scoped?'null::text':'h.reason'} reason,h.created_at,${employeeName} display_name,${employeeName.replace('u.','old.')} previous_name,${employeeName.replace('u.','new.')} new_name from welmity_admin.case_assignment_history h join welmity_admin.patient_coordination_cases c on c.id=h.case_id join welmity_admin.users u on u.id=h.actor_id left join welmity_admin.users old on old.id=h.previous_coordinator left join welmity_admin.users new on new.id=h.new_coordinator where c.enquiry=$1 ${scoped?'and welmity_admin.employee_visible(u.id) and (h.previous_coordinator is null or welmity_admin.employee_visible(h.previous_coordinator)) and (h.new_coordinator is null or welmity_admin.employee_visible(h.new_coordinator))':''} order by h.created_at desc limit 100`,[id])).rows:[];
    // A locking SELECT would also require UPDATE visibility. Recheck the scoped
    // row after loading history so a concurrent transfer cannot return stale detail.
     if(!(await db.query(`select 1 from (${items}) i where ${visible} and i.revision=$4 and i.case_owner is not distinct from $5::uuid`,[...scopeArgs,lead.revision,lead.case_owner])).rowCount)fail(404,'Lead unavailable.');
    await audit('lead_view',id);
     if(lead.operational_details?.business==='review')lead.operational_details.business='others';
     const fields=summary?[]:leadFields({...lead,business:lead.original_business,name:lead.original_name,country:lead.original_country,method:lead.original_method,language:lead.original_language,contact:lead.original_contact});
-    const owners=workflow&&(can(a,'leads.assign')||can(a,'cases.assign'))?(await db.query(eligible)).rows:[];
+    const owners=workflow&&(can(a,'leads.assign')||can(a,'cases.assign'))?(await db.query(eligibleReaders)).rows:[];
     const terms=workflow&&can(a,'leads.convert')?(await db.query(`select version,review_days,closed_days from welmity_admin.case_policy where effective<=(now() at time zone 'UTC')::date order by version desc limit 1`)).rows[0]:undefined;
     return {owners,terms,lead:{...lead,fields,handoff:a.is_owner&&lead.editable&&!lead.blocked&&(!lead.manual_details||lead.manual_details.permission==='granted'),editable:assignedScope&&operational&&lead.editable&&!lead.archived_at&&can(a,'leads.update')},activity,assignments,caseAssignments};
  }

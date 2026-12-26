@@ -1,17 +1,6 @@
-'use client';
-import Link from 'next/link';
-// WELMITY safe background synchronization
-import useSafeRefresh from '../use-safe-refresh';
-import {useEffect,useState,type FormEvent} from 'react';
-import './verification.css';
-type Info={mode:'simulation'|'live';email:string;verified:boolean};
-async function api(body?:Record<string,unknown>,signal?:AbortSignal){const r=await fetch('/api/welmity-admin-email',{cache:'no-store',credentials:'same-origin',signal,...(body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{})});const v=await r.json();if(!r.ok)throw Object.assign(Error(v.error??'Request failed.'),{status:r.status});return v;}
-export default function EmailVerification(){const [info,setInfo]=useState<Info|null>(null),[password,setPassword]=useState(''),[code,setCode]=useState(''),[challenge,setChallenge]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState(''),[message,setMessage]=useState(''),[done,setDone]=useState(false),[loading,setLoading]=useState(true),[cooldown,setCooldown]=useState(0);
- useEffect(()=>{let active=true;api().then(v=>{if(active)setInfo(v)}).catch(e=>{if(active)setError(e.message)}).finally(()=>{if(active)setLoading(false)});return()=>{active=false}},[]);
- useEffect(()=>{if(cooldown<=0)return;const t=setTimeout(()=>setCooldown(c=>Math.max(0,c-1)),1000);return()=>clearTimeout(t)},[cooldown]);
- async function send(e:FormEvent){e.preventDefault();setBusy(true);setError('');setMessage('');try{const v=await api({action:'request',password});setChallenge(v.challenge);setCode('');setDone(false);setMessage(v.message);setCooldown(60)}catch(e){setError((e as Error).message)}finally{setPassword('');setBusy(false)}}
- async function check(e:FormEvent){e.preventDefault();setBusy(true);setError('');try{const v=await api({action:'check',challenge,code});setDone(true);setInfo(i=>i?{...i,verified:v.verified}:i);setMessage(v.message);setCode('')}catch(e){setError((e as Error).message);setCode('')}finally{setBusy(false)}}
-
- const syncStatus=useSafeRefresh(async (mayApply,signal)=>{try{const v=await api(undefined,signal);if(mayApply()){setInfo(v);}}catch(e){if(mayApply()&&[401,403,404].includes((e as {status?:number}).status??0)){setInfo(null);}throw e;}},!busy&&!loading&&!password&&!code&&!challenge&&!done,"email-verification/page.tsx",45000);
- return <main className="wev-shell"><section className="wev-card"><img src="/brand/Welmity_Logo_Horizontal.webp" width={260} alt="WELMITY"/><div className="wev-tagline">Beyond Borders. Closer to Care.</div><div className="wev-label">SECURE ACCESS · EMAIL VERIFICATION</div><h1>Verify your email</h1>{syncStatus==='stale'&&<p className="wa-small" role="status">Automatic updates unavailable. Displayed information may be out of date.</p>}{loading?<p>Checking your session…</p>:info?<><p>Confirm ownership of the address assigned to your administrator account.</p><div className="wev-account"><strong>{info.email}</strong><span>{info.mode==='simulation'?'Local simulation · no messages sent':info.verified?'Verified':'Not verified'}</span></div>{info.mode==='simulation'&&<p className="wev-notice">Synthetic account only. A successful test does not verify a real email address or create a new login session.</p>}{!done&&!(info.mode==='live'&&info.verified)&&<><form onSubmit={send}><label>Current password<input type="password" autoComplete="current-password" required maxLength={256} value={password} disabled={busy} onChange={e=>setPassword(e.target.value)}/></label><button disabled={busy||cooldown>0}>{cooldown>0?`Request again in ${cooldown}s`:challenge?'Request new code':'Request verification code'}</button></form>{challenge&&<form onSubmit={check}><label>Six-digit code<input inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" maxLength={6} required value={code} disabled={busy} onChange={e=>setCode(e.target.value.replace(/\D/g,'').slice(0,6))}/></label><button disabled={busy||code.length!==6}>Verify code</button></form>}</>}{done&&<button onClick={()=>{setDone(false);setChallenge('');setMessage('')}}>Start another test</button>}</>:null}{message&&<p role="status" className="wev-notice">{message}</p>}{error&&<p role="alert" className="wev-error">{error}</p>}<Link href="/admin" prefetch={false}>← Return to administration</Link></section></main>
+import Content from './page-content';
+import {requireStaticPage} from '@/lib/admin/page-identity';
+export default async function Page(){
+ await requireStaticPage('email-verification');
+ return <Content/>;
 }

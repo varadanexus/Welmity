@@ -21,7 +21,7 @@ export async function POST(r:NextRequest){
    if(!['saveControls','releaseStop','emergency','launch','pause','resume','cancel','preferenceChange','campaignGrant'].includes(body?.op))await c.query('set transaction isolation level repeatable read');
    const owner=(await c.query(`select u.id from welmity_admin.sessions s join welmity_admin.users u on u.id=s.user_id
     join welmity_admin.roles ro on ro.id=u.role_id where s.token_hash=$1 and s.expires_at>now()
-    and u.active and not u.must_change_password and ro.is_owner`,[sha(token)])).rows[0]?.id;
+    and u.active and not u.qa_account and not u.must_change_password and ro.is_owner`,[sha(token)])).rows[0]?.id;
    if(!owner)fail(403,'Owner access required.');
    if(['saveControls','releaseStop','launch','resume'].includes(body?.op)&&!(await c.query(`select 1 from welmity_admin.sessions where user_id=$1 and token_hash=$2 and created_at>=clock_timestamp()-interval '10 minutes' and expires_at>clock_timestamp()`,[owner,sha(token)])).rowCount)fail(403,'Sign in again before enabling or launching campaigns.');
    await c.query("select set_config('welmity.whatsapp_actor',$1,true)",[owner]);

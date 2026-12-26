@@ -1,7 +1,7 @@
 import {NextRequest,NextResponse} from 'next/server';
 import {randomUUID} from 'node:crypto';
 import type {PoolClient} from 'pg';
-import {adminOrigin,transaction} from '../../../lib/admin/db';
+import {adminOrigin,authTransaction as transaction} from '../../../lib/admin/db';
 import {prepareSecurityNotice,dispatchSecurityNotice} from '../../../lib/admin/security-notifications';
 
 import {sha,token,hashPassword,verifyPassword} from '../../../lib/admin/security';

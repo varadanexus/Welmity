@@ -1,6 +1,13 @@
 import {classified} from './lead-classification';
 import type {PoolClient} from 'pg';
 import type {DirectoryScope,DirectoryRow,DirectoryCounts,DirectoryDraft} from './contact-directory';
+// Separate projection: neither the search predicate nor pagination can observe hidden fields.
+export async function businessLabels(c:PoolClient,query:string,offset:number){
+ const {rows}=await c.query(`with matches as (select name,organization from welmity_admin.directory_business_contacts where category='business' and status='active' and expires_at>statement_timestamp() and strpos(lower(concat_ws(' ',name,organization)),lower($1))>0),
+ page as (select name,organization from matches order by lower(name),name,organization limit 50 offset $2)
+ select (select count(*)::int from matches) total,coalesce((select jsonb_agg(to_jsonb(page) order by lower(name),name,organization) from page),'[]'::jsonb) labels`,[query,offset]);
+ return {total:rows[0].total,labels:rows[0].labels,rows:[],counts:null};
+}
 // Read-through source projection. Standalone business records are separate; never copy AMITY data.
 // Only the explicitly selected contact fields enter the response; no commercial terms, credentials, security numbers or test records.
 const projection=`with directory as (

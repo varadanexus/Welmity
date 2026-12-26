@@ -1,0 +1,34 @@
+import {modules} from './modules';
+import {operationDescriptions} from './delegated-operations';
+import {assignableIds as assignable, prerequisites as dependencies} from './access-registry';
+export {assignable,dependencies};
+export {evaluateDelegation} from './authorization-delegation';
+export {exceptionIds as exceptionKeys} from './access-registry';
+const human=(s:string)=>s.replace(/[-_]/g,' ').replace(/^./,c=>c.toUpperCase());
+export function permissionName(p:string){const [id,act]=p.split('.');if(id.startsWith('page:'))return 'Open '+id.slice(5).split('/').map(human).join(' / ');if(p==='pages.explicit')return 'Restrict access to selected pages';if(p==='account.view_own_access')return 'View own effective access';return `${modules.find(m=>m[0]===id)?.[1]??human(id)} · ${human(act)}`;}
+export function grantDescription(k:string){
+ if(Object.hasOwn(operationDescriptions,k))return operationDescriptions[k];
+ const [id,act]=k.split('.'),name=modules.find(m=>m[0]===id)?.[1]??human(id);
+ if(id.startsWith('org_')){if(id==='org_chart')return 'View the full dated reporting chart, including position, unit, occupant and manager labels. Does not open the underlying registers.';if(id==='org_overview')return 'View organization-wide staffing counts and unit distribution. Requires the underlying register reads; recent changes also require history access.';if(id==='org_change_events')return 'Read audited changes only for registers this role may read.';const subject=human(id.slice(4));return `${({read:'Read records in',create:'Create records in',revise:'Change editable fields in',close:'Close an effective term in'} as Record<string,string>)[act]} ${subject}. ${act==='create'&&id==='org_memberships'?'Includes active staff name lookup. ':''}Does not grant role administration.`;}
+ if(k==='workspace_summary.mail_counts')return 'Read organization-wide email preparation and mailbox counts only. No addresses, message contents, delivery or provider access.';
+ if(k==='workspace_summary.ai_config')return 'Read the current AI configuration revision, routing mode and pause state. No edit, rollback or provider operation.';
+ if(k==='staff_profile.rename')return 'Change only the display name of a strictly subordinate non-QA employee with no individual permission terms; requires directory access and recent sign-in.';
+ if(k==='campaign_ops.draft_metadata')return 'Revise the name and description of a resource-authorized draft before launch, against its reviewed revision. No content, audience or delivery authority.';
+ if(k==='staff_sessions.revoke')return 'End sessions of a different non-QA employee with a strictly subordinate role and no individual privilege exception. Requires recent sign-in and directory access.';
+ if(id==='campaign_ops')return ({view:'See names, status and authorization holds of the latest 100 resource-authorized campaign runs. No recipients or message content.',pause:'Pause a reviewed resource-authorized campaign. Requires recent sign-in. Does not recall submitted messages.',cancel:'Cancel remaining eligible jobs in a reviewed resource-authorized campaign. Requires recent sign-in; cannot recall accepted messages.',reports:'See aggregate job outcomes for an authorized campaign with separate report scope, without access to recipient identifiers or export.'} as Record<string,string>)[act];
+ if(k==='document_ops.explicit')return 'Restrict delegated document requests to the selected operations. Removing this restriction restores the existing folder and mailbox policy.';
+ if(k.startsWith('document_ops.'))return `Allow the ${act.replaceAll('-',' ')} operation only within existing delegated folder and mailbox authority. Does not establish provider access.`;
+ if(k==='pages.explicit')return 'Narrow ordinary domain access to individually selected pages. Removing this restriction restores legacy page access.';
+ if(id.startsWith('page:'))return 'Include this page in an explicit allowlist. Existing domain access is still required; this does not grant API or record access.';
+ if(k==='account.view_own_access')return 'Inspect the signed-in account’s effective grants, not another staff member’s profile.';
+ if(!assignable.includes(k))return 'Reserved to the owner. Selecting other grants cannot delegate this operation.';
+ if(k==='amity-analytics.read')return 'Read seven-day aggregate conversation and test-enquiry counts; no transcripts, identities or controls.';
+ if(k==='amity-conversion.read')return 'Read seven-day conversion counts by cohort; no individual lead records or provider calls.';
+ if(k==='users.read')return 'Read the staff register. Mobile numbers and session indicators remain owner-only.';
+ if(k==='roles.read')return 'Read the roles register without creating, changing or assigning roles.';
+ if(act==='view_all')return `Read ${name.toLowerCase()} across assignments rather than only assigned records.`;
+ if(act==='view_assigned')return `Read assigned ${name.toLowerCase()} without granting access to all assignments.`;
+ const actions:Record<string,string>={read:'Read records',write:'Save records',verify:'Verify records',publish:'Publish',assign:'Assign records',reassign:'Change existing assignments',update:'Update records',followups:'Manage follow-ups',notes:'Manage notes',convert:'Convert leads',export:'Export data',reports:'View reports',audit:'View activity and audit records',settings:'Access settings'};
+ return `${actions[act]??human(act)}: ${name}. Other operation and record checks still apply.`;
+}
+export function selection(value:string[],keys:string[],on:boolean){const s=new Set(value);for(const k of keys.filter(p=>assignable.includes(p))){if(on){s.add(k);dependencies(k).forEach(d=>s.add(d));}else{s.delete(k);for(const x of s)if(dependencies(x).includes(k))s.delete(x);}}return [...s];}

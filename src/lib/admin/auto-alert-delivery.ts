@@ -1,5 +1,5 @@
 import type {PoolClient} from 'pg';
-import {transaction} from './db';
+import {authTransaction as transaction} from './db';
 import {startAlertCapture,stopAlertCapture} from './auto-alert-audit';
 import {defaultPolicy,parseAlertPolicy,type AlertPolicy,type Candidate,type Attempt} from './alert-policy';
 import {autoAlertsEnabled,autoEmailEnabled,defaultAutoSettings,evaluateAutoEvent,type AutoSettings} from './auto-alert-policy';

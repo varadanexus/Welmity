@@ -1,7 +1,7 @@
 import {NextRequest,NextResponse} from 'next/server';
 import {withAutoAlerts} from '../../../lib/admin/auto-alert-delivery';
 import type {PoolClient} from 'pg';
-import {transaction,adminOrigin} from '../../../lib/admin/db';
+import {authTransaction as transaction,adminOrigin} from '../../../lib/admin/db';
 import {sha,verifyPassword} from '../../../lib/admin/security';
 import {validAdminSessionToken} from '../../../lib/admin/otp-login';
 import {mfaLocal,mfaEligible,mfaSessionToken} from '../../../lib/admin/mfa-policy';

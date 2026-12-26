@@ -1,0 +1,5 @@
+import {countryDialCodes} from '../../components/country-dial-codes';
+import {zoneLabel} from '../../components/choice';
+export function prettyDate(s:string){const d=new Date(s+'T00:00:00Z');return Number.isFinite(+d)?d.toLocaleDateString('en-GB',{timeZone:'UTC',day:'numeric',month:'short',year:'numeric'}):s}
+export function prettyPeriod(s:string){if(!s)return '—';const [a,b]=s.replace(/^\[|\)$/g,'').split(',');return b?`${prettyDate(a)} to ${prettyDate(b)} (end exclusive)`:`From ${prettyDate(a)} · ongoing`}
+export function display(k:string,v:unknown){const s=v==null?'':String(v);if(!s)return '—';if(k.endsWith('period'))return prettyPeriod(s);if(k==='country')return countryDialCodes.find(([code])=>code===s)?.[1]??s;if(k==='timezone'){try{return zoneLabel(s,new Date())}catch{return s}}if(k==='is_primary')return s==='true'?'Primary':'Additional';if(k==='recorded_at')return new Date(s).toLocaleString();if(['office_type','operational_status','operation','reason'].includes(k))return s[0].toUpperCase()+s.slice(1).toLowerCase();return s}

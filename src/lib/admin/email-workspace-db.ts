@@ -21,8 +21,8 @@ export async function saveEmailAccount(c:PoolClient,d:AccountDraft){
  const r=await c.query(`update ${accounts} set label=$3,signature=$4,active=$5,revision=revision+1,updated_at=now() where id=$1 and address=$2 and revision=$6`,[d.id,d.address,d.label,d.signature,d.active,d.revision]);return r.rowCount===1;
 }
 export async function purgeEmailItems(c:PoolClient){return (await c.query(`delete from ${base} where expires_at<=now()`)).rowCount??0;}
-export async function saveEmailItem(c:PoolClient,d:EmailDraft){
- await lock(c);await purgeEmailItems(c);
+export async function saveEmailItem(c:PoolClient,d:EmailDraft,cleanExpired=true){
+ await lock(c);if(cleanExpired)await purgeEmailItems(c);
  if(d.state==='planned'&&(!d.plannedAt||Date.parse(d.plannedAt)<=Date.now()||Date.parse(d.plannedAt)>Date.now()+30*86400000))return false;
  if(d.kind==='draft'&&d.state!=='archived'&&!(await c.query(`select 1 from ${accounts} where id=$1 and active`,[d.mailboxId])).rowCount)return false;
  const args=[d.id,d.kind,d.mailboxId,d.recipient,d.subject,d.body,d.state,d.plannedAt,d.starred];

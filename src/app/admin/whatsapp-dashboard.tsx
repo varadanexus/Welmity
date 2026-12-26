@@ -8,6 +8,7 @@ import WhatsAppRegister from './whatsapp-register';
 import WhatsAppLiveInbox from './whatsapp-live-inbox';
 import WhatsAppLiveDirectory from './whatsapp-live-directory';
 import WhatsAppLiveTemplates from './whatsapp-live-templates';
+import type {CommandActor} from './command-navigation';
 import Campaigns from './whatsapp-campaigns';
 import {WhatsAppTemplates} from './whatsapp-composer';
 import {useWhatsAppInbound} from './whatsapp-inbound';
@@ -59,12 +60,12 @@ function WhatsAppOverview(){
  </section>;
 }
 
-export default function WhatsAppDashboard({page=''}:{page?:string}){
+export default function WhatsAppDashboard({page='',actor}:{page?:string;actor:CommandActor}){
  if(!page)return <WhatsAppOverview/>;
  if(page==='whatsapp-inbox')return <WhatsAppLiveInbox/>;
  if(page==='whatsapp-live-contacts')return <WhatsAppLiveDirectory/>;
  if(page==='whatsapp-live-templates')return <WhatsAppLiveTemplates/>;
- if(page==='whatsapp-campaigns')return <Campaigns/>;
+ if(page==='whatsapp-campaigns')return <Campaigns actor={actor}/>;
  if(page==='whatsapp-test-inbox')return <WhatsAppRegister mode="inbox"/>;
  if(page==='whatsapp-contacts')return <WhatsAppRegister mode="contacts"/>;
  if(page==='whatsapp-templates')return <WhatsAppTemplates/>;

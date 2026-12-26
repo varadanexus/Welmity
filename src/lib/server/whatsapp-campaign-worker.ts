@@ -30,8 +30,8 @@ async function claim(c:PoolClient):Promise<Job|undefined>{
  if(!k.enabled||k.stopped||!release.features.template.effective||!release.callbackStatus||!release.control.budget_enabled)return;
  const j=(await c.query(`select j.*,x.revision,c.template_id,x.state phase from welmity_admin.wa_campaign_jobs j join welmity_admin.wa_campaign_runs x using(campaign_id)
   join welmity_admin.whatsapp_campaigns c on c.id=j.campaign_id where x.state in ('scheduled','queued','running') and x.due<=clock_timestamp()
-  and (c.category='UTILITY' or $1) and (c.intended_at is null or $2) and j.available<=clock_timestamp()
-  and (j.state='queued' or (j.state in ('leased','reserved') and j.expires<=clock_timestamp())) order by j.available,j.id limit 1 for update of j,x skip locked`,[k.marketing,k.scheduled])).rows[0];
+   and x.owner_id=$3 and j.owner_id=$3 and exists(select from welmity_admin.users u join welmity_admin.roles r on r.id=u.role_id where u.id=$3 and u.active and not u.qa_account and not u.must_change_password and r.is_owner) and (c.category='UTILITY' or $1) and (c.intended_at is null or $2) and j.available<=clock_timestamp()
+   and (j.state='queued' or (j.state in ('leased','reserved') and j.expires<=clock_timestamp())) order by j.available,j.id limit 1 for update of j,x skip locked`,[k.marketing,k.scheduled,owner])).rows[0];
  if(!j)return;
  if(j.phase!=='running')await c.query("update welmity_admin.wa_campaign_runs set state='running' where campaign_id=$1",[j.campaign_id]);
  if(j.request_id||j.attempts>=3){
@@ -48,11 +48,12 @@ class Blocked extends Error{}
 async function validate(c:PoolClient,j:Job,req:string|null){
  await actor(c,j.owner_id);
  const k=await controls(c);
+ if(!(await c.query('select 1 from welmity_admin.users u join welmity_admin.roles r on r.id=u.role_id where u.id=$1 and u.active and not u.qa_account and not u.must_change_password and r.is_owner for share of u,r',[j.owner_id])).rowCount)throw new Blocked('authorization');
  const held=(await c.query(`select a.grant_version,a.evidence,r.identity_token,r.payload from welmity_admin.wa_campaign_jobs j join welmity_admin.wa_campaign_runs x using(campaign_id)
   join welmity_admin.wa_campaign_reviews a on a.id=j.review_id join welmity_admin.wa_campaign_review_rows r on r.review_id=a.id and r.recipient_id=j.recipient_id
   where j.id=$1 and j.lease=$2 and j.expires>clock_timestamp() and x.state='running' and x.due<=clock_timestamp() and a.recorded_at>clock_timestamp()-interval '365 days'
   and j.state=$3 and j.request_id is not distinct from $4::uuid for update of j,x`,[j.id,j.lease,req?'reserved':'leased',req])).rows[0];
- if(!held||!capable()||!k.enabled||k.stopped||k.maximum_enabled&&held.evidence.summary.eligible>k.maximum||held.evidence.intended&&!k.scheduled||held.evidence.category==='MARKETING'&&!k.marketing)throw new Blocked('configuration');
+  if(!held||!capable()||!k.enabled||k.stopped||k.maximum_enabled&&held.evidence.summary.eligible>k.maximum||held.evidence.intended&&!k.scheduled||held.evidence.category==='MARKETING'&&!k.marketing)throw new Blocked('configuration');
  await c.query('select id from welmity_admin.whatsapp_live_recipients where id=$1 for update',[j.recipient_id]);
  await c.query('select id from welmity_admin.whatsapp_live_templates where id=$1 for share',[j.template_id]);
  const {entry,summary,rows}=await assess(c,j.campaign_id,j.revision,j.recipient_id,req),row=rows[0];

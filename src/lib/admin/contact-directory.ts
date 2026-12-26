@@ -1,3 +1,6 @@
+import {allowsOperation} from './operation-contract';
+import {allowedPage} from './page-policy';
+export const canBrowseBusinessLabels=(a:DirectoryActor)=>allowedPage(a,'contact-directory/directory-business')&&allowsOperation(a,'directory-query','business_labels');
 export const directoryPages=[
  {id:'directory-all',title:'All contacts',scope:'all',icon:'contact-directory',description:'Search authorized contacts across the directory.'},
  {id:'directory-enquiries',title:'Patient & enquiry contacts',scope:'enquiry',icon:'patients',description:'Non-expired AMITY callback requests; not clinical records.'},

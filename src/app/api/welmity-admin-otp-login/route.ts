@@ -1,7 +1,7 @@
 import {NextRequest,NextResponse} from 'next/server';
 import {randomUUID} from 'node:crypto';
 import type {PoolClient} from 'pg';
-import {adminOrigin,transaction} from '../../../lib/admin/db';
+import {adminOrigin,authTransaction as transaction} from '../../../lib/admin/db';
 import {beginMfa,pendingResponse,clearPending} from '../../../lib/admin/mfa-enforcement';
 import {sha,token} from '../../../lib/admin/security';
 import {makeOtp,validOtp,validChallenge,sameDigest} from '../../../lib/admin/email-otp';

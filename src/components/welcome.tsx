@@ -22,7 +22,7 @@ export function Welcome({open}:{open:boolean}){
   document.addEventListener('keydown',key);document.addEventListener('focusin',focus);
   return()=>{clearTimeout(timer);document.removeEventListener('keydown',key);document.removeEventListener('focusin',focus)};
  },[open]);
- if(!visible||open)return null;
+ if(!visible||open||!path)return null;
  return <div className="welcome"><button type="button" aria-label="Dismiss greeting" onClick={()=>set(false)}>×</button><strong>Hello, I’m AMITY.</strong><p>{area?`Exploring ${area.name}? I can help you find planning resources.`:prompts[path]||'Your WELMITY virtual assistant. How can I help you today?'}</p>
  {path==="/travel-support"||path==="/packages"||path==="/compare"||path==="/contact"?<a href="#request" onClick={()=>set(false)}>Explore this request →</a>:null}{area?.urgent?<p>For emergencies, contact local emergency services immediately.</p>:<>{path==='/partners'?<a href="#opportunities">Explore partnerships</a>:<a href={area?'/compare':'/treatments'}>{area?'Compare hospitals':'Explore treatments'}</a>}<a href="/cost-planner">Request a cost estimate</a><a href="/second-opinion">Get a second opinion</a><a href="/contact">Speak to our team</a></>}</div>
 }
