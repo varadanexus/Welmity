@@ -1,7 +1,7 @@
 import {communicationActions,type CommunicationAction} from './communication-access';
 import {modules} from './modules';
 import {operationDescriptions} from './delegated-operations';
-import {assignableIds as assignable, prerequisites as dependencies} from './access-registry';
+import {assignableIds as assignable, prerequisites as dependencies,pageDefault,roleDependencies} from './access-registry';
 export {assignable,dependencies};
 export {evaluateDelegation} from './authorization-delegation';
 export {exceptionIds as exceptionKeys} from './access-registry';
@@ -35,11 +35,20 @@ export function grantDescription(k:string){
 }
 export function selection(value:string[],keys:string[],on:boolean){
  const s=new Set(value),seen=new Set<string>();
+ if(on)for(const k of keys)if(assignable.includes(k))s.add(k);
  function visit(k:string){
   if(seen.has(k)||!assignable.includes(k))return;
   seen.add(k);
-  if(on){dependencies(k).forEach(visit);s.add(k)}
-  else {s.delete(k);for(const x of s)if(dependencies(x).includes(k))visit(x)}
+  if(on){s.add(k);roleDependencies(k,s).forEach(visit)}
+  else {
+   const before=new Set(s);s.delete(k);
+   for(const x of s)if(roleDependencies(x,s).some(d=>!s.has(d)&&(d===k||!roleDependencies(x,before).includes(d))))visit(x);
+  }
  }
- keys.forEach(visit);return [...s];
+ if(on)for(const k of keys)if(k.startsWith('page:')&&assignable.includes(k)){
+  const read=pageDefault(k,s);if(read)visit(read);
+ }
+ keys.forEach(visit);
+ if(on&&keys.includes('pages.explicit'))for(const k of s)visit(k);
+ return [...s];
 }

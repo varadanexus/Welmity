@@ -1,5 +1,12 @@
 import type {PoolClient} from 'pg';
 import {exceptionKeys} from './staff-access';
+// Bind welmity.whatsapp_actor to the authenticated employee before this check.
+export async function staffReadReleased(c:PoolClient){
+ if(process.env.WELMITY_WHATSAPP_STAFF_READ_ENABLED!=='true')return false;
+ return (await c.query(`select welmity_admin.whatsapp_live_staff_navigation() and exists(
+  select from welmity_admin.whatsapp_live_release_control where singleton and master_enabled and real_contacts_enabled
+ ) as allowed`)).rows[0]?.allowed===true;
+}
 type Fail=(status:number,message:string)=>never;
 // Used in both session authorization and the owner's profile preview. No materialized grants.
 export const effectiveGrants=`CASE WHEN u.qa_account OR r.is_owner THEN r.permissions ELSE ARRAY(

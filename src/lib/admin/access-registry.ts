@@ -1,9 +1,9 @@
-import {communicationDependencies,communicationGrants} from './communication-access';
+import {communicationActions,communicationKeys,communicationPage,communicationDependencies,communicationGrants} from './communication-access';
 import {documentGrants,documentExplicit} from './document-operation-access';
 import {operationDescriptions} from './delegated-operations';
 import {reportGrants} from './report-access';
 import {orgGrants,overviewReads} from './org-grants';
-import {departments,canRead} from '../../app/admin/command-navigation';
+import {departments,canRead,leadPageAccess} from '../../app/admin/command-navigation';
 import {explicitPages,personalPages,pageGrant,summaryPages} from './page-policy';
 import {permissions as legacy} from './modules';
 import type {Catalog} from './authorization-engine';
@@ -18,6 +18,43 @@ registeredIds.push(...communicationGrants.filter(k=>!registeredIds.includes(k)))
 registeredIds.push(...Object.values(summaryPages).map(pageGrant));
 registeredIds.push(...Object.keys(operationDescriptions).filter(id=>!registeredIds.includes(id)));
 export const assignableIds = registeredIds.filter(id=>!protectedIds.has(id)&&!deferredGrant(id));
+// Navigation prerequisites are applied to reviewed edits only, never to a live session.
+const actionPages=new Map<string,string>();
+const pageReads=new Map<string,string>();
+for(const d of departments)for(const id of d.pages){
+ const page=pageGrant(d.id+'/'+id);
+ if(!assignableIds.includes(page))continue;
+ const read=id==='patient-cases'?'cases.view_assigned':id==='whatsapp-inbox'?'whatsapp-inbox.assigned':
+  id.startsWith('leads-')?`leads.${leadPageAccess[id]}`:assignableIds.includes(id+'.view')?id+'.view':id+'.read';
+ if(assignableIds.includes(read))pageReads.set(page,read);
+ if(!id.startsWith('leads-'))for(const k of assignableIds)if(k.startsWith(id+'.'))actionPages.set(k,page);
+}
+for(const k of communicationKeys)actionPages.set(k,pageGrant(communicationPage(communicationActions[k][0])));
+for(const k of ['view_all','view_assigned','assign','update'])actionPages.set('cases.'+k,pageGrant('patients/patient-cases'));
+for(const [action,page] of Object.entries({view_assigned:'mine',view_all:'all',followups:'followups',reports:'reports',audit:'activity',assign:'assignments',settings:'settings',create:'all'}))actionPages.set('leads.'+action,pageGrant('leads/leads-'+page));
+actionPages.set('directory_projection.business_labels',pageGrant('contact-directory/directory-business'));
+for(const k of documentGrants)if(k!==documentExplicit)actionPages.set(k,pageGrant('document-management/documents-registry'));
+actionPages.set('workspace_summary.mail_counts',pageGrant(summaryPages.email));
+actionPages.set('workspace_summary.ai_config',pageGrant(summaryPages['amity-ai']));
+actionPages.set(selfAccess,pageGrant('account'));
+export function pageDefault(id:string,grants:ReadonlySet<string>){
+ if([...grants].some(k=>actionPages.get(k)===id))return;
+ const read=pageReads.get(id);
+ if(read?.endsWith('.view_assigned')&&grants.has(read.replace('.view_assigned','.view_all')))return;
+ return read;
+}
+export function roleDependencies(id:string,grants:ReadonlySet<string>){
+ const needed=[...prerequisites(id)];
+ const page=actionPages.get(id);
+ const sharedScope=(id==='leads.view_all'||id==='leads.view_assigned')&&[...grants].some(k=>pageReads.get(k)===id||id==='leads.view_all'&&pageReads.get(k)==='leads.view_assigned');
+ if(grants.has(explicitPages)&&id==='leads.call'&&!(grants.has('leads.view_all')&&grants.has(pageGrant('leads/leads-all'))))needed.push(pageGrant('leads/leads-mine'));
+ if(grants.has(explicitPages)&&page&&!sharedScope&&assignableIds.includes(page))needed.push(page);
+ if(grants.has(explicitPages)&&id==='whatsapp-inbox.assigned')needed.push(pageGrant('whatsapp-assigned'));
+ if(id.startsWith('whatsapp-inbox.')&&!['whatsapp-inbox.all','whatsapp-inbox.assigned','whatsapp-inbox.assign','whatsapp-inbox.reassign'].includes(id)&&!grants.has('whatsapp-inbox.all'))needed.push('whatsapp-inbox.assigned');
+ if(id.startsWith('leads.')&&!['leads.view_all','leads.view_assigned','leads.create'].includes(id)&&!grants.has('leads.view_all'))needed.push('leads.view_assigned');
+ if((id==='cases.update'||id==='cases.assign')&&!grants.has('cases.view_all'))needed.push('cases.view_assigned');
+ return [...new Set(needed)];
+}
 export const authorizationCatalog:Catalog={registered:id=>registeredIds.includes(id),protected:id=>protectedIds.has(id),requires:id=>prerequisites(id)};
 export function prerequisites(id:string){
  if(id==='leads.create')return ['leads.view_all','leads.contact'];

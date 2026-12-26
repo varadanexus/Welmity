@@ -100,49 +100,56 @@ const registerInfo:Record<string,string>={cms:'Edit, review and publish public w
 function fields(m:string,roles:Row[]):Field[]{if(m==='treatments')return [{key:'slug',label:'Slug',required:true},{key:'name',label:'Display name',required:true},{key:'category',label:'Category',kind:'select',options:opts(['Medical','Surgical','Wellness'])},{key:'icon',label:'Icon',kind:'select',options:opts(['heart','shield','bone','digest','brain','eye','spark','people'])},{key:'description',label:'Description',kind:'textarea',required:true},{key:'questions',label:'Questions for consultation',kind:'textarea',required:true},{key:'sort_order',label:'Sort order',kind:'number'},{key:'published',label:'Published on website',kind:'checkbox'}];if(m==='hospitals'||m==='doctors')return [{key:'slug',label:'Slug',required:true},{key:'name',label:'Verified provider name',required:true},{key:'city',label:'City in India',required:true},{key:'description',label:'Profile description',kind:'textarea',required:true},{key:'specialty_slugs',label:'Specialty slugs (comma separated)'},{key:'website',label:'Official HTTPS website'},{key:'verified',label:'I have independently verified the provider credentials',kind:'checkbox'},{key:'published',label:'Publish on website',kind:'checkbox'}];if(m==='users')return [{key:'display_name',label:'Display name',required:true},{key:'email',label:'Email address',required:true},{key:'username',label:'Username (optional, 3–40 characters)'},{key:'mobile_e164',label:'Mobile number (optional, unverified)'},{key:'role_id',label:'Assigned role',kind:'select',options:roles.map(r=>[value(r,'id'),value(r,'name')])},{key:'password',label:'Temporary password (leave blank to keep existing)',kind:'password'},{key:'lifecycle',label:'Account lifecycle',kind:'select',options:opts(['invited','active','suspended','deactivated'])},{key:'qa_account',label:'QA account (new accounts only; leave disabled pending acceptance)',kind:'checkbox'},];if(m==='roles')return [{key:'name',label:'Role name',required:true}];return [{key:'title',label:'Record title',required:true},{key:'status',label:'Status',kind:'select',options:opts(['draft','active','archived'])},{key:'detail',label:'Non-sensitive notes',kind:'textarea'}]}
 function initial(m:string,row:Row|null,roles:Row[]){const d:Row={};for(const f of fields(m,roles)){if((m==='media'||m==='seo')&&row?.detail_editable===false&&f.key==='detail')continue;d[f.key]=row?.[f.key]??(f.kind==='checkbox'?false:f.kind==='number'?0:f.kind==='select'?f.options?.[0]?.[0]??'':'')}if(m==='users'){d.password='';d.lifecycle=row?(row.active?'active':row.inactive_reason??'suspended'):'invited';if(!row)d.role_id='';}if(m==='hospitals'||m==='doctors'){d.verified=Boolean(row?.verified_at);d.specialty_slugs=Array.isArray(row?.specialty_slugs)?row.specialty_slugs.join(', '):''}if(m==='roles'){d.permissions=row?.permissions??[];if(row?.id)d.expectedRole={name:row.name,permissions:row.permissions,assigned:row.assigned_count,version:row.assignment_version};}if(row?.id)d.id=row.id;return d}
 function Modal({title,close,children,wide=false}:{title:string;close:()=>void;children:ReactNode;wide?:boolean}){const ref=useRef<HTMLDialogElement>(null);useEffect(()=>{const el=ref.current;el?.showModal();return()=>{el?.close()}},[]);return <dialog ref={ref} className={"wa-modal"+(wide?" wa-role-modal":"")} onCancel={e=>{e.preventDefault();close()}}><header><h2>{title}</h2><button onClick={close} aria-label="Close dialog">×</button></header><PasswordForm newCredential>{children}</PasswordForm></dialog>}
-function Editor({module,row,roles,close,saved}:{module:string;row:Row|null;roles:Row[];close:()=>void;saved:()=>void}){if(module==='roles')return <RoleEditor row={row} close={close} saved={saved}/>;const [data,setData]=useState<Row>(()=>initial(module,row,roles));const [busy,setBusy]=useState(false);const [error,setError]=useState('');const set=(k:string,v:unknown)=>setData(d=>({...d,[k]:v}));async function save(e:FormEvent){e.preventDefault();if(module==='users'&&!window.confirm(`Confirm changes to ${data.display_name??data.name}? Access changes take effect on the next authorized request.`))return;setBusy(true);setError('');try{await request('',{...data,...(module==='users'?{active:data.lifecycle==='active',inactive_reason:data.lifecycle==='active'?null:data.lifecycle}:{}),action:'save',module,edit:!!row?.id});saved();}catch(e){setError((e as Error).message)}finally{setBusy(false)}}return <Modal title={`${row?.id?'Edit':'Create'} · ${modules.find(m=>m[0]===module)?.[1]}`} close={close}><form className="wa-form" onSubmit={save}>{module==='users'&&!data.qa_account?<StaffForm data={data} roles={roles} editing={!!row?.id} disabled={busy} set={set}/>:fields(module,roles).filter(f=>!(row?.detail_editable===false&&(module==='media'||module==='seo')&&f.key==='detail')).map(f=>f.key==='mobile_e164'?<div key={f.key}><CountryPhoneInput value={value(data,f.key)} onChange={v=>set(f.key,v)} disabled={busy} label={f.label}/><small>Contact only. Mobile OTP login is not enabled.</small></div>:<label key={f.key} className={f.kind==='checkbox'?'wa-check':''}>{f.kind==='checkbox'?<><input type="checkbox" checked={Boolean(data[f.key])} onChange={e=>set(f.key,e.target.checked)}/>{f.label}</>:<>{f.label}{f.kind==='select'?<select value={value(data,f.key)} onChange={e=>set(f.key,e.target.value)} required>{f.key==='role_id'&&<option value="">Choose a role</option>}{f.options?.map(([v,l])=><option key={v} value={v}>{l}</option>)}</select>:f.kind==='textarea'?<textarea rows={4} maxLength={2000} value={value(data,f.key)} onChange={e=>set(f.key,e.target.value)} required={f.required}/>:f.kind==='password'?<PasswordField label="" newCredential required={f.required} value={value(data,f.key)} onChange={e=>set(f.key,e.target.value)}/>:f.kind==='number'?<input type="number" value={value(data,f.key)} onChange={e=>set(f.key,Number(e.target.value))} required={f.required}/>:<input value={value(data,f.key)} onChange={e=>set(f.key,e.target.value)} required={f.required}/>}</>}</label>)}{error&&<p className="wa-error" role="alert">{error}</p>}<button className="wa-primary" disabled={busy}>{busy?'Saving…':'Save changes'}</button></form></Modal>}
+function Editor({module,row,roles,close,saved}:{module:string;row:Row|null;roles:Row[];close:()=>void;saved:()=>void}){const [data,setData]=useState<Row>(()=>initial(module,row,roles));const [busy,setBusy]=useState(false);const [error,setError]=useState('');const set=(k:string,v:unknown)=>setData(d=>({...d,[k]:v}));async function save(e:FormEvent){e.preventDefault();if(module==='users'&&!window.confirm(`Confirm changes to ${data.display_name??data.name}? Access changes take effect on the next authorized request.`))return;setBusy(true);setError('');try{await request('',{...data,...(module==='users'?{active:data.lifecycle==='active',inactive_reason:data.lifecycle==='active'?null:data.lifecycle}:{}),action:'save',module,edit:!!row?.id});saved();}catch(e){setError((e as Error).message)}finally{setBusy(false)}}return <Modal title={`${row?.id?'Edit':'Create'} · ${modules.find(m=>m[0]===module)?.[1]}`} close={close}><form className="wa-form" onSubmit={save}>{module==='users'&&!data.qa_account?<StaffForm data={data} roles={roles} editing={!!row?.id} disabled={busy} set={set}/>:fields(module,roles).filter(f=>!(row?.detail_editable===false&&(module==='media'||module==='seo')&&f.key==='detail')).map(f=>f.key==='mobile_e164'?<div key={f.key}><CountryPhoneInput value={value(data,f.key)} onChange={v=>set(f.key,v)} disabled={busy} label={f.label}/><small>Contact only. Mobile OTP login is not enabled.</small></div>:<label key={f.key} className={f.kind==='checkbox'?'wa-check':''}>{f.kind==='checkbox'?<><input type="checkbox" checked={Boolean(data[f.key])} onChange={e=>set(f.key,e.target.checked)}/>{f.label}</>:<>{f.label}{f.kind==='select'?<select value={value(data,f.key)} onChange={e=>set(f.key,e.target.value)} required>{f.key==='role_id'&&<option value="">Choose a role</option>}{f.options?.map(([v,l])=><option key={v} value={v}>{l}</option>)}</select>:f.kind==='textarea'?<textarea rows={4} maxLength={2000} value={value(data,f.key)} onChange={e=>set(f.key,e.target.value)} required={f.required}/>:f.kind==='password'?<PasswordField label="" newCredential required={f.required} value={value(data,f.key)} onChange={e=>set(f.key,e.target.value)}/>:f.kind==='number'?<input type="number" value={value(data,f.key)} onChange={e=>set(f.key,Number(e.target.value))} required={f.required}/>:<input value={value(data,f.key)} onChange={e=>set(f.key,e.target.value)} required={f.required}/>}</>}</label>)}{error&&<p className="wa-error" role="alert">{error}</p>}<button className="wa-primary" disabled={busy}>{busy?'Saving…':'Save changes'}</button></form></Modal>}
 
-function RoleEditor({row,close,saved}:{row:Row|null;close:()=>void;saved:()=>void}){
- const id=typeof row?.id==='string'?row.id:'';
- const [name,setName]=useState(''),[permissions,setPermissions]=useState<string[]>([]),[busy,setBusy]=useState(false),[error,setError]=useState(''),[reload,retry]=useState(0);
- const [review,setReview]=useState<{version:string;ops:string[];allowed:string[];baseline:string[];assigned:number;approved:boolean;archived:boolean}>();
+type ReviewedRole={id:string;name:string;permissions:string[];approved:boolean;archived:boolean;assigned_count:number;occupied:boolean};
+function RoleEditor({owner}:{owner:boolean}){
+ const [review,setReview]=useState<{version:string;ops:string[];allowed:string[];roles:ReviewedRole[]}>();
+ const [id,pick]=useState(''),[name,setName]=useState(''),[permissions,setPermissions]=useState<string[]>([]);
+ const [error,setError]=useState(''),[busy,setBusy]=useState(false),[reload,retry]=useState(0),[message,notify]=useState('');
+ const preferred=useRef('');
+ const role=review?.roles.find(r=>r.id===id),op=role?'edit':'create';
+ const dirty=name!==(role?.name??'')||permissions.length!==(role?.permissions.length??0)||permissions.some(k=>!role?.permissions.includes(k));
+ const writable=!!review?.ops.includes(op)&&!role?.archived&&(owner||!role||role.approved&&!role.occupied);
+ function reset(r?:ReviewedRole){pick(r?.id??'');setName(r?.name??'');setPermissions(r?.permissions??[]);setError('')}
+ function switchRole(r?:ReviewedRole){if(busy||dirty&&!confirm('Discard unsaved role changes?'))return;notify('');reset(r)}
  useEffect(()=>{
-  const ac=new AbortController();setReview(undefined);setError('');
-  const strings=(x:unknown):x is string[]=>Array.isArray(x)&&x.every(v=>typeof v==='string');
+  const ac=new AbortController();
+  const strings=(v:unknown):v is string[]=>Array.isArray(v)&&v.every(k=>typeof k==='string');
   void request('',{action:'business-admin',module:'roles',op:'inspect'},ac.signal).then(v=>{
    if(ac.signal.aborted)return;
-   if(!v||typeof v.version!=='string'||!v.version||!strings(v.ordinary)||!strings(v.ops)||!Array.isArray(v.roles))throw Error('Incomplete role review. Reload to continue.');
-   const role:Row|undefined=id?v.roles.find((x:Row)=>x.id===id):undefined;
-   if(row&&!role)throw Error('This role is no longer available. Reopen the register.');
-   const baseline=role?role.permissions:[],title=role?role.name:'';
-   if(!strings(baseline)||typeof title!=='string'||(role&&(typeof role.approved!=='boolean'||typeof role.archived!=='boolean')))throw Error('Role details unavailable. Refresh the register.');
-   setName(title);setPermissions(baseline);setReview({version:v.version,ops:v.ops,allowed:v.ordinary,baseline,assigned:Number(role?.assigned_count??0),approved:role?.approved===true,archived:role?.archived===true});
+   if(!v||typeof v.version!=='string'||!v.version||!strings(v.ops)||!strings(v.ordinary)||!Array.isArray(v.roles)||!v.roles.every((r:Row)=>r&&typeof r.id==='string'&&typeof r.name==='string'&&strings(r.permissions)&&typeof r.approved==='boolean'&&typeof r.archived==='boolean'&&typeof r.occupied==='boolean'&&Number.isInteger(r.assigned_count)))throw Error('Incomplete role review. Reload to continue.');
+   const roles:ReviewedRole[]=v.roles;
+   setReview({version:v.version,ops:v.ops,allowed:v.ordinary,roles});reset(roles.find(r=>r.id===preferred.current)||roles.find(r=>!r.archived)||roles[0]);
   }).catch(e=>{if(!ac.signal.aborted)setError(e instanceof Error?e.message:'Role review unavailable.')});return()=>ac.abort();
- },[id,reload,row]);
- const op=id?'edit':'create';
- async function submit(action:string,label:string){
-  if(!review||busy||!review.ops.includes(action))return;
-  const title=action==='duplicate'?`${name.trim()} copy`:name.trim();
-  if(title.length<2||title.length>80){setError('Use 2–80 characters including any copy suffix.');return}
-  if(!window.confirm(`${label}: ${title}? ${review.assigned} employees assigned to the reviewed role. Access changes apply on the next authorized request.`))return;
-  setBusy(true);setError('');try{await request('',{action:'business-admin',module:'roles',op:action,role:id||undefined,name:title,permissions,version:review.version,confirm:true});saved()}
-  catch(e){setError(e instanceof Error?e.message:'Role change unavailable.')}finally{setBusy(false)}
+ },[reload]);
+ useEffect(()=>{if(!dirty)return;const warn=(e:BeforeUnloadEvent)=>{e.preventDefault();e.returnValue=''};window.addEventListener('beforeunload',warn);return()=>window.removeEventListener('beforeunload',warn)},[dirty]);
+ function refresh(target=id){preferred.current=target;setReview(undefined);setError('');retry(n=>n+1)}
+ async function submit(action:string,label:string,approveOnSave=false){
+  if(!review||busy||!review.ops.includes(action)||action===op&&!writable||action!==op&&dirty||approveOnSave&&(!owner||!review.ops.includes('approve')))return;
+  const title=action==='duplicate'?prompt('Name for the copy',name.trim()+' copy')?.trim():name.trim();
+  if(title===undefined)return;
+  if(title.length<2||title.length>80){setError('Use 2–80 characters for the role name.');return}
+  if(!confirm(`${label}: ${title}? ${role?.assigned_count??0} employees assigned to the reviewed role.${action==='edit'&&!approveOnSave?' Saving alone changes live grants and resets approval.':''}`))return;
+  setBusy(true);setError('');notify('');try{
+   await request('',{action:'business-admin',module:'roles',op:action,role:id||undefined,name:title,permissions,version:review.version,confirm:true,approveOnSave});
+   notify(`${label} completed · ${title}`);refresh(action==='duplicate'?'':id);
+  }catch(e){setError(e instanceof Error?e.message:'Role change unavailable.')}finally{setBusy(false)}
  }
- const actionButton=(action:string,label:string)=>review?.ops.includes(action)?<button type="button" className="wa-secondary" disabled={busy} onClick={()=>void submit(action,label)}>{label}</button>:null;
- return <Modal title={`${id?'Edit':'Create'} · Roles & permissions`} close={close} wide>
-  <form className="wa-form" onSubmit={e=>{e.preventDefault();if(!review?.archived)void submit(op,id?'Save role':'Create role')}}>
-   {!review&&!error&&<p role="status">Loading role permissions…</p>}
-   {review&&<><label>Role name<input required minLength={2} maxLength={80} disabled={busy||review.archived} value={name} onChange={e=>setName(e.target.value)}/></label>
-    {id&&<div className="wp-heading"><strong>{review.archived?'Archived':review.approved?'Approved':'Pending approval'}</strong><span>Saving changes resets approval. Duplicate copies the saved permissions.</span></div>}
-    <PermissionMatrix value={permissions} onChange={setPermissions} disabled={busy||review.archived} roleId={id} baseline={review.baseline} assigned={review.assigned} allowed={review.allowed}/></>}
-   <footer className="wa-actions">
-    {error&&<div className="wa-error" role="alert">{error} <button type="button" className="wa-secondary" disabled={busy} onClick={()=>{if(!review||confirm('Discard the draft and reload permissions?'))retry(n=>n+1)}}>Reload</button></div>}
-    {id&&review&&(review.archived?actionButton('restore','Restore'):<>{actionButton('duplicate','Duplicate')}{review.approved?actionButton('remove','Remove approval'):actionButton('approve','Approve')}{actionButton('archive','Archive')}</>)}
-    <button type="button" className="wa-secondary" disabled={busy} onClick={close}>Cancel</button>
-    {review&&!review.archived&&review.ops.includes(op)&&<button type="submit" className="wa-primary" disabled={busy}>{busy?'Saving…':id?'Save role':'Create role'}</button>}
-   </footer>
-  </form>
- </Modal>;
+ const actionButton=(action:string,label:string)=>review?.ops.includes(action)?<button type="button" disabled={busy||dirty} onClick={()=>void submit(action,label)}>{label}</button>:null;
+ return <main className="wr-roles">
+  <header><div><small>Administration</small><h1>Roles &amp; Permissions</h1></div>{review?.ops.includes('create')&&<button className="wr-primary" disabled={busy} onClick={()=>switchRole()}>＋ Create role</button>}</header>
+  {message&&<p role="status">{message}</p>}
+  {error&&<p className="wa-error" role="alert">{error} <button disabled={busy} onClick={()=>{if(!dirty||confirm('Discard this draft and reload?'))refresh()}}>Reload roles</button></p>}
+  {!review&&!error&&<p role="status">Loading reviewed roles…</p>}
+  {review&&<><section className="wr-card"><strong>Select role · {review.roles.length}</strong><div className="wr-chips">{review.roles.map(r=><button key={r.id} disabled={busy} aria-pressed={r.id===id} onClick={()=>{if(r.id!==id)switchRole(r)}}>{r.name} <b>{r.permissions.length}</b><small>{r.archived?'Archived':r.approved?'Approved':'Pending'}</small></button>)}</div></section>
+   {!role&&!writable?<p>No manageable roles in this scope.</p>:<section className="wr-card">
+    <div className="wr-bar"><label>{role?'Role name':'New role'} <input required minLength={2} maxLength={80} disabled={!writable||busy} value={name} onChange={e=>setName(e.target.value)}/></label>
+    {role&&<>{role.archived?actionButton('restore','Restore'):<>{actionButton('duplicate','Duplicate')}{role.approved?actionButton('remove','Revoke approval'):actionButton('approve','Approve')}{actionButton('archive','Archive')}</>}</>}</div>
+    <PermissionMatrix key={id} value={permissions} onChange={setPermissions} disabled={busy||!writable} roleId={id} baseline={role?.permissions} assigned={role?.assigned_count} allowed={review.allowed}/>
+    {writable&&<footer><span>{dirty?'Unsaved changes':'No changes'} · {permissions.length} permissions</span><button disabled={busy||!dirty} onClick={()=>reset(role)}>Discard changes</button><button disabled={busy||!dirty} onClick={()=>void submit(op,role?'Save changes':'Create role')}>{role?'Save changes':'Create role'}</button>{owner&&review.ops.includes('approve')&&<button className="wr-primary" disabled={busy||!dirty} onClick={()=>void submit(op,'Save & Approve',true)}>Save &amp; Approve</button>}</footer>}
+   </section>}</>}
+ </main>;
 }
 function AccessForm({actor,onDone,onLogout}:{actor:Actor|null;onDone:()=>void;onLogout:()=>void}){const [email,setEmail]=useState('');const [password,setPassword]=useState('');const [current,setCurrent]=useState('');const [busy,setBusy]=useState(false);const [error,setError]=useState('');async function submit(e:FormEvent){e.preventDefault();setError('');setBusy(true);try{await request('',actor?{action:'password',current,password}:{action:'login',identifier:email,password});setPassword('');setCurrent('');onDone()}catch(e){setError((e as Error).message)}finally{setBusy(false)}}if(!actor)return <OtpLoginForm onDone={onDone}/>;return <div className="wa-login"><div className="wa-login-side" role="region" aria-label="Administration introduction"><span>WELMITY / ADMINISTRATION</span><h1>Care without borders.<br/>Control with clarity.</h1><p>Authorized administration workspace for Welmity, a brand of Varada Nexus Private Limited.</p><div className="wa-login-orbit"/></div><main className="wa-login-panel"><img src="/brand/Welmity_Logo_Horizontal.webp" alt="Welmity" width={230}/><div className="wa-eyebrow">SECURE WORKSPACE</div><h2>{actor?'Change your password':'Welcome back'}</h2><p>{actor?'Choose a new password before using the console.':'Sign in using your administrator-provisioned account.'}</p><form className="wa-form" onSubmit={submit}>
  <PasswordField label="Current password" required value={current} disabled={busy} onChange={e=>setCurrent(e.target.value)}/>
@@ -169,26 +176,37 @@ export default function AdminConsole({workspaceId="command",initialPage="",passw
  useEffect(()=>{
   if(!actor)return;
   const ac=new AbortController();let pending=false;
-  const expire=()=>{if(ac.signal.aborted)return;clearWorkspaceCache();clearLeadSession();setActor(null);window.location.replace('/admin?sessionExpired=1')};
+  const expire=()=>{if(ac.signal.aborted)return;clearWorkspaceCache();clearLeadSession();clearMailSession();setActor(null);window.location.replace('/admin?sessionExpired=1')};
   async function check(){pauseLeadReuse();if(document.hidden||pending)return;pending=true;
-   try{const v=await request('',undefined,ac.signal);if(v.actor?.leadScope!==actor?.leadScope||v.actor?.must_change_password)expire();else if(!ac.signal.aborted&&!document.hidden){
-    if(v.actor.emsRevision!==actor?.emsRevision){clearWorkspaceCache();window.location.reload();return}
+   try{const v=await request('',undefined,ac.signal);if(ac.signal.aborted||document.hidden)return;
+    if(!v.actor){expire();return}
+    if(v.actor.id!==actor?.id){clearWorkspaceCache();clearLeadSession();clearMailSession();setActor(null);window.location.replace('/admin');return}
+    if(JSON.stringify(v.actor)!==JSON.stringify(actor)){
+     clearWorkspaceCache();clearLeadSession();clearMailSession();setActor(v.actor);
+    }
     bindLeadSession(v.actor.leadScope);
-   }}
+   }
    catch(e){if([401,403].includes((e as {status:number}).status))expire()}finally{pending=false}}
   const channel=typeof BroadcastChannel==='undefined'?null:new BroadcastChannel('welmity-session');
   if(channel)channel.onmessage=expire;
   window.addEventListener('focus',check);document.addEventListener('visibilitychange',check);
   const timer=setInterval(check,30000);
   return()=>{ac.abort();channel?.close();clearInterval(timer);window.removeEventListener('focus',check);document.removeEventListener('visibilitychange',check)};
- },[actor?.leadScope]);
+ },[actor]);
+ useEffect(()=>{
+  if(!actor||actor.must_change_password)return;
+  const url=new URL(window.location.href);
+  if(url.searchParams.has('sessionExpired')){
+   url.searchParams.delete('sessionExpired');window.history.replaceState(null,'',url.pathname+url.search+url.hash);
+  }
+ },[actor,pathname]);
  useEffect(()=>{setChangePassword(false)},[workspaceId,initialPage]);
  useEffect(()=>{if(actor&&workspaceId==='command'&&passwordRequested){setChangePassword(true);window.history.replaceState(null,'','/admin');}},[actor?.id,workspaceId,passwordRequested]);
   async function logout(){clearWorkspaceCache();try{await request('',{action:'logout'});if(typeof BroadcastChannel!=='undefined'){const channel=new BroadcastChannel('welmity-session');channel.postMessage('logout');channel.close()}sessionRequest.current?.abort();if(actor)clearLeadSession(actor.id);clearMailSession();setActor(null);setChangePassword(false);window.location.replace('/admin');}catch(e){setNotice((e as Error).message)}}
  useSafeRefresh(async(mayApply,signal)=>{
   try{const v=await request('',undefined,signal);if(!mayApply())return;
    if(!v.actor||v.actor.id!==actor?.id||v.actor.must_change_password){clearLeadSession();setActor(null);window.location.replace('/admin');return;}
-    if(JSON.stringify(v.actor)!==JSON.stringify(actor)&&actor){clearWorkspaceCache();clearLeadSession(actor.id);}
+    if(JSON.stringify(v.actor)!==JSON.stringify(actor)&&actor){clearWorkspaceCache();clearLeadSession(actor.id);clearMailSession();}
     bindLeadSession(v.actor.leadScope);setActor(old=>JSON.stringify(old)===JSON.stringify(v.actor)?old:v.actor);
    }catch(e){if(!mayApply())return;const status=(e as {status?:number}).status;if(status===401||status===403){if(actor)clearLeadSession(actor.id);window.location.replace('/admin?sessionExpired=1');return;}throw e;}
  },!!actor&&!actor.must_change_password&&!changePassword&&!loading,'actor:'+(actor?.id??''),60000);
@@ -207,9 +225,10 @@ export default function AdminConsole({workspaceId="command",initialPage="",passw
  const view=organization?.sections.map(t=>t.replace(/^org_/,'')).find(t=>orgAllows(actor,t));
  if((view==='chart'||orgRegister(view))&&workspaceId==='administration'&&canRead(actor,module)&&!actor.qa_account)return <CommandShell actor={actor} workspace={workspaceId} page={module} onLogout={logout} onPassword={()=>setChangePassword(true)}><OrganizationWorkspace actor={actor} key={actor.id+module} initialView={view}/></CommandShell>;
  // Key only the content by route and authorization, never the console/shell. Old private rows and drafts are never shown on a different register.
- const contentKey=JSON.stringify([actor.leadScope,actor.emsRevision,actor.id,actor.is_owner,actor.document_read,[...actor.permissions].sort(),workspaceId,module]);
+ const contentKey=JSON.stringify([actor.leadScope,actor.emsRevision,actor.id,actor.is_owner,actor.document_read,actor.whatsapp_staff_read,[...actor.permissions].sort(),workspaceId,module]);
  if(!actor.is_owner&&module&&(workspaceId==='email'||workspaceId==='whatsapp')&&canRead(actor,module))return <CommandShell actor={actor} workspace={workspaceId} page={module} onLogout={logout} onPassword={()=>setChangePassword(true)}>{notice&&<p role="alert" className="wa-error">{notice}</p>}<LeadTransfer key={actor.leadScope} actor="" page={module}>{workspaceId==='email'?<EmailWorkspace key={contentKey} page={module} staff={actor}/>:<WhatsAppDashboard key={contentKey} actor={actor} page={module}/>}</LeadTransfer></CommandShell>;
   if(!actor.is_owner&&workspaceId==='patients'&&module==='patient-cases'&&canRead(actor,module))return <CommandShell actor={actor} workspace={workspaceId} page={module} onLogout={logout} onPassword={()=>setChangePassword(true)}><CaseQueue key={contentKey} qa={!!actor.qa_account} update={actor.permissions.includes('cases.update')}/></CommandShell>;
+  if(module==='roles'&&workspaceId==='administration')return <CommandShell actor={actor} workspace={workspaceId} page={module} onLogout={logout} onPassword={()=>setChangePassword(true)}><RoleEditor key={contentKey} owner={actor.is_owner}/></CommandShell>;
   if(orgPage)return <CommandShell actor={actor} workspace={workspaceId} page="org" onLogout={logout} onPassword={()=>setChangePassword(true)}><OrganizationWorkspace actor={actor} key={contentKey}/></CommandShell>;
   if(!module&&!actor.qa_account&&!actor.must_change_password&&(workspaceId==='email'||workspaceId==='amity-ai')&&allowsSummaryPage(actor,summaryPages[workspaceId])&&(actor.is_owner||(workspaceId==='email'?actor.permissions.includes('workspace_summary.mail_counts'):actor.permissions.some(k=>k==='workspace_summary.ai_config'||k==='amity_enterprise.pause'))))return <CommandShell actor={actor} workspace={workspaceId} onLogout={logout} onPassword={()=>setChangePassword(true)}>{notice&&<p role="alert" className="wa-error">{notice}</p>}{actor.is_owner&&(workspaceId==='email'?<EmailWorkspace page=""/>:<AmityCommand page=""/>)}<OperationalPolicy key={contentKey} area={workspaceId} owner={actor.is_owner} permissions={actor.permissions}/></CommandShell>;
   if(workspaceId==='administration'&&!module)return <CommandShell actor={actor} workspace={workspaceId} onLogout={logout} onPassword={()=>setChangePassword(true)}>{notice&&<p role="alert" className="wa-error">{notice}</p>}<AdministrationOverview key={contentKey} actor={actor}/>{actor.is_owner&&!actor.qa_account&&!actor.must_change_password&&<OperationalPolicy key={actor.id} area="staff" owner permissions={actor.permissions}/>}</CommandShell>;
