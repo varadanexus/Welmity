@@ -14,7 +14,10 @@ type Mapping={purpose:string;revision:number};
 export async function scopedMessage(id:string,all:boolean,fields:object,file?:File,signal?:AbortSignal){
  const suffix=file?'?'+new URLSearchParams({conversation:id,scope:all?'all':'assigned'}):'';
  const r=await fetch('/api/welmity-whatsapp-assigned'+suffix,{method:'POST',credentials:'same-origin',cache:'no-store',signal,headers:{'Content-Type':file?.type||'application/json'},body:file??JSON.stringify({...fields,id,all})});
- if(!r.ok)throw Error('Messaging unavailable. Check eligibility and any pending submission before retrying.');
+ if(!r.ok){
+  if('phase' in fields&&fields.phase==='options')throw Error((await r.json().catch(()=>null))?.error||'Template catalogue read failed.');
+  throw Error('Messaging unavailable. Check eligibility and any pending submission before retrying.');
+ }
  return r.json();
 }
 type Props={conversationId:string;recipientId:string;close:()=>void;done:(s:string)=>void;wide?:boolean;
@@ -26,18 +29,19 @@ export function TemplatePicker({conversationId,recipientId,close,done,mappings,b
  const running=useRef(false),panel=useRef<HTMLDivElement>(null);
  useEffect(()=>{
   const controller=new AbortController();
+  if(wide!==undefined){load(undefined);select(undefined);confirm(undefined);warn('')}
   const options=wide===undefined?post({action:'template_options',conversationId,recipientId},controller.signal):
    scopedMessage(conversationId,wide,{key:'whatsapp-inbox.initiate',phase:'options'},undefined,controller.signal).then(v=>{
     if(!Array.isArray(v?.items))throw Error('Template catalogue unavailable. Refresh and try again.');
-    return {...v,name:'',phone:contact,price:-1};
+    return {items:v.items as Choice[],name:'',phone:contact,price:-1};
    });
-  options.then(load).catch(e=>{if(!controller.signal.aborted)warn(e.message)});
+  options.then(v=>{if(!controller.signal.aborted)load(v)}).catch(e=>{if(!controller.signal.aborted)warn(e.message)});
   return ()=>controller.abort();
  },[conversationId,recipientId,wide,contact]);
  useEffect(()=>{panel.current?.focus();panel.current?.closest('dialog')?.scrollTo(0,0)},[item,review]);
  const keys=Object.keys(filters) as (keyof typeof filters)[];
  // Only the verified Inbox mappings authorize fixed sends, never a catalogue purpose alone.
- const catalogue=options?.items??[];
+ const catalogue=(options?.items??[]).map(t=>wide!==undefined&&blocked?{...t,reason:[t.reason,blocked].filter(Boolean).join(' · ')}:t);
  const fixed=mappings.map(mapping=>{
   const match=catalogue.find(t=>t.purpose===mapping.purpose);
   return {mapping,name:displayTemplate(mapping.purpose),category:match?.category??'Operational',
@@ -51,7 +55,7 @@ export function TemplatePicker({conversationId,recipientId,close,done,mappings,b
   .sort((a,b)=>Number(usable(b))-Number(usable(a))||(b.lastUsed??'').localeCompare(a.lastUsed??'')||a.name.localeCompare(b.name));
  const message=item&&personalize(item.body,item.fields,values);
  async function submit(){
-  if(!item||!message||running.current||!options)return;
+  if(!item||!message||running.current||!options||wide!==undefined&&blocked)return;
   running.current=true;lock(true);warn('');
   const fields={conversationId,recipientId,values,templateId:item.id,revision:item.revision,version:item.version};
   try{
@@ -78,7 +82,7 @@ export function TemplatePicker({conversationId,recipientId,close,done,mappings,b
   <div className="wtp" ref={panel} tabIndex={-1}>
    {error&&<p role="alert">{error}</p>}
    {!options&&!error&&<p role="status">Checking messaging availability…</p>}
-   {(options||error)&&<><div className="wtp-recipient"><strong>{options?`${options.name||'Saved contact'} · ${options.phone}`:contact}</strong>{options&&options.price>=0&&<span>Consent granted · {estimate(options.price)}</span>}</div>
+   {(options||error)&&<><div className="wtp-recipient"><strong>{options&&wide===undefined?`${options.name||'Saved contact'} · ${options.phone}`:contact}</strong>{options&&options.price>=0&&<span>Consent granted · {estimate(options.price)}</span>}</div>
    {!item?<>
     <input type="search" aria-label="Search templates" placeholder="Search templates" value={search} onChange={e=>find(e.target.value)}/>
     <div className="wtp-filters">{keys.map(k=><label key={k}>{filters[k]}<select value={filter[k]} onChange={e=>setFilter({...filter,[k]:e.target.value})}><option value="">All</option>{[...new Set([...fixed,...dynamic].map(t=>t[k]))].map(v=><option key={v}>{v}</option>)}</select></label>)}</div>
@@ -91,7 +95,7 @@ export function TemplatePicker({conversationId,recipientId,close,done,mappings,b
      <span>{t.body.slice(0,100)}{t.body.length>100?'…':''}</span>
      <small>{t.reason||(t.enabled?'Enabled for messaging':'Disabled for messaging')}{t.lastUsed?' · Recently used':''}{t.purpose?' · '+t.purpose.replaceAll('_',' '):''}</small></button>)}
    </>:<>
-    <h3>{item.name}</h3><span>{item.language} · {item.category} · Enabled for messaging</span>
+    <h3>{item.name}</h3><span>{item.language} · {item.category} · {wide!==undefined&&blocked?blocked:'Enabled for messaging'}</span>
     <div className="wtp-grid">
      {!review&&item.fields.length>0&&<fieldset disabled={busy}>{item.fields.map(f=><label key={f.key}>{f.label}{f.type==='time'?' · IST (UTC+05:30)':f.type==='tel'?' · Include +country code':''}
       <input type={f.type==='contact'?'text':f.type} required autoComplete="off" maxLength={256} value={values[f.key]} onChange={e=>set({...values,[f.key]:e.target.value})}/>
@@ -101,7 +105,7 @@ export function TemplatePicker({conversationId,recipientId,close,done,mappings,b
      })} header="" footer="" buttons={[]}/>{!message&&<p>Complete all fields. Maximum 1,024 rendered characters.</p>}</div>
     </div>
     <div className="wtp-footer"><button disabled={busy} onClick={()=>{warn('');if(review)confirm(undefined);else{select(undefined);set({})}}}>{review?'Edit':'Back'}</button>
-     <button key={String(!!review)} className="wtp-submit" disabled={busy||!message} onKeyDown={e=>{if(e.repeat)e.preventDefault()}} onClick={submit}>{busy?'Checking…':review?'Send Template':'Review message'}</button></div>
+     <button key={String(!!review)} className="wtp-submit" disabled={busy||!message||wide!==undefined&&!!blocked} onKeyDown={e=>{if(e.repeat)e.preventDefault()}} onClick={submit}>{busy?'Checking…':review?'Send Template':'Review message'}</button></div>
    </>}</>}
   </div>
  </Sheet>;

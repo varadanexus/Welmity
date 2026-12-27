@@ -95,7 +95,7 @@ function Details({id,close,start,edit,projection,availability}:{id:string;close:
    {tab==='Messaging'&&availability}
    {tab==='Messaging'&&item.messaging&&<Availability item={item.messaging} done={close}/>}
     {tab==='Messaging'&&item.messaging&&<CampaignGrant key={item.id} id={item.id} revision={item.revision}/>}
-   {tab==='Overview'&&<dl>{Object.entries(projection?{'WhatsApp name':item.name,Components:item.kinds.join(', ')}:{'Friendly name':item.name,'Content SID':item.sid,'WhatsApp name':item.whatsappName||'Not submitted',
+   {tab==='Overview'&&<dl>{Object.entries(projection?{'Friendly name':item.name,'WhatsApp name':item.whatsappName,'Operational mapping':item.purpose?label(item.purpose):'None','Last observed':date(item.seen),Components:item.kinds.join(', ')}:{'Friendly name':item.name,'Content SID':item.sid,'WhatsApp name':item.whatsappName||'Not submitted',
     'Operational mapping':item.purpose?label(item.purpose):'None','Provider created':item.detail?.created?date(detail.created):'Unavailable','Provider updated':detail.updated?date(detail.updated):'Unavailable','Last observed':date(item.seen),
     Components:item.kinds.join(', ')}).map(([k,v])=><div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>}
    {tab==='Approval'&&<><p>{detail.approvedType||'Type not supplied'} · {item.status}</p><p>Provider reason: {detail.reason||'None supplied'}</p><p>Approval does not authorize sending.</p></>}
@@ -124,7 +124,7 @@ function TemplateManager({staff}:{staff?:CommandActor}){
  async function assigned(key:CommunicationAction,signal:AbortSignal,body:object={}){
   if(!staff||!can(key))throw Error();
   const r=await fetch('/api/welmity-whatsapp-assigned',{method:'POST',cache:'no-store',credentials:'same-origin',headers:{'Content-Type':'application/json'},signal,body:JSON.stringify({...body,key})});
-  if(!r.ok)throw Error();return r.json();
+  if(!r.ok){const v=await r.json().catch(()=>null);throw Error(v?.error||'Catalogue access unavailable.')}return r.json();
  }
  const [data,set]=useState<Catalogue&Gate&{drafts?:Draft[]}>(),[error,fail]=useState(''),[busy,syncing]=useState(false),[refresh,reload]=useState(0);
  useEffect(()=>{const focus=()=>reload(n=>n+1);window.addEventListener('focus',focus);return ()=>window.removeEventListener('focus',focus)},[]);
@@ -139,9 +139,9 @@ function TemplateManager({staff}:{staff?:CommandActor}){
    set(undefined);fail('');open('');
    assigned(drafts?'whatsapp-live-templates.author':'whatsapp-live-templates.view',ac.signal,drafts?{action:'list'}:{}).then(rows=>{
     if(ac.signal.aborted)return;if(!Array.isArray(rows))throw Error();
-    if(!drafts&&(!rows.length||rows.some(t=>!t.detail||!t.utility||!Array.isArray(t.kinds))))throw Error();
+    if(!drafts&&rows.some(t=>!t.detail||!t.utility||!Array.isArray(t.kinds)))throw Error('Invalid catalogue response.');
     set({success:null,events:[],history:[],items:drafts?[]:rows,drafts:drafts?rows.filter(d=>fixedUtility(d.form)).map(d=>({id:d.id,form:d.form,revision:d.revision,state:d.state,outcome:d.outcome,created:'',updated:'',sid:null,provider:null,reason:null})):[]});
-   }).catch(()=>{if(!ac.signal.aborted){edit(undefined);fail('Catalogue unavailable. Check access and refresh.')}});
+   }).catch(e=>{if(!ac.signal.aborted){edit(undefined);fail(e.message||'Catalogue unavailable. Check access and refresh.')}});
    return ()=>ac.abort();
   }
   read(ac.signal).then(value=>{set(value);fail('')}).catch(e=>{if(!ac.signal.aborted){set(undefined);fail(e.message)}});

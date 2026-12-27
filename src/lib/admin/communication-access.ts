@@ -44,6 +44,7 @@ export const communicationActions={
  'whatsapp-inbox.forward':['whatsapp-inbox','Forward retained text between authorized conversations after review. Requires Reply and Send.'],
  'whatsapp-inbox.search':['whatsapp-inbox','Search technical references and retained message history across authorized pages.'],
  'whatsapp-inbox.unsaved':['whatsapp-inbox','List pending inbound contacts within the retained conversation scope. No conversion or sending.'],
+ 'whatsapp-inbox.unsaved_history':['whatsapp-inbox','Read retained inbound text for pending contacts in scope. No attachments, conversion or sending.'],
  'whatsapp-inbox.status':['whatsapp-inbox','Change the status of an active conversation.'],
  'whatsapp-inbox.archive':['whatsapp-inbox','Archive an eligible conversation without deleting content.'],
  'whatsapp-inbox.reopen':['whatsapp-inbox','List and reopen archived conversations within your scope.'],
@@ -133,6 +134,7 @@ export const communicationKeys=Object.keys(communicationActions) as Communicatio
 export const communicationPage=(id:string)=>id.split('-')[0]+'/'+id;
 export const communicationGrants=[...new Set([...communicationKeys,...communicationKeys.map(k=>pageGrant(communicationPage(communicationActions[k][0])))])];
 export function communicationDependencies(k:string):CommunicationAction[]{
+ if(k==='whatsapp-inbox.unsaved_history')return ['whatsapp-inbox.unsaved'];
  if(k==='whatsapp-inbox.restore')return ['whatsapp-inbox.bin'];
  if(k==='whatsapp-inbox.notifications')return ['whatsapp-inbox.read_status'];
  if(k==='whatsapp-inbox.phone'||k==='whatsapp-inbox.search'||k==='whatsapp-inbox.unsaved')return ['whatsapp-live-contacts.view'];
