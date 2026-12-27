@@ -983,7 +983,6 @@ try{
    const documents=a.is_owner||a.permissions.includes('document_ops.list')&&adminPageAllowed(a,'document-management/documents-registry');
    await c.query('select pg_advisory_xact_lock(28410,77)');
     const inspect=async(id:string)=>{
-     step='inspect-target';
      const row=(await c.query(`select ${effectiveGrants} permissions,welmity_admin.employee_campaign_v1(u.id) campaign,u.xmin::text revision,r.xmin::text preset,s.version,
      (select array_agg(t.xmin::text order by permission) from welmity_admin.staff_permission_terms t where t.user_id=u.id) terms
      from welmity_admin.users u join welmity_admin.roles r on r.id=u.role_id join welmity_admin.business_role_scope s on s.role_id=r.id
@@ -991,17 +990,7 @@ try{
      and welmity_admin.employee_target_v1(u.id)
      for update of u for share of r`,[id])).rows[0];
      if(!row)fail(409,'Employee access changed.');
-     step='inspect-mail-delegation';
      const mail:AddressBook|undefined=manageMail?await delegate(c,'inspect',{employee:id}):undefined;
-    if(mail){
-      step='inspect-mailbox-enrichment';
-     const ids=mail.items.map(x=>x.id);
-     const parents=ids.length?(await c.query(`select d.id,m.address parent,m.label "mailboxLabel"
-      from welmity_admin.mail_address d join welmity_admin.email_mailboxes m on m.id=d.mailbox
-      where d.id=any($1::uuid[])`,[ids])).rows:[];
-     const byId=new Map(parents.map(x=>[x.id,x]));
-     mail.items=mail.items.map(x=>({...x,...byId.get(x.id)}));
-    }
     const mailVersion=mail?sha(JSON.stringify([id,mail])):undefined;
     return {campaignReady:row.campaign?.central===true,mail,mailVersion,threads,documents,version:sha(JSON.stringify([id,row,a.permissions,manageMail])),permissions:row.permissions as string[],owner:a.is_owner,allowed:a.is_owner?undefined:[...new Set([...a.permissions,...(a.permissions.includes('whatsapp-inbox.all')?['whatsapp-inbox.assigned']:[]),...['cases','leads'].filter(m=>a.permissions.includes(m+'.view_all')).map(m=>m+'.view_assigned')])].filter(k=>!k.startsWith('roles.')&&!k.startsWith('users.'))};
    };
