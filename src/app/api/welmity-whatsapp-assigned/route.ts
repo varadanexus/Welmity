@@ -146,7 +146,7 @@ export async function GET(r:NextRequest){
        // Preserve ordinary dates, quantities and phone numbers. Withhold standalone
        // challenges, authentication links, secrets and labelled codes before serialization.
        const challenge=/^\s*(?:\p{Nd}[\s.\-]*){4,8}[.!]?\s*$/u.test(normalized);
-       const sensitive=/\bo[\s.-]*t[\s.-]*p|pass[\s-]?(word|code)|one[\s-]?time|verif(?:y|ication)|authenticat|\b(?:pin|token|secret|login|security|sign[ -]?in|2fa|mfa|totp)\b|\bcode\b.{0,30}\p{Nd}|\p{Nd}.{0,30}\bcode\b|https?:\/\/|[a-z\d_-]{24,}/isu.test(normalized);
+       const sensitive=/\bo[\s.-]*t[\s.-]*p|pass[\s-]?(word|code)|one[\s-]?time|verif(?:y|ication)|authenticat|\b(?:pin|token|secret|login|security|sign[ -]?in|2fa|mfa|totp)\b|\bcode\b[\s\S]{0,30}\p{Nd}|\p{Nd}[\s\S]{0,30}\bcode\b|https?:\/\/|[a-z\d_-]{24,}/iu.test(normalized);
        if(m.direction!=='inbound'||challenge||sensitive)text=null;
       }
       const status=statusByRequest?statusByRequest.get(m.dispatch_request_id):m as Stored & {providerStatus:string|null;outcome:string|null;submission:string|null};
