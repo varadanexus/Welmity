@@ -36,6 +36,17 @@ const out=(data:unknown,status=200)=>NextResponse.json(data,{status,headers:{'Ca
 const uuid=(v:string)=>/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
 type Thread={id:string;reference:string;category:string;status:string;updated_at:string;pending_sender?:boolean};
 type Stored={id:string;direction:'inbound'|'outbound';provider_message_sid:string;dispatch_request_id:string;body_ciphertext:string;key_fingerprint:string;occurred_at:string;content_removed_at:string|null};
+// Filter the full plaintext before deriving a preview, search result or forward.
+function readableMessage(m:Stored){
+ if(m.content_removed_at!=null)return null;
+ try{
+  const text=openInboxText(m.direction==='inbound'?m.provider_message_sid:m.dispatch_request_id,m.body_ciphertext,m.key_fingerprint,m.direction);
+  const normal=text.normalize('NFKC').replace(/[\p{Cf}\p{Mn}]/gu,'');
+  const challenge=/^\s*(?:\p{Nd}[\s.\-]*){4,8}[.!]?\s*$/u;
+  const auth=/\bo[\s.-]*t[\s.-]*p|pass[\s-]?(?:word|code)|one[\s-]?time|verif(?:y|ication)|authenticat|\b(?:pin|token|secret|login|security|sign[ -]?in|2fa|mfa|totp|bearer|credentials?|recovery|api[ _-]?key|private[ _-]?key)\b|\bcode\b[\s\S]{0,30}\p{Nd}|\p{Nd}[\s\S]{0,30}\bcode\b|[a-z\d_-]{24,}|https?:\/\/[^\s/]+@|[/?&#_.-](?:auth|reset|login|verify|password|otp|password_reset|session|magic|token|access_token|code|key|sig|signature)(?:[/?&#_.=-]|$)/iu;
+  return challenge.test(normal)||auth.test(normal)||auth.test(normal.replace(/%[a-f\d]{2}/gi,s=>String.fromCharCode(parseInt(s.slice(1),16))))?null:text;
+ }catch{return null}
+}
 const project=(t:Thread)=>({id:t.id,reference:'',category:t.category,status:t.status,updatedAt:t.updated_at,pendingSender:t.pending_sender===true});
 // Preserve PostgreSQL microseconds. Cursors position a fresh authorized read only.
 const stamp=(s:string)=>/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?(?:Z|[+-]\d\d:\d\d)$/.test(s)&&Number.isFinite(Date.parse(s));
@@ -69,7 +80,7 @@ export async function GET(r:NextRequest){
    where s.token_hash=$1 and s.expires_at>now() and u.active and not u.qa_account and not u.must_change_password and not r.is_owner`,[sha(token)])).rows[0];
    const wide=r.nextUrl.searchParams.get('scope')==='all';
    if(!staff)return out({error:'Assigned inbox unavailable.'},403);
-   await c.query("select set_config('welmity.whatsapp_actor',$1,true),set_config('welmity.register_session',$2,true)",[staff.id,sha(token)]);
+   await c.query("select set_config('welmity.whatsapp_actor',$1,true),set_config('welmity.register_session',$2,true),set_config('welmity.inbox_projection','159',true)",[staff.id,sha(token)]);
    await resolveAdministrator(c,staff);
    if(r.nextUrl.searchParams.has('scan')&&!permitsCommunication(staff,'whatsapp-inbox.search'))return out({error:'Search unavailable.'},403);
    if(wide?!permitsCommunication(staff,'whatsapp-inbox.all'):!assignedInboxAccess(staff))return out({error:'Assigned inbox unavailable.'},403);
@@ -104,11 +115,11 @@ export async function GET(r:NextRequest){
     sidebar={items:threads.items.map(t=>{
      let name='',preview='';const m=t.last,p=t.profile;
       if(p&&contacts&&permitsCommunication(staff,'whatsapp-live-contacts.profile'))try{name=openCustomerProfile(p.id,p.cipher,p.fp).displayName}catch{}
-     if(m&&m.content_removed_at===null)try{preview=openInboxText(m.direction==='inbound'?m.provider_message_sid:m.dispatch_request_id,m.body_ciphertext,m.key_fingerprint,m.direction).slice(0,100)}catch{}
+     if(m&&(!t.pending_sender||permitsCommunication(staff,'whatsapp-inbox.unsaved_history')))preview=readableMessage(m)?.slice(0,100)??'';
       return {...project(t),...(workspace?{reference:permitsCommunication(staff,'whatsapp-inbox.search')?t.reference:'',name,preview,phone:t.suffix?'•••• '+t.suffix:''}:{})};
     }),hasMore:workspace?!!threads.next:v.items.length>100,...(workspace?{next:threads.next,limited:threads.limited}:{})};
      if(personal){
-       const ids=[...new Set([...threads.items.filter(t=>!t.pending_sender).map(t=>t.id),...(id?[id]:[])])];
+       const ids=[...new Set([...threads.items.map(t=>t.id),...(id?[id]:[])])];
       const extra=(await c.query('select welmity_admin.inbox_personal_v1($1,$2,null,null,null) v',[wide,ids])).rows[0].v;
       sidebar.personal=true;sidebar.preferences=extra.preferences;sidebar.manage=mode==='role'||mode==='legacy';
       if(id&&!sidebar.items.some(t=>t.id===id)){
@@ -139,25 +150,16 @@ export async function GET(r:NextRequest){
     const stars=new Set(sidebar.preferences?.filter(p=>p.kind==='star').map(p=>p.target));
      const statusByRequest=features?.history?null:await dispatchStatusMap(c,history.items);
      const messages=history.items.reverse().map(m=>{
-    let text:string|null=null;
-    if(m.content_removed_at===null)try{text=openInboxText(m.direction==='inbound'?m.provider_message_sid:m.dispatch_request_id,m.body_ciphertext,m.key_fingerprint,m.direction)}catch{}
-      if(pending&&text){
-       const normalized=text.normalize('NFKC').replace(/[\p{Cf}\p{Mn}]/gu,'');
-       // Preserve ordinary dates, quantities and phone numbers. Withhold standalone
-       // challenges, authentication links, secrets and labelled codes before serialization.
-       const challenge=/^\s*(?:\p{Nd}[\s.\-]*){4,8}[.!]?\s*$/u.test(normalized);
-       const sensitive=/\bo[\s.-]*t[\s.-]*p|pass[\s-]?(word|code)|one[\s-]?time|verif(?:y|ication)|authenticat|\b(?:pin|token|secret|login|security|sign[ -]?in|2fa|mfa|totp)\b|\bcode\b[\s\S]{0,30}\p{Nd}|\p{Nd}[\s\S]{0,30}\bcode\b|https?:\/\/|[a-z\d_-]{24,}/iu.test(normalized);
-       if(m.direction!=='inbound'||challenge||sensitive)text=null;
-      }
+      const text=readableMessage(m);
       const status=statusByRequest?statusByRequest.get(m.dispatch_request_id):m as Stored & {providerStatus:string|null;outcome:string|null;submission:string|null};
       return {id:m.id,direction:m.direction,text,starred:stars.has(m.id),occurredAt:m.occurred_at,contentRemoved:m.content_removed_at!==null,
        template:'template' in m&&m.template===true,outcome:status?.outcome??null,providerStatus:status?.providerStatus??null,submission:status?.submission??null};
    });
-   if(pending)return out({ok:true,...sidebar,conversation:{...project(v.conversation),phone:'suffix' in v.conversation&&v.conversation.suffix?'•••• '+v.conversation.suffix:''},messages,older:history.next,hasOlder:!!history.next,asOf:v.asOf,reply:false,initiate:false,attach:false,media:false});
+   if(pending&&!selectedFields.phone&&'suffix' in v.conversation&&v.conversation.suffix)selectedFields.phone='•••• '+v.conversation.suffix;
    const manage=mode==='role'||mode==='legacy';
    const send=workspace&&(['whatsapp-inbox.reply','whatsapp-inbox.initiate','whatsapp-inbox.forward','whatsapp-inbox.attach'] as const).some(k=>permitsCommunication(staff,k));
    const release=send&&await released(c);
-   const readiness=await templateReadiness(c,staff,workspace,id,wide,send,release);
+   const readiness=pending?{initiate:false,templateReason:'Approved templates require recorded recipient consent.'}:await templateReadiness(c,staff,workspace,id,wide,send,release);
    const env=release?environmentStatus():null;
    const reply=!!env?.provider&&env.gates.freeform&&permitsCommunication(staff,'whatsapp-inbox.reply');
    const attach=!!env?.provider&&env.gates.freeform&&!!env?.driveConfigured&&env.gates.outboundMedia&&permitsCommunication(staff,'whatsapp-inbox.attach');
@@ -321,7 +323,7 @@ export async function POST(r:NextRequest){
   if(b.query!==undefined&&(typeof b.query!=='string'||b.query.length>120)||b.offset!==undefined&&(!Number.isSafeInteger(b.offset)||b.offset<0||b.offset>1000000))return out({error:'Invalid search.'},400);
   if(key==='whatsapp-inbox.send'||key==='whatsapp-inbox.search'||key==='whatsapp-inbox.phone'||key==='whatsapp-live-contacts.phone')return out({error:'Choose an applicable operation.'},400);
   const outbound=forwarding||template||key==='whatsapp-inbox.reply'||key==='whatsapp-inbox.attach';
-  let who='',profiles=false,phones=false,startAllowed=false;
+  let who='',inboxPhone=false,profiles=false,phones=false,startAllowed=false;
   async function directoryNumbers(c:PoolClient,rows:{id:string;revision:number}[],archived:boolean){
    const numbers=new Map<string,string>();
    if(!phones||!rows.length)return numbers;
@@ -332,11 +334,12 @@ export async function POST(r:NextRequest){
   async function access(c:PoolClient){
    const a=(await c.query(`select u.id,r.is_owner,u.must_change_password,${effectiveGrants} permissions from welmity_admin.sessions s join welmity_admin.users u on u.id=s.user_id join welmity_admin.roles r on r.id=u.role_id where s.token_hash=$1 and s.expires_at>clock_timestamp() and u.active and not u.qa_account and not r.is_owner`,[sha(token!)])).rows[0];
    if(!a||who&&who!==a.id)throw new PickerBlocked('Sign in again to access messaging.');
-   who=a.id;await c.query("select set_config('welmity.register_session',$1,true),set_config('welmity.whatsapp_actor',$2,true)",[sha(token!),who]);
+   who=a.id;await c.query("select set_config('welmity.register_session',$1,true),set_config('welmity.whatsapp_actor',$2,true),set_config('welmity.inbox_projection','159',true)",[sha(token!),who]);
    await resolveAdministrator(c,a);
    
    if(!permitsCommunication(a,key))throw new PickerBlocked('Action not permitted.');
    if((inbox||key==='whatsapp-live-contacts.convert')&&!(wide?permitsCommunication(a,'whatsapp-inbox.all'):assignedInboxAccess(a)))throw new PickerBlocked('The requested inbox scope is not authorized.');
+   inboxPhone=permitsCommunication(a,'whatsapp-inbox.phone');
    profiles=permitsCommunication(a,'whatsapp-live-contacts.profile');
    phones=permitsCommunication(a,'whatsapp-live-contacts.phone');
    startAllowed=permitsCommunication(a,'whatsapp-live-contacts.start');
@@ -357,10 +360,19 @@ export async function POST(r:NextRequest){
    return out(await transaction(async c=>{
     await c.query('select pg_advisory_xact_lock(28412,0)');await c.query('select pg_advisory_xact_lock(28410,77)');
     await access(c);
-    return (await c.query('select welmity_admin.inbox_lifecycle_v1($1,$2,$3,$4,$5,$6,$7,$8) v',[wide,op,listing?null:b.id,listing?null:b.revision,b.status,b.bucket,b.confirmation,b.offset??0])).rows[0].v;
+    const result=(await c.query('select welmity_admin.inbox_lifecycle_v1($1,$2,$3,$4,$5,$6,$7,$8) v',[wide,op,listing?null:b.id,listing?null:b.revision,b.status,b.bucket,b.confirmation,b.offset??0])).rows[0].v;
+    if(op==='unsaved')for(const item of result.items){
+     if(inboxPhone&&item.number)item.phone=verifiedNumber(item.number);
+     delete item.number;
+    }
+    return result;
    }));
   }
-  const daily=async(extra:object={},operation:CommunicationAction=key)=>transaction(async c=>{await access(c);return (await c.query('select welmity_admin.wa_daily($1,$2) v',[operation,JSON.stringify({...ctx,confirm:b.confirm===true,...extra})])).rows[0].v;});
+  const daily=async(extra:object={},operation:CommunicationAction=key)=>transaction(async c=>{
+   await c.query('select pg_advisory_xact_lock(28410,77)');
+   await access(c);
+   return (await c.query('select welmity_admin.wa_daily($1,$2) v',[operation,JSON.stringify({...ctx,confirm:b.confirm===true,...extra})])).rows[0].v;
+  });
   if(['whatsapp-inbox.star','whatsapp-inbox.pin','whatsapp-inbox.notifications','whatsapp-inbox.read_status'].includes(key)){
    const kind=b.kind;
    if(!uuid(b.id)||typeof b.enabled!=='boolean'||!['pin','star','mute','sound','browser','read_status'].includes(kind)||key!=='whatsapp-inbox.'+(['mute','sound','browser'].includes(kind)?'notifications':kind)||kind==='star'&&!uuid(b.target)||kind==='read_status'&&!b.enabled)return out({error:'Invalid preference.'},400);
@@ -527,7 +539,7 @@ export async function POST(r:NextRequest){
    const row=(await c.query('select welmity_admin.wa_daily_message($1,$2,$3) v',[dispatchKey,phase,JSON.stringify({...ctx,request,settlement,proof:mediaProof?.digest,digest:proof.digest,cipher:sealed?.ciphertext,fp:sealed?.fingerprint})])).rows[0].v;
    const item=template&&row.template?.enabled===true?choice(row.template):null,payload=item?personalize(item.body,item.fields,b.values):null;
    if(template&&(!item||!payload))throw new PickerBlocked('The approved template is unavailable.');
-   const text=source?openInboxText(source.direction==='inbound'?source.provider_message_sid:source.dispatch_request_id,source.body_ciphertext,source.key_fingerprint,source.direction):template?payload?.rendered:media?`Attachment: ${row.mime} · ${row.size} bytes`:b.text;
+   const text=source?readableMessage(source):template?payload?.rendered:media?`Attachment: ${row.mime} · ${row.size} bytes`:b.text;
    if(typeof text!=='string'||!text.trim()||text.length>1600||!process.env.WELMITY_WHATSAPP_INBOX_KEY||expires>Date.now()+300000)throw Error();
    const ticket=createHmac('sha256',process.env.WELMITY_WHATSAPP_INBOX_KEY!).update(JSON.stringify(['staff/v1',who,key,request,expires,ctx,row,text,payload,process.env.WELMITY_WHATSAPP_FROM])).digest('hex');
    if(send&&(ticket!==b.ticket||Date.now()>expires))throw Error();

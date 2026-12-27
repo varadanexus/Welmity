@@ -23,7 +23,7 @@ export default function EmployeeAccess({request}:{request:Request}){
    if(ac.signal.aborted)return;
    if(!employee)setPeople((v as {people:Person[]}).people);
    else{const data=v as Review;setReview(data);edit(data.permissions)}
-  }).catch(()=>{if(!ac.signal.aborted)warn('Employee access unavailable. Refresh to retry.')});
+  }).catch(e=>{if(!ac.signal.aborted)warn(e instanceof Error?e.message:'Employee access unavailable. Refresh to retry.')});
   return()=>ac.abort();
  },[employee,request]);
  const [members,setMembers]=useState<Record<string,Thread>>({});
@@ -57,7 +57,11 @@ export default function EmployeeAccess({request}:{request:Request}){
   {error&&<p role="alert">{error}</p>}{notice&&<p role="status">{notice}</p>}
   {review&&<><PermissionMatrix key={employee} owner={review.owner} allowed={review.allowed} assigned={1} disabled={busy} value={draft} baseline={review.permissions} campaignReady={review.campaignReady||campaignEdit} campaignActive={review.campaignActive||campaignEdit} onCampaignEdit={setCampaignEdit} onChange={edit}/>
    <fieldset disabled={busy}><legend>Inbox assignments</legend>
-    {review.mail&&<><label>Email scope <select value={wide===undefined&&workspace&&workspace.can_read!==workspace.can_send?'limited':(wide??all)?'all':'assigned'} onChange={e=>setWide(e.target.value==='all')}>
+   {review.mail&&<><label>Email scope <select value={wide===undefined&&workspace&&workspace.can_read!==workspace.can_send?'limited':(wide??all)?'all':'assigned'} onChange={e=>{
+    const entire=e.target.value==='all';
+    const unchanged=entire?!!all:!workspace?.can_read&&!workspace?.can_send;
+    setWide(unchanged?undefined:entire);
+   }}>
      <option value="assigned">Assigned Only</option><option value="all">Entire Inbox · approved business accounts</option><option disabled value="limited">Existing limited workspace</option>
     </select></label>
     {!(wide??all)&&review.mail.items.filter(x=>x.approved).map(x=><label key={x.id}><input type="checkbox" checked={!!x.assigned!==boxes.includes(x.id)} onChange={()=>setBoxes(old=>old.includes(x.id)?old.filter(k=>k!==x.id):[...old,x.id])}/>{x.name}</label>)}

@@ -80,7 +80,7 @@ export async function POST(req:Request){
 
   });
 
-  if(stored==='stored'||stored==='verification_retry'){
+  if(stored==='stored'||stored==='verification_retry'||stored==='unknown_stored'){
    const verified=await verifyLiveInboundTimestamp(sid,from,to);
    if(verified){
     try{

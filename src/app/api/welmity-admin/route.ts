@@ -776,11 +776,14 @@ try{
  if(['staff-profile','staff-rename','staff-revoke-sessions'].includes(String(b.action)))ownerOnlyStaffRequests.add(r);
  if(profile==='auth'&&!authAction||profile==='operations'&&authAction)fail(403,'Operation unavailable in this service.');
   bindDocumentOperation(r,b.action,b.operation);
-  if(b.action==='employee-access')return out(await transaction(async c=>{
+  if(b.action==='employee-access'){
+   const op=choice(b.op,['people','inspect','save','threads']);
+   let step=op;
+   try{return out(await transaction(async c=>{
+   await c.query('set transaction isolation level read committed');
    await lock(c);
    const a=await actor(c,r,'other','write');
    if(a.qa_account||a.must_change_password||!a.is_owner&&(!adminRegisterPage(a,'roles')||!can(a,'roles.edit')))fail(403,'Access administration required.');
-   const op=choice(b.op,['people','inspect','save','threads']);
    if(op==='people')return {people:(await c.query(`select u.id,u.display_name name,r.name preset
     from welmity_admin.users u join welmity_admin.roles r on r.id=u.role_id
     join welmity_admin.business_role_scope s on s.role_id=r.id and s.approved and not s.archived
@@ -804,6 +807,7 @@ try{
     const mail=manageMail?await mailbox({op:'choices'}):undefined;
     return {campaignReady:row.campaign?.central===true,campaignActive:row.campaign?.active===true,mail,threads,documents,version:sha(JSON.stringify([id,row,a.permissions,mail])),permissions:row.permissions as string[],owner:a.is_owner,allowed:a.is_owner?undefined:[...new Set([...a.permissions,...(a.permissions.includes('whatsapp-inbox.all')?['whatsapp-inbox.assigned']:[]),...['cases','leads'].filter(m=>a.permissions.includes(m+'.view_all')).map(m=>m+'.view_assigned')])].filter(k=>!k.startsWith('roles.')&&!k.startsWith('users.'))};
    };
+   step='inspect';
    const prior=await inspect();
    if(op==='inspect')return prior;
    if(prior.version!==b.version||b.confirm!==true)fail(409,'Refresh the employee before saving.');
@@ -822,12 +826,22 @@ try{
    }
    const campaignGrant=b.campaignEdit===true&&next.has('whatsapp-campaigns.view')&&(!next.has('pages.explicit')||next.has('page:whatsapp/whatsapp-campaigns.open'));
    if(!campaignGrant&&changes.some(k=>next.has(k)&&(k.startsWith('whatsapp-campaigns.')||k==='page:whatsapp/whatsapp-campaigns.open')))fail(400,'Confirm Campaigns page access.');
-   await c.query('select welmity_admin.employee_grants_v1($1,$2,$3,$4)',[id,changes.filter(k=>next.has(k)),changes.filter(k=>!next.has(k)),campaignGrant]);
    if(!Array.isArray(b.boxes)||!Array.isArray(b.threads)||b.threads.length>500||b.boxes.length>500)fail(400,'Invalid assignments.');
-   if(b.wide!==undefined||b.boxes.length){
+   if(b.wide!==undefined&&typeof b.wide!=='boolean')fail(400,'Invalid mailbox scope.');
+   const currentMail=prior.mail?.workspace;
+   const changeScope=b.wide===true?!(currentMail?.can_read&&currentMail.can_send&&!currentMail.expires_at):
+    b.wide===false&&!!(currentMail?.can_read||currentMail?.can_send);
+   if(changeScope||b.boxes.length){
     if(!prior.mail||!manageMail)fail(403,'Mailbox management denied.');
-    if(b.wide!==undefined){
-     if(typeof b.wide!=='boolean')fail(400,'Invalid mailbox scope.');
+    const fresh=await c.query(`select 1 from welmity_admin.sessions where token_hash=current_setting('welmity.register_session',true)
+     and user_id=$1 and expires_at>clock_timestamp() and created_at>clock_timestamp()-interval '10 minutes'`,[a.id]);
+    if(!fresh.rowCount)fail(403,'Mailbox changes require a recent sign-in. Sign in again and save within 10 minutes. No changes were saved.');
+   }
+   step='grants';
+   if(changes.length||campaignGrant)await c.query('select welmity_admin.employee_grants_v1($1::uuid,$2::text[],$3::text[],$4::boolean)',[id,changes.filter(k=>next.has(k)),changes.filter(k=>!next.has(k)),campaignGrant]);
+   step='mailboxes';
+   if(changeScope||b.boxes.length){
+    if(changeScope){
      await mailbox({op:'workspace',version:prior.mail.workspace?.version??null,read:b.wide,send:b.wide,confirm:true});
     }
     for(const input of b.boxes){
@@ -836,18 +850,30 @@ try{
      await mailbox({op:'assignBox',mailbox:mid,version:box.pair,read:!box.assigned,send:!box.assigned,confirm:true});
     }
    }
+   step='conversations';
    for(const item of b.threads){
     if(!threads||typeof item?.add!=='boolean'||!Number.isSafeInteger(item.revision))fail(400,'Invalid conversation assignment.');
     await c.query('select welmity_admin.wa_assignments_v1($1,null,$2,$3,$4)',[id,uuid(item.chat),item.revision,item.add]);
    }
+   step='documents';
    for(const x of b.drive){
     const current=(await c.query('select welmity_admin.drive_access($1) v',[id])).rows[0].v;
     await administerDrive(c,{op:x.op,employee:id,kind:x.kind,id:x.id,department:x.department,child:x.child,ends:x.ends,generation:current.generation,revision:x.revision,confirm:true},fail);
    }
+   step='verify';
    const saved=await inspect();
    if(campaignGrant&&!saved.campaignReady||saved.permissions.length!==next.size||saved.permissions.some(k=>!next.has(k)))fail(409,'Effective permissions differ. No changes saved.');
    return saved;
-  }));
+  }));}catch(e){
+    if(e instanceof HttpError)throw e;
+    const code=String((e as {code?:string})?.code??'');
+    console.error('Employee access failed',{op,step,sqlstate:/^[A-Z0-9]{5}$/.test(code)?code:'unknown'});
+    if(code==='42501')fail(403,step==='mailboxes'?'Sign in again and check mailbox management authority.':'Employee access change not authorized. Check your scope.');
+    if(['40001','40P01','55P03','P0002','23503','23505'].includes(code))fail(409,'Employee access or assignments changed. Refresh and review before retrying.');
+    if(['23514','22P02','22023'].includes(code))fail(400,'Check the permission and assignment selections.');
+    fail(503,`Employee access failed at ${step}. Refresh the employee before retrying.`);
+   }
+  }
   if(b.action==='ems-access')return out(await transaction(async c=>{await lock(c);return emsAdmin(c,await actor(c,r,'other','write'),b,fail)}));
   if(b.action==='drive-access')return out(await transaction(async c=>{
    const a=await actor(c,r);

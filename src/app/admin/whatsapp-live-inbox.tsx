@@ -198,7 +198,7 @@ function Inbox({staff,assignedOnly}:{staff?:CommandActor|true;assignedOnly:boole
  const [filter,setFilter]=useState('all');
  type LifeOp='unsaved'|'status'|'archive'|'reopen'|'bin'|'restore'|'recycle';
  type Entry={id:string;revision:number;bucket?:string;updated_at?:string;expires?:string};
- type PendingContact={suffix:string;updated_at:string;unknown_id?:string;unknown_revision?:number;conversation_id?:string};
+ type PendingContact={phone?:string;suffix:string;updated_at:string;unknown_id?:string;unknown_revision?:number;conversation_id?:string};
  const [reviewSender,reviewPending]=useState<PendingContact>();
  const [recovery,setRecovery]=useState<{op:'bin'|'reopen';items:Entry[];offset:number}|{op:'unsaved';items:PendingContact[];offset:number}>();
  const [changing,setChanging]=useState(false);
@@ -900,11 +900,11 @@ function Inbox({staff,assignedOnly}:{staff?:CommandActor|true;assignedOnly:boole
       <div className="wex-tools"><button disabled={changing} onClick={()=>{reviewPending(undefined);setRecovery(undefined)}}>Back</button>{recovery.op==='bin'?'Recycle Bin':recovery.op==='unsaved'?'Unsaved contacts':'Archived conversations'}</div>
       {recovery.op==='unsaved'&&mayConvert&&reviewSender?.unknown_id&&reviewSender.conversation_id&&typeof reviewSender.unknown_revision==='number'&&
        <ContactDrawer initial="" delegated allConversations={wide}
-        sender={{id:reviewSender.conversation_id,unknown_id:reviewSender.unknown_id,unknown_revision:reviewSender.unknown_revision,provider:'',phone:''}}
+        sender={{id:reviewSender.conversation_id,unknown_id:reviewSender.unknown_id,unknown_revision:reviewSender.unknown_revision,provider:'',phone:reviewSender.phone??''}}
         suffix={reviewSender.suffix} close={()=>reviewPending(undefined)}
         changed={()=>{reviewPending(undefined);setRecovery(undefined);refresh();}}/>}
       {!recovery.items.length&&<p className="wwa-empty">No eligible conversations.</p>}
-      {recovery.op==='unsaved'?recovery.items.slice(0,50).map((item,i)=><div key={item.conversation_id??i} className="wli-contact"><span className="wli-contact-text"><strong>•••• {item.suffix}</strong><small>Pending · {time(item.updated_at)}</small></span>
+      {recovery.op==='unsaved'?recovery.items.slice(0,50).map((item,i)=><div key={item.conversation_id??i} className="wli-contact"><span className="wli-contact-text"><strong>{item.phone||'•••• '+item.suffix}</strong><small>Pending · {time(item.updated_at)}</small></span>
         {pendingHistory&&item.conversation_id&&<button type="button" disabled={loading||changing||sending||!!reviewSender} onClick={()=>{if(selectConversation(item.conversation_id!))setRecovery(undefined)}}>Open conversation</button>}
         {mayConvert&&item.unknown_id&&item.conversation_id&&typeof item.unknown_revision==='number'&&
          <button type="button" className="wa-secondary" disabled={changing||sending} onClick={()=>reviewPending(item)}>Save contact</button>}</div>):recovery.items.slice(0,50).map(item=><button key={item.id} className="wli-contact" disabled={changing||sending||!!draft||!!pendingMedia||!lifeAllowed(recovery.op==='bin'?'restore':'reopen')} onClick={()=>lifecycle(recovery.op==='bin'?'restore':'reopen',item)}><span className="wli-contact-text"><strong>{item.id.slice(0,8)} · {recovery.op==='bin'?'Restore':'Reopen'}</strong><small>{item.expires?'Expires '+time(item.expires):item.updated_at?time(item.updated_at):''}</small></span></button>)}
@@ -953,7 +953,7 @@ function Inbox({staff,assignedOnly}:{staff?:CommandActor|true;assignedOnly:boole
       </span>}
       <More key={current.id} label="Conversation actions">
        <button onClick={()=>openFinder('search')}><CommandIcon name="search"/>Search in chat</button>
-       {staff&&!thread?.pendingSender&&!loading&&!error&&<>
+       {staff&&!loading&&!error&&<>
         {personal('pin')&&<button onClick={()=>preference('pin',!pref('pin',selected),selected)}>{pref('pin',selected)?'Unpin':'Pin'} conversation</button>}
         {personal('star')&&<button onClick={()=>openFinder('stars')}>Starred messages</button>}
         {lifeAllowed('status')&&['open','awaiting_response','resolved'].filter(s=>s!==current.status).map(s=><button key={s} disabled={changing||sending||managing} onClick={()=>lifecycle('status',current,s)}>Mark {s.replaceAll('_',' ')}</button>)}
@@ -1002,7 +1002,7 @@ function Inbox({staff,assignedOnly}:{staff?:CommandActor|true;assignedOnly:boole
          {!staff&&<AttachmentCards items={m.attachments} conversationId={m.direction==='outbound'?current.id:undefined} disabled={!!error||loading||sending||managing||profileActive} previewBlocked={!!error}/>}
         <footer>
          {allowForward&&m.contentAvailable&&m.text&&<button title="Forward text" aria-label="Forward text" onClick={()=>setForward(m.id)}><CommandIcon name="wa-forward" size={16}/></button>}
-         {!thread?.pendingSender&&m.contentAvailable&&personal('star')&&!loading&&!error&&<button title={m.starred?'Unstar':'Star'} aria-pressed={!!m.starred} onClick={()=>preference('star',!m.starred,m.id)}><CommandIcon name="wa-star" size={16}/></button>}
+         {m.contentAvailable&&personal('star')&&!loading&&!error&&<button title={m.starred?'Unstar':'Star'} aria-pressed={!!m.starred} onClick={()=>preference('star',!m.starred,m.id)}><CommandIcon name="wa-star" size={16}/></button>}
          {m.contentAvailable&&data?.advanced&&!picked&&!error&&!loading&&!sending&&<>
           <button title={m.starred?'Unstar':'Star'} aria-label={m.starred?'Unstar':'Star'} aria-pressed={!!m.starred} onClick={()=>preference('star',!m.starred,m.id)}><CommandIcon name="wa-star" size={16}/></button>
           {current.recipient_id&&<><button title="Reply" aria-label="Reply" disabled={!canFreeform} onClick={()=>{quote(m.id);editor.current?.focus();}}><CommandIcon name="wa-reply" size={16}/></button><button title="Forward" aria-label="Forward" onClick={()=>setForward(m.id)}><CommandIcon name="wa-forward" size={16}/></button></>}
@@ -1017,7 +1017,7 @@ function Inbox({staff,assignedOnly}:{staff?:CommandActor|true;assignedOnly:boole
      </div>
      {showJump&&<button type="button" className="wli-jump" onClick={jumpToLatest}>Jump to latest <CommandIcon name="wa-down" size={15}/></button>}
 
-     {staff&&(!staffCompose||thread?.pendingSender)?<div className="wli-composer-placeholder">{thread?.pendingSender&&'Unsaved sender · Replies unavailable. '}{browseTemplates&&<button type="button" onClick={()=>show('templates')}>Templates</button>}</div>:current.unknown_id?<div className="wli-composer-placeholder">Unsaved sender · Replies unavailable. Saving does not grant consent or establish a service window.{current.unknown_state==="ignored"&&" Previously ignored; review required."}</div>:
+     {staff&&!staffCompose?<div className="wli-composer-placeholder">{browseTemplates&&<button type="button" onClick={()=>show('templates')}>Templates</button>}</div>:!staff&&current.unknown_id?<div className="wli-composer-placeholder">Unsaved sender · Replies unavailable. Saving does not grant consent or establish a service window.{current.unknown_state==="ignored"&&" Previously ignored; review required."}</div>:
       <div className="wli-composer" onDragOver={e=>{if(canAttach&&e.dataTransfer.types.includes('Files'))e.preventDefault();}}
        onDrop={e=>{if(e.dataTransfer.files.length){e.preventDefault();if(canAttach)pickMedia(e.dataTransfer.files);}}}>
         <button className="wtp-open" type="button" title={scope?.templateReason??'Templates'} aria-label="Templates" aria-haspopup="dialog" disabled={!browseTemplates||sending||uncertain} onClick={()=>show('templates')}>
@@ -1149,9 +1149,9 @@ function Inbox({staff,assignedOnly}:{staff?:CommandActor|true;assignedOnly:boole
     </>}
    </aside>
   </div>
-  {panel==='templates'&&current&&(staff?browseTemplates:current.recipient_id)&&!error&&<TemplatePicker wide={staff?wide:undefined} mappings={data?.templates??[]} blocked={staff?(thread?.pendingSender?'Unsaved sender — dispatch unavailable.':scope?.templateReason||(!canInitiate||sending||uncertain?'Dispatch unavailable.':'')):!canInitiate||sending||uncertain?'Dispatch unavailable.':templateReasons.join(' ')} sendFixed={sendMessage} contact={[current.name,current.phone].filter(Boolean).join(' · ')}
+  {panel==='templates'&&current&&(staff?browseTemplates:current.recipient_id)&&!error&&<TemplatePicker wide={staff?wide:undefined} mappings={data?.templates??[]} blocked={staff?(scope?.templateReason||(!canInitiate||sending||uncertain?'Dispatch unavailable.':'')):!canInitiate||sending||uncertain?'Dispatch unavailable.':templateReasons.join(' ')} sendFixed={sendMessage} contact={[current.name,current.phone].filter(Boolean).join(' · ')}
     key={selected+(current.recipient_id??'')} conversationId={selected} recipientId={current.recipient_id??''} close={()=>show('')} done={s=>{show('');notify(s);refresh()}}/>}
-  {allowForward&&forwarded&&<Sheet title="Forward text" close={()=>setForward('')}>{cards?.filter(c=>c.id!==selected&&!c.unknown_id).map(c=><button key={c.id} onClick={()=>void forwardScoped(c)}>{c.name} · {c.phone}</button>)}</Sheet>}
+  {allowForward&&forwarded&&<Sheet title="Forward text" close={()=>setForward('')}>{cards?.filter(c=>c.id!==selected&&(!c.unknown_id||pendingHistory)).map(c=><button key={c.id} onClick={()=>void forwardScoped(c)}>{c.name} · {c.phone}</button>)}</Sheet>}
   {actor&&staffStart&&panel==='new'&&!error&&<Sheet title="New conversation" close={()=>show('')}>
    <Picker directoryPage={(query,position,signal)=>chatContacts(actor,query,position,signal)} choose={async c=>{
     if(draft||pendingMedia||queue.length||sending||managing)throw Error('Finish or discard the current message first.');
