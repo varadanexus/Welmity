@@ -12,7 +12,35 @@ type Work<T>=(c:PoolClient)=>Promise<T>;
 async function run<T>(pool:Pool,fn:Work<T>){const c=await pool.connect();try{
  // The baseline app must never interpret a partially installed policy schema as
  // unrestricted. Check before BEGIN so repeatable-read callers retain their contract.
- const baseline=await c.query(`select not exists(select from pg_catalog.pg_roles where rolname in ('welmity_org_ops','welmity_admin_request','welmity_admin_auth'))
+ const baseline=await c.query(`select not exists(select from pg_catalog.pg_roles where rolname in ('welmity_admin_request','welmity_admin_auth'))
+  and exists (
+    select 1 from pg_catalog.pg_roles r
+    where r.rolname='welmity_org_ops'
+      and not r.rolcanlogin
+      and not r.rolsuper
+      and not r.rolbypassrls
+      and not r.rolcreaterole
+      and not r.rolcreatedb
+      and not r.rolreplication
+      and not r.rolinherit
+      and not pg_catalog.pg_has_role(current_user,r.oid,'MEMBER')
+      and not exists (
+        select 1 from unnest(array[
+          'welmity_admin.ops_apply(uuid,jsonb,text,uuid)',
+          'welmity_admin.ops_snapshot(text,date)',
+          'welmity_admin.ops_labels(text,text,uuid)',
+          'welmity_admin.ops_list(text,uuid)',
+          'welmity_admin.ops_people(text)'
+        ]) as sig
+        where not exists (
+          select 1 from pg_catalog.pg_proc p
+          where p.oid=pg_catalog.to_regprocedure(sig)
+            and p.proowner=r.oid
+            and p.prosecdef
+            and pg_catalog.has_function_privilege(current_user,p.oid,'EXECUTE')
+        )
+      )
+  )
   and not exists(select from pg_catalog.pg_class c join pg_catalog.pg_namespace n on n.oid=c.relnamespace where n.nspname='welmity_admin' and c.relname in ('wa_campaign_authority','staff_access_layers','register_policy','employee_projection_policy','authorization_release','governance_session_policy','staff_admin_limits')) as supported`);
  if(baseline.rows[0]?.supported!==true)throw Error('Unexpected authorization schema for initial release');
  await c.query('begin');
