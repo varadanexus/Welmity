@@ -2,7 +2,7 @@
 import {createHash,createCipheriv,createDecipheriv,randomBytes,hkdfSync} from 'node:crypto';
 import {formattedMail} from './mail-composer-format.mjs';
 type Region='in'|'com'|'eu';
-type Credential={region:Region;clientId:string;clientSecret:string;refreshToken:string};
+type Credential={region:Region;clientId:string;clientSecret:string;refreshToken:string;delegation?:{parent:string;alias:boolean}};
 const hosts={in:['https://accounts.zoho.in','https://mail.zoho.in'],com:['https://accounts.zoho.com','https://mail.zoho.com'],eu:['https://accounts.zoho.eu','https://mail.zoho.eu']} as const;
 const object=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v);
 const secret=(v:unknown):v is string=>typeof v==='string'&&v.length>=8&&v.length<=2048&&!/\s/.test(v);
@@ -90,10 +90,44 @@ export async function inspectZoho(address:string,credentials:MailCredentials,req
  return {identity:identity?identity.alias?'alias':'primary':'unverified',aliases:identity?.aliases??[],read:identity?.alias?'primary inbox only':read,send:!zohoSendEnabled()?'disabled':!credentials.send?'not configured':same(sender)?'connected':'unavailable'};
 }
 
+function scopedIdentity(data:unknown,address:string,c:Credential){
+ const identity=verifyAccount(data,address),scope=c.delegation;
+ if(!scope)return identity;
+ const parent=verifyAccount(data,scope.parent);
+ if(!identity||!parent||parent.accountId!==identity.accountId||identity.alias!==scope.alias||scope.parent!==address&&parent.alias)return null;
+ return identity;
+}
+// An alias has no separate folder. Match structured address fields only,
+// never display names, summaries, quoted bodies or a thread-level match.
+function visibleMail(row:unknown,c:Credential,address:string,folder:'inbox'|'sent',trash=false){
+ if(!c.delegation?.alias)return true;
+ if(!object(row))return false;
+ const matches=(v:unknown)=>{
+  if(typeof v!=='string'||v.length>32000)return false;
+  const normalized=v.replace(/&lt;/gi,'<').replace(/&gt;/gi,'>').replace(/&quot;/gi,'"').replace(/&amp;/gi,'&');
+  let quoted=false,start=0,found=false;
+  for(let i=0;i<=normalized.length;i++){
+   const ch=normalized[i];
+   if(ch==='\\'&&quoted){i++;continue;}
+   if(ch==='"')quoted=!quoted;
+   if(!quoted&&(i===normalized.length||ch===','||ch===';')){
+    const s=normalized.slice(start,i).trim().toLowerCase();start=i+1;
+    const mailbox=/^(?:"(?:[^"\\]|\\.)*"|[^<>"@]*)\s*<([^<>]+)>$/.exec(s);
+    if((mailbox?.[1]??s)===address)found=true;
+   }
+  }
+  return !quoted&&found;
+ };
+ const received=matches(row.toAddress)||matches(row.ccAddress),sent=matches(row.fromAddress);
+ return trash?received||sent:folder==='sent'?sent:received;
+}
+function checkDetails(data:unknown,id:string,folderId:string,c:Credential,address:string,folder:'inbox'|'sent',trash=false){
+ if(!object(data)||data.messageId!==id||String(data.folderId)!==folderId||!visibleMail(data,c,address,folder,trash))throw Error('Message unavailable');
+}
 export async function mailboxOperation(address:string,c:Credential,request:typeof fetch,folder:'inbox'|'sent',op:string,message:string,start:number){
  const token=await accessToken(c,request),host=hosts[c.region][1],headers={Authorization:'Zoho-oauthtoken '+token,'Content-Type':'application/json'};
  const get=async(path:string)=>jsonResponse(await request(host+path,{headers,signal:AbortSignal.timeout(5500),cache:'no-store',redirect:'error'}));
- const identity=verifyAccount(await get('/api/accounts'),address);if(!identity||identity.alias)throw Error('Primary required');
+ const identity=scopedIdentity(await get('/api/accounts'),address,c);if(!identity||identity.alias&&!c.delegation)throw Error('Primary required');
  const base='/api/accounts/'+identity.accountId,folders=payload(await get(base+'/folders'));
  function resolve(name:string){
   if(!Array.isArray(folders))throw Error('Folders');
@@ -119,12 +153,12 @@ export async function mailboxOperation(address:string,c:Credential,request:typeo
     if(active.length<200)break;
    }
   }
-  return {more:rows.length===20,rows:rows.filter(x=>object(x)&&providerId(x.messageId)&&x.folderId===folderId&&!visible.has(x.messageId)&&(op!=='starred'||x.flagid==='important'||String(x.flagid)==='2')).map(x=>({id:String(x.messageId),subject:plainMail(x.subject,200),from:plainMail(x.fromAddress,254),archived:op==='archiveList'}))};
+  return {more:rows.length===20,rows:rows.filter(x=>object(x)&&providerId(x.messageId)&&x.folderId===folderId&&visibleMail(x,c,address,folder,op==='trashList')&&!visible.has(x.messageId)&&(op!=='starred'||x.flagid==='important'||String(x.flagid)==='2')).map(x=>({id:String(x.messageId),subject:plainMail(x.subject,200),from:plainMail(x.fromAddress,254),archived:op==='archiveList'}))};
  }
  if(!providerId(message))throw Error('Message');
  const path=base+'/folders/'+folderId+'/messages/'+message;
  const detail=payload(await get(path+'/details'));
- if(!object(detail)||detail.messageId!==message||String(detail.folderId)!==folderId)throw Error('Folder changed');
+ checkDetails(detail,message,folderId,c,address,folder,op==='trashBody'||op==='restoreTrash');
  if(op==='body'||op==='trashBody'){
   const data=payload(await get(path+'/content'));if(!object(data)||typeof data.content!=='string')throw Error('Content');
   return {body:plainMail(data.content,24000)};
@@ -165,7 +199,7 @@ async function stageOutgoingFile(host:string,accountId:string,headers:Record<str
 export async function sendZohoMail(address:string,c:Credential,d:ZohoSendInput,request:typeof fetch=fetch,files:OutgoingZohoFile[]=[],primaryOnly=false):Promise<'accepted'|'not_submitted'|'unknown'>{
  let submitted=false;
  try{const token=await accessToken(c,request),host=hosts[c.region][1];const headers={Accept:'application/json',Authorization:'Zoho-oauthtoken '+token};
- const identity=verifyAccount(await jsonResponse(await request(host+'/api/accounts',{method:'GET',headers,signal:AbortSignal.timeout(5000),redirect:'error',cache:'no-store'})),address);
+ const identity=scopedIdentity(await jsonResponse(await request(host+'/api/accounts',{method:'GET',headers,signal:AbortSignal.timeout(5000),redirect:'error',cache:'no-store'})),address,c);
  if(!identity||primaryOnly&&identity.alias)return 'not_submitted';
  const attachments:Awaited<ReturnType<typeof stageOutgoingFile>>[]=[];
  if(files.length){if(!zohoOutgoingAttachmentsEnabled()||d.replyId||files.length>3||files.reduce((n,f)=>n+f.bytes.length,0)>6*1024*1024||new Set(files.map(f=>f.name.toLowerCase())).size!==files.length)return 'not_submitted';for(const file of files)attachments.push(await stageOutgoingFile(host,identity.accountId,headers,file,request));}
@@ -257,11 +291,12 @@ export async function readZohoAttachment(address:string,c:Credential,q:Attachmen
  const headers={Authorization:'Zoho-oauthtoken '+token};
  const get=async(path:string)=>jsonResponse(await request(host+path,{method:'GET',headers:{...headers,Accept:'application/json'},signal:AbortSignal.timeout(5000),cache:'no-store',redirect:'error'}));
  // Account and folder are resolved server-side, never accepted from the browser.
- const identity=verifyAccount(await get('/api/accounts'),address);if(!identity||identity.alias)throw Error('Mailbox identity mismatch.');
+ const identity=scopedIdentity(await get('/api/accounts'),address,c);if(!identity||identity.alias&&!c.delegation)throw Error('Mailbox identity mismatch.');
  const base='/api/accounts/'+identity.accountId,folders=payload(await get(base+'/folders'));
  if(!Array.isArray(folders))throw Error('Folder unavailable.');const folderName=q.folder==='inbox'?'Inbox':'Sent';
  const matched=folders.filter((f):f is Record<string,unknown>=>object(f)&&f.folderType===folderName&&f.path==='/'+folderName&&providerId(f.folderId));if(matched.length!==1)throw Error('Folder unavailable.');
  const path=base+'/folders/'+String(matched[0].folderId)+'/messages/'+q.messageId;
+ if(c.delegation)checkDetails(payload(await get(path+'/details')),q.messageId,String(matched[0].folderId),c,address,q.folder);
  const info=payload(await get(path+'/attachmentinfo?includeInline=false'));
  if(!object(info)||info.messageId!==q.messageId||!Array.isArray(info.attachments)||info.attachments.length>100)throw Error('Attachment metadata unavailable.');
  const rows=info.attachments.map(x=>{if(!object(x)||!providerId(x.attachmentId)||typeof x.attachmentName!=='string'||!x.attachmentName||x.attachmentName.length>240||typeof x.attachmentSize!=='number'||!Number.isSafeInteger(x.attachmentSize)||x.attachmentSize<0)throw Error('Invalid attachment metadata.');const name=attachmentName(x.attachmentName);return {id:x.attachmentId,name,size:x.attachmentSize,mime:attachmentMime(name)};});
@@ -281,8 +316,8 @@ export async function readZohoMailbox(address:string,c:Credential,q:ZohoReadRequ
  const get=async(path:string)=>jsonResponse(await request(hosts[c.region][1]+path,{method:'GET',headers:{Accept:'application/json',Authorization:'Zoho-oauthtoken '+token},signal:AbortSignal.timeout(5000),cache:'no-store',redirect:'error'}));
  const cached=cacheMetadata?folderCache.get(metadataKey):undefined;
  let metadata=cached&&cached.until>Date.now()?cached:undefined;
- if(!metadata){const identity=verifyAccount(await get('/api/accounts'),address);
-  if(!identity||identity.alias)return {ok:false as const,reason:'primary_required' as const};
+ if(!metadata){const identity=scopedIdentity(await get('/api/accounts'),address,c);
+  if(!identity||identity.alias&&!c.delegation)return {ok:false as const,reason:'primary_required' as const};
   const folders=payload(await get('/api/accounts/'+identity.accountId+'/folders'));
   if(!Array.isArray(folders))throw Error('folders');
   metadata={accountId:identity.accountId,folders,until:Date.now()+300000};
@@ -295,6 +330,7 @@ export async function readZohoMailbox(address:string,c:Credential,q:ZohoReadRequ
  if(matching.length!==1)return {ok:false as const,reason:'folder_unavailable' as const};
  const folderId=String(matching[0].folderId);
  if(q.messageId){
+  if(c.delegation)checkDetails(payload(await get(base+'/folders/'+folderId+'/messages/'+q.messageId+'/details')),q.messageId,folderId,c,address,q.folder);
   const v=payload(await get(base+'/folders/'+folderId+'/messages/'+q.messageId+'/content'));
   if(!object(v)||typeof v.content!=='string')throw Error('content');
   // HTML is untrusted transport data. It is never rendered directly into the admin document.
@@ -306,6 +342,6 @@ export async function readZohoMailbox(address:string,c:Credential,q:ZohoReadRequ
  const v=payload(await get(base+'/messages/view?'+params));
  if(!Array.isArray(v)||v.length>zohoReadPageSize)throw Error('list');
  const rows=v.map(m=>{if(!object(m)||!providerId(m.messageId)||m.folderId!==folderId)throw Error('message');return {id:m.messageId,subject:plainMail(m.subject,300)||'(No subject)',from:plainMail(m.fromAddress,254),sender:plainMail(m.sender,150),to:plainMail(m.toAddress,500),summary:plainMail(m.summary,400),date:typeof m.receivedTime==='string'&&/^\d{10,14}$/.test(m.receivedTime)?m.receivedTime:null,threadId:providerId(m.threadId)?m.threadId:null,attachment:m.hasAttachment==='1'||m.hasAttachment===true};});
- return {ok:true as const,kind:'list' as const,rows,hasMore:rows.length===zohoReadPageSize&&q.start<1001};
+ return {ok:true as const,kind:'list' as const,rows:rows.filter((_,i)=>visibleMail(v[i],c,address,q.folder)),hasMore:rows.length===zohoReadPageSize&&q.start<1001};
  }catch{return {ok:false as const,reason:'provider_unavailable' as const};}
 }

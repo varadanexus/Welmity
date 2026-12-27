@@ -41,7 +41,7 @@ export function MailFolders({mode,staff}:{mode:'archive'|'starred'|'trash';staff
  useEffect(()=>{let current=true;lock(true);warn('');list([]);show('');next(false);
   async function load(){
    const v=await mailPost({action:'zoho-read-status',folder});if(!current)return;
-   const choices=v.mailboxes.filter((x:{address:string})=>!staff||x.address!=='admin@varadanexus.com');set(choices);
+   const choices=v.mailboxes;set(choices);
    if(!v.enabled||!choices.length)throw Error('No eligible live folder for this mailbox.');
    const id=mailbox||choices[0].id;
    const result=await mailPost({action:'mail-operation',op,mailbox:id,folder,start});if(current){list(result.rows);next(result.more)}
