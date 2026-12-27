@@ -57,7 +57,6 @@ function MailPage({page,staff}:{page:string;staff?:CommandActor}){
  if(mode==='inbox'||mode==='sent')return <section className="wc-home wem zmail-workspace"><ZohoMailViewer key={mode} folder={mode} staff={staff}/></section>;
  const editable=!staff|| (scoped?mode==='drafts'&&allowed(draft?.revision===null?'email-drafts.create':'email-drafts.edit'):allowed(draft?.revision===null?'email-templates.create':'email-templates.edit'));
  const accountEdit=allowed('email-accounts.label')||allowed('email-accounts.signature');
- return <section className="wc-home wk-overview wem"><div className="wc-page-heading"><div><span className="wc-kicker">WELMITY · COMMUNICATIONS · EMAIL</span><h1>{mode==='overview'?'Email Dashboard':item?.title}</h1><p>Corporate email preparation and mailbox administration.</p></div><button className="wa-secondary" disabled={loading||saving||editing} onClick={refresh}>Refresh</button></div>
  if(mode==='accounts'&&!staff)return <ZohoConnectionPanel/>;
  if(mode==='delivery')return <MailHistory/>;
  if(mode==='settings')return <MailSettings owner={!staff}/>;
