@@ -509,7 +509,9 @@ function messageRow(x:Record<string,unknown>,folder:LiveFolder){
 function belongs(x:unknown,f:LiveFolder,c:Credential,address:string){return visibleMail(x,c,address,f==='sent'?'sent':'inbox',f==='archive'||f==='trash')}
 export async function liveList(address:string,c:Credential,request:typeof fetch,folders:LiveFolder[],view:string,start:number,filter:string,term:string,field:string,thread:string){
  const box=await liveBox(address,c,request),limit=100;
- const sources=view!=='archive'?folders:folders.includes('archive')&&box.folder('archive')?['archive'] as LiveFolder[]:folders.filter(f=>f!=='archive');
+ // A system Archive folder does not prove archiveMails moved the message.
+ // In-place and moved mail may coexist. Keep the real folder for details.
+ const sources=folders.filter(f=>f!=='archive'||!!box.folder('archive'));
  if(!sources.length)throw new ZohoFailure('In-place archives require access to the original Inbox or Sent folder.');
  const parts=await Promise.all(sources.map(async folder=>{
   const folderId=box.folder(folder);if(!folderId)throw new ZohoFailure('Could not resolve the authorized Zoho folder. Refresh Mail.');
@@ -529,7 +531,7 @@ export async function liveList(address:string,c:Credential,request:typeof fetch,
   // In-place archives stay in the original folder. Under identical date
   // ordering, removing archived mail can only move active rows earlier.
   // Compare IDs as opaque strings, never as sortable timestamps.
-  async function compareActive(combined:unknown[]){
+  async function compareActive(combined:unknown[],firstActive:unknown[]){
    if(!combined.length)return;
    const ids=(page:unknown[])=>page.map(x=>{
     if(!object(x)||!providerId(x.messageId)||String(x.folderId)!==folderId)throw new ZohoFailure('Zoho returned inconsistent archive metadata. Refresh Archive.');
@@ -542,7 +544,7 @@ export async function liveList(address:string,c:Credential,request:typeof fetch,
    for(let end=start+limit-1;end>0;){
     const first=Math.max(1,end-limit+1);
     a.set('start',String(first));
-    const page=ids(await read(a));
+    const page=ids(first===start?firstActive:await read(a));
     for(const id of page)if(wanted.has(id))active.add(id);
     if(active.size===wanted.size||page.some(id=>wanted.has(id))&&!wanted.has(page[0]))break;
     if(page.length&&page[0]===combinedIds[0])break;
@@ -550,12 +552,16 @@ export async function liveList(address:string,c:Credential,request:typeof fetch,
    }
   }
   const key=new URLSearchParams({includeto:'true',searchKey:field+':'+term+'::in:'+folder+(folder==='trash'?'::inclspamtrash:true':''),start:String(start),limit:String(limit),receivedTime:String(Date.now())});
-  const data=search?await box.get(url+'search?'+key):await read(args);if(archive&&Array.isArray(data))await compareActive(data);
+  const excluded=new URLSearchParams(args);excluded.set('includearchive','false');
+  const [data,firstActive]=await Promise.all([search?box.get(url+'search?'+key):read(args),archive?read(excluded):Promise.resolve([])]);
   if(!Array.isArray(data)||data.some(x=>!object(x)||!providerId(x.messageId)||!providerId(x.folderId)))throw new ZohoFailure('Zoho returned an invalid message list.');
+  if(archive&&data.some(x=>belongs(x,folder,c,address)))await compareActive(data,firstActive);
   const rows=data.filter(x=>object(x)&&providerId(x.messageId)&&String(x.folderId)===folderId&&belongs(x,folder,c,address)&&(!thread||x.threadId===thread)&&(!archive||!active.has(x.messageId))).map(x=>messageRow(x,folder)).filter(m=>(view!=='starred'||m.star)&&(filter==='all'||m.unread===(filter==='unread'))&&(view!=='archive'||!term||[m.from,m.to,m.subject,m.summary].join(' ').toLowerCase().includes(term.toLowerCase())));
   return {rows,more:data.length===limit};
  }));
- return {rows:parts.flatMap(p=>p.rows).sort((a,b)=>((b.date??0)-(a.date??0))*(thread?-1:1)),more:parts.some(p=>p.more)};
+ const combined=parts.flatMap(p=>p.rows);
+ const rows=view==='archive'?[...new Map(combined.map(row=>[row.id,row])).values()]:combined;
+ return {rows:rows.sort((a,b)=>((b.date??0)-(a.date??0))*(thread?-1:1)),more:parts.some(p=>p.more)};
 }
 // Share only concurrent metadata reads; each caller separately checks current
 // authorization, message attribution and folder. Never retain resolved details.
@@ -594,7 +600,17 @@ export async function liveMessage(address:string,c:Credential,request:typeof fet
  const move=op==='trash'||op==='restoreTrash'||op==='unarchive'&&folder==='archive';
  const dest=move?resolve(op==='trash'?'trash':destination):'';if(move&&!dest)throw Error('Destination');
  const body={messageId:[message],mode:move?'moveMessage':modes[op],...(op==='star'||op==='unstar'?{flagid:op==='star'?'important':'flag_not_set'}:{}),...(move?{folderId,isFolderSpecific:true,destfolderId:dest}:{}),...(move&&op==='unarchive'?{isArchive:true}:{})};
- const v=await jsonResponse(await request(host+base+'/updatemessage',{method:'PUT',headers,body:JSON.stringify(body),signal:AbortSignal.timeout(7500),cache:'no-store',redirect:'error'}));
+ const archiving=op==='archive'||op==='unarchive';
+ // Zoho requires JSON longs. Never round the provider's 19-digit decimal IDs.
+ let wire=JSON.stringify(body);
+ if(archiving){
+  for(const id of move?[message,folderId,dest]:[message]){
+   if(!/^[1-9]\d{0,18}$/.test(id)||BigInt(id)>BigInt('9223372036854775807'))throw new ZohoFailure('Invalid archive identifier. Refresh the folder.');
+   wire=wire.replace(`"${id}"`,id);
+  }
+ }
+ const v=await jsonResponse(await request(host+base+'/updatemessage',{method:'PUT',headers,body:wire,signal:AbortSignal.timeout(7500),cache:'no-store',redirect:'error'}));
+ if(archiving&&(!object(v)||!object(v.status)||Number(v.status.code)!==200||!['success','ok'].includes(String(v.status.description).trim().toLowerCase())||v.error||v.errors))throw new ZohoFailure('Zoho did not confirm the archive change. Refresh before retrying.');
  if(!object(v)||!object(v.status)||Number(v.status.code)!==200)throw Error('Change');
  return {kind:'changed' as const};
 }

@@ -11,3 +11,19 @@
 .md-recent{display:grid;align-items:center;grid-template-columns: minmax(0,1fr) minmax(0,2fr) auto;gap:12px;padding:12px 4px;border-bottom:1px solid var(--line)}
 .md-recent :is(strong,span){white-space:nowrap;text-overflow:ellipsis;overflow:hidden}
 @media(max-width:660px){.md-recent{grid-template-columns:minmax(0,1fr) auto;gap:4px}.md-recent span{grid-row:2;grid-column:1/-1}}
+.md .md-progress{height:3px;position:relative;overflow:hidden;border-radius:3px;pointer-events:none}
+.md .md-progress.active{background:var(--soft)}
+.md-progress.active::after{content:'';position:absolute;inset:0 auto 0 0;width:42%;background:linear-gradient(90deg,transparent,var(--accent),#19c4b0,transparent);animation:mdTravel 1.2s ease-in-out infinite}
+.md .md-spin{display:inline-block;color:var(--accent);animation:mdTurn .85s linear infinite}
+.md .md-skeleton{padding:18px 16px;text-align:left;opacity:1;color:var(--accent)}
+.md .md-skeleton small{display:block;font-weight:600;margin-bottom:12px}
+.md .md-skeleton i{position:relative;overflow:hidden;animation:none;margin:0;background:transparent}
+.md .md-row-load i{height:68px;border-radius:0;border-bottom:1px solid var(--line);background:radial-gradient(circle at 19px 32px,var(--soft) 17px,transparent 18px),linear-gradient(var(--line),var(--line)) 48px 14px/42% 9px no-repeat,linear-gradient(var(--soft),var(--soft)) 48px 31px/65% 8px no-repeat,linear-gradient(var(--soft),var(--soft)) 48px 46px/54% 6px no-repeat}
+.md .md-reading-load i{height:10px;width:94%;margin:15px 0;background:var(--soft)}
+.md .md-reading-load i:first-of-type{width:55%;height:16px;background:var(--line);margin-bottom:32px}
+.md .md-reading-load i:last-child{width:64%}
+.md .md-skeleton i::after{content:'';position:absolute;inset:0;background:linear-gradient(105deg,transparent 25%,color-mix(in srgb,var(--accent) 8%,transparent),transparent 75%);animation:mdSweep 1.55s ease-in-out infinite}
+@keyframes mdTravel{from{transform:translateX(-100%)}to{transform:translateX(245%)}}
+@keyframes mdTurn{to{transform:rotate(1turn)}}
+@keyframes mdSweep{from{transform:translateX(-100%)}to{transform:translateX(100%)}}
+@media(prefers-reduced-motion:reduce){.md .md-progress.active::after,.md .md-spin,.md .md-skeleton i::after{animation:none}.md .md-progress.active::after{width:100%}.md .md-skeleton i::after{display:none}}

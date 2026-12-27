@@ -17,7 +17,7 @@ type Entry={data:any;at:number;args:Record<string,any>};
 const stamp=(t:string|number)=>t?new Date(t).toLocaleString('en-IN',{timeZone:'Asia/Kolkata',day:'numeric',month:'short',year:'2-digit',hour:'numeric',minute:'2-digit'}):'—';
 export type Call=(op:string,args?:Record<string,unknown>,signal?:AbortSignal,files?:File[])=>Promise<any>;
 export type Can=(action:CommunicationAction)=>boolean;
-export type Desk={session:Session;box:Box;call:Call;can:Can;cache:Map<string,Entry>;pending:Map<string,Promise<any>>;epoch:{current:Record<string,number>};warn:(text:string)=>void;invalidate:(...keys:string[])=>void;open:(seed?:Partial<Composition>)=>void};
+export type Desk={session:Session;box:Box;call:Call;can:Can;cache:Map<string,Entry>;pending:Map<string,Flight>;activity:(fn:(n:number)=>number)=>void;epoch:{current:Record<string,number>};warn:(text:string)=>void;invalidate:(...keys:string[])=>void;open:(seed?:Partial<Composition>)=>void};
 const fail=(e:unknown)=>(e as Error).message;
 async function api(payload:object,signal?:AbortSignal,files:File[]=[]){
  const json=JSON.stringify({action:'mail-live',...payload}),form=new FormData();if(files.length){form.set('payload',json);for(const file of files)form.append('file',file)}
@@ -26,34 +26,65 @@ async function api(payload:object,signal?:AbortSignal,files:File[]=[]){
  if(r.status===403)window.dispatchEvent(new Event((payload as {op?:string}).op==='verify'?'mail-clear':'mail-verify'));
  const v=await r.json().catch(()=>null);if(!r.ok||!v)throw Object.assign(Error(v?.error||'Mail request interrupted. Check History before retrying a submission.'),{status:r.status<500?r.status:undefined});return v;
 }
+type Flight={promise:Promise<void>;abort:AbortController;users:number};
 function useData<T>(desk:Desk,args:Record<string,unknown>,enabled=true){
- const {cache,pending,epoch,call}=desk,key=JSON.stringify(args),[tick,paint]=useState(0),[error,warn]=useState('');
- const generation=(epoch.current[String(args.op)]??0)+(epoch.current[String(args.view)]??0);
- const entry=cache.get(key),[verified,authorize]=useState('');
- const inbox=args.op==='list'&&args.view==='inbox';
- const [retry,refetch]=useState(0);
- const evicted=inbox&&enabled&&verified===key&&!entry;
+ const {cache,pending,epoch,call,activity}=desk,key=JSON.stringify(args),list=args.op==='list';
+ const version=()=>[args.op,args.view,list?'lists:'+args.mailbox:''].map(k=>epoch.current[String(k)]??0).join(':');
+ const generation=version(),[retry,refetch]=useState(0),requestKey=JSON.stringify([key,generation,retry]);
+ const [state,set]=useState({key:'',error:'',busy:false,authorized:false});
+ const refreshing=useRef<Entry|undefined>(undefined);
+ const entry=cache.get(key),same=state.key===requestKey;
+ const error=enabled&&same?state.error:'',loading=enabled&&(!same||state.busy);
+ const data=enabled&&same&&state.authorized?entry?.data as T|undefined:undefined;
+ const evicted=enabled&&same&&!state.busy&&!error&&state.authorized&&!entry;
  useEffect(()=>{if(evicted)refetch(n=>n+1)},[evicted]);
- useEffect(()=>{
-  if(!enabled){authorize('');return}const ac=new AbortController();warn('');const current=()=>generation===(epoch.current[String(args.op)]??0)+(epoch.current[String(args.view)]??0);
-  const timer=setTimeout(()=>{
-   // An empty address-filtered page is not a reliable negative cache hit.
-   const cached=cache.get(key),hit=inbox&&!cached?.data?.rows?.length?undefined:cached;
-   const fresh=hit&&Date.now()-hit.at<90000;
-   let job=pending.get(key);
-   if(hit&&!fresh&&args.op==='list')call('verify').then(()=>{if(!ac.signal.aborted&&current())authorize(key)}).catch(()=>{});
-   if(!job){job=call(fresh?'verify':String(args.op),fresh?{}:args,ac.signal).then(value=>{
-    if(!ac.signal.aborted&&current()){if(!fresh){if(cache.size>=32)cache.delete(cache.keys().next().value!);cache.set(key,{data:value,at:Date.now(),args})}return true}return false;
-   }).finally(()=>{if(pending.get(key)===job)pending.delete(key)});pending.set(key,job)}
-   job.then(ok=>{if(!ac.signal.aborted){if(ok){authorize(key);paint(n=>n+1)}else warn('Refresh to see current messages.')}}).catch(e=>{if(!ac.signal.aborted)warn(fail(e))});
-  },0);
-  return()=>{clearTimeout(timer);ac.abort();pending.delete(key)};
- },[key,enabled,desk.session.scope,generation,retry]);
+ useLayoutEffect(()=>{
+  if(!enabled){set({key:'',error:'',busy:false,authorized:false});return}
+  let live=true;
+  const current=()=>live&&generation===version();
+  const hit=cache.get(key),usable=hit&&(!list||hit.data.rows.length>0);
+  const fresh=usable&&Date.now()-hit.at<90000;
+  const finish=(error='',authorized=true)=>{if(current())set({key:requestKey,error,busy:false,authorized})};
+  const keep=!!usable&&refreshing.current===hit;
+  refreshing.current=undefined;
+  set({key:requestKey,error:'',busy:true,authorized:keep});
+  // Show an already fetched page as soon as the shared scope check passes.
+  // An empty page never masks a pending fetch. A late check cannot undo an error.
+  let settled=false;
+  if(usable&&!fresh&&list&&!keep)call('verify').then(()=>{
+   if(current()&&!settled&&cache.get(key)===hit)set({key:requestKey,error:'',busy:true,authorized:true});
+  }).catch(()=>{});
+  let job=pending.get(requestKey);
+  if(!job){
+   const abort=new AbortController();
+   const promise=call(fresh?'verify':String(args.op),fresh?{}:args,abort.signal).then(value=>{
+    if(abort.signal.aborted||generation!==version())return;
+    if(!fresh){
+     if(list&&!Array.isArray(value?.rows))throw Error('Invalid mailbox response. Retry retrieval.');
+     if(!cache.has(key)&&cache.size>=32)cache.delete(cache.keys().next().value!);
+     cache.set(key,{data:value,at:Date.now(),args});
+    }
+   }).finally(()=>{if(pending.get(requestKey)?.abort===abort)pending.delete(requestKey)});
+   job={promise,abort,users:0};pending.set(requestKey,job);
+  }
+  const flight=job;flight.users++;
+  flight.promise.then(()=>{settled=true;finish()}).catch(e=>{settled=true;finish(fail(e)||'Retrieval failed. Retry.',false)});
+  return()=>{
+   live=false;
+   if(--flight.users===0&&pending.get(requestKey)===flight){pending.delete(requestKey);flight.abort.abort()}
+  };
+ },[requestKey,enabled,desk.session.scope]);
+ useLayoutEffect(()=>{
+  if(!loading)return;
+  activity(n=>n+1);return()=>activity(n=>n-1);
+ },[loading,activity]);
  function reload(){
-  if(!inbox){desk.invalidate(String(args.op));return}
-  authorize('');cache.delete(key);refetch(n=>n+1);
+  if(loading)return;
+  const hit=cache.get(key);
+  if(hit){hit.at=0;if(list&&data)refreshing.current=hit}
+  refetch(n=>n+1);
  }
- return {data:enabled&&verified===key?entry?.data as T|undefined:undefined,error,reload};
+ return {data,error,loading,reload};
 }
 export default function MailDesk({page,staff,management}:{page:string;staff?:CommandActor;management:ReactNode}){
  const [session,set]=useState<Session>(),[id,select]=useState(''),[note,warn]=useState(''),[version,restart]=useState(0);
@@ -62,14 +93,14 @@ export default function MailDesk({page,staff,management}:{page:string;staff?:Com
   api({op:'init'},ac.signal).then((s:Session)=>{if(!ac.signal.aborted){select(s.selected??'');set(s)}}).catch(e=>{if(!ac.signal.aborted)warn(fail(e))});
   return()=>{ac.abort();window.removeEventListener('mail-clear',reset);window.removeEventListener('pagehide',reset)};
  },[version]);
- if(!session)return <section className="md">{note?<p role="alert">{note} <button onClick={()=>{warn('');restart(n=>n+1)}}>Reopen Mail</button></p>:<Loading/>}</section>;
+ if(!session)return <section className="md">{note?<p role="alert">{note} <button onClick={()=>{warn('');restart(n=>n+1)}}>Reopen Mail</button></p>:<><div className="md-progress active"/><Loading mailbox/></>}</section>;
  return <Workspace key={session.scope} session={session} staff={staff} page={page} management={management} select={select} id={id} update={settings=>set({...session,settings})}/>;
 }
 function Workspace({page,session,staff,management,id,select:setAddress,update}:{page:string;session:Session;staff?:CommandActor;management:ReactNode;id:string;select:(id:string)=>void;update:(s:Settings)=>void}){
  const [all,group]=useState(false);
  const mode=emailPage(page)?.mode??'overview',box=session.boxes.find(x=>x.id===id)!,can:Can=k=>!staff||permitsCommunication(staff,k);
  const [note,warn]=useState(''),[seed,edit]=useState<Partial<Composition>|null>(null),[nonce,refresh]=useState(0),[locked,lock]=useState(false);
- const cache=useRef(new Map<string,Entry>()).current,pending=useRef(new Map<string,Promise<any>>()).current,epoch=useRef<Record<string,number>>({});
+ const cache=useRef(new Map<string,Entry>()).current,pending=useRef(new Map<string,Flight>()).current,epoch=useRef<Record<string,number>>({});
  const checking=useRef<Promise<any>|null>(null);
  const saving=useRef(Promise.resolve()),latest=useRef(id);
  function select(next:string){
@@ -92,18 +123,24 @@ function Workspace({page,session,staff,management,id,select:setAddress,update}:{
  useEffect(()=>{const restore=()=>{if(can('email-compose.send')&&box)open()};window.addEventListener('mail-compose',restore);return()=>window.removeEventListener('mail-compose',restore)});
  useEffect(()=>{let stopped=false;const guard=()=>{if(document.hidden){lock(true);return}call('verify').then(()=>{if(!stopped)lock(false)}).catch(()=>{if(!stopped){lock(true);warn('Waiting for session verification.')}})};
  document.addEventListener('visibilitychange',guard);window.addEventListener('mail-verify',guard);return()=>{stopped=true;cache.clear();pending.clear();document.removeEventListener('visibilitychange',guard);window.removeEventListener('mail-verify',guard)}},[]);
- const desk:Desk={session,box,call,can,cache,pending,epoch,warn,invalidate,open};
+ const [requests,activity]=useState(0);
+ const desk:Desk={session,box,call,can,cache,pending,epoch,warn,invalidate,open,activity};
  const live=['inbox','sent','starred','archive','trash'].includes(mode),picker=live||['overview','drafts','scheduled'].includes(mode);
  return <section className={'md '+(session.settings.compact?'md-compact':'')} hidden={locked}>
  <header className="md-head"><h1>{emailPage(page)?.title??'Email overview'}</h1>
  {picker&&box&&<select aria-label="Email address" value={all&&live?'*':id} onChange={e=>{group(e.target.value==='*');if(e.target.value!=='*')select(e.target.value);warn('')}}>{live&&session.boxes.length>1&&<option value="*">All authorized mailboxes</option>}{session.boxes.map(x=><option key={x.id} value={x.id}>{x.address}</option>)}</select>}
- {box&&can('email-compose.send')&&<button className="primary" onClick={()=>open()}>＋ Compose</button>}</header>
+ {box&&can('email-compose.send')&&<button className="primary" onClick={()=>open()}>＋ Compose</button>}</header><div className={requests>0?'md-progress active':'md-progress'} aria-hidden="true"/>
  {note&&<div role="status">{note} <button onClick={()=>warn('')}>Dismiss</button></div>}
  {mode==='templates'||mode==='accounts'&&!staff?management:mode==='settings'?<Preferences desk={desk} update={update}/>:mode==='delivery'?<History desk={desk} owner={!staff}/>:mode==='accounts'?<Accounts desk={desk}/>:!box?<Empty title="No authorized email addresses"/>:live&&all?<AllAddresses key={mode} desk={desk} mode={mode} choose={x=>{select(x);group(false)}}/>:live?<Reader key={id+mode} desk={desk} mode={mode}/>:mode==='drafts'?<Drafts key={id} desk={desk}/>:mode==='scheduled'?<History key={id} desk={desk} scheduled owner={!staff}/>:mode==='compose'?<Empty title="Compose mail"/>:<Overview key={id} desk={desk}/>}
  {seed&&<Composer desk={desk} seed={seed} close={()=>edit(null)} page={mode}/>}
  </section>;
 }
-function Loading(){return <div className="md-skeleton" role="status" aria-label="Loading mail"><i/><i/><i/></div>}
+function Loading({body=false,mailbox=false}:{body?:boolean;mailbox?:boolean}){
+ return <div className={'md-skeleton '+(body?'md-reading-load':'md-row-load')} role="status">
+  <small>{mailbox?'Loading mailbox…':body?'Loading message…':'Loading messages…'}</small>
+  {[0,1,2,3,4].map(n=><i key={n} aria-hidden="true"/>)}
+ </div>;
+}
 function Empty({title}:{title:string}){return <div className="md-empty"><span aria-hidden>✉</span><h3>{title}</h3></div>}
 function InboxEmpty({more,reload}:{more:boolean;reload:()=>void}){
  return <div className="md-empty"><h3>No matches for this address on this page</h3><p>Only messages addressed to the selected identity in To or Cc are shown.{more?' Check the next page for older mail.':''}</p><button onClick={reload}>Refresh Inbox</button></div>;
@@ -116,13 +153,13 @@ function AllAddresses({desk:d,mode,choose}:{desk:Desk;mode:string;choose:(id:str
  return <><input type="search" placeholder="Filter authorized addresses" value={term} onChange={e=>set(e.target.value)}/><p>Expand an address to load its latest page. Open the mailbox for search, reading and actions.</p>{d.session.boxes.filter(b=>b.address.includes(term.toLowerCase())).map(box=><AddressGroup key={box.id} desk={{...d,box}} mode={mode} choose={choose}/>)}</>;
 }
 function AddressGroup({desk:d,mode,choose}:{desk:Desk;mode:string;choose:(id:string)=>void}){
- const [expanded,show]=useState(false);const {data,error}=useData<Page>(d,query(d,mode),expanded);
- return <details onToggle={e=>show(e.currentTarget.open)}><summary>{d.box.address}</summary><button onClick={()=>choose(d.box.id)}>Open mailbox</button>{expanded&&(error||(!data?<Loading/>:data.rows.length?data.rows.map(x=><p key={x.id}>{x.unread?'● ':''}{x.star?'★ ':''}{x.folder==='sent'?x.to:x.from} · {x.subject} · {stamp(x.date)}</p>):'No matches on this page'))}</details>;
+ const [expanded,show]=useState(false);const {data,error,reload,loading}=useData<Page>(d,query(d,mode),expanded);
+ return <details onToggle={e=>show(e.currentTarget.open)}><summary>{d.box.address} {loading&&<span className="md-spin" aria-label="Refreshing">↻</span>}</summary><button onClick={()=>choose(d.box.id)}>Open mailbox</button>{expanded&&(error?<p role="alert">{error} <button onClick={reload}>Retry</button></p>:(!data?<Loading/>:data.rows.length?data.rows.map(x=><p key={x.id}>{x.unread?'● ':''}{x.star?'★ ':''}{x.folder==='sent'?x.to:x.from} · {x.subject} · {stamp(x.date)}</p>):'No matches on this page'))}</details>;
 }
 function Reader({desk:d,mode}:{desk:Desk;mode:string}){
  const {can,box,cache}=d,base=query(d,mode),viewKey='view:'+box.id+mode;
  const [q,change]=useState<typeof base>(()=>cache.get(viewKey)?.data??base),[text,type]=useState(q.search),[selected,pick]=useState<Row>(),[busy,set]=useState(''),[remote,load]=useState(false),[paint,draw]=useState(0);
- const {data,error,reload}=useData<Page>(d,q),m=selected;
+ const {data,error,reload,loading}=useData<Page>(d,q),m=selected;
  const msg=useData<Body>(d,{op:'body',mailbox:box.id,view:mode,folder:m?.folder,message:m?.id},!!m);
  const body=msg.data,html=useMemo(()=>body?.html?safeEmailDocument(body.html,remote,document,body.inlineImages):null,[body,remote]);
  function update(patch:Partial<typeof q>){const next={...q,start:1,...patch};pick(undefined);change(next);cache.set(viewKey,{data:next,args:{},at:Date.now()})}
@@ -139,6 +176,20 @@ function Reader({desk:d,mode}:{desk:Desk;mode:string}){
   }
   pick(old=>old?.id===x.id?{...old,...patch}:old);draw(n=>n+1);
   try{await d.call(op,{folder:x.folder,view:mode,message:x.id,destinationFolder});
+   if(op==='archive'||op==='unarchive'){
+    const affected=new Set([box.id]);
+    for(const [key,e] of cache){
+     if(e.args.op==='body'&&e.args.message===x.id)cache.delete(key);
+     if(e.args.op==='list'&&(e.args.mailbox===box.id||e.data.rows.some((row:Row)=>row.id===x.id))){
+      affected.add(e.args.mailbox);cache.delete(key);
+     }
+    }
+    const target=op==='archive'?'archive':x.folder==='archive'?destinationFolder:x.folder;
+    cache.delete('view:'+box.id+target);
+    pick(old=>old?.id===x.id?undefined:old);
+    d.invalidate(...Array.from(affected,id=>'lists:'+id));
+    return;
+   }
    for(const [key,e] of cache)if(e.args.op==='list'){
     if(e.args.mailbox!==box.id){if(e.data.rows.some((t:Row)=>t.id===x.id))cache.delete(key);continue}
     if(!read&&!star||star&&e.args.view==='starred'||read&&e.args.filter!=='all'){
@@ -160,7 +211,7 @@ function Reader({desk:d,mode}:{desk:Desk;mode:string}){
  {mode!=='archive'&&<select aria-label="Search field" value={q.field} onChange={e=>update({field:e.target.value})}>{['entire','sender','to','subject','content'].map(v=><option key={v}>{v}</option>)}</select>}
  {['all','unread','read'].map(v=><button key={v} aria-pressed={q.filter===v} onClick={()=>update({filter:v})}>{v}{v==='unread'&&data?' · '+data.rows.filter(x=>x.unread).length:''}</button>)}
  {q.thread&&<button onClick={()=>update({thread:''})}>Exit conversation</button>}
- <Icon name="Refresh folder" click={reload}>↻</Icon><Icon name="Previous page" disabled={q.start===1} click={()=>update({start:q.start-100})}>‹</Icon>Page {(q.start-1)/100+1}<Icon name="Next page" disabled={!data?.more} click={()=>update({start:q.start+100})}>›</Icon></div>
+ <Icon name="Refresh folder" disabled={loading} click={reload}><span className={loading?'md-spin':''}>↻</span></Icon><Icon name="Previous page" disabled={q.start===1} click={()=>update({start:q.start-100})}>‹</Icon>Page {(q.start-1)/100+1}<Icon name="Next page" disabled={!data?.more} click={()=>update({start:q.start+100})}>›</Icon></div>
  {error&&<p role="alert">{error}</p>}
  <div className={'md-panes '+(m?'opened':'')}><div className="md-list">{error&&!data?.rows.length?<button onClick={reload}>Retry retrieval</button>:!data?<Loading/>:!data.rows.length?mode==='inbox'&&!q.search&&!q.thread&&q.filter==='all'?<InboxEmpty more={data.more} reload={reload}/>:<Empty title={data.more?'No matches here · next page available':mode==='archive'&&q.start===1&&!q.search&&!q.thread&&q.filter==='all'?'No archived messages for this address':'No matching messages'}/>:data.rows.map(x=>{
  const name=x.folder==='sent'?x.to:x.sender||x.from;
@@ -175,7 +226,7 @@ function Reader({desk:d,mode}:{desk:Desk;mode:string}){
  {mode==='trash'&&can('email-trash.restore')&&['inbox','sent'].map(dest=><button disabled={!!busy} key={dest} onClick={()=>act(m,'restoreTrash',dest)}>Restore to {dest}</button>)}
  {m.threadId&&!q.thread&&<button onClick={()=>{type('');update({thread:m.threadId!,filter:'all',search:''})}}>Conversation</button>}</div>
  <h2>{m.subject}</h2><p>{m.sender} · {m.from}<br/>To: {m.to} {m.cc&&' · Cc: '+m.cc}<br/>{stamp(m.date)} IST</p>
- {msg.error?<p role="alert">{msg.error}</p>:!body?<Loading/>:<>{html?<><button onClick={()=>load(!remote)}>{remote?'Block external images':'Load external images (may allow tracking)'}</button><iframe title="Message" sandbox="" referrerPolicy="no-referrer" srcDoc={html}/></>:<pre>{body.body}</pre>}
+ {msg.error?<p role="alert">{msg.error} <button onClick={msg.reload}>Retry message</button></p>:!body?<Loading body/>:<>{html?<><button onClick={()=>load(!remote)}>{remote?'Block external images':'Load external images (may allow tracking)'}</button><iframe title="Message" sandbox="" referrerPolicy="no-referrer" srcDoc={html}/></>:<pre>{body.body}</pre>}
  {m.attachment&&fileAccess&&<ZohoAttachmentPanel key={m.id} scope={d.session.scope} view={mode} folder={m.folder} mailboxId={box.id} messageId={m.id} employee={d.session.owner?undefined:fileAccess} auto={d.session.settings.autoFiles!==false}/>}
  <div className="md-tools">{m.folder==='inbox'&&can('email-inbox.reply')&&<><button onClick={()=>reply()}>Reply</button><button onClick={()=>reply(true)}>Reply all</button></>}{['inbox','sent'].includes(m.folder)&&can('email-compose.forward')&&<button onClick={()=>reply(false,true)}>Forward</button>}</div><div id="md-inline" data-message={m.id}/></>}</>}</article></div></>;
 }
@@ -188,7 +239,7 @@ function Preferences({desk:d,update}:{desk:Desk;update:(s:Settings)=>void}){
 type Draft={id:string;revision:number;value:Partial<Composition>;updated_at:string;legacy?:boolean};
 function Drafts({desk:d}:{desk:Desk}){
  const {data,error,reload}=useData<{rows:Draft[]}>(d,{op:'drafts',mailbox:d.box.id});const [q,set]=useState('');
- if(!data)return error?<p>{error}</p>:<Loading/>;
+ if(!data)return error?<p role="alert">{error} <button onClick={reload}>Retry</button></p>:<Loading/>;
  return <>{d.can('email-drafts.search')&&<input placeholder="Find a draft" value={q} onChange={e=>set(e.target.value)}/>}{!data.rows.length&&<Empty title="No saved drafts"/>}{data.rows.filter(x=>JSON.stringify(x.value).toLowerCase().includes(q.toLowerCase())).map(x=><div className="md-row" key={x.id}><button className="md-item" disabled={!d.can('email-drafts.edit')&&!d.can('email-compose.send')} onClick={()=>d.open({...x.value,id:x.legacy?crypto.randomUUID():x.id,revision:x.legacy?0:x.revision})}><span className="md-avatar">✎</span><span><strong>{x.value.to||'No recipients'} · {d.box.address}</strong><b>{x.value.subject||'Untitled draft'}</b><small>{x.value.content?.replace(/<[^>]*>/g,' ')}</small><small>{stamp(x.updated_at)} IST</small></span></button>{d.can('email-drafts.trash')&&<button onClick={()=>confirm('Discard this draft?')&&d.call('discard',{id:x.id,revision:x.revision,legacy:x.legacy}).then(reload).catch(e=>d.warn(fail(e)))}>Discard</button>}</div>)}</>;
 }
 type Activity={id:string;employee:string;stamp:string;details?:{from:string;to:string;subject:string;schedule?:string;intent:string};outcome:string};
@@ -199,7 +250,7 @@ function History({desk:d,scheduled=false,owner,mini=false}:{desk:Desk;scheduled?
  const {data,error,reload}=useData<{rows:Activity[];more:boolean}>(d,{op:scheduled?'scheduled':'history',mailbox:scheduled?d.box.id:undefined,offset,...terms});
  return <><p>{scheduled?'Schedule requests · manage or verify pending mail in Zoho.':'Submission history · last 30 days.'} IST · Acceptance does not confirm sending or delivery.</p>
  {!mini&&<div className="md-tools">{['search',...(!scheduled?['from']:[]),...(owner?['employee']:[]),'after','before'].map(k=><label key={k}>{k} <input type={['after','before'].includes(k)?'date':'search'} value={filters[k]??''} onChange={e=>set({...filters,[k]:e.target.value})}/></label>)}<select aria-label="Outcome" onChange={e=>set({...filters,status:e.target.value})}><option value="">All statuses</option>{Object.entries(outcomes).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select><Icon name="Refresh" click={reload}>↻</Icon></div>}
- {error?<p>{error}</p>:!data?<Loading/>:!data.rows.length?<Empty title="No submissions found"/>:<div className="md-table"><table><thead><tr>{['Submitted',...(owner?['Employee']:[]),'From','Recipients','Subject','Operation','Scheduled for','Provider status'].map(h=><th key={h}>{h}</th>)}</tr></thead><tbody>{data.rows.slice(0,mini?5:25).map(x=><tr key={x.id}><td>{stamp(x.stamp)}</td>{owner&&<td>{x.employee}</td>}<td>{x.details?.from||'—'}</td><td>{x.details?.to||'—'}</td><td>{x.details?.subject||'—'}</td><td>{x.details?.intent||'—'}</td><td>{x.details?.schedule?stamp(x.details.schedule):'—'}</td><td>{outcomes[x.outcome]}</td></tr>)}</tbody></table></div>}
+ {error?<p role="alert">{error} <button onClick={reload}>Retry</button></p>:!data?<Loading/>:!data.rows.length?<Empty title="No submissions found"/>:<div className="md-table"><table><thead><tr>{['Submitted',...(owner?['Employee']:[]),'From','Recipients','Subject','Operation','Scheduled for','Provider status'].map(h=><th key={h}>{h}</th>)}</tr></thead><tbody>{data.rows.slice(0,mini?5:25).map(x=><tr key={x.id}><td>{stamp(x.stamp)}</td>{owner&&<td>{x.employee}</td>}<td>{x.details?.from||'—'}</td><td>{x.details?.to||'—'}</td><td>{x.details?.subject||'—'}</td><td>{x.details?.intent||'—'}</td><td>{x.details?.schedule?stamp(x.details.schedule):'—'}</td><td>{outcomes[x.outcome]}</td></tr>)}</tbody></table></div>}
  {!mini&&<><button disabled={!offset} onClick={()=>move(offset-25)}>Previous</button> {offset/25+1} <button disabled={!data?.more} onClick={()=>move(offset+25)}>Next</button></>}</>;
 }
 function Overview({desk:d}:{desk:Desk}){
