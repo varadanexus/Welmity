@@ -12,8 +12,7 @@ import {deferredGrant} from './initial-release';
 import {registerKeys,registerDependencies} from './ems-access';
 
 // This is the writable vocabulary. A route, sidebar item or inventory label is never a grant.
-const protectedIds = new Set(['users.write','roles.write','portal-accounts.read','portal-accounts.write',
- ...['launch','schedule','resume','release','configure'].map(op=>'whatsapp-campaigns.'+op)]);
+const protectedIds = new Set(['users.write','roles.write','portal-accounts.read','portal-accounts.write']);
 export const selfAccess = 'account.view_own_access';
 export const registeredIds = [...new Set([...legacy,'workspace_summary.mail_counts','workspace_summary.ai_config','campaign_ops.view','campaign_ops.pause','campaign_ops.cancel','campaign_ops.reports','staff_sessions.revoke','staff_profile.rename','campaign_ops.draft_metadata',...documentGrants,...reportGrants,...orgGrants,selfAccess,explicitPages,...personalPages.map(pageGrant),...departments.flatMap(d=>d.pages.filter(id=>canRead({display_name:'',role_name:'',is_owner:false,document_read:true,whatsapp_staff_read:true,permissions:[...legacy,...reportGrants,...orgGrants],must_change_password:false},id)&&id!=='amity-leads'&&id!=='amity-live-enquiries').map(id=>pageGrant(d.id+'/'+id)))])];
 export const exceptionIds = ['media.read','seo.read'];
@@ -21,10 +20,12 @@ registeredIds.push(...communicationGrants.filter(k=>!registeredIds.includes(k)))
 registeredIds.push(...Object.values(summaryPages).map(pageGrant));
 registeredIds.push(...Object.keys(operationDescriptions).filter(id=>!registeredIds.includes(id)));
 registeredIds.push(...registerKeys.filter(id=>!registeredIds.includes(id)));
+export const explicitCampaignActions=['launch','schedule','resume','release','configure'].map(op=>'whatsapp-campaigns.'+op);
 export const assignableIds = registeredIds.filter(id=>!protectedIds.has(id)&&!deferredGrant(id));
 export function ordinaryBusinessKey(k:string){
  return assignableIds.includes(k)&&!/^(users\.|roles\.|amity_enterprise\.|page:administration\/(users|roles)\.|page:security)/.test(k)&&
-  !['cases.update','email-accounts.assign','email-accounts.assign_shared','email-accounts.assignments','whatsapp-operations.resume','whatsapp-operations.increase_budget'].includes(k);
+  !['cases.update','email-accounts.assign','email-accounts.assign_shared','email-accounts.assignments','whatsapp-operations.resume','whatsapp-operations.increase_budget',
+    'whatsapp-campaigns.launch','whatsapp-campaigns.schedule','whatsapp-campaigns.resume','whatsapp-campaigns.release','whatsapp-campaigns.configure'].includes(k);
 }
 // Navigation prerequisites are applied to reviewed edits only, never to a live session.
 const actionPages=new Map<string,string>();
@@ -55,6 +56,7 @@ actionPages.set('workspace_summary.mail_counts',pageGrant(summaryPages.email));
 actionPages.set('workspace_summary.ai_config',pageGrant(summaryPages['amity-ai']));
 actionPages.set(selfAccess,pageGrant('account'));
 export function pageDefault(id:string,grants:ReadonlySet<string>){
+ if(id==='page:leads/leads-all.open'&&!grants.has('leads.view_all'))return 'leads.view_all';
  if([...grants].some(k=>actionPages.get(k)===id))return;
  const read=pageReads.get(id);
  if(read?.endsWith('.view_assigned')&&grants.has(read.replace('.view_assigned','.view_all')))return;
@@ -66,19 +68,16 @@ export function roleDependencies(id:string,grants:ReadonlySet<string>){
  const sharedScope=(id==='leads.view_all'||id==='leads.view_assigned')&&[...grants].some(k=>pageReads.get(k)===id||id==='leads.view_all'&&pageReads.get(k)==='leads.view_assigned');
  if(grants.has(explicitPages)&&id==='leads.call'&&!(grants.has('leads.view_all')&&grants.has(pageGrant('leads/leads-all'))))needed.push(pageGrant('leads/leads-mine'));
  if(grants.has(explicitPages)&&page&&!sharedScope&&assignableIds.includes(page))needed.push(page);
- if(grants.has(explicitPages)&&id==='whatsapp-inbox.assigned')needed.push(pageGrant('whatsapp-assigned'));
- if(id.startsWith('whatsapp-inbox.')&&!['whatsapp-inbox.all','whatsapp-inbox.assigned','whatsapp-inbox.assign','whatsapp-inbox.reassign'].includes(id)&&!grants.has('whatsapp-inbox.all'))needed.push('whatsapp-inbox.assigned');
+ if(id.startsWith('whatsapp-inbox.')&&!['whatsapp-inbox.all','whatsapp-inbox.assigned'].includes(id)&&!grants.has('whatsapp-inbox.all'))needed.push('whatsapp-inbox.assigned');
  if(id.startsWith('leads.')&&!['leads.view_all','leads.view_assigned','leads.create'].includes(id)&&!grants.has('leads.view_all'))needed.push('leads.view_assigned');
- if(id==='cases.assign')needed.push('cases.view_all');
- if(id==='leads.bulk_assign'&&!grants.has('leads.reassign'))needed.push('leads.assign');
- if(['cases.update','cases.stage','cases.close','cases.review','cases.history_assignments'].includes(id)&&!grants.has('cases.view_all'))needed.push('cases.view_assigned');
+ if(['cases.assign','cases.update','cases.stage','cases.close','cases.review','cases.history_assignments'].includes(id)&&!grants.has('cases.view_all'))needed.push('cases.view_assigned');
  return [...new Set(needed)];
 }
 export const authorizationCatalog:Catalog={registered:id=>registeredIds.includes(id),protected:id=>protectedIds.has(id),requires:id=>prerequisites(id)};
 export function prerequisites(id:string){
  const register=registerDependencies(id);if(register)return register;
- if(id==='leads.create')return ['leads.view_all','leads.contact'];
  if(id==='amity-knowledge.lookup')return ['amity-knowledge.read'];
+ if(id==='leads.create')return [];
  if(id==='leads.call')return ['leads.contact'];
  const communication=communicationDependencies(id);if(communication.length)return communication;
  if(id.startsWith('staff_duty.'))return ['users.read',...(['staff_duty.create_role','staff_duty.duplicate','staff_duty.impact','staff_duty.edit_role','staff_duty.archive','staff_duty.restore'].includes(id)?['roles.read']:[])];

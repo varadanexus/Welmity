@@ -12,7 +12,7 @@ export const operationDescriptions:Record<string,string>={
  'leads.contact':'Read and search contact fields and original intake for retained leads within scope.',
  'leads.archive':'Archive an eligible lead without changing its contents.',
  'leads.restore':'Restore an eligible archived lead within retention.',
- 'leads.bulk_assign':'Apply assignment permissions to a reviewed selection of authorized leads.',
+ 'leads.bulk_assign':'Bulk assign a reviewed selection of authorized leads.',
  'users.invite':'Create an inactive invitation in an approved subordinate role. No credential or recovery channel is issued.',
  'users.rename':'Change the display name of an eligible subordinate employee only.',
  'users.activate':'Reactivate a suspended employee in an approved role. Cannot activate unprovisioned invitations.',

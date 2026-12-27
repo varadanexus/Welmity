@@ -44,7 +44,6 @@ export function grantDescription(k:string){
  return `${actions[act]??human(act)}: ${name}. Other operation and record checks still apply.`;
 }
 export function selection(value:string[],keys:string[],on:boolean){
- if(on&&keys.includes('cases.assign')&&!value.includes('cases.view_all')&&!keys.includes('cases.view_all'))return value;
  const s=new Set(value),seen=new Set<string>();
  const caseActions=['cases.stage','cases.review','cases.close'];
  // Only migrate a legacy role when its coordination actions are edited.
@@ -54,7 +53,11 @@ export function selection(value:string[],keys:string[],on:boolean){
  function visit(k:string){
   if(seen.has(k)||!assignable.includes(k))return;
   seen.add(k);
-  if(on){s.add(k);roleDependencies(k,s).forEach(visit)}
+  if(on){
+   s.add(k);
+   if(k.startsWith('page:')){const read=pageDefault(k,s);if(read)visit(read)}
+   roleDependencies(k,s).forEach(visit);
+  }
   else {
    const before=new Set(s);s.delete(k);
    for(const x of s)if(roleDependencies(x,s).some(d=>!s.has(d)&&(d===k||!roleDependencies(x,before).includes(d))))visit(x);

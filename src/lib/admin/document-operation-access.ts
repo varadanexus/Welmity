@@ -7,9 +7,9 @@ const lifecycle=new Set(['archive','recycle','restore']);
 export const documentGrants=[documentExplicit,...selectors.values(),...Array.from(lifecycle,op=>'document_ops.'+op)];
 export const documentOperations=documentGrants.filter(k=>k!==documentExplicit).map(k=>k.slice('document_ops.'.length));
 const needs:Record<string,string[]>={
- 'email-send':['email-scope','download'], 'incoming-messages':['incoming-scope'], 'incoming-list':['incoming-messages'],
+ 'email-send':['email-scope'], 'incoming-messages':['incoming-scope'], 'incoming-list':['incoming-messages'],
  'incoming-download':['incoming-list'],'incoming-save':['incoming-list','write-scope'],
- 'version-list':['version-scope'],'version-download':['version-list','download'],'version-upload':['version-list'],'version-activate':['version-list'],
+ 'version-list':['version-scope'],'version-download':['version-list'],'version-upload':['version-list'],'version-activate':['version-list'],
  move:['transfer-scope'],copy:['transfer-scope'],upload:['write-scope'],rename:['write-scope'],
  'subfolder-copy':['subfolder-transfer-list'],'subfolder-move':['subfolder-transfer-list'],
  'subfolder-create':['subfolder-write-list'],'subfolder-upload':['subfolder-write-list'],restore:['lifecycle-list']

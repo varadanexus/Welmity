@@ -1,7 +1,7 @@
 import {adminMaintenanceEnabled,adminMaintenanceResponse} from '../../../lib/admin/maintenance';
 import {effectiveGrants,staffReadMode,staffReadReleased} from '../../../lib/admin/staff-access-db';
 import {resolveAdministrator} from '../../../lib/admin/administrator';
-const released=async(c:PoolClient)=>process.env.WELMITY_WHATSAPP_STAFF_SEND_ENABLED==='true'&&
+const released=async(c:PoolClient)=>
  (await c.query("select to_regprocedure('welmity_admin.staff_delivery_v1()') is not null ready")).rows[0]?.ready===true&&
  (await c.query('select welmity_admin.staff_delivery_v1() ready')).rows[0]?.ready===true;
 
@@ -105,7 +105,7 @@ export async function GET(r:NextRequest){
      let name='',preview='';const m=t.last,p=t.profile;
       if(p&&contacts&&permitsCommunication(staff,'whatsapp-live-contacts.profile'))try{name=openCustomerProfile(p.id,p.cipher,p.fp).displayName}catch{}
      if(m&&m.content_removed_at===null)try{preview=openInboxText(m.direction==='inbound'?m.provider_message_sid:m.dispatch_request_id,m.body_ciphertext,m.key_fingerprint,m.direction).slice(0,100)}catch{}
-      return {...project(t),...(workspace?{reference:contacts&&permitsCommunication(staff,'whatsapp-inbox.search')?t.reference:'',name,preview,phone:contacts&&t.suffix?'•••• '+t.suffix:''}:{})};
+      return {...project(t),...(workspace?{reference:permitsCommunication(staff,'whatsapp-inbox.search')?t.reference:'',name,preview,phone:t.suffix?'•••• '+t.suffix:''}:{})};
     }),hasMore:workspace?!!threads.next:v.items.length>100,...(workspace?{next:threads.next,limited:threads.limited}:{})};
      if(personal){
        const ids=[...new Set([...threads.items.filter(t=>!t.pending_sender).map(t=>t.id),...(id?[id]:[])])];
@@ -114,13 +114,13 @@ export async function GET(r:NextRequest){
       if(id&&!sidebar.items.some(t=>t.id===id)){
        const selected=extra.chats[id];
         if(selected)Object.assign(selectedFields,{windowOpen:selected.windowOpen,verifiedInbound:selected.verifiedInbound});
-       if(selected?.number&&contacts&&permitsCommunication(staff,'whatsapp-inbox.phone'))selectedFields.phone=verifiedNumber(selected.number);
+       if(selected?.number&&permitsCommunication(staff,'whatsapp-inbox.phone'))selectedFields.phone=verifiedNumber(selected.number);
        if(selected&&permitsCommunication(staff,'whatsapp-inbox.read_status'))selectedFields.unread=selected.unread;
       }
       for(const item of sidebar.items){
        const row=extra.chats[item.id];if(!row)continue;
         Object.assign(item,{assigned:row.assigned,windowOpen:row.windowOpen,verifiedInbound:row.verifiedInbound});
-       if(row.number&&contacts&&permitsCommunication(staff,'whatsapp-inbox.phone'))Object.assign(item,{phone:verifiedNumber(row.number)});
+       if(row.number&&permitsCommunication(staff,'whatsapp-inbox.phone'))Object.assign(item,{phone:verifiedNumber(row.number)});
        if(permitsCommunication(staff,'whatsapp-inbox.read_status'))Object.assign(item,{unread:row.unread});
       }
      }
@@ -155,12 +155,12 @@ export async function GET(r:NextRequest){
    });
    if(pending)return out({ok:true,...sidebar,conversation:{...project(v.conversation),phone:'suffix' in v.conversation&&v.conversation.suffix?'•••• '+v.conversation.suffix:''},messages,older:history.next,hasOlder:!!history.next,asOf:v.asOf,reply:false,initiate:false,attach:false,media:false});
    const manage=mode==='role'||mode==='legacy';
-   const send=workspace&&permitsCommunication(staff,'whatsapp-inbox.send');
+   const send=workspace&&(['whatsapp-inbox.reply','whatsapp-inbox.initiate','whatsapp-inbox.forward','whatsapp-inbox.attach'] as const).some(k=>permitsCommunication(staff,k));
    const release=send&&await released(c);
    const readiness=await templateReadiness(c,staff,workspace,id,wide,send,release);
    const env=release?environmentStatus():null;
    const reply=!!env?.provider&&env.gates.freeform&&permitsCommunication(staff,'whatsapp-inbox.reply');
-   const attach=reply&&!!env?.driveConfigured&&env.gates.outboundMedia&&permitsCommunication(staff,'whatsapp-inbox.attach');
+   const attach=!!env?.provider&&env.gates.freeform&&!!env?.driveConfigured&&env.gates.outboundMedia&&permitsCommunication(staff,'whatsapp-inbox.attach');
     return out({ok:true,...(workspace?{...sidebar,reply,...readiness,attach,older:history.next,historyLimited:history.limited,asOf:v.asOf,manage,media:permitsCommunication(staff,'whatsapp-inbox.media')&&attachmentsEnabled()}:{}),conversation:{...project(v.conversation),...(workspace?{...selectedFields,...sidebar.items.find(t=>t.id===id),reference:permitsCommunication(staff,'whatsapp-inbox.search')?v.conversation.reference:''}:{}),revision:v.conversation.revision,assigned:v.conversation.assigned},messages,hasOlder:workspace?!!history.next:v.messages.length>100});
   });
   }catch(e){return e instanceof StalePage?out({error:'Page changed. Return to the latest entries.'},409):out({error:'Assigned inbox unavailable.'},503)}
@@ -204,7 +204,7 @@ async function templateReadiness(c:PoolClient,actor:EmployeeActor,workspace:bool
  const env=environmentStatus();
  const initiate=send&&release&&!!env.provider&&env.gates.template&&permitsCommunication(actor,'whatsapp-inbox.initiate');
  const reasons:string[]=[];
- if(!send)reasons.push('WhatsApp Send permission is not granted.');
+ if(!send)reasons.push('No outbound action granted.');
  else if(!release)reasons.push('Staff template dispatch release is disabled.');
  if(!env.provider)reasons.push('WhatsApp provider configuration is unavailable.');
  if(!env.gates.template)reasons.push('WhatsApp outbound deployment configuration is disabled.');
@@ -220,7 +220,7 @@ async function templateReadiness(c:PoolClient,actor:EmployeeActor,workspace:bool
     (select count(*)::int from welmity_admin.whatsapp_live_dispatch d where d.message_type='freeform' and d.dispatch_day>=b.month_start and d.dispatch_day<(b.month_start+interval '1 month')::date) freeform_used
    from welmity_admin.whatsapp_live_conversations c join welmity_admin.whatsapp_live_recipients r on r.id=c.recipient_id
    cross join welmity_admin.whatsapp_live_release_control l left join welmity_admin.whatsapp_live_monthly_budgets b on b.month_start=date_trunc('month',now() at time zone 'Asia/Kolkata')::date
-   where c.id=$1 and l.singleton and ($2 or c.assigned_to=$3)`,[conversationId,wide,actor.id])).rows[0];
+   where c.id=$1 and l.singleton and case when $2::boolean or c.assigned_to=$3 then true else welmity_admin.wa_my_member(c.id) end`,[conversationId,wide,actor.id])).rows[0];
   // Scoped history already established visibility. Owner-only table policies can
   // hide this advisory result; only the scoped review RPC can authorize sending.
   if(row){
@@ -320,7 +320,7 @@ export async function POST(r:NextRequest){
   if(forwarding&&(!uuid(b.source)||!uuid(b.message)||b.source===b.id||b.text!==undefined))return out({error:'Choose a different conversation and a retained message.'},400);
   if(b.query!==undefined&&(typeof b.query!=='string'||b.query.length>120)||b.offset!==undefined&&(!Number.isSafeInteger(b.offset)||b.offset<0||b.offset>1000000))return out({error:'Invalid search.'},400);
   if(key==='whatsapp-inbox.send'||key==='whatsapp-inbox.search'||key==='whatsapp-inbox.phone'||key==='whatsapp-live-contacts.phone')return out({error:'Choose an applicable operation.'},400);
-  const outbound=forwarding||template||key==='whatsapp-inbox.reply'||key==='whatsapp-inbox.attach'||key==='whatsapp-live-contacts.start';
+  const outbound=forwarding||template||key==='whatsapp-inbox.reply'||key==='whatsapp-inbox.attach';
   let who='',profiles=false,phones=false,startAllowed=false;
   async function directoryNumbers(c:PoolClient,rows:{id:string;revision:number}[],archived:boolean){
    const numbers=new Map<string,string>();
@@ -334,15 +334,15 @@ export async function POST(r:NextRequest){
    if(!a||who&&who!==a.id)throw new PickerBlocked('Sign in again to access messaging.');
    who=a.id;await c.query("select set_config('welmity.register_session',$1,true),set_config('welmity.whatsapp_actor',$2,true)",[sha(token!),who]);
    await resolveAdministrator(c,a);
-   if(key==='whatsapp-live-contacts.convert'&&!permitsCommunication(a,'whatsapp-inbox.unsaved'))throw Error();
-   if(!permitsCommunication(a,key))throw new PickerBlocked('Template initiation and send permissions are required.');
+   
+   if(!permitsCommunication(a,key))throw new PickerBlocked('Action not permitted.');
    if((inbox||key==='whatsapp-live-contacts.convert')&&!(wide?permitsCommunication(a,'whatsapp-inbox.all'):assignedInboxAccess(a)))throw new PickerBlocked('The requested inbox scope is not authorized.');
    profiles=permitsCommunication(a,'whatsapp-live-contacts.profile');
    phones=permitsCommunication(a,'whatsapp-live-contacts.phone');
-   startAllowed=permitsCommunication(a,'whatsapp-live-contacts.start')&&permitsCommunication(a,'whatsapp-live-contacts.view')&&permitsCommunication(a,'whatsapp-inbox.all')&&permitsCommunication(a,'whatsapp-inbox.initiate')&&permitsCommunication(a,'whatsapp-inbox.send');
+   startAllowed=permitsCommunication(a,'whatsapp-live-contacts.start');
    if(key==='whatsapp-live-contacts.start'&&!startAllowed)throw Error();
    if((inbox||key.startsWith('whatsapp-live-contacts.'))&&!await staffReadReleased(c))throw new PickerBlocked('Staff read access is not released.');
-   if(outbound&&(!await released(c)||!permitsCommunication(a,'whatsapp-inbox.send')))throw new PickerBlocked('Staff sending is not released or authorized.');
+   if(outbound&&!await released(c))throw new PickerBlocked('Staff sending is not released or authorized.');
   }
   if(key==='whatsapp-live-templates.view')return await readCatalogue(token,null,false);
   if(template&&b.phase==='options'){
@@ -415,7 +415,7 @@ export async function POST(r:NextRequest){
     const more=rows.length>examined;
     const next=more?(seek?{offset:0,after:page[examined-1].id}:{offset:b.offset+examined}):undefined;
     const env=environmentStatus();
-    const start=startAllowed&&!!env.provider&&env.gates.template&&await released(c)&&(await c.query("select to_regprocedure('welmity_admin.contact_start_v1(uuid,integer)') is not null ready")).rows[0].ready===true;
+    const start=startAllowed&&!!env.provider&&env.gates.template&&(await c.query("select to_regprocedure('welmity_admin.contact_start_v1(uuid,integer)') is not null ready")).rows[0].ready===true;
     return {items,more,next,examined,manage,start,metrics:{total:items.length,active:items.filter(x=>!x.archived).length,granted:items.filter(x=>x.consent==='granted').length}};
    }));
   }
@@ -464,7 +464,7 @@ export async function POST(r:NextRequest){
    return out(await daily({cipher:v.ciphertext,fp:v.keyFingerprint,profileRevision:b.profileRevision}));
   }
   if(key==='whatsapp-live-templates.author'||key==='whatsapp-live-templates.submit'){
-   if(key==='whatsapp-live-templates.author'&&b.action==='list')return out((await daily()).filter((d:{form:unknown})=>fixedUtility(d.form)));
+   if(b.action==='list')return out((await daily()).filter((d:{form:unknown})=>fixedUtility(d.form)));
    if(key==='whatsapp-live-templates.author'?b.action!=='save'||!fixedUtility(b.form):b.action!=='submit'||b.confirm!==true)throw Error();
    const saved=await changeDraft(async c=>{await access(c);return who;},b,true);
    if(b.action==='submit')return out({ok:true});
@@ -481,7 +481,7 @@ export async function POST(r:NextRequest){
    return out(await daily());
   }
   const media=key==='whatsapp-inbox.attach';
-  const mediaGate=()=>{const e=environmentStatus();if(!e.provider||!e.driveConfigured||!e.gates.outboundMedia||process.env.WELMITY_WHATSAPP_STAFF_SEND_ENABLED!=='true')throw Error();};
+  const mediaGate=()=>{const e=environmentStatus();if(!e.provider||!e.driveConfigured||!e.gates.outboundMedia)throw Error();};
   if(upload){
    if(!media||!r.body||r.headers.has('content-encoding')||!uuid(b.id))throw Error();
    mediaGate();await transaction(access);
@@ -520,7 +520,7 @@ export async function POST(r:NextRequest){
   const secret=randomBytes(32).toString('hex'),settlement=createHash('sha256').update(secret).digest('hex');
   const proof=newDispatchCorrelation();correlatedStatusUrl(request,proof.value);
   const prepare=async(c:PoolClient,phase:'review'|'reserve'|'handoff',sealed?:{ciphertext:string;fingerprint:string})=>{
-   await access(c);const env=environmentStatus();if(process.env.WELMITY_WHATSAPP_STAFF_SEND_ENABLED!=='true'||!env.provider||!env.gates[template?'template':'freeform'])throw Error();
+   await access(c);const env=environmentStatus();if(!env.provider||!env.gates[template?'template':'freeform'])throw Error();
    if(media)mediaGate();
    const source:Stored|undefined=forwarding?(await c.query('select welmity_admin.forward_source_v1($1,$2,$3,$4) v',[wide,b.source,b.message,b.id])).rows[0].v:undefined;
    if(forwarding&&!source)throw Error();

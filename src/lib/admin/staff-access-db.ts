@@ -14,22 +14,19 @@ export async function staffReadMode(c:PoolClient){
 export async function staffReadReleased(c:PoolClient){return (await staffReadMode(c))!==null}
 type Fail=(status:number,message:string)=>never;
 // Used in both session authorization and the owner's profile preview. No materialized grants.
-export const effectiveGrants=`CASE WHEN u.qa_account OR r.is_owner THEN r.permissions ELSE ARRAY(
- SELECT DISTINCT p FROM (SELECT unnest(r.permissions) original_key UNION ALL SELECT t.permission FROM welmity_admin.staff_permission_terms t WHERE t.user_id=u.id AND t.effect='grant' AND t.starts_at<=statement_timestamp() AND t.ends_at>statement_timestamp()) candidates
- CROSS JOIN LATERAL unnest(CASE WHEN original_key='cases.update' AND EXISTS(
-  SELECT FROM welmity_admin.staff_permission_terms t WHERE t.user_id=u.id AND t.effect='deny' AND t.starts_at<=statement_timestamp() AND (t.ends_at IS NULL OR t.ends_at>statement_timestamp())
-  AND t.permission IN ('cases.stage','cases.review','cases.close')) THEN ARRAY['cases.stage','cases.review','cases.close'] ELSE ARRAY[original_key] END) AS expanded(p)
- WHERE p IN ('pages.explicit','document_ops.explicit') OR p LIKE '%.selected' OR NOT EXISTS(SELECT FROM welmity_admin.staff_permission_terms t WHERE t.user_id=u.id AND t.effect='deny' AND t.starts_at<=statement_timestamp() AND (t.ends_at IS NULL OR t.ends_at>statement_timestamp()) AND (p=t.permission OR p=replace(t.permission,'.read','.write') OR (p IN ('cases.stage','cases.review','cases.close') AND t.permission='cases.update'))) ORDER BY p) END`;
+export const effectiveGrants=`CASE WHEN u.qa_account OR r.is_owner THEN r.permissions
+ ELSE welmity_admin.employee_rights_v1(u.id,r.permissions) END`;
 export async function staffProfile(c:PoolClient,id:string){
  const row=(await c.query(`select ${effectiveGrants} permissions,r.permissions AS role_grants,(select max(a.created_at) from welmity_admin.audit a where a.module='users' and a.action='login' and a.actor_id=u.id and a.target=u.id::text) AS last_password_login,r.is_owner,exists(select from welmity_admin.admin_mfa_active f where f.user_id=u.id) mfa from welmity_admin.users u join welmity_admin.roles r on r.id=u.role_id where u.id=$1 and not u.qa_account`,[id])).rows[0];if(!row)return null;
  const history=(await c.query(`select a.action,a.access_change,a.created_at,coalesce(u.display_name,'System') actor from welmity_admin.audit a left join welmity_admin.users u on u.id=a.actor_id where a.module='users' and a.target=$1 order by a.created_at desc limit 50`,[id])).rows;
- const terms=(await c.query('select permission,effect,starts_at,ends_at from welmity_admin.staff_permission_terms where user_id=$1 order by permission',[id])).rows;
+ const terms=(await c.query('select permission,effect,starts_at,ends_at from welmity_admin.staff_permission_terms where user_id=$1 and isfinite(ends_at) order by permission',[id])).rows;
  return {...row,history,terms};
 }
 export async function changeTerm(c:PoolClient,actor:string,id:string,b:Record<string,unknown>,fail:Fail){
  if(actor===id||!exceptionKeys.includes(String(b.permission)))fail(403,'Unsupported access change.');
  if(!(await c.query('select u.id from welmity_admin.users u join welmity_admin.roles r on r.id=u.role_id where u.id=$1 and not r.is_owner and not u.qa_account and u.active for update of u',[id])).rowCount)fail(403,'Select active, non-protected staff.');
  const previous=(await c.query('select permission,effect,starts_at,ends_at from welmity_admin.staff_permission_terms where user_id=$1 and permission=$2',[id,b.permission])).rows[0]??null;
+ if(previous&& !Number.isFinite(new Date(previous.ends_at).getTime()))fail(409,'Use Employee access for permanent grants.');
  const expected=b.expected as Record<string,unknown>|null|undefined;
  if(expected===undefined || (previous===null ? expected!==null : !expected || expected.permission!==previous.permission || expected.effect!==previous.effect || Date.parse(String(expected.starts_at))!==new Date(previous.starts_at).getTime() || Date.parse(String(expected.ends_at))!==new Date(previous.ends_at).getTime()))fail(409,'The exception changed. Reopen this profile and review the current term.');
  if(b.effect==='remove'&&!previous)fail(409,'There is no term to revoke.');

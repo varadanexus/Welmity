@@ -35,7 +35,7 @@ function AssignmentManager({users,writable,shared,manage,change}:{users:Assignme
     {options.length?<><div className="wem-toolbar"><label>Find eligible mailbox<input type="search" value={filter} onChange={e=>{find(e.target.value);select('')}}/></label><label>Assignment<select required value={choice?.id??''} onChange={e=>select(e.target.value)}><option value="">Choose mailbox</option>{options.filter(x=>x.address.toLowerCase().includes(filter.trim().toLowerCase())).map(x=><option key={x.id} value={x.id}>{x.address} · {x.id===user.mailbox?'Primary':'Shared'}</option>)}</select></label></div>
      {choice&&<div key={choice.id} className="wem-actions">{(['read','send'] as const).map(k=><label key={k}><input type="checkbox" name={k} disabled={!choice[k]} defaultChecked={choice.id===user.selected&&choice[k]&&user[k]}/>{k==='read'?'Read':'Send'}</label>)}<label>Expires (IST)<input type="datetime-local" name="expiresAt" defaultValue={istInput(user.expiresAt)}/></label><button className="wa-primary">{user.selected?'Save changes':'Assign mailbox'}</button></div>}</>:<p>No eligible mailbox. Check account eligibility and approved shared pairs.</p>}
    </form>}
-   {manage&&<MailScopes employee={user.id}/>}
+   {manage&&<MailScopes employee={user.id} corporate/>}
   </section>}
   <h3>Direct assignments · {rows.length}</h3>
   {rows.length?<div className="wem-scroll"><table><thead><tr>{['Employee','Mailbox','Type','Read','Send','Assignment status','Expires (IST)','Actions'].map(h=><th key={h}>{h}</th>)}</tr></thead><tbody>{rows.map(u=>{
@@ -54,8 +54,8 @@ function adaptDesk(v:DeskData,mode:string,offset:number):MailData{
  const rows=v.rows??[];
  return {mailbox:v.mailbox,counts:null,available:true,total:rows.length,accounts:v.account?[v.account]:[],rows:rows.slice(offset,offset+50).map(r=>({...r,kind:'draft',mailbox_id:v.mailbox,state:mode==='drafts'?'draft':'archived',starred:false,planned_at:null,updated_at:''}))};
 }
-type MailChoice={id:string;name:string;approved:boolean|null;version:string|null;pair:string|null;read:boolean|null;send:boolean|null};
-function MailScopes({employee}:{employee?:string}){
+type MailChoice={id:string;name:string;approved:boolean|null;version:string|null;pair:string|null;read:boolean|null;send:boolean|null;assigned:boolean};
+export function MailScopes({employee,corporate=false}:{employee?:string;corporate?:boolean}){
  const [query,search]=useState(''),[items,set]=useState<MailChoice[]>([]),[scope,load]=useState<{version:string;can_read:boolean;can_send:boolean;selected:string|null;expires_at:string|null}|null>(null),[error,warn]=useState(''),[busy,lock]=useState(true);
  useEffect(()=>{const ac=new AbortController();lock(true);
   void post({action:'email-desk',op:'choices',employee},ac.signal).then(v=>{if(!ac.signal.aborted){set(v.items);load(v.workspace)}}).catch(()=>{if(!ac.signal.aborted)warn('Mailbox scope unavailable. Refresh to retry.')}).finally(()=>{if(!ac.signal.aborted)lock(false)});return()=>ac.abort();
@@ -66,13 +66,17 @@ function MailScopes({employee}:{employee?:string}){
   if(busy||!confirm(op==='business'?'Change corporate eligibility for all employees? Removing approval revokes all shared relationships.':op==='pair'?`Replace this shared pair (${expiresAt?date(expiresAt):'no expiry'})? This clears the direct assignment for this pair. Reassign after reload.`:'Apply mailbox scope and reload? Save unfinished work first.'))return;
   lock(true);warn('');try{const v=await post({action:'email-desk',op,employee,version,read,send,mailbox,expiresAt,confirm:true});if(!v.ok)throw Error('Scope unavailable');window.location.reload()}catch(e){warn(e instanceof Error?e.message:'Scope unavailable');lock(false)}
  }
- const rights=(label:string,op:string,version:string|null,rd:boolean,snd:boolean,id?:string)=><form className="wem-actions" onSubmit={e=>{e.preventDefault();const f=new FormData(e.currentTarget);void save(op,version,f.has('read'),f.has('send'),id,String(f.get('until')??''))}}><strong>{label}</strong><label><input type="checkbox" name="read" defaultChecked={rd}/>Read</label><label><input type="checkbox" name="send" defaultChecked={snd}/>Send</label><label>Expires (IST)<input type="datetime-local" name="until" defaultValue={op==='workspace'?istInput(scope?.expires_at??null):''}/></label><button>Save ceiling</button></form>;
+
  if(!employee&&!items.length&&!error)return null;
- return <details className="wem-scopes"><summary>{employee?'Business approvals & workspace access':'Switch approved business mailbox'}</summary><fieldset disabled={busy}>{error&&<p role="alert">{error}</p>}{busy&&<p role="status">Updating mailbox access…</p>}
-  {employee&&!busy&&!error&&<div>{rights('Full workspace · approved accounts only','workspace',scope?.version??null,!!scope?.can_read,!!scope?.can_send)}<p>Clear both workspace rights for assigned-only access. Approve a shared pair before assigning it. Saving a pair replaces its expiry; blank means no expiry.</p></div>}
+ return <details className="wem-scopes"><summary>{employee?'Business account approvals':'Switch approved business mailbox'}</summary><fieldset disabled={busy}>{error&&<p role="alert">{error}</p>}{busy&&<p role="status">Updating mailbox access…</p>}
+  {employee&&!corporate&&!busy&&!error&&<label>Email scope <select value={scope?.can_read&&scope.can_send?'all':scope?.can_read||scope?.can_send?'limited':'assigned'} onChange={e=>{const all=e.target.value==='all';void save('workspace',scope?.version??null,all,all)}}>
+   <option value="assigned">Assigned only</option><option value="all">Entire inbox · approved business accounts</option>
+   <option disabled value="limited">Existing limited workspace</option></select></label>}
   {items.length>0&&<input type="search" aria-label="Find business mailbox" placeholder="Find business mailbox" value={query} onChange={e=>search(e.target.value)}/>}
   {!busy&&!error&&!items.length&&<p>No eligible business mailboxes.</p>}
-  {items.filter(x=>x.name.toLowerCase().includes(query.toLowerCase())).map(x=><div key={x.id}>{employee?<><button type="button" onClick={()=>save('business',x.version,!x.approved,false,x.id)}>{x.approved?'Remove corporate approval':'Approve corporate account'} · {x.name}</button>{x.approved&&rights('Shared pair','pair',x.pair,!!x.read,!!x.send,x.id)}</>:scope&&<button type="button" disabled={scope.selected===x.id} onClick={()=>save('choose',scope.version,false,false,x.id)}>{x.name}</button>}</div>)}</fieldset></details>;
+  {items.filter(x=>x.name.toLowerCase().includes(query.toLowerCase())).map(x=><div key={x.id}>{employee?<>{corporate?<button type="button" onClick={()=>save('business',x.version,!x.approved,false,x.id)}>{x.approved?'Remove corporate approval':'Approve corporate account'} · {x.name}</button>:<span>{x.name}</span>}
+   {!corporate&&x.approved&&<button type="button" onClick={()=>save('assignBox',x.pair,!x.assigned,!x.assigned,x.id)}>{x.assigned?'Revoke assignment':'Assign mailbox'}</button>}
+   </>:scope&&<button type="button" disabled={scope.selected===x.id} onClick={()=>save('choose',scope.version,false,false,x.id)}>{x.name}</button>}</div>)}</fieldset></details>;
 }
 function Assignments({staff}:{staff?:CommandActor}){
  const [users,list]=useState<Assignment[]>([]),[error,warn]=useState(''),[busy,lock]=useState(false),[reload,refresh]=useState(0);

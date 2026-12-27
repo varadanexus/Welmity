@@ -25,6 +25,7 @@ import PasswordForm from '../../components/password-form';
 import {register as orgRegister} from '../../lib/admin/organization';
 import StaffRegister from './staff-register-authoritative';
 import PermissionMatrix from './permission-matrix';
+import EmployeeAccess from './employee-access';
 import TestPortalWorkspace from './test-portal-workspace';
 import OperationsWorkspace from './operations-workspace';
 import {isOperationsModule} from '../../lib/admin/operations-fields';
@@ -148,7 +149,7 @@ function RoleAudit(){
  return <details className="wa-panel"><summary>Role history</summary><label>Role <select value={id} onChange={e=>{history([]);pick(e.target.value)}}><option value="">Choose a role</option>{roles.map(r=><option key={r.id} value={r.id}>{r.name}</option>)}</select></label>{events.map((v,i)=><p key={i}>{v}</p>)}{id&&!events.length&&<p>No recorded changes.</p>}</details>;
 }
 type ReviewedRole={id:string;name:string;permissions:string[];approved:boolean;archived:boolean;assigned_count:number;occupied:boolean;manageable:boolean;role_reads:boolean;catalog_defaults:boolean;limits?:{display_name:string;permission:string}[]};
-function RoleEditor({owner}:{owner:boolean}){
+function RoleEditor({owner,manage}:{owner:boolean;manage:boolean}){
  const [review,setReview]=useState<{version:string;ops:string[];allowed:string[];roles:ReviewedRole[];cutover:boolean}>();
  const [id,pick]=useState(''),[name,setName]=useState(''),[permissions,setPermissions]=useState<string[]>([]);
  const [error,setError]=useState(''),[busy,setBusy]=useState(false),[reload,retry]=useState(0),[message,notify]=useState('');
@@ -205,7 +206,9 @@ function RoleEditor({owner}:{owner:boolean}){
  }
  const actionButton=(action:string,label:string)=>review?.ops.includes(action)?<button type="button" disabled={busy||dirty} onClick={()=>void submit(action,label)}>{label}</button>:null;
  return <main className="wr-roles">
-  <header><div><small>Administration</small><h1>Roles &amp; Permissions</h1></div>{review?.ops.includes('create')&&<button className="wr-primary" disabled={busy} onClick={()=>switchRole()}>＋ Create role</button>}</header>
+  <header><div><small>Administration</small><h1>Access management</h1></div>{review?.ops.includes('create')&&<button type="button" disabled={busy} onClick={()=>switchRole()}>＋ Create role</button>}</header>
+  {manage&&<EmployeeAccess request={request}/>}
+  <h2>Role presets</h2>
   {message&&<p role="status">{message}</p>}
   {error&&<p className="wa-error" role="alert">{error} <button disabled={busy} onClick={()=>{if(!dirty||confirm('Discard this draft and reload?'))refresh()}}>Reload roles</button></p>}
   {!review&&!error&&<p role="status">Loading reviewed roles…</p>}
@@ -216,8 +219,8 @@ function RoleEditor({owner}:{owner:boolean}){
     {owner&&<small>Appoint or remove an Administrator in Users → Actions. Copying a role never copies authority.</small>}
     {role?.limits?.filter(l=>permissions.includes(l.permission)).map((l,i)=><p key={i} role="alert">{l.display_name} · {permissionName(l.permission)} remains restricted during the individual exception. Review in Users → Profile.</p>)}
     <PermissionMatrix key={id} owner={owner} value={permissions} onChange={setPermissions} disabled={busy||!writable} roleId={id} baseline={role?.permissions} assigned={role?.assigned_count} allowed={writable?review.allowed:undefined}/>
-    {writable&&eligibleReads&&!reads.some(k=>additions.includes(k))&&<label><input type="checkbox" disabled={busy} checked={useReads} onChange={e=>chooseReads(e.target.checked)}/> Enable existing WhatsApp access for this role</label>}
-    {writable&&eligibleCatalogs&&catalogs.some(m=>role?.permissions.includes(m+'.read'))&&<p><label><input type="checkbox" disabled={busy} checked={useCatalog} onChange={e=>chooseCatalog(e.target.checked)}/> Allow all records without individual limits for {catalogs.map(pretty).join(', ')}</label></p>}
+
+
     {reviewing&&<Modal title={'Review access · '+name} close={()=>showReview(false)}><p>{role?.assigned_count??0} assigned employees. Saving enables:</p><ul>{changes.map((v,i)=><li key={i}>{v}</li>)}</ul><div className="wr-bar"><button type="button" onClick={()=>showReview(false)}>Back</button><button type="button" className="wr-primary" onClick={()=>void submit(op,'Save changes',true)}>Confirm and save</button></div></Modal>}
     {writable&&<footer><span>{dirty?'Unsaved changes':canSave?'Review existing access':'No changes'} · {permissions.length} permissions</span><button disabled={busy||!dirty&&!useCatalog&&!useReads} onClick={()=>reset(role)}>Discard changes</button><button className="wr-primary" disabled={busy||!canSave} onClick={()=>void submit(op,'Save changes')}>{busy?'Saving…':'Save Changes'}</button></footer>}
    </section>}</>}
@@ -298,7 +301,7 @@ export default function AdminConsole({workspaceId="command",initialPage="",passw
  // Key only the content by route and authorization, never the console/shell. Old private rows and drafts are never shown on a different register.
  const contentKey=JSON.stringify([actor.leadScope,actor.emsRevision,actor.id,actor.is_owner,actor.document_read,actor.whatsapp_staff_read,[...actor.permissions].sort(),workspaceId,module]);
  if((view==='chart'||orgRegister(view))&&workspaceId==='administration'&&canRead(actor,module)&&!actor.qa_account)return <CommandShell actor={actor} workspace={workspaceId} page={module} onLogout={logout} onPassword={()=>setChangePassword(true)}><OrganizationWorkspace actor={actor} key={contentKey} initialView={view}/></CommandShell>;
-  if(module==='roles'&&workspaceId==='administration')return <CommandShell actor={actor} workspace={workspaceId} page={module} onLogout={logout} onPassword={()=>setChangePassword(true)}><RoleEditor key={contentKey} owner={actor.is_owner}/></CommandShell>;
+  if(module==='roles'&&workspaceId==='administration')return <CommandShell actor={actor} workspace={workspaceId} page={module} onLogout={logout} onPassword={()=>setChangePassword(true)}><RoleEditor key={contentKey} owner={actor.is_owner} manage={actor.is_owner||actor.permissions.includes('roles.edit')}/></CommandShell>;
   if(orgPage)return <CommandShell actor={actor} workspace={workspaceId} page="org" onLogout={logout} onPassword={()=>setChangePassword(true)}><OrganizationWorkspace actor={actor} key={contentKey}/></CommandShell>;
   if(!module&&!actor.qa_account&&!actor.must_change_password&&(workspaceId==='email'||workspaceId==='amity-ai')&&allowsSummaryPage(actor,summaryPages[workspaceId])&&(actor.is_owner||(workspaceId==='email'?actor.permissions.includes('workspace_summary.mail_counts'):actor.permissions.some(k=>k==='workspace_summary.ai_config'||k==='amity_enterprise.pause'))))return <CommandShell actor={actor} workspace={workspaceId} onLogout={logout} onPassword={()=>setChangePassword(true)}>{notice&&<p role="alert" className="wa-error">{notice}</p>}{workspaceId==='email'?<EmailWorkspace key={contentKey} page="" staff={actor.is_owner?undefined:actor}/>:<AmityCommand key={contentKey} page="" owner={actor.is_owner} permissions={actor.permissions}/>}</CommandShell>;
   if(workspaceId==='administration'&&!module)return <CommandShell actor={actor} workspace={workspaceId} onLogout={logout} onPassword={()=>setChangePassword(true)}>{notice&&<p role="alert" className="wa-error">{notice}</p>}<AdministrationOverview key={contentKey} actor={actor}/>{actor.is_owner&&!actor.qa_account&&!actor.must_change_password&&<OperationalPolicy key={actor.id} area="staff" owner permissions={actor.permissions}/>}</CommandShell>;

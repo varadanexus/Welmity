@@ -12,7 +12,7 @@ export default function CampaignReport({target}:{target:Source}){
  const [tab,choose]=useState(can('analytics')?'Analytics':'Recipients'),[query,search]=useState(''),[status,filter]=useState(''),[page,go]=useState(0);
  const [busy,lock]=useState(false),[error,warn]=useState('');
  const criteria={group:false,target,query,status};
- const {data,state,reload}=useData<Report>({...criteria,op:'report',page},true);
+ const {data,state,reload}=useData<Report>(['reports','delivery','analytics'].some(can)?{...criteria,op:'report',page}:null,true);
  async function download(){
   if(busy||!confirm('Export all matching recipient references and outcomes? This action is logged.'))return;
   lock(true);warn('');
@@ -23,8 +23,8 @@ export default function CampaignReport({target}:{target:Source}){
   }catch(e){warn((e as Error).message)}finally{lock(false)}
  }
  const totals=data&&<p>{Object.entries(data.counts).map(([k,v])=>`${k}: ${v}`).join(' · ')}</p>;
- if(!can('analytics')&&!can('delivery'))return <section>{state}{totals}</section>;
- return <section>{!can('analytics')&&totals}<nav className="wlt-tabs" aria-label="Run details">{['Analytics','Recipients','History'].filter(t=>can(t==='Analytics'?'analytics':'delivery')).map(t=><button key={t} aria-pressed={tab===t} onClick={()=>choose(t)}>{t}</button>)}</nav>
+ if(!can('analytics')&&!can('delivery'))return <section>{state}{totals}{can('export')&&<button disabled={busy} onClick={download}>Export matching CSV</button>}{error&&<p role="alert">{error}</p>}</section>;
+ return <section>{can('export')&&!can('delivery')&&<button disabled={busy} onClick={download}>Export matching CSV</button>}{!can('analytics')&&totals}<nav className="wlt-tabs" aria-label="Run details">{['Analytics','Recipients','History'].filter(t=>can(t==='Analytics'?'analytics':'delivery')).map(t=><button key={t} aria-pressed={tab===t} onClick={()=>choose(t)}>{t}</button>)}</nav>
  {tab==='Recipients'&&<><label>Reference or reason<input type="search" value={query} maxLength={100} onChange={e=>{search(e.target.value);go(0)}}/></label>
  <Select label="Outcome" value={status} options={Array.from(new Set([...Object.keys(data?.counts??{}),...status?[status]:[]]))} change={v=>{filter(v);go(0)}}/></>}
  {state}{error&&<p role="alert">{error}</p>}

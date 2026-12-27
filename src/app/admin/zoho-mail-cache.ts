@@ -1,7 +1,7 @@
 // Client memory only. No cookies, browser database, storage API, or message contents on disk.
 export type MailFolder='inbox'|'sent';
 export type MailFilter='all'|'read'|'unread';
-export type MailMessage={id:string;subject:string;sender?:string;from:string;to:string;summary:string;date:string|null;threadId:string|null;attachment:boolean};
+export type MailMessage={id:string;replyProof?:string;subject:string;sender?:string;from:string;to:string;summary:string;date:string|null;threadId:string|null;attachment:boolean};
 export type MailQuery={mailboxId:string;folder:MailFolder;start:number;filter:MailFilter;threadId:string|null};
 export type MailContent={body:string;html:string|null;inlineImages:Record<string,string>;truncated:boolean};
 export type MailList={rows:MailMessage[];hasMore:boolean;checkedAt:number};

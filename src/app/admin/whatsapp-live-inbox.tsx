@@ -384,8 +384,8 @@ function Inbox({staff,assignedOnly}:{staff?:CommandActor|true;assignedOnly:boole
 
  const thread=scope?.conversation?.id===selected?scope.conversation:undefined;
  const card=(t:ScopedThread):Conversation=>({id:t.id,status:t.status,category:t.category,activity:t.updatedAt,name:t.name||`${t.category} · ${t.id.slice(0,8).toUpperCase()}`,phone:t.phone??'',preview:t.preview||(!historyPage&&thread?.id===t.id?scope?.messages.at(-1)?.text?.slice(0,100)??'':''),reference:'',revision:t.revision??0,assigned_to:null,last_read_at:null,unread_count:0,recipient_id:null,tags:'',identifier:'',mime:null,unknown_id:null,unknown_revision:0,unknown_state:null,provider:'',phone_suffix:'',consent_state:'granted',archived:false,last_inbound_at:null,last_verified_inbound_at:null,service_window_open:false,daily_used:0,unresolved_dispatch:false});
- const staffStart=!!actor&&wide&&permitsCommunication(actor,'whatsapp-live-contacts.start')&&permitsCommunication(actor,'whatsapp-live-contacts.view')&&permitsCommunication(actor,'whatsapp-inbox.initiate')&&permitsCommunication(actor,'whatsapp-inbox.send');
- const staffCompose=!!actor&&permitsCommunication(actor,'whatsapp-inbox.send')&&(permitsCommunication(actor,'whatsapp-inbox.initiate')||permitsCommunication(actor,'whatsapp-inbox.reply'));
+ const staffStart=!!actor&&permitsCommunication(actor,'whatsapp-live-contacts.start');
+ const staffCompose=!!actor&&(['whatsapp-inbox.initiate','whatsapp-inbox.reply','whatsapp-inbox.attach'] as const).some(k=>permitsCommunication(actor,k));
  const advancedAllowed=!staff||!!actor&&permitsCommunication(actor,'whatsapp-inbox.search');
   const cards=staff?scope?.items.map(t=>({...card(t),...(t.pendingSender?{name:t.phone||'Unsaved contact',unknown_id:t.id,unknown_state:'pending',consent_state:'not_recorded'}:{}),service_window_open:t.windowOpen===true,last_verified_inbound_at:t.verifiedInbound??null,unread_count:t.unread??0,reference:advancedAllowed?t.reference??'':''})):data?.conversations;
  const current=thread?{...card(thread),...(thread.pendingSender?{name:thread.phone||'Unsaved contact',unknown_id:thread.id,unknown_state:'pending',consent_state:'not_recorded'}:{}),service_window_open:thread.windowOpen===true,last_verified_inbound_at:thread.verifiedInbound??null,unread_count:thread.unread??0,reference:advancedAllowed?thread.reference??'':''}:data?.conversationId===selected?data.conversations.find(c=>c.id===selected):undefined;
@@ -578,7 +578,7 @@ function Inbox({staff,assignedOnly}:{staff?:CommandActor|true;assignedOnly:boole
   const scopedReady=!!actor&&!!thread&&!loading&&!error&&!managing&&!profileActive&&!historyPage;
   const canInitiate=staff?scopedReady&&scope?.initiate===true:canDispatch;
  const browseTemplates=staff?!!actor&&!!thread&&scopedReady&&(permitsCommunication(actor,'whatsapp-live-templates.view')||permitsCommunication(actor,'whatsapp-inbox.initiate')):canInitiate;
-  const canFreeform=staff?scopedReady&&windowOpen&&scope?.reply===true:canDispatch&&!freeformReasons.length;
+  const canFreeform=staff?scopedReady&&windowOpen&&(scope?.reply===true||scope?.attach===true):canDispatch&&!freeformReasons.length;
   const currentReceipt=receipt.current?.conversationId===selected?receipt.current:null;
   const confirmation=currentReceipt?correlatedReceiptNotice(currentReceipt,data?.dispatchReceipt):null;
 
@@ -659,7 +659,7 @@ function Inbox({staff,assignedOnly}:{staff?:CommandActor|true;assignedOnly:boole
   setPendingMedia({file,id:crypto.randomUUID(),conversationId:current.id});setSendNotice('');
  }
 
- const allowForward=!!actor&&permitsCommunication(actor,'whatsapp-inbox.forward')&&scope?.reply===true&&!error&&!uncertain&&!sending&&!loading;
+ const allowForward=!!actor&&permitsCommunication(actor,'whatsapp-inbox.forward')&&!error&&!uncertain&&!sending&&!loading;
  async function forwardScoped(to:Conversation){
   if(!allowForward||!forwarded?.text||sendLock.current||document.hidden||selected===to.id)return;
   sendLock.current=true;setSending(true);let submitted=false;
@@ -1063,7 +1063,7 @@ function Inbox({staff,assignedOnly}:{staff?:CommandActor|true;assignedOnly:boole
         className="wli-send"
         disabled={
          sending||uncertain||
-           !canFreeform||!!reply&&!original||(!pendingMedia&&!draft.trim())||!!(pendingMedia&&(!mediaEnabled||(!canCaption(pendingMedia.file.type)&&draft.trim())))
+           !canFreeform||staff&&!pendingMedia&&!scope?.reply||!!reply&&!original||(!pendingMedia&&!draft.trim())||!!(pendingMedia&&(!mediaEnabled||(!canCaption(pendingMedia.file.type)&&draft.trim())))
         }
         title={pendingMedia?'Send attachment':'Send WhatsApp message'} onClick={()=>sendMessage()}>
          <CommandIcon name="wa-send" size={18}/><span>{sending?(uploadProgress!==null?'Uploading…':'Sending…'):pendingMedia?'Send attachment':'Send WhatsApp message'}</span>
@@ -1082,7 +1082,7 @@ function Inbox({staff,assignedOnly}:{staff?:CommandActor|true;assignedOnly:boole
     <div className="wli-details-heading"><h2>Contact details</h2><button type="button" className="wa-secondary" disabled={sending||managing||profileActive} onClick={()=>setDetailsOpen(false)} aria-label="Close customer details">Close</button></div>
 
     {staff&&current&&thread&&detailsOpen&&<div className="wli-profile"><Avatar name={current.name}/><h2>{current.name||current.phone}</h2><small>{secondary(current)}</small>
-     {actor&&scope&&((scope.media&&permitsCommunication(actor,'whatsapp-inbox.media'))||(wide&&scope.manage&&thread.revision!==undefined&&permitsCommunication(actor,thread.assigned?'whatsapp-inbox.reassign':'whatsapp-inbox.assign')))&&<DailyControls key={thread.id+':'+thread.revision} staff={actor} page="whatsapp-inbox" thread={{...thread,reference:current.name,media:scope.media,manage:wide&&scope.manage,wide}} changed={()=>{setScope(undefined);setSelected('');setDetailsOpen(false);refresh()}}/>}
+     {actor&&scope&&((scope.media&&permitsCommunication(actor,'whatsapp-inbox.media'))||(scope.manage&&thread.revision!==undefined&&permitsCommunication(actor,thread.assigned?'whatsapp-inbox.reassign':'whatsapp-inbox.assign')))&&<DailyControls key={thread.id+':'+thread.revision} staff={actor} page="whatsapp-inbox" thread={{...thread,reference:current.name,media:scope.media,manage:scope.manage,wide}} changed={()=>{setScope(undefined);setSelected('');setDetailsOpen(false);refresh()}}/>}
     </div>}
     {!staff&&<>{current&&<div className="wli-profile">
      <Avatar name={current.name}/><h2>{current.name||current.phone}</h2><small>{secondary(current)}</small>

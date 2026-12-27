@@ -33,7 +33,7 @@ export default function Editor({group,initial,close}:{group:boolean;initial:Draf
  const [d,set]=useState(initial),[dirty,mark]=useState(false),[error,warn]=useState(''),[busy,lock]=useState(false),[saved,record]=useState(false);
  const [later,schedule]=useState(!!initial.local),body=useRef<HTMLDivElement>(null),saving=useRef(false);
  const update:Patch=v=>{mark(true);warn('');set(prev=>({...prev,...v}))};
- const option=useData<{item:Option|null}>(d.template&&(can('template')||can('review'))?{op:'option',group:false,id:d.template.id}:null);
+ const option=useData<{item:Option|null}>(d.template&&(can('template')||['review','approve','launch','schedule','map','override'].some(can))?{op:'option',group:false,id:d.template.id}:null);
  const item=option.data?.item,valid=item&&!item.reason&&item.revision===d.template?.revision&&item.category===d.category;
  const review=useData<Result>(d.step===5&&can('audience')?{op:'audience',group:false,draft:d,filters:{...filters,scope:'selected'},page:0,all:false}:null);
  const step=d.step;
@@ -77,7 +77,7 @@ export default function Editor({group,initial,close}:{group:boolean;initial:Draf
      <label>Internal tags<input maxLength={160} placeholder="Comma separated" value={d.tags} onChange={e=>update({tags:e.target.value})}/></label></div>
      <div className="wcm-info"><p>Utility campaigns are for appropriate transactional or requested updates.</p><p>Marketing campaigns require appropriate marketing consent and provider eligibility. General consent is not marketing permission.</p></div></>}
    </fieldset>}
-   {(group||step===1)&&can('audience')&&<Contacts group={group} d={d} update={update}/>}
+   {(group||step===1)&&['audience','recipients','sources',...(group?['group_create','group_edit']:[])].some(can)&&<Contacts group={group} d={d} update={update}/>}
    {step>=2&&option.state}{step>=2&&d.template&&option.data&&!valid&&<p role="alert">Template unavailable or revised. Select another revision or clear the template.</p>}
    {step===2&&can('template')&&<Templates d={d} update={update} item={valid?item:null}/>}
      {step===3&&(!valid||dirty||!d.id)&&<div className="wcm-info"><h3>Variable mapping · {item?.name||'Select a template'}</h3>
@@ -92,7 +92,7 @@ export default function Editor({group,initial,close}:{group:boolean;initial:Draf
     <p>{missing.length?'Incomplete: '+missing.join(', '):'Draft fields complete'}</p>
      <small>Review confirmation does not schedule or send a message.</small></div>
      {can('audience')&&(dirty||!d.id||!valid)&&<Contacts review group={false} d={d} update={update}/>}</>}
-    {(step===3||step===5)&&can('review')&&valid&&(dirty||!d.id?<button onClick={()=>save(false,true)}>Save and calculate eligibility</button>:<Review key={step} target={{id:d.id,revision:d.revision}} edit={step===3} launch={launch} timing={d.local?scheduleText:''} changed={revision=>{set({...d,revision});record(true)}}/>)}
+    {(step===3||step===5)&&['review','approve','launch','schedule','map','override'].some(can)&&valid&&(dirty||!d.id?<button onClick={()=>save(false,true)}>Save and calculate eligibility</button>:<Review key={step} target={{id:d.id,revision:d.revision}} edit={step===3} launch={launch} timing={d.local?scheduleText:''} changed={revision=>{set({...d,revision});record(true)}}/>)}
   </fieldset></div>
   <footer>{error?<span role="alert">{error}</span>:<small>{busy?'Saving…':dirty?'Unsaved changes':d.id?`Saved · Revision ${d.revision}`:'Draft only'}</small>}
    {!group&&step>0&&<button disabled={busy} onClick={()=>move(step-1)}>Previous</button>}

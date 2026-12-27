@@ -17,8 +17,8 @@ function credential(){
  const key=process.env.WELMITY_CAMPAIGN_SCHEDULER_SECRET;
  return key&&/^[a-f0-9]{64}$/.test(key)?key:null;
 }
-// Receipt settlement stays live independently of the staff execution release.
-const released=()=>false;
+// The scheduler must still authenticate and bind the reviewed job at every handoff.
+const released=()=>!!credential()&&capable();
 async function bind(c:PoolClient,j:Job,req:string|null){
  if(!j.delegated)return actor(c,j.owner_id);
  if(!released()||!credential()||!(await c.query('select welmity_admin.wc_bind($1,$2,$3,$4) ok',[credential(),j.id,j.lease,req])).rows[0]?.ok)throw new Blocked('authorization');

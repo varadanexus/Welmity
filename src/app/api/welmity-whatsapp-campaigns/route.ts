@@ -40,7 +40,9 @@ export async function POST(r:NextRequest){
     return (await c.query('select welmity_admin.wa_assigned_runs($1,$2,$3,$4) result',[sha(token),op,op==='view'?null:body.id,op==='view'?null:body.version])).rows[0].result;
    }
    if(!validAdminSessionToken(token,process.env.NODE_ENV,adminOrigin().origin,process.env.WELMITY_ADMIN_OTP_LOGIN_ENABLED))fail(401,'Sign in first.');
-    if(!['authority','reauthorize','saveControls','releaseStop','emergency','launch','pause','resume','cancel','preferenceChange','campaignGrant','assign','reassign','unassign'].includes(body?.op))await c.query('set transaction isolation level repeatable read');
+    // wa_ems_rights_v1 locks the principal and then reads the current grants.
+    // A repeatable-read snapshot would reject every employee campaign read.
+    await c.query('set transaction isolation level read committed');
    // Session UPDATE RLS is trial-only. wc_open/wc_admin lock the live session as definer.
    const user=(await c.query(`select u.id,r.is_owner,u.must_change_password,u.qa_account,${effectiveGrants} permissions,
     to_regprocedure('welmity_admin.wc_open(text,text,uuid,boolean)') is not null installed
@@ -51,9 +53,7 @@ export async function POST(r:NextRequest){
    await c.query("select set_config('welmity.register_session',$1,true)",[sha(token)]);
    await resolveAdministrator(c,user);
    if(!permitsCommunication(user,'whatsapp-campaigns.view'))fail(403,'Campaign access required.');
-   if(!user.is_owner&&['launch','schedule','resume','releaseStop','saveControls'].includes(body?.op))fail(403,'Staff campaign activation is not released.');
    const owner=user.id;
-   if(['saveControls','releaseStop','launch','resume'].includes(body?.op)&&!(await c.query(`select 1 from welmity_admin.sessions where user_id=$1 and token_hash=$2 and created_at>=clock_timestamp()-interval '10 minutes' and expires_at>clock_timestamp()`,[owner,sha(token)])).rowCount)fail(403,'Sign in again before enabling or launching campaigns.');
    await c.query("select set_config('welmity.whatsapp_actor',$1,true)",[owner]);
     if(body?.op==='reauthorize'){
      if(!user.is_owner||!user.installed||typeof body.id!=='string'||!/^[a-f0-9-]{36}$/i.test(body.id)||typeof body.review!=='string'||!/^[a-f0-9-]{36}$/i.test(body.review)||!(await c.query(`select 1 from welmity_admin.sessions where user_id=$1 and token_hash=$2 and created_at>=clock_timestamp()-interval '10 minutes' and expires_at>clock_timestamp()`,[owner,sha(token)])).rowCount)fail(403,'Owner reauthorization requires a recent sign-in.');
@@ -61,14 +61,7 @@ export async function POST(r:NextRequest){
      if(!(await c.query(`select to_regprocedure('welmity_admin.wc_recheck(text)') is not null and to_regprocedure('welmity_admin.wc_authority_ready()') is not null ready`)).rows[0]?.ready)fail(503,'Campaign reauthorization is not installed.');
      return campaignOperation(c,user,sha(token),body);
     }
-    if(body?.op==='authority'){
-     if(!user.is_owner)fail(403,'Owner required.');
-     if(!['people','inspect','workspace','remove','grant','revoke'].includes(body.mode))fail(400,'Unknown authority operation.');
-     if(!user.installed||!(await c.query(`select to_regprocedure('welmity_admin.wc_admin(text,jsonb)') is not null and to_regprocedure('welmity_admin.wc_authority_ready()') is not null ready`)).rows[0]?.ready)fail(503,'Campaign authority administration is not installed.');
-     if(!(await c.query('select welmity_admin.wc_authority_ready() ready')).rows[0]?.ready)fail(503,'Campaign authority safeguards unavailable.');
-     await c.query("select set_config('welmity.campaign_session',$1,true)",[sha(token)]);
-     return (await c.query('select welmity_admin.wc_admin($1,$2::jsonb) result',[sha(token),JSON.stringify(body)])).rows[0].result;
-    }
+    if(body?.op==='authority')fail(403,'Use Employee access.');
     // Selector branches (directory, audience, sources, templates and options)
     // use the same transaction-bound workspace/resource authorization as every
     // other campaign operation. Never service them from a separate broad query.
@@ -78,7 +71,7 @@ export async function POST(r:NextRequest){
   }));
  }catch(e){
   if(e instanceof RequestError)return reply({error:e.message},e.status);
-  if(['42501','P0002'].includes((e as {code:string}).code))return reply({error:'Campaign assignment or recent sign-in required.'},403);
+  if(['42501','P0002'].includes((e as {code:string}).code))return reply({error:'Campaign action or workspace not authorized.'},403);
   if(['40001','23505','23503','40P01'].includes((e as {code:string}).code))return reply({error:'Data changed. Reopen and review before saving.'},409);
   return reply({error:'Campaigns unavailable. Retry or check the campaign migration.'},503);
  }

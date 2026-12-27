@@ -16,7 +16,9 @@ for(const d of departments){
   const page=pageGrant(d.id+'/'+id),base=pageDefault(page,new Set<string>());
   const patient=['cases.view_all','cases.view_assigned','cases.assign','cases.update','cases.stage','cases.close','cases.review','cases.history_assignments'];
   const direct=assignable.filter(k=>id==='patient-cases'?patient.includes(k):id==='documents-registry'?k.startsWith('document_ops.'):id.startsWith('org-')?k.startsWith('org_')&&roleDependencies(k,new Set([explicitPages])).includes(page):k.startsWith(id+'.'));
-  const keys=[...new Set([...linked.flatMap(r=>r.keys),...direct])].filter(k=>assignable.includes(k)&&k!==explicitPages&&k!==documentExplicit&&!k.startsWith('page:')&&!(id==='cases'&&patient.includes(k)));
+  if(id==='leads-all')direct.push('leads.create','leads.bulk_assign');
+  if(id==='leads-mine')direct.push('leads.bulk_assign');
+  const keys=[...new Set([...linked.flatMap(r=>r.keys),...direct])].filter(k=>assignable.includes(k)&&(k!=='leads.create'||id==='leads-all')&&k!==explicitPages&&k!==documentExplicit&&!k.startsWith('page:')&&!(id==='cases'&&patient.includes(k)));
   // An alternative shared scope is not a required action on an assigned-only page.
   const actions=Object.hasOwn(leadPageAccess,id)&&base
    ?keys.filter(k=>k===base||!k.endsWith('.view_all')):keys;
@@ -42,12 +44,12 @@ for(const key of assignable){
  if(match)match.keys.push(key);else matrixPages.push({workspace,label,route:workspace+'#'+label,keys:[key]});
 }
 export const changePermission=(v:string[],id:string,p:string,on:boolean)=>selection(v,[`${id}.${p}`],on);
-export default function PermissionMatrix({value,onChange,disabled=false,owner=false,roleId,baseline=[],assigned=0,allowed}:{value:string[];onChange:(v:string[])=>void;disabled?:boolean;owner?:boolean;roleId?:string;baseline?:string[];assigned?:number;allowed?:string[]}){
+export default function PermissionMatrix({value,onChange,disabled=false,owner=false,roleId,baseline=[],assigned=0,allowed,campaignReady=true,campaignActive=true,onCampaignEdit}:{campaignReady?:boolean;campaignActive?:boolean;onCampaignEdit?:(grant:boolean)=>void;value:string[];onChange:(v:string[])=>void;disabled?:boolean;owner?:boolean;roleId?:string;baseline?:string[];assigned?:number;allowed?:string[]}){
  const [q,search]=useState(''),[ws,select]=useState('Administration');
  const [orgReady,ready]=useState(false);useEffect(()=>{const ac=new AbortController();void fetch('/api/welmity-admin',{method:'POST',credentials:'same-origin',cache:'no-store',signal:ac.signal,headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'organization',op:'ready'})}).then(async r=>{if(r.ok){const x=await r.json();if(!ac.signal.aborted)ready(x.installed===true)}}).catch(()=>{});return()=>ac.abort()},[]);
  const ceiling=new Set(allowed);
  const selectable=(k:string)=>k!=='cases.update'&&assignable.includes(k)&&(!allowed||ceiling.has(k))&&(orgReady||!k.startsWith('org_'));
- const forceExplicit=!owner&&allowed?.includes(explicitPages)===true;
+ const forceExplicit=!owner&&assigned===0&&allowed?.includes(explicitPages)===true;
  const draft=forceExplicit&&!value.includes(explicitPages)?[...value,explicitPages]:value;
  const grants=new Set(draft);
  if(grants.has('cases.update'))for(const k of ['cases.stage','cases.review','cases.close'])grants.add(k);
@@ -56,7 +58,7 @@ export default function PermissionMatrix({value,onChange,disabled=false,owner=fa
  const action=(k:string)=>{const a=k.slice(k.indexOf('.')+1);return a==='read'?'view':a==='update'?'edit':a};
  const labels:Record<string,string>={read:'View',view:'View',write:'Write',edit:'Edit',update:'Update',audit:'View audit'};
  const title=(k:string)=>labels[k]??k.replaceAll('_',' ').replace(/^./,c=>c.toUpperCase());
- const rows=matrixPages.map(r=>({...r,keys:r.keys.filter(k=>selectable(k)&&!(scopedRegister(k.split('.')[0])&&/\.(write|selected)$/.test(k))&&(!k.startsWith('page:')||grants.has(explicitPages))&&
+ const rows=matrixPages.map(r=>({...r,keys:r.keys.filter(k=>selectable(k)&&k!=='whatsapp-inbox.send'&&!(scopedRegister(k.split('.')[0])&&/\.(write|selected)$/.test(k))&&(!k.startsWith('page:')||grants.has(explicitPages))&&
   (owner||!allowed||roleDependencies(k,ceiling).every(selectable)&&(!k.startsWith('page:')||selection(draft,[k],true).every(x=>grants.has(x)||selectable(x)))))})).filter(r=>r.keys.length);
  const spaces=[...new Set(rows.map(r=>r.workspace))].filter(w=>w.toLowerCase().includes(workspaceQuery.trim().toLowerCase()));
  const active=spaces.includes(ws)?ws:spaces[0];
@@ -67,27 +69,30 @@ export default function PermissionMatrix({value,onChange,disabled=false,owner=fa
  const count=(ids:string[])=>ids.filter(k=>grants.has(k)).length;
  function apply(next:string[],ids:string[],on:boolean){
   if(disabled)return;
-  if(on&&ids.includes('cases.assign')&&!grants.has('cases.view_all')&&!ids.includes('cases.view_all'))return warn('Choose All patient cases before granting assignment. No changes made.');
-  if(draft.some(k=>k.endsWith('.selected')&&!next.includes(k)&&next.includes(k.slice(0,-9)+'.read')))return warn('Removing an operation limit would restore legacy access. Clear the register first or select the required operations.');
+  for(const marker of draft)if(marker.endsWith('.selected')&&!next.includes(marker))next.push(marker);
   if(on)for(const k of [...ids,...next.filter(x=>!grants.has(x))]){
    const m=k.split('.')[0];
    if(!scopedRegister(m)||m==='cases'&&['assign','view_all','view_assigned','stage','review','close','history_assignments'].includes(k.split('.')[1])||!next.includes(m+'.read')||!selectable(m+'.selected'))continue;
    if(!next.includes(m+'.selected')&&(!draft.includes(m+'.read')||k!==m+'.read'||!owner&&ceiling.has(m+'.selected')))next.push(m+'.selected');
   }
   if(on&&next.includes('page:document-management/documents-registry.open')&&!next.includes(documentExplicit)&&!owner&&ceiling.has(documentExplicit))next.push(documentExplicit);
-  const scope=scopes.find(([,a,b])=>[a,b].some(k=>next.includes(k)!==grants.has(k)&&!ids.includes(k)));
-  if(scope)return warn(`Choose ${scope[0]} record access first. No changes made.`);
+  const scope=scopes.find(([label,a,b])=>label==='Inbox'&&[a,b].some(k=>next.includes(k)!==grants.has(k)&&!ids.includes(k)));
+  if(scope&&!(next.includes(scope[1])&&!grants.has(scope[2])))return warn(`Choose ${scope[0]} record access first. No changes made.`);
   if(draft.some(k=>!next.includes(k)&&k!=='cases.update'&&(!selectable(k)||restrictions.includes(k)&&!ids.includes(k))))return warn('This change would remove a protected permission or restriction.');
   if(next.some(k=>!grants.has(k)&&!selectable(k))){warn('A prerequisite is outside your reviewed permission ceiling.');return}
+  if(ids.some(k=>k.startsWith('whatsapp-campaigns.')||k==='page:whatsapp/whatsapp-campaigns.open')){
+   const open=next.includes('whatsapp-campaigns.view')&&(!next.includes(explicitPages)||next.includes('page:whatsapp/whatsapp-campaigns.open'));
+   if(!open||on)onCampaignEdit?.(open);
+  }
   const extra=on?next.filter(k=>!grants.has(k)&&!ids.includes(k)):value.filter(k=>!next.includes(k)&&!ids.includes(k));
   warn(extra.length?(on?'Also selected: ':'Also removed: ')+extra.map(permissionName).join(', '):'');onChange(next);
  }
  function change(ids:string[],on:boolean){apply(selection(draft,ids,on),ids,on)}
  function bulk(ids:string[],on:boolean){
-  const actions=bulkKeys(ids);
+  const actions=on?[...bulkKeys(ids),...(scopes.filter(([,a,b])=>ids.includes(a)||ids.includes(b)).map(([label,a,b])=>grants.has(b)||label!=='Inbox'&&!ids.includes(a)&&ids.includes(b)?b:a))]:ids.filter(k=>!restrictions.includes(k));
   const next=selection(draft,actions,on);
-  const altered=scopes.find(([,a,b])=>[a,b].some(k=>next.includes(k)!==grants.has(k)));
-  if(altered)return warn(`Choose the ${altered[0]} record scope first. Some actions require broader access. No changes made.`);
+  const altered=scopes.find(([label,a,b])=>label==='Inbox'&&on&&[a,b].some(k=>next.includes(k)!==grants.has(k)));
+  if(altered&&!(next.includes(altered[1])&&!grants.has(altered[2])))return warn(`Choose the ${altered[0]} record scope first. Some actions require broader access. No changes made.`);
   apply(next,actions,on);
  }
  const bulkKeys=(ids:string[])=>ids.filter(k=>!restrictions.includes(k)&&!scopes.some(([,a,b])=>k===a||k===b));
@@ -95,27 +100,38 @@ export default function PermissionMatrix({value,onChange,disabled=false,owner=fa
  const [custom,customize]=useState('');
  function level(ids:string[],label:string,group:string){
   const applicable=scopes.filter(([,a,b])=>ids.includes(a)||ids.includes(b));
-  const full=[...bulkKeys(ids),...applicable.map(([,a,b])=>ids.includes(b)?b:a)];
+  // Full describes actions, never promotion from assigned to workspace-wide data.
+  const selectedScopes=applicable.map(([label,a,b])=>grants.has(b)||label!=='Inbox'&&!ids.includes(a)&&ids.includes(b)?b:a);
+
+  const full=[...bulkKeys(ids),...selectedScopes];
   if(!full.length)return null;
   const fingerprint=JSON.stringify([group,draft]);
   const legacyDrive=ids.some(k=>k.startsWith('document_ops.'))&&!grants.has(documentExplicit);
-  const status=custom===fingerprint?'custom':full.every(k=>grants.has(k)&&roleDependencies(k,grants).every(d=>grants.has(d)))?'full':legacyDrive||ids.some(k=>grants.has(k))?'custom':'none';
+  const campaigns=ids.includes('whatsapp-campaigns.view');
+  const status=custom===fingerprint?'custom':campaigns&&!campaignActive&&ids.every(k=>k.startsWith('whatsapp-campaigns.')||k==='page:whatsapp/whatsapp-campaigns.open')?'none':(!campaigns||campaignReady)&&full.every(k=>grants.has(k)&&roleDependencies(k,grants).every(d=>grants.has(d)))?'full':legacyDrive||ids.some(k=>grants.has(k))?'custom':'none';
   return <select aria-label={label+' access'} disabled={disabled} value={status} onChange={e=>{
    const mode=e.target.value;
-   if(mode==='custom'){customize(fingerprint);warn('Select or clear individual actions below.');return}
+   if(mode==='custom'){
+    if(campaigns&&ids.every(k=>k.startsWith('whatsapp-campaigns.')||k==='page:whatsapp/whatsapp-campaigns.open')&&onCampaignEdit){
+     const start=campaignActive?draft:selection(draft,ids,false);
+     apply(selection(start,['whatsapp-campaigns.view'],true),ids,true);
+    }
+    customize(fingerprint);warn('Select or clear individual actions below.');return
+   }
    customize('');
    const on=mode==='full';
    const next=selection(draft,on?full:ids,on);
+   if(on&&scopes.some(([label,a,b])=>label==='Inbox'&&!grants.has(b)&&next.includes(b)))return warn('This operation needs a wider record scope. Your current scope has not changed.');
    if(!on&&legacyDrive&&!next.includes(documentExplicit))next.push(documentExplicit);
-   const linked=on?next.filter(k=>k.startsWith('page:')&&!ids.includes(k)&&!grants.has(k)):[];
-   if(linked.length&&!window.confirm('Full Access also requires these pages: '+linked.map(permissionName).join(', ')+'. Include them?'))return warn('No changes made.');
+
+
    if(on&&full.some(k=>!next.includes(k)))return warn('Some actions are outside the reviewed scope.');
    apply(next,ids,on);
   }}><option value="none">No Access</option><option value="custom">Custom Access</option><option value="full">Full Access</option></select>;
  }
  function check(k:string,label:string){return <label key={k} title={permissionName(k)+' · '+grantDescription(k)}><input type="checkbox" aria-label={label+' · '+permissionName(k)} checked={grants.has(k)} disabled={disabled} onChange={e=>change([k],e.target.checked)}/></label>}
- const switches=restrictions.filter(k=>owner&&selectable(k)&&active===(k===explicitPages?'Administration':'Document Management'));
- const contextual=scopes.filter(([,a,b])=>keys.includes(a)||keys.includes(b));
+
+ const contextual=scopes.filter(([label,a,b])=>label==='Inbox'&&(keys.includes(a)||keys.includes(b)));
  function setScope(a:string,b:string,key:string){
   const next=selection(key?selection(draft,[key],true):draft,[a,b].filter(k=>k!==key&&grants.has(k)),false);
   if(key&&!next.includes(key))return warn('This scope requires additional permissions.');
@@ -125,19 +141,14 @@ export default function PermissionMatrix({value,onChange,disabled=false,owner=fa
   <div className="wp-heading"><span>{assigned} employees · {delta.length} additions · {removed.length} removals</span><strong role="status">{value.length} selected</strong></div>
   {warning&&<p role="alert">{warning}</p>}
    <div className="wr-bar"><input type="search" aria-label="Find module" placeholder="Find module" value={workspaceQuery} onChange={e=>findWorkspace(e.target.value)}/><select aria-label="Module" value={active??''} onChange={e=>{select(e.target.value);search('')}}>{spaces.map(w=><option key={w}>{w}</option>)}</select><input type="search" placeholder="Search pages or actions" aria-label="Search pages or actions" value={q} onChange={e=>search(e.target.value)}/></div>
-   <div className="wr-bar"><strong>{count(moduleActions)} of {moduleActions.length} module actions</strong>{level(keys,active??'Module','module:'+active)}<button disabled={disabled||count(moduleActions)===moduleActions.length} onClick={()=>bulk(keys,true)}>Grant module actions</button><button disabled={disabled||!count(moduleActions)} onClick={()=>bulk(keys,false)}>Revoke module actions</button></div>
-   {active==='WhatsApp'&&!grants.has('whatsapp-inbox.send')&&['reply','attach','initiate'].some(k=>grants.has('whatsapp-inbox.'+k))&&<p role="alert">Existing message actions are inactive without Send. Review before enabling.</p>}
-   <div className="wr-bar">{contextual.map(([label,a,b])=><label key={a}>{label} · Records <select disabled={disabled} value={grants.has(b)?b:grants.has(a)?a:''} onChange={e=>setScope(a,b,e.target.value)}><option value="">No access</option>{(keys.includes(a)||grants.has(a))&&<option value={a}>Assigned records only</option>}{(keys.includes(b)||grants.has(b))&&<option value={b}>All authorized records</option>}</select></label>)}
-    {switches.map(k=><span key={k}>{check(k,active)} {k===explicitPages?'Limit access to selected pages':'Limit document actions to selected permissions'}</span>)}
-    {owner&&keys.some(k=>k.startsWith('email-'))&&<a href={moduleHref('email-accounts')}>Assign mailboxes</a>}
-    {owner&&active==='Document Management'&&<a href={moduleHref('documents-registry')}>Assign folders and documents</a>}
-    {owner&&<a href={moduleHref('users')}>Employee assignments</a>}
-   </div>
+   <div className="wr-bar"><strong>{count(moduleActions)} of {moduleActions.length} workspace actions</strong>{level(keys,active??'Workspace','module:'+active)}<button disabled={disabled||count(moduleActions)===moduleActions.length} onClick={()=>bulk(keys,true)}>Select All</button><button disabled={disabled||!count(moduleActions)} onClick={()=>bulk(keys,false)}>Clear actions</button></div>
+
+   <div className="wr-bar">{contextual.map(([label,a,b])=><label key={a}>{label} · Records <select disabled={disabled} value={grants.has(b)?b:grants.has(a)?a:''} onChange={e=>setScope(a,b,e.target.value)}><option value="">No access</option>{(keys.includes(a)||grants.has(a))&&<option value={a}>Assigned only</option>}{(keys.includes(b)||grants.has(b))&&<option value={b}>{label==='Inbox'?'Entire inbox':'All authorized records'}</option>}</select></label>)}</div>
    {value.some(k=>!assignable.includes(k))&&<p role="status">This role includes permissions outside this editor. They are retained. If the server cannot validate them, saving is blocked.</p>}
-   <p>Set record access separately. Shared actions affect linked pages. Module buttons include pages hidden by search.</p>
+   <p>Shared actions affect linked pages. Module buttons include pages hidden by search.</p>
    {pages.length?<div className="wr-scroll" tabIndex={0} role="region" aria-label="Page permissions"><table><thead><tr><th scope="col">Page</th>{columns.map(a=><th key={a} scope="col">{title(a)}</th>)}</tr></thead><tbody>{pages.map(r=>{
     const actions=bulkKeys(r.keys),n=count(actions);
-    const more=r.keys.filter(k=>!columns.includes(action(k))&&!contextual.some(([,a,b])=>k===a||k===b));
+    const more=r.keys.filter(k=>!columns.includes(action(k))&&!scopes.some(([,a,b])=>k===a||k===b));
     return <tr key={r.route}><th scope="row">{r.label}{actions.length>0&&<small>{n}/{actions.length} <button disabled={disabled} onClick={()=>bulk(r.keys,n!==actions.length)} aria-label={`${n===actions.length?'Clear':'Select all'} · ${r.label}`}>{n===actions.length?'Clear':'All'}</button></small>}
      {level(r.keys,r.label,r.route)}
      {!!more.length&&<details><summary>More actions ({count(more)}/{more.length})</summary>{more.map(k=><div key={k}>{check(k,r.label)} {permissionName(k)}</div>)}</details>}

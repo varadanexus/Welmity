@@ -118,7 +118,7 @@ export default function WhatsAppLiveTemplates({staff}:{staff?:CommandActor}){
 }
 function TemplateManager({staff}:{staff?:CommandActor}){
  const can=(key:CommunicationAction)=>!staff||permitsCommunication(staff,key);
- const author=can('whatsapp-live-templates.author');
+ const author=can('whatsapp-live-templates.author'),submitDraft=can('whatsapp-live-templates.submit');
  const write=useRef<AbortController|null>(null);
  useEffect(()=>()=>write.current?.abort(),[]);
  async function assigned(key:CommunicationAction,signal:AbortSignal,body:object={}){
@@ -135,9 +135,9 @@ function TemplateManager({staff}:{staff?:CommandActor}){
  useEffect(()=>{
   const ac=new AbortController();
   if(staff){
-   const drafts=tab==='drafts'&&author;
+   const drafts=tab==='drafts'&&(author||submitDraft);
    set(undefined);fail('');open('');
-   assigned(drafts?'whatsapp-live-templates.author':'whatsapp-live-templates.view',ac.signal,drafts?{action:'list'}:{}).then(rows=>{
+   assigned(drafts?(author?'whatsapp-live-templates.author':'whatsapp-live-templates.submit'):'whatsapp-live-templates.view',ac.signal,drafts?{action:'list'}:{}).then(rows=>{
     if(ac.signal.aborted)return;if(!Array.isArray(rows))throw Error();
     if(!drafts&&rows.some(t=>!t.detail||!t.utility||!Array.isArray(t.kinds)))throw Error('Invalid catalogue response.');
     set({success:null,events:[],history:[],items:drafts?[]:rows,drafts:drafts?rows.filter(d=>fixedUtility(d.form)).map(d=>({id:d.id,form:d.form,revision:d.revision,state:d.state,outcome:d.outcome,created:'',updated:'',sid:null,provider:null,reason:null})):[]});
@@ -169,7 +169,7 @@ function TemplateManager({staff}:{staff?:CommandActor}){
  const count=local?list.length:results.length,pages=Math.max(1,Math.ceil(count/10)),current=Math.min(page,pages-1),offset=current*10;
  function choose(s:string){switchTo(s);go(0);search('');filter({});expand(false)}
  async function scopedChange(body:Record<string,unknown>):Promise<Draft|null>{
-  if(write.current||!author||!['submit','save'].includes(String(body.action)))throw Error('Action unavailable.');
+  if(write.current||!(body.action==='submit'?submitDraft:author)||!['submit','save'].includes(String(body.action)))throw Error('Action unavailable.');
   const ac=new AbortController();write.current=ac;const submit=body.action==='submit';
   try{
    const v=await assigned(submit?'whatsapp-live-templates.submit':'whatsapp-live-templates.author',ac.signal,body);
@@ -226,7 +226,7 @@ function TemplateManager({staff}:{staff?:CommandActor}){
    <WriteNotice enabled={data.enabled} infrastructure={data.infrastructure}/>
    </>}
    {(!staff||!local)&&<div className="wlt-metrics">{['total','approved','pending','rejected','paused','disabled'].filter(s=>!staff||s==='total'||recent.some(t=>matches(t,s))).map((s,i)=><button key={s} data-status={s} aria-pressed={tab===s} onClick={()=>choose(s)}><Icon name={['cms','wa-select','schedules','wa-close','wa-muted','wa-stop'][i]} size={17}/><span>{title(s)}</span><strong>{s==='total'?items.length:recent.filter(t=>matches(t,s)).length}</strong></button>)}</div>}
-   <div className="wlt-panel"><div className="wlt-tabs">{['total',...(author?['drafts']:[]),...['approved','pending','rejected'].filter(s=>!staff||recent.some(t=>matches(t,s)))].map(s=><button key={s} aria-pressed={tab===s} onClick={()=>choose(s)}>{s==='total'?'All Templates':title(s)}</button>)}</div>
+   <div className="wlt-panel"><div className="wlt-tabs">{['total',...(author||submitDraft?['drafts']:[]),...['approved','pending','rejected'].filter(s=>!staff||recent.some(t=>matches(t,s)))].map(s=><button key={s} aria-pressed={tab===s} onClick={()=>choose(s)}>{s==='total'?'All Templates':title(s)}</button>)}</div>
     <div className="wlt-filters"><label><Icon name="search" size={16}/><input type="search" placeholder={local?'Search drafts':'Search templates'} aria-label="Search templates" value={query} onChange={e=>{search(e.target.value);go(0)}}/></label>
     {!local&&<>
      {staff&&<select aria-label="Messaging availability" value={filters.live??''} onChange={e=>{filter({...filters,live:e.target.value});go(0)}}><option value="">All availability</option><option>Enabled</option><option>Disabled</option></select>}{(['category','status'] as const).map(facet)}
@@ -243,10 +243,10 @@ function TemplateManager({staff}:{staff?:CommandActor}){
       const x=d.history?.[0]?.diagnostic;
       return <DraftRow key={d.id} draft={d} name={title(d.form.name)} status={headline(d,linked)} meta={!staff&&<><small>Created {date(d.created)} · Updated {date(d.updated)}</small><small>{d.sid}</small>{d.history&&<History draft={d}/>}</>} diagnostic={!staff&&<>{!editable(d)&&<small>{d.state==='submitted'?'Sync to refresh WhatsApp status.':d.retryEligible?'Verified. Review the existing SID before submitting.':d.state==='approval_unknown'&&d.outcome==='reconciled'?'First check complete. Check again after 90 seconds.':'Check provider status before proceeding.'}</small>}{x&&x.kind!=='confirmed'&&<small>{diagnosticText[x.kind]}</small>}</>}>
        <details><summary>Preview</summary><Preview {...d.form}/></details>
-       {(editable(d)||(d.retryEligible&&data?.enabled))&&<button onClick={()=>edit({draft:d,initial:d.form})}>{editable(d)?'Edit draft':'Retry approval'}</button>}
+       {(editable(d)||(d.retryEligible&&data?.enabled))&&<button onClick={()=>edit({draft:d,initial:d.form})}>{editable(d)?author?'Edit draft':'Review for submission':'Retry approval'}</button>}
        {linked&&<button onClick={()=>view(linked)}>Open template details</button>}
        {!staff&&(editable(d)?<button onClick={()=>{if(confirm('Delete this unpublished local draft? No provider content will change.'))change({action:'delete',id:d.id,revision:d.revision,confirm:true}).catch(e=>notify(e.message))}}>Delete</button>:d.state!=='submitted'&&<button onClick={()=>change({action:'reconcile',id:d.id,revision:d.revision}).catch(e=>notify(e.message))}>Check provider status</button>)}
-       {(editable(d)||d.state==='submitted')&&<button onClick={()=>asCopy({...d.form,name:d.form.name.slice(0,58)+'_copy'},true)}>Duplicate as draft</button>}</DraftRow>})}</>:
+       {author&&(editable(d)||d.state==='submitted')&&<button onClick={()=>asCopy({...d.form,name:d.form.name.slice(0,58)+'_copy'},true)}>Duplicate as draft</button>}</DraftRow>})}</>:
      <TemplateTable scoped={!!staff}>{results.slice(offset,offset+10).map(t=>{
       const kind=t.mediaKind||t.kinds.map(v=>v.split('/').pop()).join(', ');
       const availability=t.utility??t.messaging;
@@ -258,6 +258,6 @@ function TemplateManager({staff}:{staff?:CommandActor}){
      <TemplatePages count={count} current={current} pages={pages} go={go}/></>}
    </div>{items.filter(t=>t.id===selected).map(t=><Details key={selected+data.success+latest?.outcome} start={start} edit={asCopy} id={selected} projection={staff?t:undefined} availability={t.utility&&messaging(t.utility)} close={()=>{open('');reload(n=>n+1)}}/>)}
   </>}
-  {editor&&author&&<Editor {...editor} utilityOnly={!!staff} enabled={staff?can('whatsapp-live-templates.submit'):data?.enabled===true&&data.infrastructure===true} infrastructure={staff?true:data?.infrastructure} change={staff?scopedChange:change} close={()=>edit(undefined)}/>}
+  {editor&&(author||submitDraft)&&<Editor {...editor} utilityOnly={!!staff} enabled={staff?can('whatsapp-live-templates.submit'):data?.enabled===true&&data.infrastructure===true} infrastructure={staff?true:data?.infrastructure} change={staff?scopedChange:change} close={()=>edit(undefined)}/>}
  </section>;
 }

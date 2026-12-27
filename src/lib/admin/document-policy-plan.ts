@@ -23,21 +23,28 @@ export function policyRules(input:unknown,departments:readonly string[],roles:re
 }
 export function policyRevision(v:unknown):v is number{return typeof v==='number'&&Number.isSafeInteger(v)&&v>=0&&v<2147483647;}
 // Denial takes precedence across role and individual rules. Missing allow = deny.
-// All operations require view; email requires download, copy requires download and upload.
+// Folder visibility bounds every action; operations do not imply one another.
 // This is a department preview only. G9B must enforce source AND destination separately.
 export function previewPolicy(rules:readonly Rule[],role:string,user:string|null,department:string):Record<DocumentAction,boolean>{
  const relevant=rules.filter(r=>r.department===department&&((r.kind==='role'&&r.subject===role)||(r.kind==='user'&&r.subject===user)));
  const raw=(action:DocumentAction)=>relevant.some(r=>r.permissions[action]==='allow')&&!relevant.some(r=>r.permissions[action]==='deny');
  const result=Object.fromEntries(documentActions.map(a=>[a,raw(a)])) as Record<DocumentAction,boolean>;
  for(const a of documentActions)if(a!=='view')result[a]=result[a]&&result.view;
- result.email=result.email&&result.download;result.copy=result.copy&&result.download&&result.upload;
  return result;
 }
 
 // G9B.1: delegated current-document read permissions only. Never use for mutations or mail.
-export type ReadActor={id:string;role_id:string;is_owner:boolean;must_change_password:boolean};
+export type ReadActor={permissions?:readonly string[];id:string;role_id:string;is_owner:boolean;must_change_password:boolean};
 export type ReadFolder={id:string;name:string;download:boolean};
-export const delegatedReadEnabled=()=>process.env.WELMITY_GDRIVE_POLICY_PLANNING_ENABLED==='true'&&process.env.WELMITY_GDRIVE_DELEGATED_READ_ENABLED==='true';
+// Storage readiness is shared. Actor, operation and resource checks remain in bindDrive.
+export const delegatedReadEnabled=()=>process.env.WELMITY_GDRIVE_PILOT_ENABLED==='true';
+// Explicit grants replace per-folder action flags, not folder visibility.
+// bindDrive checks the actual operation on each provider request.
+function folderActions(actor:ReadActor,rules:Rule[],id:string){
+ const policy=previewPolicy(rules,actor.role_id,actor.id,id);
+ if(policy.view&&actor.permissions?.includes('document_ops.explicit'))for(const operation of documentActions)policy[operation]=true;
+ return policy;
+}
 export function delegatedScope(actor:ReadActor,plan:unknown,folders:readonly {id:string;name:string}[],enabled:boolean,allDepartments=folders):{revision:number;folders:ReadFolder[]}|null{
  if(!enabled||actor.is_owner||actor.must_change_password||!plan||typeof plan!=='object')return null;
  const p=plan as {revision:unknown;rules:unknown};if(!policyRevision(p.revision)||!Array.isArray(p.rules)||p.rules.length>MAX_RULES)return null;
@@ -46,7 +53,7 @@ export function delegatedScope(actor:ReadActor,plan:unknown,folders:readonly {id
  const roles:string[]=[],users:string[]=[];
  for(const row of p.rules){if(!row||typeof row!=='object'||Array.isArray(row)||typeof row.subject!=='string')return null;if(row.kind==='role')roles.push(row.subject);else if(row.kind==='user')users.push(row.subject);else return null;}
  const rules=policyRules(p.rules,allDepartments.map(f=>f.id),roles,users);if(!rules)return null;
- const allowed=folders.flatMap(f=>{const v=previewPolicy(rules,actor.role_id,actor.id,f.id);return v.view?[{...f,download:v.download}]:[];});
+ const allowed=folders.flatMap(f=>{const v=folderActions(actor,rules,f.id);return v.view?[{...f,download:v.download}]:[];});
  return {revision:p.revision,folders:allowed};
 }
 export const sameReadScope=(a:{revision:number;folders:ReadFolder[]},b:{revision:number;folders:ReadFolder[]})=>a.revision===b.revision&&JSON.stringify(a.folders)===JSON.stringify(b.folders);
@@ -63,13 +70,13 @@ export function delegatedFileRequest(b:Record<string,unknown>){
 }
 
 // G9B.2A: lifecycle privileges are separate from read and other mutations.
-export const delegatedLifecycleEnabled=()=>delegatedReadEnabled()&&process.env.WELMITY_GDRIVE_DELEGATED_LIFECYCLE_ENABLED==='true';
+export const delegatedLifecycleEnabled=delegatedReadEnabled;
 export type LifecycleFolder={id:string;name:string;archive:boolean;restore:boolean};
 export function delegatedLifecycleScope(actor:ReadActor,plan:unknown,folders:readonly {id:string;name:string}[],enabled:boolean,allDepartments=folders):{revision:number;folders:LifecycleFolder[]}|null{
  const read=delegatedScope(actor,plan,folders,enabled,allDepartments);if(!read)return null;
  // delegatedScope has already validated the entire stored plan, including its subject and department IDs.
  const rules=(plan as {rules:Rule[]}).rules;
- return {revision:read.revision,folders:read.folders.flatMap(f=>{const p=previewPolicy(rules,actor.role_id,actor.id,f.id);return p.archive||p.restore?[{id:f.id,name:f.name,archive:p.archive,restore:p.restore}]:[];})};
+ return {revision:read.revision,folders:read.folders.flatMap(f=>{const p=folderActions(actor,rules,f.id);return p.archive||p.restore?[{id:f.id,name:f.name,archive:p.archive,restore:p.restore}]:[];})};
 }
 export function lifecycleListRequest(b:Record<string,unknown>){
  if(!exact(b,'action,query,view')||b.action!=='drive-delegated-lifecycle-list'||typeof b.query!=='string'||b.query.length>120||/[\x00-\x1f\x7f]/.test(b.query)||(b.view!=='ready'&&b.view!=='archived'&&b.view!=='recycled'))return null;
@@ -81,11 +88,11 @@ export function lifecycleChangeRequest(b:Record<string,unknown>){
 }
 
 // G9B.2B: independently gated, limited upload and rename permissions.
-export const delegatedWriteEnabled=()=>delegatedReadEnabled()&&process.env.WELMITY_GDRIVE_DELEGATED_WRITE_ENABLED==='true';
+export const delegatedWriteEnabled=delegatedReadEnabled;
 export function delegatedWriteScope(actor:ReadActor,plan:unknown,folders:readonly {id:string;name:string}[],enabled:boolean,allDepartments=folders){
  const read=delegatedScope(actor,plan,folders,enabled,allDepartments);if(!read)return null;
  const rules=(plan as {rules:Rule[]}).rules;
- return {revision:read.revision,folders:read.folders.flatMap(f=>{const p=previewPolicy(rules,actor.role_id,actor.id,f.id);return p.upload||p.rename?[{id:f.id,name:f.name,upload:p.upload,rename:p.rename}]:[];})};
+ return {revision:read.revision,folders:read.folders.flatMap(f=>{const p=folderActions(actor,rules,f.id);return p.upload||p.rename?[{id:f.id,name:f.name,upload:p.upload,rename:p.rename}]:[];})};
 }
 export function delegatedUploadRequest(b:unknown){
  if(!obj(b)||!exact(b,'confirmed,data,folderId,mime,name,nonConfidential,policyRevision')||b.confirmed!==true||b.nonConfidential!==true||!policyRevision(b.policyRevision)||typeof b.folderId!=='string'||typeof b.name!=='string'||typeof b.mime!=='string'||typeof b.data!=='string')return null;
@@ -97,11 +104,11 @@ export function delegatedRenameRequest(b:Record<string,unknown>){
 }
 
 // G9B.2C1: independently gated transfers between approved department roots.
-export const delegatedTransferEnabled=()=>delegatedReadEnabled()&&process.env.WELMITY_GDRIVE_DELEGATED_TRANSFER_ENABLED==='true';
+export const delegatedTransferEnabled=delegatedReadEnabled;
 export function delegatedTransferScope(actor:ReadActor,plan:unknown,folders:readonly {id:string;name:string}[],enabled:boolean,allDepartments=folders){
  const read=delegatedScope(actor,plan,folders,enabled,allDepartments);if(!read)return null;
  const rules=(plan as {rules:Rule[]}).rules;
- return {revision:read.revision,folders:read.folders.flatMap(f=>{const p=previewPolicy(rules,actor.role_id,actor.id,f.id);const move=p.move&&p.download,copy=p.copy;return move||copy?[{id:f.id,name:f.name,move,copy,upload:p.upload}]:[];})};
+ return {revision:read.revision,folders:read.folders.flatMap(f=>{const p=folderActions(actor,rules,f.id);const move=p.move,copy=p.copy;return move||copy?[{id:f.id,name:f.name,move,copy,upload:move||copy}]:[];})};
 }
 export function delegatedTransferRequest(b:Record<string,unknown>){
  const copy=b.action==='drive-delegated-copy';if(!copy&&b.action!=='drive-delegated-move')return null;
@@ -110,12 +117,12 @@ export function delegatedTransferRequest(b:Record<string,unknown>){
  return {id:b.id,policyRevision:b.policyRevision,revision:b.revision,targetFolder:b.targetFolder,operation:copy?'copy' as const:'move' as const,operationId:copy?String(b.operationId):null};
 }
 
-// G9B.2C2: historical file operations require explicit version + download access.
-export const delegatedVersionEnabled=()=>delegatedReadEnabled()&&process.env.WELMITY_GDRIVE_VERSIONS_ENABLED==='true'&&process.env.WELMITY_GDRIVE_DELEGATED_VERSIONS_ENABLED==='true';
+// G9B.2C2: historical file operations require version access.
+export const delegatedVersionEnabled=()=>delegatedReadEnabled()&&process.env.WELMITY_GDRIVE_VERSIONS_ENABLED==='true';
 export function delegatedVersionScope(actor:ReadActor,plan:unknown,folders:readonly {id:string;name:string}[],enabled:boolean,allDepartments=folders){
  const read=delegatedScope(actor,plan,folders,enabled,allDepartments);if(!read)return null;
  const rules=(plan as {rules:Rule[]}).rules;
- return {revision:read.revision,folders:read.folders.flatMap(f=>{const p=previewPolicy(rules,actor.role_id,actor.id,f.id);return p.version&&p.download?[{id:f.id,name:f.name,upload:p.upload}]:[];})};
+ return {revision:read.revision,folders:read.folders.flatMap(f=>{const p=folderActions(actor,rules,f.id);return p.version?[{id:f.id,name:f.name,upload:p.version}]:[];})};
 }
 export function delegatedVersionRequest(b:Record<string,unknown>){
  const action=b.action;const list=action==='drive-delegated-version-list',download=action==='drive-delegated-version-download',activate=action==='drive-delegated-version-activate';
@@ -128,11 +135,11 @@ export function delegatedVersionUploadRequest(b:unknown){
 }
 
 // G9B.3A: document transmission does not grant mailbox read access.
-export const delegatedEmailEnabled=()=>delegatedReadEnabled()&&process.env.WELMITY_GDRIVE_DELEGATED_EMAIL_ENABLED==='true';
+export const delegatedEmailEnabled=delegatedReadEnabled;
 export function delegatedEmailScope(actor:ReadActor,plan:unknown,folders:readonly {id:string;name:string}[],enabled:boolean,allDepartments=folders){
  const read=delegatedScope(actor,plan,folders,enabled,allDepartments);if(!read)return null;
  const rules=(plan as {rules:Rule[]}).rules;
- return {revision:read.revision,folders:read.folders.filter(f=>f.download&&previewPolicy(rules,actor.role_id,actor.id,f.id).email).map(f=>({id:f.id,name:f.name}))};
+ return {revision:read.revision,folders:read.folders.filter(f=>folderActions(actor,rules,f.id).email).map(f=>({id:f.id,name:f.name}))};
 }
 // Explicit server-side UUID mapping. Reject malformed or shared assignments in their entirety.
 export function assignedSendingMailbox(raw:unknown,userId:string):string|null{
@@ -145,7 +152,7 @@ export function delegatedEmailRequest(b:Record<string,unknown>){
 }
 
 // G9B.3B: independent, explicitly assigned incoming primary mailbox.
-export const delegatedIncomingEnabled=()=>delegatedReadEnabled()&&process.env.WELMITY_GDRIVE_DELEGATED_INCOMING_ENABLED==='true';
+export const delegatedIncomingEnabled=delegatedReadEnabled;
 
 // G9C.1: a block only subtracts inherited permissions; it never grants access.
 export const MAX_SUBFOLDER_BLOCKS=200;
@@ -183,11 +190,11 @@ export function subfolderOperationPreview(rules:readonly Rule[],blocks:readonly 
  const effective=subfolderInheritedPolicy(rules,blocks,role,user,department,folderId);
  for(const r of denials)if(r.folderId===folderId&&(r.kind==='role'?r.subject===role:r.subject===user))effective[r.operation]=false;
  for(const op of documentActions)if(op!=='view')effective[op]=effective[op]&&effective.view;
- effective.copy=effective.copy&&effective.download&&effective.upload;effective.email=effective.email&&effective.download;effective.move=effective.move&&effective.download;effective.version=effective.version&&effective.download;return effective;
+ return effective;
 }
 
 // G9C.3A: independent switch; no expansion of existing root upload routes.
-export const delegatedSubfolderWriteEnabled=()=>delegatedWriteEnabled()&&process.env.WELMITY_GDRIVE_DELEGATED_SUBFOLDER_WRITE_ENABLED==='true';
+export const delegatedSubfolderWriteEnabled=delegatedWriteEnabled;
 export function delegatedSubfolderCreateRequest(b:unknown){
  if(!obj(b)||!exact(b,'action,category,confirmed,folderId,nonConfidential,policyRevision,reference')||b.action!=='drive-delegated-subfolder-create'||b.confirmed!==true||b.nonConfidential!==true||!policyRevision(b.policyRevision)||typeof b.folderId!=='string'||! /^[a-zA-Z0-9_-]{10,160}$/.test(b.folderId)||typeof b.category!=='string'||b.category.length>80||typeof b.reference!=='string'||(b.reference!==''&&!/^[A-Z]{2,8}-[0-9]{1,12}$/.test(b.reference)))return null;
  return {folderId:b.folderId,policyRevision:b.policyRevision,organization:{category:b.category,...(b.reference?{reference:b.reference}:{})}};
@@ -198,7 +205,7 @@ export function delegatedSubfolderUploadRequest(b:unknown){
 }
 
 // G9C.3B: independent, deny-only subfolder transfers. Root-only legacy routes stay unchanged.
-export const delegatedSubfolderTransferEnabled=()=>delegatedTransferEnabled()&&process.env.WELMITY_GDRIVE_DELEGATED_SUBFOLDER_TRANSFER_ENABLED==='true';
+export const delegatedSubfolderTransferEnabled=delegatedTransferEnabled;
 export function delegatedSubfolderTransferRequest(b:unknown){
  if(!obj(b)||!exact(b,'action,confirmed,id,nonConfidential,operationId,policyRevision,revision,targetFolder,targetSubfolder')||b.action!=='drive-delegated-subfolder-move'&&b.action!=='drive-delegated-subfolder-copy'||b.nonConfidential!==true||!uuid(b.operationId)||b.operationId===b.id||b.targetSubfolder!==null&&(typeof b.targetSubfolder!=='string'||! /^[a-zA-Z0-9_-]{10,160}$/.test(b.targetSubfolder)||b.targetSubfolder===b.targetFolder))return null;
  const operation=b.action==='drive-delegated-subfolder-copy'?'copy':'move';

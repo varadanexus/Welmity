@@ -59,10 +59,25 @@ export async function emsPolicy(c:PoolClient,a:Actor){
    state[m]={active:true,mode:'full',operations,resources:[],ends:null,generation:reviewed.version+':'+m};
   }
  }
+ if(!a.is_owner&&!a.qa_account&&!a.must_change_password)for(const m of Object.keys(emsAreas)){
+  if(state[m]||!a.permissions.includes(m+'.selected')||!a.permissions.includes(m+'.read'))continue;
+  // A selected business register has no implicit role ceiling. Patient and
+  // enquiry registers always require an organization-approved record scope.
+  if(['enquiries','cases','referrals'].includes(m))continue;
+  state[m]={active:true,mode:'full',operations:[],resources:[],ends:null,generation:'page:'+m};
+ }
  function allows(m:string,op='read',id?:unknown){
   if(a.is_owner)return true;
   const s=state[m];
   const requested=op;
+  // Explicit page actions replace the historical operation list, not the
+  // resource selection or expiry. Missing scope is never an assigned record.
+  if(scopedRegister(m)&&a.permissions.includes(m+'.selected')){
+   if(!allowedPage(a,emsAreas[m]+'/'+m)||!a.permissions.includes(m+'.read')||!a.permissions.includes(m+'.'+op)||!emsOptions(m).includes(op))return false;
+   if(!s)return false;
+   return s.active&&(s.ends===null||Date.parse(s.ends)>Date.now())&&(s.mode==='full'||
+    s.mode==='assigned'&&op!=='create'&&op!=='purge'&&s.resources.length>0&&(id===undefined||typeof id==='string'&&s.resources.includes(id)));
+  }
   if(s?.operations.includes('selected')&&!s.operations.includes(requested))return false;
   if(!a.permissions.includes(m+'.selected')){
    if(op==='unpublish')op='publish';

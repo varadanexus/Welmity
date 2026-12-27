@@ -41,31 +41,9 @@ function AssignedRuns({actor}:{actor:CommandActor}){
 }
 export default function Campaigns({actor}:{actor:CommandActor}){
  const can=(action:string)=>permitsCommunication(actor,`whatsapp-campaigns.${action}` as CommunicationAction);
- return can('view')?<CampaignRights.Provider value={can}>{actor.is_owner&&<CampaignAccess/>}<Register actor={actor}/></CampaignRights.Provider>:<p role="alert">Campaign access unavailable.</p>;
+ return can('view')?<CampaignRights.Provider value={can}><Register actor={actor}/></CampaignRights.Provider>:<p role="alert">Campaign access unavailable.</p>;
 }
-type Choice={id:string;name:string;expires?:string;generation?:string;available?:boolean;assigned?:boolean};
-function CampaignAccess(){
- const [expanded,open]=useState(false),[name,find]=useState(''),[employee,pick]=useState(''),[query,search]=useState(''),[kind,type]=useState('campaign'),[offset,page]=useState(0),[expires,date]=useState(''),[busy,lock]=useState(false),[error,warn]=useState('');
- const [personOffset,persons]=useState(0);
- const op='authority';const people=useData<{items:Choice[]}>(expanded?{op,mode:'people',query:name,offset:personOffset}:null);
- const {data,state,reload}=useData<{items:Choice[];workspace:{generation:string|null;full_workspace:boolean;full_actions:string[];expires:string};rights:string[];effective:string[]}>(expanded&&employee?{op,mode:'inspect',employee,query,kind,offset}:null);
- const w=data?.workspace;
- const fullScope=(k:string)=>!!(w?.full_workspace||w?.full_actions?.includes(k));
- async function save(mode:string,row?:Choice,form?:FormData){
-  if(busy||!data||!confirm(`Confirm ${mode} for ${people.data?.items.find(x=>x.id===employee)?.name}? Workspace changes may hold active runs. Full access overrides individual assignments.`))return;
-  lock(true);warn('');try{await request({op,mode,employee,kind,resource:row?.id,generation:row?.generation,version:w?.generation,full:form?.getAll('full'),workspaceWide:form?.has('wide'),expires:['grant','workspace'].includes(mode)?new Date(expires).toISOString():undefined,confirm:true});reload()}catch(e){warn((e as Error).message)}finally{lock(false)}
- }
- return <details className="wk-panel" onToggle={e=>open(e.currentTarget.open)}><summary>Campaign workspace access</summary><fieldset disabled={busy}>
- {people.state}<input placeholder="Find employee or email" maxLength={160} value={name} onChange={e=>{find(e.target.value);pick('');persons(0)}}/><select aria-label="Employee" value={employee} onChange={e=>{pick(e.target.value);date('');page(0);search('')}}><option value="">Choose employee</option>{people.data?.items.map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select>
- <button disabled={!personOffset} onClick={()=>{persons(personOffset-100);pick('')}}>Previous employees</button><button disabled={people.data?.items.length!==100} onClick={()=>{persons(personOffset+100);pick('')}}>Next employees</button>
- {state}{error&&<p role="alert">{error}</p>}{employee&&data&&<><p>{w?.expires?'Workspace ends '+stamp(w.expires):'No access'} · Current authorized actions: {data.effective.join(', ')||'none'}</p>
- <label>New expiry (local time)<input type="datetime-local" value={expires} onChange={e=>date(e.target.value)}/></label>
-  <form key={employee+String(w?.generation)} onSubmit={e=>{e.preventDefault();void save('workspace',undefined,new FormData(e.currentTarget))}}><label><input type="checkbox" name="wide" defaultChecked={w?.full_workspace}/>Full workspace for all current and future permitted operations</label><p>Otherwise only checked operations have full scope. Leave all unchecked for assigned only. Scope never grants operation permissions.</p>
- {data.rights.map(k=><label key={k}><input type="checkbox" name="full" value={k} defaultChecked={w?.full_actions?.includes(k)}/>{k.replaceAll('_',' ')} </label>)}<button disabled={!expires}>Save workspace</button></form>
- {w?.generation&&<><button onClick={()=>save('remove')}>Revoke workspace and assignments</button><select aria-label="Resource type" value={kind} onChange={e=>{type(e.target.value);page(0);search('')}}>{['campaign','recipient','group','template'].map(k=><option key={k}>{k}</option>)}</select><input placeholder="Search name or reference" value={query} onChange={e=>{search(e.target.value);page(0)}}/>
- <p>Full workspace: {data.effective.filter(fullScope).join(', ')||'none'} · Assigned only: {data.effective.filter(k=>!fullScope(k)).join(', ')||'none'}</p>
- {data.items.map(x=><p key={x.id}>{x.name} · {x.assigned?'Assigned':x.generation?'Expired':'Not assigned'} {x.expires&&stamp(x.expires)} · Effective scope: {x.available&&data.effective.filter(k=>x.assigned||fullScope(k)).join(', ')||'none'} <button disabled={!x.available||!expires||!data.effective.includes('view')||new Date(expires)>new Date(w.expires)} onClick={()=>save('grant',x)}>{x.generation?'Update expiry':'Assign'}</button>{x.generation&&<button onClick={()=>save('revoke',x)}>Revoke</button>}</p>)}<button disabled={!offset} onClick={()=>page(offset-100)}>Previous</button><button disabled={data.items.length<100} onClick={()=>page(offset+100)}>Next</button></>}</>}</fieldset></details>;
-}
+
 function ResourcePicker({contacts}:{contacts:boolean}){
  const [page,go]=useState(0),[query,search]=useState(''),[selected,pick]=useState('');
  const {data,state}=useData<{items:(Contact|Option)[];count:number}>(contacts?{op:'contactDirectory',group:false,category:'MARKETING',filters:{...filters,query},page}:{op:'templates',group:false,page,query,language:'',category:'',kind:'',status:''});
@@ -108,10 +86,10 @@ function Register({actor}:{actor:CommandActor}){
  return <section className="wc-home wlt wcm">
   <header><div><small><Icon name="whatsapp" size={17}/> WELMITY · WHATSAPP BUSINESS</small><h1>{group?'Audience Groups':'Campaigns'}</h1>
    <p>{group?'Organize reusable, static selections from Contacts.':'Create, organize and monitor WhatsApp campaigns.'}</p></div>
-   <div className="wlt-actions">{can('audience')&&<button onClick={()=>choose(group?tabs[0]:'All groups',!group)}><Icon name={group?'whatsapp-campaigns':'contact-directory'} size={17}/>{group?'Campaigns':'Audience Groups'}</button>}
+   <div className="wlt-actions">{['audience','group_create','group_edit','group_duplicate','group_archive','group_restore'].some(can)&&<button onClick={()=>choose(group?tabs[0]:'All groups',!group)}><Icon name={group?'whatsapp-campaigns':'contact-directory'} size={17}/>{group?'Campaigns':'Audience Groups'}</button>}
     {can(group?'group_create':'create')&&<button className="wlt-primary" onClick={()=>edit(blank)}><Icon name="wa-new" size={17}/>{group?'Create Group':'Create Campaign'}</button>}</div></header>
-  {!owner&&can('controls')&&<details><summary>Campaign controls</summary><CampaignOperations prerequisites={false}/></details>}
-  {!owner&&can('preferences')&&<details><summary>Consent and suppression</summary><ResourcePicker contacts/></details>}
+  {!owner&&['controls','configure','release'].some(can)&&<details><summary>Campaign controls</summary><CampaignOperations prerequisites={false}/></details>}
+  {!owner&&['preferences','granted','withdrawn','declined','blocked','released'].some(can)&&<details><summary>Consent and suppression</summary><ResourcePicker contacts/></details>}
   {!owner&&(can('enable')||can('disable'))&&<details><summary>Campaign template authorizations</summary><ResourcePicker contacts={false}/></details>}
   {!owner&&can('emergency')&&!can('controls')&&<button onClick={async()=>{if(confirm('Stop all campaigns?'))try{await request({op:'emergency',group:false,confirm:true});tell('Campaign processing stopped.')}catch(e){tell((e as Error).message)}}}>Emergency stop</button>}
   <>{!group&&can('analytics')&&<div className="wlt-metrics">{['Total campaigns',...tabs.slice(1,7),'Estimated expenditure'].map((label,i)=><button key={label} aria-pressed={i<7&&status===tabs[i]} data-status={i===1?'pending':i===5?'approved':''}
@@ -146,13 +124,13 @@ function Register({actor}:{actor:CommandActor}){
     {row.created_at&&<small>Created {stamp(row.created_at)}</small>}<small>Updated {stamp(row.updated_at)} · Revision {row.revision}</small></section>
    <fieldset disabled={busy}>{!row.archived&&!row.state&&(group?can('group_edit'):['edit','recipients','sources','template','timing','map','override'].some(can))&&<button className="wlt-primary" onClick={()=>action('read')}>{group?'Edit group':'Edit draft'}</button>}
     {can(group?'group_duplicate':'duplicate')&&<button onClick={()=>action('duplicate')}>{group?'Duplicate group':'Duplicate as draft'}</button>}
-    {group?can(row.archived?'group_restore':'group_archive')&&<button onClick={()=>action(row.archived?'restore':'archive')}>{row.archived?'Restore group':'Archive group'}</button>:row.state?['scheduled','queued','running','paused'].includes(row.state)&&<>{can(row.state==='paused'?'resume':'pause')&&<button onClick={()=>action(row.state==='paused'?'resume':'pause')}>{row.state==='paused'?'Resume':'Pause'}</button>}{can('cancel')&&<button className="wcm-danger" onClick={()=>action('cancel')}>Cancel campaign</button>}</>:<>{can('rename')&&<button onClick={()=>action('rename')}>Rename</button>}{can('review')&&<button onClick={()=>action('review')}>View review</button>}{can('delete')&&<button className="wcm-danger" onClick={()=>action('delete')}>Delete unpublished draft</button>}</>}</fieldset>
+    {group?can(row.archived?'group_restore':'group_archive')&&<button onClick={()=>action(row.archived?'restore':'archive')}>{row.archived?'Restore group':'Archive group'}</button>:row.state?['scheduled','queued','running','paused'].includes(row.state)&&<>{can(row.state==='paused'?'resume':'pause')&&<button onClick={()=>action(row.state==='paused'?'resume':'pause')}>{row.state==='paused'?'Resume':'Pause'}</button>}{can('cancel')&&<button className="wcm-danger" onClick={()=>action('cancel')}>Cancel campaign</button>}</>:<>{can('rename')&&<button onClick={()=>action('rename')}>Rename</button>}{['review','approve','launch','schedule','map','override'].some(can)&&<button onClick={()=>action('review')}>View review</button>}{can('delete')&&<button className="wcm-danger" onClick={()=>action('delete')}>Delete unpublished draft</button>}</>}</fieldset>
     {error&&<p role="alert">{error}</p>}{owner&&row.state==='paused'&&row.review_id&&<button onClick={async()=>{try{
      const body={op:'reauthorize',group:false,id:row.id,target:target(row),review:row.review_id,confirm:true};
      const preview=await request<{reviewToken:string;remaining:number;units:number}>(body);
      if(!preview.reviewToken||!confirm(`Reauthorize ${row.name} · revision ${row.revision} · ${preview.remaining} queued recipients · ${money(preview.units)}? This does not resume or retry submissions.`))return;
      await request({...body,reviewToken:preview.reviewToken});refresh('Authorization hold cleared. Run remains paused.');
-    }catch(e){warn((e as Error).message)}}}>Review authorization hold</button>}{row.state&&['analytics','reports','delivery'].some(can)&&<CampaignReport target={target(row)}/>}</Modal>}
+    }catch(e){warn((e as Error).message)}}}>Review authorization hold</button>}{row.state&&['analytics','reports','delivery','export'].some(can)&&<CampaignReport target={target(row)}/>}</Modal>}
   {draft&&<Editor group={group} initial={draft} close={saved=>saved?refresh(typeof saved==='string'?`Campaign ${saved}.`:group?'Group saved.':'Draft saved. Nothing was scheduled or sent.'):edit(undefined)}/>}
  </section>;
 }

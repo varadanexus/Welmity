@@ -21,7 +21,7 @@ async function ready(c:PoolClient,fail:Fail){
 }
 function released(k:string){
  if(k.startsWith('incoming-'))return delegatedIncomingEnabled()&&zohoReadEnabled()&&zohoAttachmentsEnabled()&&(k!=='incoming-save'||delegatedWriteEnabled());
- if(k.startsWith('email-'))return process.env.WELMITY_ZOHO_STAFF_SEND_ENABLED==='true'&&departmentEnabled()&&delegatedEmailEnabled()&&zohoOutgoingAttachmentsEnabled();
+ if(k.startsWith('email-'))return departmentEnabled()&&delegatedEmailEnabled()&&zohoOutgoingAttachmentsEnabled();
  if(k.startsWith('version-'))return departmentEnabled()&&delegatedVersionEnabled();
  if(['lifecycle-list','archive','restore','recycle'].includes(k))return delegatedLifecycleEnabled();
  if(['move','copy','transfer-scope'].includes(k))return departmentEnabled()&&delegatedTransferEnabled();
@@ -116,8 +116,8 @@ export async function administerDrive(c:PoolClient,b:Record<string,unknown>,fail
     operations.filter(o=>{
      if(!policy)return false;
      if(o==='list'||o==='star')return policy.view;
-     if(o==='email-send')return policy.email&&(!row.child||organizationEnabled()&&process.env.WELMITY_GDRIVE_DELEGATED_SUBFOLDER_EMAIL_ENABLED==='true');
-     if(o.startsWith('version-'))return o!=='version-scope'&&policy.version&&(!row.child||organizationEnabled()&&process.env.WELMITY_GDRIVE_DELEGATED_SUBFOLDER_VERSIONS_ENABLED==='true')&&(!['version-upload','version-activate'].includes(o)||policy.upload);
+     if(o==='email-send')return policy.email&&(!row.child||organizationEnabled());
+     if(o.startsWith('version-'))return o!=='version-scope'&&policy.version&&(!row.child||organizationEnabled()&&delegatedVersionEnabled());
      if(o==='upload'||o==='subfolder-create')return kind==='folder'&&policy.upload;
      if(o==='subfolder-upload')return kind==='subfolder'&&policy.upload;
      if(o==='archive'||o==='recycle')return policy.archive;

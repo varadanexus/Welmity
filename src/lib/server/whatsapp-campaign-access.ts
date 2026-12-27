@@ -11,8 +11,6 @@ import {campaignReport} from './whatsapp-campaign-report';
 
 type Actor=Parameters<typeof permitsCommunication>[0]&{id:string};
 const sharing=['assign','reassign','unassign','collaborators'];
-// Administrative review is not a staff execution release.
-const canSend=()=>false;
 export async function campaignOperation(c:PoolClient,user:Actor,hash:string,b:Record<string,any>){
  check(b&&typeof b.op==='string'&&typeof b.group==='boolean');
  const {op,group}=b;
@@ -20,6 +18,12 @@ export async function campaignOperation(c:PoolClient,user:Actor,hash:string,b:Re
   const key=`whatsapp-campaigns.${action}` as CommunicationAction;
   return Object.hasOwn(communicationActions,key)&&permitsCommunication(user,key);
  };
+ // These reads support a selected action; they never enter the grant set or
+ // satisfy a mutation check. wc_open binds the same duty to the tenant.
+ const assessment=['review','approve','launch','schedule','map','override'];
+ const preferences=['preferences','granted','withdrawn','declined','blocked','released'];
+ const audience=['audience','recipients','sources','group_edit','group_create'];
+ const requireOne=(keys:string[])=>{if(!keys.some(can))fail(403,'Campaign action unavailable.')};
  const duties=new Set<string>();
  const need=(action:string)=>{if(!can(action))fail(403,'Campaign permission required: '+action);duties.add(action)};
  const special=sharing.includes(op);
@@ -41,18 +45,21 @@ export async function campaignOperation(c:PoolClient,user:Actor,hash:string,b:Re
  }
  if(!user.is_owner){
   switch(op){
-   case 'list':need(group?'audience':'view');break;
-   case 'read':if(group)need('group_edit');else if(!['edit','recipients','sources','template','timing','review'].some(can))fail(403,'Draft access required.');break;
-   case 'contactDirectory':if(!can('preferences'))need('audience');break;
-   case 'audience':case 'sources':need('audience');break;
-   case 'option':case 'templates':case 'campaignPermission':if(!['template','enable','disable',...(op==='option'?['review']:[])].some(can))fail(403,'Template access required.');break;
+   case 'list':if(group)requireOne(['audience','group_create','group_edit','group_duplicate','group_archive','group_restore','sources']);else need('view');break;
+   case 'read':if(group)need('group_edit');else if(!['edit','recipients','sources','template','timing',...assessment].some(can))fail(403,'Draft access required.');break;
+   case 'contactDirectory':requireOne([...preferences,...audience]);break;
+   case 'audience':requireOne(audience);break;
+   case 'sources':requireOne(['audience','sources']);break;
+   case 'option':case 'templates':case 'campaignPermission':if(!['template','enable','disable',...(op==='option'?assessment:[])].some(can))fail(403,'Template access required.');break;
    case 'campaignGrant':need(b.enabled===true?'enable':'disable');break;
    case 'preferenceChange':check(['granted','declined','withdrawn','blocked','released'].includes(b.state));need(b.state);break;
-   case 'preferences':case 'controls':case 'emergency':case 'pause':case 'resume':case 'cancel':case 'rename':case 'delete':case 'export':need(op);break;
+   case 'preferences':requireOne(preferences);break;
+   case 'controls':requireOne(['controls','release','configure']);break;
+   case 'emergency':case 'pause':case 'resume':case 'cancel':case 'rename':case 'delete':case 'export':need(op);break;
    case 'saveControls':need('configure');check(b.settings?.maximum_enabled===true&&b.settings.hour_enabled===true);break;
    case 'releaseStop':need('release');break;
    case 'report':if(!['reports','delivery','analytics'].some(can))fail(403,'Reports unavailable.');break;
-   case 'assess':need('review');break;
+   case 'assess':requireOne(assessment);break;
    case 'confirmReview':need('approve');break;
    case 'map':check(Array.isArray(b.changes));for(const change of b.changes)need(change?.recipient===null?'map':'override');break;
    case 'launch':{
@@ -75,18 +82,17 @@ export async function campaignOperation(c:PoolClient,user:Actor,hash:string,b:Re
    default:fail(403,'Unsupported campaign action.');
   }
   if(['save','map','preferenceChange','campaignGrant'].includes(op))await c.query('select welmity_admin.wc_duties($1::text[])',[[...duties]]);
-  if(['launch','resume'].includes(op)&&!canSend())fail(403,'Staff campaign delivery is disabled.');
  }
  if(op==='launch'||op==='resume'||reviewing){
   const status=(await c.query('select welmity_admin.wc_preflight($1) status',[b.review])).rows[0].status;
-  if(!reviewing&&status!=='owner'&&(status!=='ready'||!canSend()))fail(409,'Delegated delivery unavailable. Ask the owner to check both staff releases, scheduler readiness and enforced limits. Nothing queued.');
+  if(!reviewing&&status!=='owner'&&status!=='ready')fail(409,'Check scheduler readiness, budget and enforced limits. Nothing queued.');
   if(reviewing||op==='resume'&&status==='ready'){
    if(!(await c.query(`select 1 from welmity_admin.wa_campaign_runs where campaign_id=$1 and owner_id=$2 and review_id=$3 and revision=$4 and state='paused' for update`,[id,space,b.review,b.target.revision])).rowCount)fail(409,'Paused run or review changed.');
    const hold=(await c.query('select welmity_admin.wc_recheck() stamp')).rows[0].stamp;
    if(hold==='blocked')fail(409,'Authorization hold. Restore participant authority and obtain review and approval scope. If pricing or template evidence changed, cancel remaining work and review a new draft using only never-submitted recipients.');
    if(reviewing&&!hold)fail(409,'No authorization hold on this revision.');
    if(hold){
-    need('approve');need('review');source(b.target);check(b.confirm===true);
+    need('approve');source(b.target);check(b.confirm===true);
     const result=await assess(c,id,b.target.revision),s=result.summary;
     const pending=(await c.query(`select j.recipient_id,r.identity_token from welmity_admin.wa_campaign_jobs j join welmity_admin.wa_campaign_review_rows r using(review_id,recipient_id) where j.campaign_id=$1 and j.review_id=$2 and j.state='queued' and j.request_id is null order by j.recipient_id`,[id,b.review])).rows;
     const current=new Map(result.rows.filter(x=>!x.reasons.length&&x.payload).map(x=>[x.id,x.identityToken]));
@@ -102,6 +108,7 @@ export async function campaignOperation(c:PoolClient,user:Actor,hash:string,b:Re
  }
  const result=(!user.is_owner&&op==='export'?await campaignReport(c,space,b,can('analytics')):await campaignRequest(c,space,b,!user.is_owner)) as Record<string,any>;
  if(user.is_owner)return result;
+ if(op==='preferences'&&!can('preferences'))return {events:[]};
  if(op==='controls'){
   const r=await readRelease(c);return {...result,prerequisites:r.features.template.effective&&r.callbackStatus&&r.control.budget_enabled};
  }
