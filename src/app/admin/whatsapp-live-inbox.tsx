@@ -17,7 +17,7 @@ import {createInboxAcknowledgements} from '../../lib/admin/inbox-acknowledgement
 import './whatsapp-live-inbox.css';
 import {Sheet,Picker,Forward,Emoji,Recorder,Gallery,QuickReplies,impact,post} from './whatsapp-experience';
 import './whatsapp-experience.css';
-import {Avatar,ContactDrawer} from './whatsapp-live-directory';
+import {Avatar,ContactDrawer,chatContacts,startChat} from './whatsapp-live-directory';
 import WhatsAppConversationManager from './whatsapp-conversation-manager';
 import {OutboundPicker,OutboundPreview,uploadPendingMedia,type PendingMedia} from './whatsapp-outbound-composer';
 import {canCaption,outboundLimit,outboundMime} from '../../lib/admin/whatsapp-outbound-media';
@@ -137,6 +137,38 @@ function secondary(c:Conversation){
  if(!c.phone)return c.category;
  return c.unknown_id?'Unsaved'+(c.provider?' · '+c.provider+' (unverified)':''):(c.name?c.phone+' · ':'')+c.category;
 }
+// Only mount when both Operations grants are effective. Use the same audited
+// projections as Operations, independent of the conversation polling loop.
+function InboxUsage(){
+ const [usage,setUsage]=useState<{used:number;remaining:number|null}>();
+ useEffect(()=>{
+  let ac:AbortController|undefined;
+  async function update(){
+   ac?.abort();setUsage(undefined);
+   if(document.hidden)return;
+   ac=new AbortController();const signal=ac.signal;
+   const read=async(key:string)=>{
+    const r=await fetch('/api/welmity-whatsapp-assigned',{method:'POST',credentials:'same-origin',cache:'no-store',signal,headers:{'Content-Type':'application/json'},body:JSON.stringify({key,confirm:false})});
+    if(!r.ok)throw Error();
+    return r.json();
+   };
+   try{
+    const [limits,rows]=await Promise.all([read('whatsapp-operations.controls'),read('whatsapp-operations.analytics')]);
+    if(signal.aborted||!Array.isArray(rows)||typeof limits?.dailyEnabled!=='boolean'||!Number.isSafeInteger(limits.daily))return;
+    const day=new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Kolkata',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+    let used=0;
+    for(const row of rows){
+     if(typeof row.dispatch_day!=='string'||!Number.isSafeInteger(row.n)||row.n<0)return;
+     if(row.dispatch_day===day)used+=row.n;
+    }
+    setUsage({used,remaining:limits.dailyEnabled?Math.max(0,limits.daily-used):null});
+   }catch{if(!signal.aborted)setUsage(undefined)}
+  }
+  void update();document.addEventListener('visibilitychange',update);
+  return()=>{ac?.abort();document.removeEventListener('visibilitychange',update)};
+ },[]);
+ return usage?<span>{usage.used} used · {usage.remaining===null?'No application limit':usage.remaining+' remaining'}</span>:null;
+}
 export default function WhatsAppLiveInbox({staff,assignedOnly=false}:{staff?:CommandActor|true;assignedOnly?:boolean}){
  return <Inbox key={staff===true?'assigned':staff?JSON.stringify([staff.id,staff.permissions,assignedOnly]):'owner'} staff={staff} assignedOnly={assignedOnly}/>;
 }
@@ -180,6 +212,7 @@ function Inbox({staff,assignedOnly}:{staff?:CommandActor|true;assignedOnly:boole
   try{
    const r=await fetch('/api/welmity-whatsapp-assigned',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({key:'whatsapp-inbox.'+op,all:wide,list:!entry,id:entry?.id,revision:entry?.revision,bucket:entry?.bucket,status,offset,confirmation,confirm:!!entry})});
    if(!r.ok)throw Error();const v=await r.json();if(!v.ok)throw Error();
+   if(!entry&&document.hidden)return;
    if(!entry&&op==='unsaved'&&Array.isArray(v.items)){setRecovery({op,items:v.items,offset});return;}
    if(!entry&&(op==='bin'||op==='reopen')&&Array.isArray(v.items)){setRecovery({op,items:v.items,offset});return;}
    reviewPending(undefined);setRecovery(undefined);
@@ -213,7 +246,9 @@ function Inbox({staff,assignedOnly}:{staff?:CommandActor|true;assignedOnly:boole
    if(kind==='sound'&&enabled){audio.current??=new AudioContext();await audio.current.resume();}
    if(staff){
     const key='whatsapp-inbox.'+(['mute','browser','sound'].includes(kind)?'notifications':kind);
-    const result=await fetch('/api/welmity-whatsapp-assigned',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({key,kind,id:selected,all:wide,enabled,target})});
+    const id=selected||(['browser','sound'].includes(kind)?scope?.items[0]?.id:undefined);
+    if(!id)throw Error('Select an authorized conversation first.');
+    const result=await fetch('/api/welmity-whatsapp-assigned',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({key,kind,id,all:wide,enabled,target})});
     if(!result.ok||!(await result.json()).ok)throw Error('Preference unavailable. Refresh the conversation.');
    }else await post({action:'experience',op:'preference',kind,enabled,target,conversationId:selected});
    refresh();
@@ -348,6 +383,8 @@ function Inbox({staff,assignedOnly}:{staff?:CommandActor|true;assignedOnly:boole
 
  const thread=scope?.conversation?.id===selected?scope.conversation:undefined;
  const card=(t:ScopedThread):Conversation=>({id:t.id,status:t.status,category:t.category,activity:t.updatedAt,name:t.name||`${t.category} · ${t.id.slice(0,8).toUpperCase()}`,phone:t.phone??'',preview:t.preview||(!historyPage&&thread?.id===t.id?scope?.messages.at(-1)?.text?.slice(0,100)??'':''),reference:'',revision:t.revision??0,assigned_to:null,last_read_at:null,unread_count:0,recipient_id:null,tags:'',identifier:'',mime:null,unknown_id:null,unknown_revision:0,unknown_state:null,provider:'',phone_suffix:'',consent_state:'granted',archived:false,last_inbound_at:null,last_verified_inbound_at:null,service_window_open:false,daily_used:0,unresolved_dispatch:false});
+ const staffStart=!!actor&&wide&&permitsCommunication(actor,'whatsapp-live-contacts.start')&&permitsCommunication(actor,'whatsapp-live-contacts.view')&&permitsCommunication(actor,'whatsapp-inbox.initiate')&&permitsCommunication(actor,'whatsapp-inbox.send');
+ const staffCompose=!!actor&&permitsCommunication(actor,'whatsapp-inbox.send')&&(permitsCommunication(actor,'whatsapp-inbox.initiate')||permitsCommunication(actor,'whatsapp-inbox.reply'));
  const advancedAllowed=!staff||!!actor&&permitsCommunication(actor,'whatsapp-inbox.search');
   const cards=staff?scope?.items.map(t=>({...card(t),service_window_open:t.windowOpen===true,last_verified_inbound_at:t.verifiedInbound??null,unread_count:t.unread??0,reference:advancedAllowed?t.reference??'':''})):data?.conversations;
  const current=thread?{...card(thread),service_window_open:thread.windowOpen===true,last_verified_inbound_at:thread.verifiedInbound??null,unread_count:thread.unread??0,reference:advancedAllowed?thread.reference??'':''}:data?.conversationId===selected?data.conversations.find(c=>c.id===selected):undefined;
@@ -539,7 +576,7 @@ function Inbox({staff,assignedOnly}:{staff?:CommandActor|true;assignedOnly:boole
   const canDispatch=!!(data&&current?.recipient_id&&!current.unknown_id&&!loading&&!error&&data.inbox.enabled&&!managing&&!profileActive);
   const scopedReady=!!actor&&!!thread&&!loading&&!error&&!managing&&!profileActive&&!historyPage;
   const canInitiate=staff?scopedReady&&scope?.initiate===true:canDispatch;
-  const canFreeform=staff?scopedReady&&scope?.reply===true:canDispatch&&!freeformReasons.length;
+  const canFreeform=staff?scopedReady&&windowOpen&&scope?.reply===true:canDispatch&&!freeformReasons.length;
   const currentReceipt=receipt.current?.conversationId===selected?receipt.current:null;
   const confirmation=currentReceipt?correlatedReceiptNotice(currentReceipt,data?.dispatchReceipt):null;
 
@@ -794,9 +831,10 @@ function Inbox({staff,assignedOnly}:{staff?:CommandActor|true;assignedOnly:boole
 
    <div className="wli-view-tabs" aria-label="Inbox status">
     {current&&<button type="button" className="wli-back" aria-label="Back to conversations" title="Back to conversations" onClick={()=>selectConversation('')} disabled={sending||managing||profileActive}><CommandIcon name="wa-back" size={17}/></button>}
-    <span>{staff?wide?'All authorized conversations':'Assigned conversations':data?.inbox.enabled?'Inbox enabled':'Inbox paused'}</span>
+    <span>{staff?wide?(scope?'Inbox enabled':error?'Inbox unavailable':'Connecting'):'Assigned conversations':data?.inbox.enabled?'Inbox enabled':'Inbox paused'}</span>
     {scope?.limited&&<small>Only the latest 100 conversations are available.</small>}
     {pageChanged&&<small role="status">The page changed. Returned to the latest conversations. <button onClick={()=>warnPage(false)}>Dismiss</button></small>}
+    {actor&&wide&&scope&&!error&&permitsCommunication(actor,'whatsapp-operations.controls')&&permitsCommunication(actor,'whatsapp-operations.analytics')&&<InboxUsage key={reload}/>}
     {data&&<span title={'Reset '+time(data.dayReset)+' IST'}>{data.dailyUsed} used · {data.control.daily_limit_enabled?Math.max(0,data.control.daily_limit-data.dailyUsed)+' remaining':'No application limit'}</span>}
     <span className={'wli-sync '+(error?'wli-sync-error':'')} role="status">
     <span aria-hidden="true" className="wli-sync-dot"/>
@@ -818,10 +856,10 @@ function Inbox({staff,assignedOnly}:{staff?:CommandActor|true;assignedOnly:boole
    <aside className="wli-sidebar">
     <div className="wli-sidebar-heading">
      <div className="wex-tools"><h2>Conversations</h2>
-     {(data?.advanced||thread&&personal('notifications'))&&!error&&<button aria-label="Notification preferences" aria-haspopup="dialog" data-active={!!(pref('browser')||pref('sound'))} title="Notification preferences" onClick={()=>show('alerts')}><CommandIcon name="alerts"/></button>}</div>
+     {(data?.advanced||(thread||!!scope?.items.length)&&personal('notifications'))&&!error&&<button aria-label="Notification preferences" aria-haspopup="dialog" data-active={!!(pref('browser')||pref('sound'))} title="Notification preferences" onClick={()=>show('alerts')}><CommandIcon name="alerts"/></button>}</div>
      <input aria-label="Search conversations"
-      placeholder={staff?'Search this page by name, digits or category':'Name, number, category or tag'}
-      maxLength={60} value={search}
+      placeholder={staff?'Name, number or category':'Name, number, category or tag'}
+      maxLength={60} disabled={!!recovery||changing} value={search}
       onChange={e=>setSearch(e.target.value)}/>
      {advancedAllowed&&<label className="wli-advanced"><input type="checkbox" checked={advanced} onChange={e=>setAdvanced(e.target.checked)}/> Include technical references</label>}
      {staff&&scope&&advancedAllowed&&needle&&!recovery&&<div className="wex-tools">
@@ -829,28 +867,35 @@ function Inbox({staff,assignedOnly}:{staff?:CommandActor|true;assignedOnly:boole
       <small role="status">{progress}</small>
      </div>}
      <select aria-label="Conversation filter"
-      value={filter} onChange={e=>setFilter(e.target.value)}>
+      disabled={changing||!!reviewSender}
+      value={recovery?.op==='bin'?'bin':recovery?.op==='unsaved'?'unsaved':recovery?.op==='reopen'?'conversation_archived':filter}
+      onChange={e=>{
+       const value=e.target.value;
+       reviewPending(undefined);setRecovery(undefined);
+       if(staff&&(value==='unsaved'||value==='conversation_archived')){
+        setFilter('all');setSearch('');void lifecycle(value==='unsaved'?'unsaved':'reopen');return;
+       }
+       setFilter(value);
+      }}>
+      {recovery?.op==='bin'&&<option value="bin">Recycle Bin</option>}
       <option value="all">All conversations</option>
-      {personal('read_status')&&<option value="unread">Unread messages</option>}
-      {scope?.personal&&<option value="window">Open service window</option>}
-      {scope?.personal&&wide&&<><option value="assigned">Assigned conversations</option><option value="unassigned">Unassigned conversations</option></>}
-      {!staff&&<><option value="unsaved">Unsaved contacts</option>
+      {(!staff||lifeAllowed('unsaved'))&&<option value="unsaved">Unsaved contacts</option>}
       <option value="active">Active contacts</option>
-      <option value="window">Open service window</option>
-      <option value="unread">Unread messages</option></>}
+      {(!staff||scope?.personal)&&<option value="window">Open service window</option>}
+      {(!staff||personal('read_status'))&&<option value="unread">Unread messages</option>}
       <option value="open">Open conversations</option>
       <option value="awaiting_response">Awaiting response</option>
       <option value="resolved">Resolved conversations</option>
-      {!staff&&<><option value="assigned">Assigned conversations</option>
-      <option value="unassigned">Unassigned conversations</option>
-      <option value="conversation_archived">Archived conversations</option>
-      <option value="archived">Archived contacts</option></>}
+      {(!staff||scope?.personal&&wide)&&<><option value="assigned">Assigned conversations</option>
+      <option value="unassigned">Unassigned conversations</option></>}
+      {(!staff||lifeAllowed('reopen'))&&<option value="conversation_archived">Archived conversations</option>}
+      {!staff&&<option value="archived">Archived contacts</option>}
      </select>
     </div>
 
     <div className="wli-list">
      {recovery&&lifeAllowed(recovery.op)?<>
-      <div className="wex-tools"><button disabled={changing} onClick={()=>setRecovery(undefined)}>Back</button>{recovery.op==='bin'?'Recycle Bin':recovery.op==='unsaved'?'Unsaved contacts':'Archived conversations'}</div>
+      <div className="wex-tools"><button disabled={changing} onClick={()=>{reviewPending(undefined);setRecovery(undefined)}}>Back</button>{recovery.op==='bin'?'Recycle Bin':recovery.op==='unsaved'?'Unsaved contacts':'Archived conversations'}</div>
       {recovery.op==='unsaved'&&mayConvert&&reviewSender?.unknown_id&&reviewSender.conversation_id&&typeof reviewSender.unknown_revision==='number'&&
        <ContactDrawer initial="" delegated allConversations={wide}
         sender={{id:reviewSender.conversation_id,unknown_id:reviewSender.unknown_id,unknown_revision:reviewSender.unknown_revision,provider:'',phone:''}}
@@ -881,19 +926,16 @@ function Inbox({staff,assignedOnly}:{staff?:CommandActor|true;assignedOnly:boole
       </button>
      )}</>}
     </div>
-    {data?.advanced&&!error&&<button type="button" className="wli-new" aria-haspopup="dialog" title="Start a new chat" disabled={sending||loading||managing} onClick={()=>show('new')}><CommandIcon name="wa-new"/>New Chat</button>}
-    {actor&&permitsCommunication(actor,'whatsapp-live-contacts.start')&&<Link className="wli-new" prefetch={false} href={whatsappPageHref('whatsapp-live-contacts')} onClick={e=>{if(sending||managing||!!draft||!!pendingMedia){e.preventDefault();notify('Finish or discard the current message first.')}}}><CommandIcon name="wa-new"/>New Chat</Link>}
-    {staff&&(threads.length>0||scope?.next)&&<div className="wli-sidebar-footer wex-tools">
+    {(data?.advanced||staffStart)&&!error&&<button type="button" className="wli-new" aria-haspopup="dialog" title="Start a new chat" disabled={sending||loading||managing||changing||!!reviewSender} onClick={()=>{
+     if(staff&&(!!draft||!!pendingMedia||!!queue.length)){notify('Finish or discard the current message first.');return;}
+     show('new');
+    }}><CommandIcon name="wa-new"/>New Chat</button>}
+    {staff&&!recovery&&(threads.length>0||scope?.next)&&<div className="wli-sidebar-footer wex-tools">
      <button disabled={loading||!threads.length} onClick={()=>changeThreads()}>Previous</button> Page {threads.length+1}
      <button disabled={loading||!scope?.next} onClick={()=>changeThreads(scope?.next)}>Next</button>
     </div>}
-    {(lifeAllowed('unsaved')||lifeAllowed('reopen')||lifeAllowed('bin'))&&<div className="wli-sidebar-footer wex-tools">
-     {lifeAllowed('unsaved')&&<button disabled={changing} onClick={()=>lifecycle('unsaved')}>Unsaved contacts</button>}
-     {lifeAllowed('reopen')&&<button disabled={changing} onClick={()=>lifecycle('reopen')}>Archived conversations</button>}
-     {lifeAllowed('bin')&&<button disabled={changing} onClick={()=>lifecycle('bin')}>Recycle Bin</button>}
-    </div>}
-    {!staff&&<div className="wli-sidebar-footer">
-     <button className="wl-bin" onClick={()=>act({op:'bin',ids:[]})}><CommandIcon name="wa-bin" size={16}/>Recycle Bin</button>
+    {(!staff||lifeAllowed('bin'))&&<div className="wli-sidebar-footer">
+     <button className="wl-bin" disabled={changing||!!reviewSender} onClick={()=>{if(staff){setFilter('all');setSearch('');void lifecycle('bin')}else act({op:'bin',ids:[]})}}><CommandIcon name="wa-bin" size={16}/>Recycle Bin</button>
     </div>}
    </aside>
 
@@ -903,7 +945,7 @@ function Inbox({staff,assignedOnly}:{staff?:CommandActor|true;assignedOnly:boole
       <Avatar name={current.name}/><div className="wli-title">
        <h2>{current.name||current.phone}</h2><p>{secondary(current)}</p>
       </div>
-      {staff?<span className="wwa-status">{current.status.replaceAll('_',' ')}{thread?.windowOpen!==undefined&&(windowOpen?' · Open · '+countdown(left):' · Window closed')}</span>:<span className={'wwa-status '+(windowOpen?'wwa-open':'wwa-closed')}>
+      {staff&&thread?.windowOpen===undefined?<span className="wwa-status">{current.status.replaceAll('_',' ')}</span>:<span className={'wwa-status '+(windowOpen?'wwa-open':'wwa-closed')}>
        {windowOpen?'Open · '+countdown(left):'Window closed'}
       </span>}
       <More key={current.id} label="Conversation actions">
@@ -972,12 +1014,13 @@ function Inbox({staff,assignedOnly}:{staff?:CommandActor|true;assignedOnly:boole
      </div>
      {showJump&&<button type="button" className="wli-jump" onClick={jumpToLatest}>Jump to latest <CommandIcon name="wa-down" size={15}/></button>}
 
-     {staff&&!canFreeform&&!canInitiate?null:current.unknown_id?<div className="wli-composer-placeholder">Unsaved sender · Replies unavailable. Saving does not grant consent or establish a service window.{current.unknown_state==="ignored"&&" Previously ignored; review required."}</div>:
+     {staff&&!staffCompose?null:current.unknown_id?<div className="wli-composer-placeholder">Unsaved sender · Replies unavailable. Saving does not grant consent or establish a service window.{current.unknown_state==="ignored"&&" Previously ignored; review required."}</div>:
       <div className="wli-composer" onDragOver={e=>{if(canAttach&&e.dataTransfer.types.includes('Files'))e.preventDefault();}}
        onDrop={e=>{if(e.dataTransfer.files.length){e.preventDefault();if(canAttach)pickMedia(e.dataTransfer.files);}}}>
        <button className="wtp-open" type="button" title="Templates" aria-haspopup="dialog" disabled={!canInitiate||sending||uncertain} onClick={()=>show('templates')}>
         <CommandIcon name="documents-settings" size={17}/>Templates
        </button>
+       {staff&&!canFreeform&&!canInitiate&&!loading&&<small role="status" className="wli-compose-warning">{historyPage?'Return to the latest messages to send.':!windowOpen?'Replies require an open service window. No template dispatch is currently available.':'Sending is currently unavailable for this conversation.'}</small>}
        {freeformReasons.length>0&&<ul className="wli-compose-warning">{freeformReasons.map(reason=><li key={reason}>{reason}</li>)}</ul>}
         {data&&!data.features.outboundMedia.effective&&<small>{data.features.outboundMedia.reasons.join(' · ')}</small>}
 
@@ -1007,8 +1050,8 @@ function Inbox({staff,assignedOnly}:{staff?:CommandActor|true;assignedOnly:boole
       </Link>}
 
       <div className="wli-compose-footer">
-       {data?.advanced&&<><button className="wa-secondary" aria-label="Emoji" title="Emoji" disabled={!canFreeform||sending||uncertain||!!pendingMedia} onClick={()=>show('emoji')}><CommandIcon name="wa-smile"/></button>
-        <button className="wa-secondary" aria-label="Quick replies" title="Quick replies" disabled={sending||uncertain} onClick={()=>show('quick')}><CommandIcon name="auto-alerts"/></button>
+       {(data?.advanced||staffCompose)&&<><button className="wa-secondary" aria-label="Emoji" title="Emoji" disabled={!canFreeform||sending||uncertain||!!pendingMedia} onClick={()=>show('emoji')}><CommandIcon name="wa-smile"/></button>
+        {data?.advanced&&<button className="wa-secondary" aria-label="Quick replies" title="Quick replies" disabled={sending||uncertain} onClick={()=>show('quick')}><CommandIcon name="auto-alerts"/></button>}
         {canAttach&&!pendingMedia&&!draft&&<Recorder key={current.id} pick={files=>{pickMedia(files);show('');}}/>}</>}
         {mediaEnabled&&<OutboundPicker disabled={!canAttach} onPick={pickMedia}/>}
        <small>{draft.length} / 1600 · Provider charges may apply.</small>
@@ -1106,6 +1149,13 @@ function Inbox({staff,assignedOnly}:{staff?:CommandActor|true;assignedOnly:boole
   {panel==='templates'&&current&&(staff?canInitiate:current.recipient_id)&&!error&&<TemplatePicker wide={staff?wide:undefined} mappings={data?.templates??[]} blocked={!canInitiate||sending||uncertain?'Dispatch unavailable.':templateReasons.join(' ')} sendFixed={sendMessage} contact={[current.name,current.phone].filter(Boolean).join(' · ')}
     key={selected+(current.recipient_id??'')} conversationId={selected} recipientId={current.recipient_id??''} close={()=>show('')} done={s=>{show('');notify(s);refresh()}}/>}
   {allowForward&&forwarded&&<Sheet title="Forward text" close={()=>setForward('')}>{cards?.filter(c=>c.id!==selected).map(c=><button key={c.id} onClick={()=>void forwardScoped(c)}>{c.name} · {c.phone}</button>)}</Sheet>}
+  {actor&&staffStart&&panel==='new'&&!error&&<Sheet title="New conversation" close={()=>show('')}>
+   <Picker directoryPage={(query,position,signal)=>chatContacts(actor,query,position,signal)} choose={async c=>{
+    if(draft||pendingMedia||queue.length||sending||managing)throw Error('Finish or discard the current message first.');
+    const id=await startChat(c.id,c.revision);
+    setRecovery(undefined);setSearch('');setFilter('all');turn([]);selectConversation(id);show('');refresh();
+   }}/>
+  </Sheet>}
   {data?.advanced&&!error&&<>
    {panel==='new'&&<Sheet title="New conversation" close={()=>show('')}>{handoff?.phone&&<button onClick={()=>show('lead-contact')}>Verify or save {handoff.phone}</button>}<Picker initial={handoff?.phone??''} choose={async c=>{
     const id=c.conversationId||(await post({action:'start_thread',recipientId:c.id,revision:c.revision})).conversationId;
@@ -1113,12 +1163,14 @@ function Inbox({staff,assignedOnly}:{staff?:CommandActor|true;assignedOnly:boole
    }}/></Sheet>}
    {panel==='lead-contact'&&handoff?.phone&&<ContactDrawer initial="" prefill={handoff.phone} close={()=>show('new')} changed={()=>{refresh();show('new')}}/>}
   </>}
-   {panel==='alerts'&&!error&&(data?.advanced||thread&&personal('notifications'))&&<Sheet title="Notification preferences" close={()=>show('')}>
+   {panel==='alerts'&&!error&&(data?.advanced||(thread||!!scope?.items.length)&&personal('notifications'))&&<Sheet title="Notification preferences" close={()=>show('')}>
     <p>Generic alerts while the inbox is updating. No message or contact details.</p>
     {['sound','browser'].map(k=><label key={k}><input type="checkbox" checked={pref(k)} disabled={loading} onChange={e=>preference(k,e.target.checked)}/>{k==='sound'?' Notification sounds':' Browser notifications'}</label>)}</Sheet>}
   {data?.advanced&&!error&&<>
    {panel==='quick'&&<Sheet title="Quick replies" close={()=>show('')}><QuickReplies insert={s=>{if(editor.current?.disabled){show('');notify('Free-form composer unavailable.');}else insert(s);}}/></Sheet>}
-   {panel==='emoji'&&<Sheet title="Emoji" close={()=>show('')}><Emoji recent={recent} insert={s=>{remember([s,...recent.filter(x=>x!==s)].slice(0,8));insert(s);}}/></Sheet>}
+  </>}
+   {(data?.advanced||staffCompose)&&!error&&panel==='emoji'&&<Sheet title="Emoji" close={()=>show('')}><Emoji recent={recent} insert={s=>{remember([s,...recent.filter(x=>x!==s)].slice(0,8));insert(s);}}/></Sheet>}
+  {data?.advanced&&!error&&<>
    {forwarded&&current?.recipient_id&&<Forward key={forwarded.id} source={forwarded} chat={selected} recipient={current.recipient_id} price={data.unitCost} close={()=>setForward('')} done={()=>{setForward('');notify('Forward accepted for dispatch.');refresh();}}/>}
   </>}
   {task&&<Lifecycle task={task} close={()=>act(undefined)} done={m=>{notify(m);act(undefined);pick(undefined);if(task.op==='chat')setSelected('');refresh();}}/>}

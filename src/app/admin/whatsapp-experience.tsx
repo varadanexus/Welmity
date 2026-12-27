@@ -50,15 +50,35 @@ export function Forward({source,chat,recipient,price,close,done}:{source:{id:str
  <p role="status">{busy?'Processing…':notice}</p></>}
  </Sheet>;
 }
-export function Picker({choose,exclude,initial=''}:{initial?:string;choose:(c:Destination)=>Promise<void>;exclude?:string}){
+type ContactPosition={offset:number;after?:string};
+export function Picker({choose,exclude,initial='',directoryPage}:{directoryPage?:(query:string,position:ContactPosition,signal:AbortSignal)=>Promise<{items:Destination[];next?:ContactPosition;ready:boolean}>;initial?:string;choose:(c:Destination)=>Promise<void>;exclude?:string}){
+ const [positions,track]=useState<ContactPosition[]>([{offset:0}]),[ready,enable]=useState(!directoryPage);
  const [query,set]=useState(initial),[page,go]=useState(0),[items,load]=useState<Destination[]>([]),[more,next]=useState(false),[error,warn]=useState(''),[busy,lock]=useState(false);
  useEffect(()=>{
   const a=new AbortController();load([]);warn('');next(false);
+  if(directoryPage){
+   enable(false);
+   const clear=()=>{a.abort();load([]);next(false);enable(false);warn('Reopen New Chat to refresh access.');};
+   const timer=setTimeout(()=>{
+    if(document.hidden)return clear();
+    void directoryPage(query,positions[page],a.signal).then(v=>{
+     if(a.signal.aborted||document.hidden)return;
+     const edge=v.next;
+     load(v.items);enable(v.ready);next(!!edge);
+     if(edge)track(old=>[...old.slice(0,page+1),edge]);
+     if(!v.ready)warn('Starting a chat requires an active template messaging release.');
+     else if(!v.items.length)warn(edge?'No eligible contacts on this page. Try Next.':'No matching contacts with consent.');
+    }).catch(()=>{if(!a.signal.aborted)warn('Directory unavailable.');});
+   },200);
+   const hide=()=>{if(document.hidden){clearTimeout(timer);clear()}};
+   document.addEventListener('visibilitychange',hide);
+   return()=>{clearTimeout(timer);a.abort();document.removeEventListener('visibilitychange',hide)};
+  }
   const timer=setTimeout(()=>post({action:'contacts',filter:'granted',page,query},a.signal).then(v=>{if(!a.signal.aborted){const matches:Destination[]=initial&&query===initial?v.items.filter((c:Destination)=>c.phone.replace(/\D/g,'')===initial.replace(/\D/g,'')):v.items;load(matches);next(v.more);if(!matches.length)warn('No matching authorized contacts. Verify the saved number and WhatsApp consent first.');else if(initial&&query===initial&&!v.more&&page===0&&matches.length===1&&matches[0].conversationId&&!matches[0].archived)void choose(matches[0]);}}).catch(()=>{if(!a.signal.aborted)warn('Directory unavailable.');}),200);
   return()=>{clearTimeout(timer);a.abort();};
  },[query,page]);
  return <><input aria-label="Find saved contact" placeholder="Search contacts with consent" maxLength={100} value={query} onChange={e=>{set(e.target.value);go(0);}}/>
- {items.filter(c=>!c.archived&&c.id!==exclude).map(c=><button key={c.id} className="wex-row" disabled={busy||!!exclude&&!c.conversationId} onClick={async()=>{
+ {items.filter(c=>!c.archived&&c.id!==exclude).map(c=><button key={c.id} className="wex-row" disabled={busy||!ready||!!exclude&&!c.conversationId} onClick={async()=>{
   lock(true);try{await choose(c);}catch(e){warn((e as Error).message);}finally{lock(false);}
  }}>{c.name} · {c.phone} <small>{c.conversationId?'Open chat':exclude?'Template required':'Start with approved template'}</small></button>)}
  {page>0&&<button onClick={()=>go(page-1)}>Previous</button>}{more&&<button onClick={()=>go(page+1)}>Next</button>}<p role="status">{error}</p></>;

@@ -31,6 +31,16 @@ async function directory(staff:CommandActor,query:string,filter:string,position:
  const items=v.items.map(r=>({...r,country:r.country??'',email:'',activity:'',conversationId:null}));
  return {items,more:v.more,next:v.next,examined:v.examined,metrics:v.metrics,scope:{rows:items,can}};
 }
+export async function chatContacts(staff:CommandActor,query:string,position:Position,signal:AbortSignal){
+ const result=await directory(staff,query,'active',position,signal);
+ const items=(result.scope?.rows??[]).filter(c=>!c.archived&&c.consent==='granted');
+ return {items,next:result.next,ready:result.scope?.can('start')===true};
+}
+export async function startChat(id:string,revision:number){
+ const result=await scopedRequest<ResponseData>('start',{id,revision,confirm:true}).catch(()=>undefined);
+ if(!result?.ok||!result.conversationId)throw Error('Unable to open chat. Refresh and check access, consent and messaging availability.');
+ return result.conversationId;
+}
 type Match={key:string;name:string;category:string};
 type ResponseData={ok:boolean;error?:string;existing?:string;conversationId?:string;recipientId?:string;matches?:Match[]};
 type Profile={item:Detail;matches:Match[];canStart:boolean;events:{operation:string;created_at:string}[];consentHistory:{source:string;revision:number;state:string;obtained_on:string;evidence:string;created_at:string}[]};
