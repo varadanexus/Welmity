@@ -653,7 +653,12 @@ async function manageAccount(r:NextRequest,b:Record<string,unknown>,grant?:{code
   const m=(await c.query('select id,address,revision,active from welmity_admin.email_mailboxes where id=$1',[mailbox])).rows[0];
   if(!m||!x||b.confirm!==true)fail(409,'Refresh accounts.');
   if(b.revision!==m.revision||b.version!==x.version)fail(409,'Mailbox changed. Refresh accounts.');
-  if(op!=='probe'&&!(await c.query(`select 1 from welmity_admin.sessions where token_hash=current_setting('welmity.register_session',true) and created_at>now()-interval '10 minutes'`)).rowCount)fail(403,'Sign in again to change mailbox security.');
+   // OAuth has its own provider authentication, session-bound state and PKCE.
+   // Do not block the authorization bootstrap on the mailbox-security step-up
+   // check; the owner/session checks below and final server-side identity
+   // verification still protect the credential write. Keep the freshness gate
+   // for other mailbox-security mutations.
+   if(op!=='probe'&&op!=='connect'&&!(await c.query(`select 1 from welmity_admin.sessions where token_hash=current_setting('welmity.register_session',true) and created_at>now()-interval '10 minutes'`)).rowCount)fail(403,'Sign in again to change mailbox security.');
   const channels=await credentialsFor(c,m);
   if(op!=='probe'&&op!=='link'&&op!=='connect'){
    await control(c,op,{mailbox,version:x.version,revision:m.revision,confirm:true,binding:sha(JSON.stringify(channels)),folder:b.folder,message:b.message});return null;
