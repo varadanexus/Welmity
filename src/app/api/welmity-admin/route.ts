@@ -624,12 +624,12 @@ async function finishOAuth(r:NextRequest){
  }catch(e){
   if(!(e instanceof HttpError)||e.status!==409&&e.status!==429)throw e;
   await transaction(async c=>{const a=await actor(c,r);if(!a.is_owner||a.qa_account||a.must_change_password)fail(403,'Owner access required.');});
-  return out({error:e.message,retry:{mailbox:flow.mailbox,address:flow.address,version:flow.version,revision:flow.revision}},e.status);
+  return out({error:e.message,retry:{mailbox:flow.mailbox,address:flow.address,version:flow.version,revision:flow.revision,popup:flow.popup}},e.status);
  }
 }
 async function manageAccount(r:NextRequest,b:Record<string,unknown>,grant?:{code:string;verifier:string;state:string}){
  const op=grant?'link':choice(b.op,['status','probe','connect','disconnect']);
- if(op==='connect'&&b.signOutConfirmed!==true)fail(409,'Open Email Accounts and confirm Zoho browser sign-out before connecting.');
+ const popup=(op==='connect'||grant)&&b.popup?uuid(b.popup):undefined;
  const load=async(c:PoolClient)=>{
   const a=await actor(c,r);if(!canAccessEmail(a)||a.qa_account)fail(403,'Owner access required.');
   const info:{id:string;approved:boolean;version:string|null;eligible:boolean;binding:string|null;checked:string|null;probe?:Awaited<ReturnType<typeof inspectZoho>>}[]=await control(c,'status');
@@ -673,11 +673,10 @@ async function manageAccount(r:NextRequest,b:Record<string,unknown>,grant?:{code
  });
  if(!reservation)return out({ok:true});
  if(op==='connect'){
-  const data=Buffer.from(JSON.stringify({mailbox,address:reservation.address,revision:reservation.revision,version:b.version,until:Date.now()+300000,nonce:oauthRandom(32).toString('base64url')})).toString('base64url');
+  const data=Buffer.from(JSON.stringify({mailbox,popup,address:reservation.address,revision:reservation.revision,version:b.version,until:Date.now()+300000,nonce:oauthRandom(32).toString('base64url')})).toString('base64url');
   const {state,clientId,verifier}=oauthProof(r,data);
   const params=new URLSearchParams({client_id:clientId,redirect_uri:zohoRedirect,response_type:'code',access_type:'offline',prompt:'consent',state,code_challenge_method:'S256',code_challenge:Buffer.from(sha(verifier),'hex').toString('base64url'),scope:mailScopes.join(',')});
-  // Zoho documents consent, not an account-picker prompt. Browser sign-out
-  // precedes this request; the bound mailbox still requires provider proof.
+  // Consent is not an account picker. Verify the bound address before storage.
   const response=out({authorization:'https://accounts.zoho.in/oauth/v2/auth?'+params});
   response.cookies.set(flowCookie,data,{...oauthCookie,maxAge:300});return response;
  }
@@ -695,7 +694,7 @@ async function manageAccount(r:NextRequest,b:Record<string,unknown>,grant?:{code
   const expected=reservation.address;
   const verified=actual.size===1?[...actual][0]:null;
   const message=verified?`Expected ${expected}. Zoho verified ${verified} instead. The requested address was not confirmed as a primary address or alias.`:`Zoho returned no unique confirmed primary or alias match for ${expected}.`;
-  return out({error:message+' No connection was changed.',expected,verified,retry:grant?{mailbox,address:expected,version:b.version,revision:reservation.revision}:undefined},409);
+   return out({error:message+' No connection was changed.',expected,verified,retry:grant?{mailbox,address:expected,version:b.version,revision:reservation.revision,popup}:undefined},409);
  }
  await transaction(async c=>{
   // Serialize the duplicate check with mail_control_v1's credential write.
@@ -715,7 +714,7 @@ async function manageAccount(r:NextRequest,b:Record<string,unknown>,grant?:{code
   }
   await control(c,op,{mailbox,address:reservation.address,version:b.version,revision:reservation.revision,confirm:true,sealed,probe,binding:sha(JSON.stringify(channels))});
  });
- return out({ok:true,probe:{identity:probe.identity,aliases:probe.aliases,read:probe.read,send:probe.send}});
+ return out({ok:true,popup,mailbox,probe:{identity:probe.identity,aliases:probe.aliases,read:probe.read,send:probe.send}});
 }
 async function mailOperation(r:NextRequest,b:Record<string,unknown>){
  const op=choice(b.op,['starred','archiveList','trashList','body','trashBody','read','unread','star','unstar','archive','unarchive','trash','restoreTrash']);
