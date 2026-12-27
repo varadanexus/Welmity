@@ -15,13 +15,31 @@ export function parseZohoConfig(raw:string|undefined):Map<string,Credential>{
 }
 export const zohoConfig=()=>parseZohoConfig(process.env.WELMITY_ZOHO_CONNECTIONS_JSON);
 export const zohoEnabled=()=>process.env.WELMITY_ZOHO_CONNECTION_ENABLED==='true'&&process.env.WELMITY_ZOHO_PLAN_CONFIRMED==='true';
-export function verifyAccount(data:unknown,address:string){
+function mailId(value:unknown){
+ const s=typeof value==='string'?value.trim().toLowerCase():'';
+ return s.length<=254&&/^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9.-]+\.[a-z0-9-]+$/.test(s)?s:'';
+}
+export function verifyAccount(data:unknown,address:string,onMismatch?:(actual:string)=>void){
  if(!object(data)||!object(data.status)||data.status.code!==200||!Array.isArray(data.data))return null;
- const matches=data.data.filter((a:unknown)=>{if(!object(a)||a.type!=='ZOHO_ACCOUNT'||a.enabled!==true||a.status!==true||a.mailboxStatus!=='enabled'||typeof a.accountId!=='string'||!/^\d{1,32}$/.test(a.accountId))return false;
- return Array.isArray(a.emailAddress)&&a.emailAddress.some((e:unknown)=>object(e)&&e.isConfirmed===true&&typeof e.mailId==='string'&&e.mailId.toLowerCase()===address&&(e.isPrimary===true||e.isAlias===true));});
- if(matches.length!==1)return null;const a=matches[0] as Record<string,unknown>;const alias=(a.emailAddress as Record<string,unknown>[]).some(e=>typeof e.mailId==='string'&&e.mailId.toLowerCase()===address&&e.isConfirmed===true&&e.isAlias===true);
- const aliases=(a.emailAddress as unknown[]).flatMap(e=>object(e)&&e.isConfirmed===true&&e.isAlias===true&&typeof e.mailId==='string'&&corporate(e.mailId.toLowerCase())?[e.mailId.toLowerCase()]:[]);
- return {accountId:String(a.accountId),alias,aliases};
+ const expected=mailId(address),primaries=new Set<string>(),matches=[];
+ if(!expected)return null;
+ for(const a of data.data){
+  if(!object(a)||a.type!=='ZOHO_ACCOUNT'||a.enabled!==true||a.status!==true||a.mailboxStatus!=='enabled'||typeof a.accountId!=='string'||!/^\d{1,32}$/.test(a.accountId)||!Array.isArray(a.emailAddress))continue;
+  const primary=new Set<string>(),aliases=new Set<string>();
+  for(const e of a.emailAddress){
+   if(!object(e)||e.isConfirmed!==true)continue;
+   const id=mailId(e.mailId);if(!id)continue;
+   // A top-level primary address can clarify a confirmed entry, never replace it.
+   if(e.isPrimary===true&&e.isAlias===true)return null;
+   if(e.isPrimary===true||e.isPrimary===undefined&&e.isAlias===false&&id===mailId(a.primaryEmailAddress))primary.add(id);
+   else if(e.isAlias===true&&corporate(id))aliases.add(id);
+  }
+  if(primary.size>1)return null;
+  for(const id of primary){if(aliases.has(id))return null;primaries.add(id);}
+  if(primary.has(expected)||aliases.has(expected))matches.push({accountId:a.accountId,alias:!primary.has(expected),aliases:[...aliases]});
+ }
+ if(!matches.length&&primaries.size===1)onMismatch?.([...primaries][0]);
+ return matches.length===1?matches[0]:null;
 }
 type Cached={token:string;until:number};const cache=new Map<string,Cached>();const pending=new Map<string,Promise<string>>();
 async function jsonResponse(r:Response):Promise<unknown>{if(!r.ok||!r.body)throw Error('provider');const reader=r.body.getReader();let size=0;const chunks:Uint8Array[]=[];try{for(;;){const next=await reader.read();if(next.done)break;size+=next.value.byteLength;if(size>1048576)throw Error('response');chunks.push(next.value);}return JSON.parse(Buffer.concat(chunks).toString('utf8'));}finally{await reader.cancel().catch(()=>{});}}
@@ -65,14 +83,14 @@ export async function linkZoho(id:string,code:string,verifier:string,request:typ
  const bytes=Buffer.concat([cipher.update(v.refresh_token),cipher.final()]);
  return Buffer.concat([iv,cipher.getAuthTag(),bytes]).toString('base64');
 }
-export async function inspectZoho(address:string,credentials:MailCredentials,request:typeof fetch){
+export async function inspectZoho(address:string,credentials:MailCredentials,request:typeof fetch,onMismatch?:(actual:string)=>void){
  const identities=new Map<string,Promise<ReturnType<typeof verifyAccount>>>();
  const check=async(c?:Credential)=>{
   if(!c)return null;
   const key=JSON.stringify(c);
   if(!identities.has(key))identities.set(key,(async()=>{
    const token=await accessToken(c,request);
-   return verifyAccount(await jsonResponse(await request(hosts[c.region][1]+'/api/accounts',{headers:{Authorization:'Zoho-oauthtoken '+token},redirect:'error',cache:'no-store',signal:AbortSignal.timeout(5000)})),address);
+   return verifyAccount(await jsonResponse(await request(hosts[c.region][1]+'/api/accounts',{headers:{Authorization:'Zoho-oauthtoken '+token},redirect:'error',cache:'no-store',signal:AbortSignal.timeout(5000)})),address,onMismatch);
   })().catch(()=>null));
   return identities.get(key)!;
  };

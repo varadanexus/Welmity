@@ -13,10 +13,11 @@ export default function ZohoConnectionPanel(){
  useEffect(()=>{const ac=new AbortController();lock(true);warn('');
   mailPost({action:'mail-account',op:'status'},ac.signal).then(v=>{if(!ac.signal.aborted)list(v.rows)}).catch(e=>{if(!ac.signal.aborted)warn(e.message)}).finally(()=>{if(!ac.signal.aborted)lock(false)});return()=>ac.abort();
  },[reload]);
+ const [target,choose]=useState<Row|null>(null);
  async function change(op:string,m?:Row){
   if(busy)return;
   if(op==='disconnect'&&!confirm(`Disconnect ${m?.address}? This removes its authorization and all related address assignments.`))return;
-  lock(true);warn('');note('');
+  choose(null);lock(true);warn('');note('');
   try{
    const v=await mailPost(op==='save'?{action:'email-account-save',account:draft}:{action:'mail-account',op,mailbox:m?.id,revision:m?.revision,address:m?.address,version:m?.version,confirm:true});
    clearMailSession();if(op==='connect'){window.location.assign(v.authorization);return;}edit(null);refresh(n=>n+1);
@@ -35,8 +36,15 @@ export default function ZohoConnectionPanel(){
  <dl className="wem-settings"><dt>Reading</dt><dd>{m.read}</dd><dt>Sending</dt><dd>{m.send} {m.send==='connected'?'· sender identity confirmed, no test sent':''}</dd><dt>Last check</dt><dd>{m.checked?new Date(m.checked).toLocaleString():'Not checked'}</dd><dt>Confirmed aliases</dt><dd>{m.probe?.aliases.join(', ')||'None verified'}</dd></dl>
  <fieldset className="wem-actions" disabled={busy||!!draft}><button className="wa-secondary" onClick={()=>edit({id:m.id,revision:m.revision,address:m.address,label:m.label,signature:m.signature,active:m.active})}>Edit details</button>
  {m.configured&&<button className="wa-primary" onClick={()=>change('probe',m)}>{m.active?'Verify connection':'Connect using existing credentials'}</button>}
- <button className="wa-secondary" onClick={()=>change('connect',m)}>{m.configured||m.revision?'Reconnect with Zoho':'Connect with Zoho'}</button>
+ <button className="wa-secondary" onClick={()=>choose(m)}>{m.configured||m.revision?'Reconnect with Zoho':'Connect with Zoho'}</button>
  {m.active&&<button className="wa-secondary" onClick={()=>change('disconnect',m)}>Disconnect</button>}</fieldset>
 
+ {target?.id===m.id&&<section className="wk-panel" aria-label="Confirm Zoho account">
+  <h3>Choose the Zoho account for {m.address}</h3>
+  <p>Use the account that owns this mailbox or verified alias. If Zoho shows another account, switch accounts before consenting.</p>
+  <div className="wem-actions"><a className="wa-secondary" href="https://accounts.zoho.in/" target="_blank" rel="noopener noreferrer">Switch account at Zoho ↗</a>
+  <button className="wa-primary" disabled={busy||!!draft} onClick={()=>change('connect',m)}>Continue with {m.address}</button>
+  <button className="wa-secondary" onClick={()=>choose(null)}>Cancel</button></div>
+ </section>}
  </article>})}</section>;
 }

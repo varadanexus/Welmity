@@ -10,15 +10,43 @@ export async function GET(r:NextRequest){
  const issue=duplicate||!/^[\w-]{43}$/.test(state)?'invalid':p.has('error')?p.get('error')==='access_denied'?'denied':'provider':
   (p.has('location')&&p.get('location')!=='in')||(p.has('accounts-server')&&p.get('accounts-server')!=='https://accounts.zoho.in')?'region':
   !/^[A-Za-z0-9._~-]{8,1600}$/.test(code)?'invalid':'';
- const response=new NextResponse(`<!doctype html><html lang="en"><meta charset="utf-8"><title>WELMITY Mail</title>
- <p id="status">Completing Zoho authorization…</p><a href="/admin/workspaces/email?page=email-accounts">Return to Email accounts</a>
+ const response=new NextResponse(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Connect Zoho · WELMITY Mail</title>
+ <style nonce="${nonce}">
+ *{box-sizing:border-box}body{margin:0;min-height:100svh;display:grid;place-items:center;background:#eef5f6;color:#15324a;font:16px/1.55 system-ui,sans-serif;padding:20px}
+ main{width:min(100%,540px);min-width:0;background:white;border-radius:20px;padding:clamp(22px,6vw,42px);box-shadow:0 16px 55px #0a395916;border:1px solid #d9e7ed;overflow-wrap:anywhere}
+ header{color:#09695e;letter-spacing:.14em;font-weight:800;font-size:13px}h1{font-size:clamp(24px,5vw,30px);line-height:1.2;margin:22px 0 10px}p{color:#496175;margin:10px 0 20px}
+ dl{padding:16px 20px;background:#f2f7fa;border-radius:12px}dt{font-size:13px;color:#486379}dd{margin:0;font-weight:650}dd+dt{margin-top:12px}
+ nav{display:flex;gap:16px;align-items:center;flex-wrap:wrap;margin-top:24px}a{color:#08675e;font-weight:600}button{background:#08675e;color:white;border:none;border-radius:10px;font:inherit;font-weight:650;padding:12px 18px;cursor:pointer}button:disabled{opacity:.6}
+ </style><main><header>WELMITY / MAIL</header><section aria-live="polite"><h1 id="title">Verifying your Zoho mailbox</h1>
+ <p id="status">Keep this window open while we confirm the account with Zoho.</p>
+ <dl hidden id="addresses"><dt>Expected mailbox</dt><dd id="expected"></dd><dt>Verified Zoho primary address</dt><dd id="actual"></dd></dl></section>
+ <p hidden id="help">If the wrong account is signed in, <a href="https://accounts.zoho.in/" target="_blank" rel="noopener noreferrer">switch accounts at Zoho</a> first. For an alias, use its primary account.</p>
+ <nav><button hidden id="retry">Retry Connection</button><a id="back" href="/admin/workspaces/email?page=email-accounts">Email Accounts</a></nav></main>
  <script nonce="${nonce}">
  history.replaceState(null,'','/api/zoho/callback');
- fetch('/api/welmity-admin',{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'mail-oauth-finish'}),signal:AbortSignal.timeout(35000)})
- .then(async r=>{const v=await r.json();if(!r.ok||!v.ok){document.getElementById('status').textContent=v.error||'Authorization failed. Return to Email accounts and retry.';return;}
- location.replace('/admin/workspaces/email?page=email-accounts');})
- .catch(()=>{document.getElementById('status').textContent='Could not confirm the connection. Return to Email accounts and check the mailbox before retrying.'});
- </script></html>`,{headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'private, no-store','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff','X-Robots-Tag':'noindex, nofollow','Content-Security-Policy':`default-src 'none'; script-src 'nonce-${nonce}'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`}});
+ const el=id=>document.getElementById(id),retry=el('retry');
+ const post=async body=>{
+  const r=await fetch('/api/welmity-admin',{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal:AbortSignal.timeout(35000)});
+  const v=await r.json();return {...v,success:r.ok};
+ };
+ function failed(v){
+  el('title').textContent=v.verified?'Zoho account mismatch':'Connection not confirmed';
+  el('status').textContent=v.verified?'The requested mailbox was not confirmed on this account. No connection was changed.':v.error||'Check the mailbox in Email Accounts before starting again.';
+  if(v.expected){el('expected').textContent=v.expected;el('actual').textContent=v.verified||'Not confirmed';el('addresses').hidden=false;}
+  retry.hidden=false;el('help').hidden=!v.retry;
+  retry.onclick=async()=>{
+   if(!v.retry){location.replace(el('back').href);return;}
+   retry.disabled=true;
+   try{
+    const next=await post({...v.retry,action:'mail-account',op:'connect',confirm:true});
+    if(next.success&&next.authorization&&new URL(next.authorization).origin==='https://accounts.zoho.in'){location.replace(next.authorization);return;}
+    el('status').textContent=next.error||'Return to Email Accounts to start again.';
+   }catch{el('status').textContent='Could not reach WELMITY. Check your connection and try again.';}
+   retry.disabled=false;
+  };
+ }
+ post({action:'mail-oauth-finish'}).then(v=>{if(v.success&&v.ok)location.replace(el('back').href);else failed(v)}).catch(()=>failed({}));
+ addEventListener('pageshow',e=>{if(e.persisted)location.replace(el('back').href)});</script></html>`,{headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'private, no-store','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff','X-Robots-Tag':'noindex, nofollow','Content-Security-Policy':`default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'`}});
  response.cookies.set('__Host-welmity-zoho-return',Buffer.from(JSON.stringify({state:state.slice(0,43),code:issue?'':code,issue})).toString('base64url'),{httpOnly:true,secure:true,sameSite:'strict',path:'/',maxAge:90});
  return response;
 }

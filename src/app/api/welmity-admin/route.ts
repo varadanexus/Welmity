@@ -615,10 +615,16 @@ async function finishOAuth(r:NextRequest){
   flow=JSON.parse(Buffer.from(data,'base64url').toString());
  }catch{throw new HttpError(400,'Authorization expired. Start again from Email accounts.')}
  if(!flow||!result||typeof flow.until!=='number'||flow.until<Date.now()||typeof result.state!=='string'||!/^[\w-]{43}$/.test(result.state)||!oauthEqual(Buffer.from(result.state),Buffer.from(proof.state)))fail(403,'Invalid or expired Zoho request. Restart in this browser, one mailbox at a time.');
- if(result.issue==='denied')fail(409,'Zoho consent was declined. Your mailbox was not changed.');
- if(result.issue==='region')fail(409,'Choose a mailbox hosted in Zoho India.');
- if(result.issue||!result.code)fail(409,'Zoho did not authorize access. Check the India client, redirect URI and Mail scopes.');
- return manageAccount(r,{...flow,confirm:true},{...proof,code:result.code});
+ try{
+  if(result.issue==='denied')fail(409,'Zoho consent was declined. Your mailbox was not changed.');
+  if(result.issue==='region')fail(409,'Choose a mailbox hosted in Zoho India.');
+  if(result.issue||!result.code)fail(409,'Zoho did not authorize access. Check the India client, redirect URI and Mail scopes.');
+  return await manageAccount(r,{...flow,confirm:true},{...proof,code:result.code});
+ }catch(e){
+  if(!(e instanceof HttpError)||e.status!==409&&e.status!==429)throw e;
+  await transaction(async c=>{const a=await actor(c,r);if(!a.is_owner||a.qa_account||a.must_change_password)fail(403,'Owner access required.');});
+  return out({error:e.message,retry:{mailbox:flow.mailbox,address:flow.address,version:flow.version,revision:flow.revision}},e.status);
+ }
 }
 async function manageAccount(r:NextRequest,b:Record<string,unknown>,grant?:{code:string;verifier:string;state:string}){
  const op=grant?'link':choice(b.op,['status','probe','connect','disconnect']);
@@ -667,6 +673,8 @@ async function manageAccount(r:NextRequest,b:Record<string,unknown>,grant?:{code
   const data=Buffer.from(JSON.stringify({mailbox,address:reservation.address,revision:reservation.revision,version:b.version,until:Date.now()+300000,nonce:oauthRandom(32).toString('base64url')})).toString('base64url');
   const {state,clientId,verifier}=oauthProof(r,data);
   const params=new URLSearchParams({client_id:clientId,redirect_uri:zohoRedirect,response_type:'code',access_type:'offline',prompt:'consent',state,code_challenge_method:'S256',code_challenge:Buffer.from(sha(verifier),'hex').toString('base64url'),scope:'ZohoMail.accounts.READ,ZohoMail.folders.READ,ZohoMail.messages.READ,ZohoMail.messages.CREATE,ZohoMail.messages.UPDATE'});
+  // Consent is mandatory; the hint is advisory and never proof of identity.
+  params.set('login_hint',reservation.address);
   const response=out({authorization:'https://accounts.zoho.in/oauth/v2/auth?'+params});
   response.cookies.set(flowCookie,data,{...oauthCookie,maxAge:300});return response;
  }
@@ -674,9 +682,16 @@ async function manageAccount(r:NextRequest,b:Record<string,unknown>,grant?:{code
  let sealed:string|undefined;
  if(grant)try{sealed=await linkZoho(mailbox,grant.code,grant.verifier,gateway.request)}catch{fail(409,gateway.state.message||'Zoho did not issue usable tokens. Retry consent promptly or check the server client secret and callback URI.')}
  const channels=sealed?unsealMail(mailbox,sealed):reservation.channels;
- const probe=await inspectZoho(reservation.address,channels,gateway.request);
+ const actual=new Set<string>();
+ const probe=await inspectZoho(reservation.address,channels,gateway.request,id=>actual.add(id));
  if(gateway.state.message)fail(429,gateway.state.message);
- if(sealed&&probe.identity==='unverified')fail(409,'Zoho did not confirm this address. The existing authorization was not replaced.');
+ if(probe.identity==='unverified'){
+  await transaction(async c=>{const {a}=await load(c);if(!a.is_owner||a.id!==reservation.actorId||a.must_change_password)fail(403,'Owner session changed.');});
+  const expected=reservation.address;
+  const verified=actual.size===1?[...actual][0]:null;
+  const message=verified?`Expected ${expected}. Zoho verified ${verified} instead. The requested address was not confirmed as a primary address or alias.`:`Zoho did not confirm ${expected}. Check the account, mailbox status and Mail permissions.`;
+  return out({error:message+' No connection was changed.',expected,verified,retry:grant?{mailbox,address:expected,version:b.version,revision:reservation.revision}:undefined},409);
+ }
  await transaction(async c=>{
   const {a}=await load(c);if(a.id!==reservation.actorId)fail(403,'Owner session changed.');
   if(grant&&b.version&&probe.identity!=='primary'&&(await control(c,'status')).some((x:{id:string;approved:boolean})=>x.id===mailbox&&x.approved))fail(409,'Reconnect shared mailboxes using the primary Zoho address.');
