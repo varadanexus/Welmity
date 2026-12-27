@@ -30,7 +30,7 @@ export type EmailItem={id:string;kind:'draft'|'template';mailbox_id:string|null;
 export type EmailDraft={id:string;revision:number|null;kind:'draft'|'template';mailboxId:string|null;recipient:string;subject:string;body:string;state:'draft'|'planned'|'archived';plannedAt:string|null;starred:boolean};
 export type AccountDraft={id:string;revision:number|null;address:string;label:string;signature:string;active:boolean};
 export type EmailCounts={drafts:number;planned:number;starred:number;archived:number;templates:number;accounts:number;activeAccounts:number};
-export const emailMetrics=[['Saved drafts','drafts'],['Scheduled plans (not queued)','planned'],['Starred drafts','starred'],['Archived records','archived'],['Templates','templates'],['Registered mailboxes','accounts'],['Active mailbox labels','activeAccounts']] as const;
+export const emailMetrics=[['Saved drafts','drafts'],['Unsubmitted plans','planned'],['Starred drafts','starred'],['Archived records','archived'],['Templates','templates'],['Registered mailboxes','accounts'],['Active mailboxes','activeAccounts']] as const;
 const plain=(x:unknown):x is Record<string,unknown>=>!!x&&typeof x==='object'&&!Array.isArray(x);
 const exact=(x:Record<string,unknown>,keys:string[])=>Object.keys(x).sort().join(',')===keys.sort().join(',');
 const uuid=(x:unknown):x is string=>typeof x==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(x);

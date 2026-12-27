@@ -66,7 +66,7 @@ export default function EmployeeAccess({request}:{request:Request}){
    }}>
      <option value="assigned">Assigned Only</option><option value="all">Entire Inbox · approved business accounts</option>{persisted==='limited'&&<option value="limited">Existing limited workspace</option>}
     </select></label>
-    {!review.mail.items.some(x=>x.approved)&&<p>No eligible approved business mailboxes. Login addresses cannot be shared.</p>}
+    {!review.mail.items.some(x=>x.approved)&&<p>No approved business mailboxes. Verify a primary mailbox and approve sharing in Email accounts.</p>}
     {scope!=='all'&&review.mail.items.filter(x=>x.approved).map(x=><label key={x.id}><input type="checkbox" checked={!!x.assigned!==boxes.includes(x.id)} onChange={()=>setBoxes(old=>old.includes(x.id)?old.filter(k=>k!==x.id):[...old,x.id])}/>{x.name}</label>)}
     </>}
     {review.threads&&!draft.includes('whatsapp-inbox.all')&&<details><summary>WhatsApp conversations</summary>

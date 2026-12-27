@@ -54,6 +54,7 @@ import {composerRequest,draftValue} from '../../../lib/admin/mail-composer-libra
 const mailComposerLibraryEnabled=()=>process.env.WELMITY_ZOHO_COMPOSER_LIBRARY_ENABLED==='true';
 import {combinedMailFilesAllowed} from '../../../lib/admin/mail-composer-format.mjs';
 import {zohoLocalAttachmentsEnabled} from '../../../lib/admin/zoho-connectivity';
+import {configuredMail,unsealMail,linkZoho,inspectZoho,mailboxOperation,type MailCredentials} from '../../../lib/admin/zoho-connectivity';
 // Use the current registry metadata as a revision token. No provider ID or path is trusted from the browser.
 function driveMailRevision(row:{id:string;drive_id:string;name:string;mime:string;size_bytes:number;sha256:string;status:string;folder_id:string;subfolder_id?:string|null;subfolder_name?:string|null;version_no:number}){return sha(JSON.stringify([row.id,row.drive_id,row.name,row.mime,row.size_bytes,row.sha256,row.status,row.folder_id,row.subfolder_id??null,row.subfolder_name??null,row.version_no]));}
 
@@ -68,7 +69,7 @@ function zohoProviderGateway(r:NextRequest,reservation:{actorId:string;id:string
   if(url.protocol!=='https:'||url.username||url.password||url.port||(!mail&&!oauth))throw Error('Invalid provider endpoint.');
   const allowed=await transaction(async c=>{
    const a=await actor(c,r);if(a.id!==reservation.actorId||!(sending?zohoSendEnabled():reading?zohoReadEnabled():zohoEnabled()))fail(403,'Access changed.');if(delegatedAuthorize){if(a.is_owner||a.must_change_password||(delegatedMode==='read'?(!reading||sending):(!sending||reading)))fail(403,'Access changed.');}else if(!canAccessEmail(a))fail(403,'Access changed.');
-   if(!(await c.query('select 1 from welmity_admin.email_mailboxes where id=$1 and address=$2 and active',[reservation.id,reservation.address])).rowCount)fail(403,'Mailbox disabled.');
+   if(!(await c.query('select 1 from welmity_admin.email_mailboxes where id=$1 and address=$2 and (active or $3)',[reservation.id,reservation.address,!reading&&!sending&&!delegatedAuthorize&&a.is_owner])).rowCount)fail(403,'Mailbox disabled.');
    await c.query('select pg_advisory_xact_lock(784392637)');
    if(delegatedAuthorize)await delegatedAuthorize(c);
    const cooldown=(await c.query(`select target from welmity_admin.audit where module='email' and action='zoho_provider_backoff' order by created_at desc limit 1`)).rows[0];
@@ -559,6 +560,105 @@ async function persistPilotUpload(r:NextRequest,owner:string,file:ReturnType<typ
 }
 
 type MailAction=Extract<CommunicationAction,`email-${string}`>;
+const privateAddress='admin@varadanexus.com';
+type MailBoxRef={id:string;address:string};
+async function control(c:PoolClient,op:string,values:object={}){
+ return (await c.query('select welmity_admin.mail_control_v1($1::jsonb) v',[JSON.stringify({...values,op})])).rows[0].v;
+}
+async function credentialsFor(c:PoolClient,m:MailBoxRef):Promise<MailCredentials>{
+ const saved=await control(c,'binding',{mailbox:m.id});
+ return saved?.sealed?unsealMail(m.id,saved.sealed):configuredMail(m.address);
+}
+async function ownerChannels(c:PoolClient,mode:'read'|'send'){
+ const map=mode==='read'?zohoReadConfig():zohoSendConfig();
+ const links:{id:string;linked:boolean;probe?:{identity:string}}[]=await control(c,'status');
+ for(const x of links){
+  if(!x.linked&&!(mode==='read'&&x.probe?.identity==='alias'))continue;
+  const m=(await c.query('select id,address from welmity_admin.email_mailboxes where id=$1',[x.id])).rows[0];
+  if(!m)continue;
+  map.delete(m.address);
+  if(mode==='read'&&x.probe?.identity==='alias')continue;
+  const channel=(await credentialsFor(c,m))[mode];if(channel)map.set(m.address,channel);
+ }
+ return map;
+}
+async function released(c:PoolClient,m:MailBoxRef,folder:string,message?:string|null):Promise<string[]|null>{
+ if(m.address!==privateAddress)return null;
+ const ids:string[]=await control(c,'released',{mailbox:m.id,folder});
+ if(message&&!ids.includes(message))fail(403,'This message is private.');return ids;
+}
+async function manageAccount(r:NextRequest,b:Record<string,unknown>){
+ const op=choice(b.op,['status','probe','link','approve','revoke','disconnect','release','withdraw']);
+ const load=async(c:PoolClient)=>{
+  const a=await actor(c,r);if(!canAccessEmail(a)||a.qa_account)fail(403,'Owner access required.');
+  const info:{id:string;approved:boolean;version:string|null;eligible:boolean;binding:string|null;checked:string|null;probe?:Awaited<ReturnType<typeof inspectZoho>>}[]=await control(c,'status');
+  return {a,info};
+ };
+ if(op==='status')return out(await transaction(async c=>{
+  const {info}=await load(c),{accounts}=await emailSnapshot(c,'accounts');
+  const rows=[];
+  for(const m of accounts){
+   const x=info.find(i=>i.id===m.id),channels=await credentialsFor(c,m);
+   const probe=m.active&&zohoEnabled()&&x?.binding===sha(JSON.stringify(channels))?x?.probe:null;
+   rows.push({...m,approved:x?.approved,version:x?.version,eligible:x?.eligible,checked:x?.checked,probe,
+    configured:!!(channels.account||channels.read||channels.send),read:!m.active||!zohoReadEnabled()?'disabled':probe?.read??(channels.read?'configured':'not configured'),send:!m.active||!zohoSendEnabled()?'disabled':probe?.send??(channels.send?'configured':'not configured')});
+  }
+  return {rows,enabled:zohoEnabled()};
+ }));
+ const mailbox=uuid(b.mailbox);
+ const reservation=await transaction(async c=>{
+  const {a,info}=await load(c),x=info.find(i=>i.id===mailbox);
+  const m=(await c.query('select id,address,revision,active from welmity_admin.email_mailboxes where id=$1',[mailbox])).rows[0];
+  if(!m||!x||b.confirm!==true)fail(409,'Refresh accounts.');
+  if(!['release','withdraw'].includes(op)&&(b.revision!==m.revision||b.version!==x.version))fail(409,'Mailbox changed. Refresh accounts.');
+  if(op!=='probe'&&!(await c.query(`select 1 from welmity_admin.sessions where token_hash=current_setting('welmity.register_session',true) and created_at>now()-interval '10 minutes'`)).rowCount)fail(403,'Sign in again to change mailbox security.');
+  const channels=await credentialsFor(c,m);
+  if(op!=='probe'&&op!=='link'){
+   if(op==='approve'&&(!zohoEnabled()||!x.eligible||x.approved||!x.checked||Date.parse(x.checked)<Date.now()-600000||x.probe?.identity!=='primary'||b.address!==m.address))fail(409,'Verify the primary mailbox before approving it.');
+   if(op==='release'||op==='withdraw'){
+    if(!x.approved||m.address!==privateAddress||!['inbox','sent'].includes(String(b.folder))||typeof b.message!=='string'||!/^\d{1,32}$/.test(b.message))fail(403,'Approve business sharing in Email accounts first.');
+   }
+   await control(c,op,{mailbox,version:x.version,revision:m.revision,confirm:true,binding:sha(JSON.stringify(channels)),folder:b.folder,message:b.message});return null;
+  }
+  if(!zohoEnabled()||op==='link'&&x.approved)fail(409,'Check provider availability and revoke sharing before replacing authorization.');
+  await c.query('select pg_advisory_xact_lock(784392636)');await log(c,a.id,'zoho_probe_reserved','email',mailbox);
+  return {id:mailbox,address:String(m.address),revision:m.revision,actorId:a.id,channels};
+ });
+ if(!reservation)return out({ok:true});
+ const gateway=zohoProviderGateway(r,reservation,false);
+ let sealed:string|undefined;
+ if(op==='link')try{sealed=await linkZoho(mailbox,str(b.code,2048),gateway.request)}catch{fail(409,'Zoho authorization failed. Check the client, region and one-time grant code.')}
+ const channels=sealed?unsealMail(mailbox,sealed):reservation.channels;
+ const probe=await inspectZoho(reservation.address,channels,gateway.request);
+ if(gateway.state.message)fail(429,gateway.state.message);
+ if(sealed&&probe.identity==='unverified')fail(409,'Zoho did not confirm this address. The existing authorization was not replaced.');
+ await transaction(async c=>{
+  const {a}=await load(c);if(a.id!==reservation.actorId)fail(403,'Owner session changed.');
+  await control(c,op,{mailbox,revision:reservation.revision,confirm:true,sealed,probe,binding:sha(JSON.stringify(channels))});
+ });
+ return out({ok:true,probe});
+}
+async function mailOperation(r:NextRequest,b:Record<string,unknown>){
+ const op=choice(b.op,['starred','archiveList','trashList','body','trashBody','read','unread','star','unstar','archive','unarchive','trash','restoreTrash']);
+ const folder=choice(b.folder,['inbox','sent']) as 'inbox'|'sent',id=uuid(b.mailbox),message=String(b.message??''),start=Number(b.start??1);
+ const list=['starred','archiveList','trashList'].includes(op),trash=['trashList','trashBody','restoreTrash'].includes(op);
+ if(!Number.isSafeInteger(start)||start<1||start>1001||!list&&!/^\d{1,32}$/.test(message))fail(400,'Invalid message.');
+ const check=async(c:PoolClient)=>{
+  const a=await actor(c,r);if(!zohoReadEnabled()||!permitsCommunication(a,`email-${folder}.view`))fail(403,'Folder unavailable.');
+  const needs:Partial<Record<string,MailAction>>={starred:'email-starred.view',archiveList:'email-archive.view',trashList:'email-trash.view',trashBody:'email-trash.view',restoreTrash:'email-trash.restore',unarchive:'email-archive.restore'};
+  const key=needs[op];if(key&&!permitsCommunication(a,key)||!list&&op!=='body'&&op!=='trashBody'&&!permitsCommunication(a,`email-${folder}.manage`))fail(403,'Operation denied.');
+  const m=(await c.query('select id,address from welmity_admin.email_mailboxes where id=$1 and active',[id])).rows[0];
+  if(!m||!a.is_owner&&((await mailScope(c,a.id)).readId!==id||m.address===privateAddress||trash&&(!permitsCommunication(a,'email-inbox.view')||!permitsCommunication(a,'email-sent.view'))))fail(403,'Mailbox unavailable.');
+  const credential=(await credentialsFor(c,m)).read;if(!credential)fail(403,'Connect Zoho reading first.');
+  return {id,address:String(m.address),credential,actorId:a.id,owner:a.is_owner};
+ };
+ const m=await transaction(check),authorize=async(c:PoolClient)=>{const current=await check(c);if(JSON.stringify(current)!==JSON.stringify(m))fail(403,'Mailbox access changed.');};
+ const gateway=zohoProviderGateway(r,m,true,false,m.owner?undefined:authorize,'read');
+ const value=await mailboxOperation(m.address,m.credential,gateway.request,folder,op,message,start).catch(()=>null);
+ await transaction(async c=>{await authorize(c);await log(c,m.actorId,'mail_'+op+(value?'':'_unconfirmed'),'email',id)});
+ if(!value)fail(gateway.state.message?429:502,gateway.state.message||'Zoho did not confirm the operation. Refresh the folder and check message permissions.');
+ return out(value);
+}
 async function mailReady(c:PoolClient){
  return (await c.query(`select to_regprocedure('welmity_admin.email_assignment(uuid,integer,uuid,boolean,boolean,timestamptz)') is not null
   and to_regprocedure('welmity_admin.email_selected()') is not null and to_regprocedure('welmity_admin.email_scope(jsonb)') is not null
@@ -566,7 +666,7 @@ async function mailReady(c:PoolClient){
 }
 async function mailScope(c:PoolClient,id:string){
  const ready=await mailReady(c);
- const saved=ready?(await c.query('select coalesce(welmity_admin.email_selected(),welmity_admin.email_assignment($1::uuid)) v',[id])).rows[0].v:null;
+ const saved=ready?(await c.query('select welmity_admin.email_selected() v')).rows[0].v:null;
  const active=saved?.mailbox&&(!saved.expires_at||Date.parse(saved.expires_at)>Date.now());
  return {ready,readId:active&&saved.read===true?saved.mailbox:null,sendId:active&&saved.send===true?saved.mailbox:null,shared:saved?.shared===true,revision:saved?.revision??0};
 }
@@ -586,10 +686,11 @@ async function mailIndicators(c:PoolClient,a:Actor){
  await c.query('select pg_advisory_xact_lock(784392635)');
  const {readId,shared,ready}=await mailScope(c,a.id);
  if(!ready||!readId)return values;
- const mailbox=await c.query(`select id from welmity_admin.email_mailboxes
+ const mailbox=await c.query(`select id,address from welmity_admin.email_mailboxes
   where id=$1 and (address=$2 or $3::boolean) and active for share`,[readId,a.email,shared]);
  if(!mailbox.rowCount)return values;
  if(accounts){values.accounts=1;values.activeAccounts=1;}
+ if(mailbox.rows[0].address===privateAddress)return values;
  for(const [key,state,allowed] of [['drafts','draft',drafts],['archived','archived',archived]] as const){
   if(allowed)values[key]=(await c.query(`select count(*)::int n from welmity_admin.email_preparations
    where mailbox_id=$1 and kind='draft' and state=$2 and not trashed and expires_at>now()`,[readId,state])).rows[0].n;
@@ -600,23 +701,26 @@ async function mailDesk(c:PoolClient,r:NextRequest,b:Record<string,unknown>){
  const a=await actor(c,r);
  if(a.qa_account||a.must_change_password)fail(403,'Access denied.');
  const op=b.op;
- if(['choices','choose','pair','business','workspace','assignBox'].includes(String(op))){
-  const managing=!!b.employee&&['choices','workspace','assignBox'].includes(String(op))&&can(a,'roles.edit')&&adminRegisterPage(a,'roles');
-  if(!a.is_owner&&!managing&&(!['choices','choose'].includes(String(op))||!communicationKeys.some(k=>k.startsWith('email-')&&permitsCommunication(a,k))))fail(403,'Mailbox permission required.');
-  if(!await mailReady(c))fail(503,'Mailbox authority unavailable.');
-  return out((await c.query('select welmity_admin.email_scope($1::jsonb) v',[JSON.stringify(b)])).rows[0].v);
+ if(op==='choices'||op==='choose'){
+  if(a.is_owner||!communicationKeys.some(k=>k.startsWith('email-')&&permitsCommunication(a,k)))fail(403,'Mailbox permission required.');
+  if(op==='choose'&&b.confirm!==true)fail(400,'Confirm selection.');
+  const v=(await c.query('select welmity_admin.email_scope($1::jsonb) v',[JSON.stringify({op,mailbox:b.mailbox,version:b.version,confirm:true,read:false,send:false})])).rows[0].v;
+  if(op==='choose')return out(v);
+  const selected=await mailScope(c,a.id);
+  return out({items:v.items.map((x:{id:string;name:string})=>({id:x.id,name:x.name})),version:v.workspace?.version,selected:selected.readId??selected.sendId});
  }
- if(op==='assignments'||op==='assign'){
-  if(!permitsCommunication(a,op==='assign'?'email-accounts.assign':'email-accounts.assignments'))fail(403,'Assignment permission required.');
-  if(!await mailReady(c))fail(503,'Mailbox assignment proposal not installed.');
-  if(op==='assign'){
-   if(typeof b.employee!=='string'||typeof b.read!=='boolean'||typeof b.send!=='boolean'||!Number.isSafeInteger(b.revision)||!((b.read||b.send)?typeof b.mailbox==='string':b.mailbox===null)||(b.expiresAt!==null&&b.expiresAt!==undefined&&(typeof b.expiresAt!=='string'||!Number.isFinite(Date.parse(b.expiresAt)))))fail(400,'Invalid assignment.');
-   await c.query('select welmity_admin.email_assignment($1,$2,$3,$4,$5,$6)',[b.employee,b.revision,b.mailbox,b.read,b.send,b.expiresAt??null]);
-   return out({ok:true});
-  }
-  const rows=(await c.query(`select u.id,u.email,u.display_name,u.active and not u.must_change_password eligible,m.id mailbox,welmity_admin.email_assignment(u.id) saved from welmity_admin.users u join welmity_admin.roles r on r.id=u.role_id left join welmity_admin.email_mailboxes m on m.active and m.address=u.email and u.active and not u.must_change_password where not r.is_owner and not u.qa_account and u.id<>$1 and ($2::boolean or not (r.permissions && array['email-accounts.assign','email-accounts.assign_shared','users.write','roles.write']) and not exists(select from welmity_admin.staff_permission_terms t where t.user_id=u.id and t.effect='grant' and t.permission in ('email-accounts.assign','email-accounts.assign_shared','users.write','roles.write') and t.ends_at>statement_timestamp())) order by u.display_name,u.id`,[a.id,a.is_owner])).rows;
-  await log(c,a.id,'email_assignments_view','email',a.id);
-   return out({rows:rows.filter(x=>!x.saved?.restricted).map(({saved,eligible,...u})=>({...u,choices:eligible?saved?.choices??[]:[],eligible,selected:saved?.mailbox??null,revision:saved?.revision??0,expiresAt:saved?.expires_at??null,read:eligible&&saved?.read===true,send:eligible&&saved?.send===true}))});
+ if(op==='history'||op==='schedule'){
+  if(!permitsCommunication(a,op==='history'?'email-delivery.reports':'email-scheduled.view'))fail(403,'History unavailable.');
+  return out({rows:(await c.query(`select action,created_at,case when action='zoho_scheduled' then target end scheduled from welmity_admin.audit where actor_id=$1 and module='email' and created_at>=now()-interval '30 days' and (action='zoho_scheduled' or ($2 and action in ('zoho_send_accepted','zoho_send_unknown','zoho_send_not_submitted'))) order by created_at desc limit 500`,[a.id,op==='history'])).rows});
+ }
+ if(op==='settings'){
+  if(!permitsCommunication(a,'email-settings.view'))fail(403,'Settings unavailable.');
+  return out({reading:zohoReadEnabled(),sending:zohoSendEnabled(),attachments:zohoAttachmentsEnabled(),upload:zohoLocalAttachmentsEnabled()});
+ }
+ if(a.is_owner&&(op==='trashDraft'||op==='restoreTrash'||op==='restoreArchive')){
+  const trash=op==='trashDraft';
+  if(!(await c.query(`update welmity_admin.email_preparations set revision=revision+1,updated_at=now(),state=$3,trashed=$4,expires_at=case when $4 then least(expires_at,now()+interval '7 days') else expires_at end where id=$1 and revision=$2 and expires_at>now() and state=$5 and trashed=$6 and (kind='draft' or not $4)`,[uuid(b.id),b.revision,trash?'archived':'draft',trash,trash?'draft':'archived',op==='restoreTrash'])).rowCount)fail(409,'Record changed.');
+  await log(c,a.id,'email_'+op,'email',uuid(b.id));return out({ok:true});
  }
  const requireKey=(k:MailAction)=>{if(!permitsCommunication(a,k))fail(403,'Mail permission required.');};
  if(op==='reports'){
@@ -628,8 +732,9 @@ async function mailDesk(c:PoolClient,r:NextRequest,b:Record<string,unknown>){
  const m=(await c.query('select id,address,label,signature,active,revision from welmity_admin.email_mailboxes where id=$1 and (address=$2 or $3::boolean) and active for share',[readId,a.email,shared])).rows[0];
  if(!m||a.is_owner)fail(403,'Active assigned mailbox required.');
  const done=async(id:string)=>{await log(c,a.id,'email_'+op,'email',id);return out({ok:true});};
+ if(m.address===privateAddress&&op!=='accounts'&&['label','signature','details'].includes(String(op)))fail(403,'Administrator details are private.');
  if(op==='accounts'||op==='signature'||op==='label'||op==='details'){
-  requireKey('email-accounts.view');if(op==='accounts')return out({account:m,mailbox:m.id});
+  requireKey('email-accounts.view');if(op==='accounts')return out({account:m.address===privateAddress?{...m,signature:''}:m,mailbox:m.id});
   if(b.mailbox!==m.id)fail(409,'Mailbox changed.');
   if(op==='details'){
    requireKey('email-accounts.label');requireKey('email-accounts.signature');
@@ -644,10 +749,14 @@ async function mailDesk(c:PoolClient,r:NextRequest,b:Record<string,unknown>){
   return done(m.id);
  }
  if(!ready)fail(503,'Draft folders not installed.');
+ if(m.address===privateAddress){
+  if(!['drafts','archive','trash','save','archiveDraft','trashDraft','restoreArchive','restoreTrash'].includes(String(op)))fail(403,'Private mailbox.');
+  if(!['drafts','archive','trash'].includes(String(op))&&!(op==='save'&&b.revision===null)&&!(await c.query(`select 1 from welmity_admin.audit where actor_id=$1 and module='email' and action='mail_business_draft' and target=$2`,[a.id,uuid(b.id)])).rowCount)fail(403,'Private draft.');
+ }
  if(op==='drafts'||op==='archive'||op==='trash'){
   requireKey(op==='drafts'?'email-drafts.view':op==='archive'?'email-archive.view':'email-trash.view');
   const q=typeof b.search==='string'?b.search.trim().slice(0,120):'';if(q)requireKey('email-drafts.search');
-  const rows=(await c.query(`select id,revision,subject,body,recipient,expires_at from welmity_admin.email_preparations where mailbox_id=$1 and kind='draft' and state=$2 and trashed=$3 and expires_at>now() and strpos(lower(subject||' '||recipient),lower($4))>0 order by updated_at desc limit 500`,[m.id,op==='drafts'?'draft':'archived',op==='trash',q])).rows;
+  const rows=(await c.query(`select id,revision,subject,body,recipient,expires_at from welmity_admin.email_preparations p where mailbox_id=$1 and kind='draft' and state=$2 and trashed=$3 and expires_at>now() and strpos(lower(subject||' '||recipient),lower($4))>0 and (not $5::boolean or exists(select 1 from welmity_admin.audit where actor_id=$6 and module='email' and action='mail_business_draft' and target=p.id::text)) order by updated_at desc limit 500`,[m.id,op==='drafts'?'draft':'archived',op==='trash',q,m.address===privateAddress,a.id])).rows;
   await log(c,a.id,'email_'+op+'_view','email',m.id);return out({rows,mailbox:m.id});
  }
  if(b.mailbox!==m.id)fail(403,'Mailbox changed.');
@@ -655,7 +764,9 @@ async function mailDesk(c:PoolClient,r:NextRequest,b:Record<string,unknown>){
   const d=validateEmailDraft({kind:'draft',id:b.id,revision:b.revision,mailboxId:m.id,subject:b.subject,recipient:b.recipient,body:b.body,state:'draft',starred:false,plannedAt:null});
   if(!d)fail(400,'Invalid draft.');requireKey(d.revision===null?'email-drafts.create':'email-drafts.edit');
   if(d.revision!==null){const row=(await c.query(`select starred from welmity_admin.email_preparations where id=$1 and mailbox_id=$2 and state='draft' and revision=$3 and kind='draft' for update`,[d.id,m.id,d.revision])).rows[0];if(!row)fail(409,'Draft changed.');d.starred=row.starred;}
-  if(!await saveEmailItem(c,d,false))fail(409,'Draft not saved.');return done(d.id);
+  if(!await saveEmailItem(c,d,false))fail(409,'Draft not saved.');
+  if(m.address===privateAddress&&d.revision===null)await log(c,a.id,'mail_business_draft','email',d.id.toLowerCase());
+  return done(d.id);
  }
  if(typeof b.id!=='string'||!Number.isSafeInteger(b.revision))fail(400,'Invalid record.');
  if(op!=='archiveDraft'&&op!=='trashDraft'&&op!=='restoreArchive'&&op!=='restoreTrash')fail(400,'Invalid action.');
@@ -671,10 +782,11 @@ async function assignedMail(c:PoolClient,r:NextRequest,key:MailAction,expected?:
  if(!id)fail(403,sending?'No eligible sending mailbox. Check business approval and mailbox scope.':'No eligible mailbox. Check business approval and inbox scope.');
  if(expected&&expected.id!==id||key==='email-inbox.reply'&&(readId!==id||!zohoReadEnabled()))fail(403,'Mailbox access changed or reading is disabled.');
  const m=(await c.query<{id:string;address:string;label:string}>('select id,address,label from welmity_admin.email_mailboxes where active and id=$1 and (address=$2 or $3::boolean)',[id,a.email,shared])).rows[0];
- if(key==='email-inbox.reply'&&(!m||!zohoReadConfig().has(m.address)))fail(403,'Inbox not available.');
- const credential=m&&(sending?zohoSendConfig():zohoReadConfig()).get(m.address);
+ const channels=m?await credentialsFor(c,m):null;
+ if(key==='email-inbox.reply'&&!channels?.read)fail(403,'Inbox not available.');
+ const credential=m&&channels?.[sending?'send':'read'];
  if(!m||!credential||expected&&expected.address!==m.address)fail(403,'Mailbox unavailable.');
- return {...m,actorId:a.id,credential,revision,attach:permitsCommunication(a,'email-compose.attach')};
+ return {...m,actorId:a.id,credential,readChannel:channels?.read,revision,attach:permitsCommunication(a,'email-compose.attach')};
 }
 
 // Use the existing gateway, rate limiter, send reservation namespace and audit outcomes.
@@ -684,7 +796,7 @@ async function employeeMail(r:NextRequest,b:Record<string,unknown>){
   if(!q||list!==(q.attachmentId===null)||!zohoAttachmentsEnabled())fail(403,'Attachment unavailable.');
   const check=async(c:PoolClient)=>{
    const m=await assignedMail(c,r,`email-${q.folder}.${list?'attachments':'download'}`);
-   if(m.id!==q.mailboxId||!zohoAttachmentsEnabled())fail(403,'Access changed.');return m;
+   await released(c,m,q.folder,q.messageId);if(m.id!==q.mailboxId||!zohoAttachmentsEnabled())fail(403,'Access changed.');return m;
   };
   const m=await transaction(check),authorize=async(c:PoolClient)=>{const current=await check(c);if(current.actorId!==m.actorId||current.revision!==m.revision)fail(403,'Access changed.');};
   const gateway=zohoProviderGateway(r,m,true,false,authorize,'read');
@@ -703,6 +815,8 @@ async function employeeMail(r:NextRequest,b:Record<string,unknown>){
  const key:MailAction=sending?(d?.replyId||!send&&b.intent==='reply'?'email-inbox.reply':source||!send&&b.intent==='forward'?'email-compose.forward':'email-compose.send'):folder==='sent'?'email-sent.view':'email-inbox.view';
  const check=async(c:PoolClient)=>{
   const m=await assignedMail(c,r,key);
+  if(d?.schedule&&(source||!permitsCommunication(await actor(c,r),'email-scheduled.send')))fail(403,'Scheduling unavailable.');
+  if(q?.messageId||source||d?.replyId)await released(c,m,q?.folder??source?.folder??'inbox',q?.messageId??source?.messageId??d?.replyId);
   if(files.length&&(!m.attach||!zohoLocalAttachmentsEnabled()))fail(403,'Local attachments disabled.');
   if(source){
    if(!permitsCommunication(await actor(c,r),'email-compose.forward')||!zohoReadEnabled())fail(403,'Forward unavailable.');
@@ -732,7 +846,7 @@ async function employeeMail(r:NextRequest,b:Record<string,unknown>){
  }
  const authorize=async(c:PoolClient)=>{const m=await check(c);if(m.actorId!==actorId||m.address!==address||m.id!==id||m.revision!==reservation.revision||JSON.stringify(m.credential)!==JSON.stringify(reservation.credential))fail(403,'Access changed.');};
   const replyProof=(message:string,recipient:string)=>{
-  const credential=zohoReadConfig().get(address);
+  const credential=reservation.readChannel;
   if(!credential)fail(403,'Inbox unavailable.');
   return createHmac('sha256',credential.clientSecret).update(JSON.stringify(['mail-reply',r.cookies.get(cookieName)?.value,actorId,id,reservation.revision,message,recipient.trim().toLowerCase()])).digest('hex');
  };
@@ -741,7 +855,7 @@ async function employeeMail(r:NextRequest,b:Record<string,unknown>){
  if(d){
   let verified=true;
   if(d.replyId||source){
-   const readCredential=zohoReadConfig().get(address);
+   const readCredential=reservation.readChannel;
    const inbox=zohoProviderGateway(r,reservation,true,false,authorize,'read');
    const original=readCredential&&await readZohoMailbox(address,readCredential,{mailboxId:id,folder:source?.folder??'inbox',filter:'all',threadId:null,start:1,messageId:source?.messageId??d.replyId},inbox.request,false,true);
    verified=original?.ok===true&&original.kind==='message';
@@ -752,7 +866,7 @@ async function employeeMail(r:NextRequest,b:Record<string,unknown>){
    }
   }
   const result=verified?await sendZohoMail(address,reservation.credential,d,gateway.request,files,true):'not_submitted';
-  await transaction(c=>log(c,actorId,'zoho_send_'+result,'email',d.id));
+  await transaction(async c=>{await log(c,actorId,'zoho_send_'+result,'email',d.id);if(d.schedule&&result==='accepted')await log(c,actorId,'zoho_scheduled','email',d.schedule)});
   await transaction(authorize);
   return out({result,duplicate:false,rateNotice:gateway.state.message});
  }
@@ -760,6 +874,7 @@ async function employeeMail(r:NextRequest,b:Record<string,unknown>){
  const result=await readZohoMailbox(address,reservation.credential,q,gateway.request,false,true);
  await transaction(async c=>{await authorize(c);if(!zohoReadEnabled())fail(403,'Reading disabled.');await log(c,actorId,result.ok?'zoho_read_ok':'zoho_read_failed','email',id);});
  if(!result.ok)fail(gateway.state.message?429:502,gateway.state.message||'Mailbox unavailable.');
+ if(result.kind==='list'&&address===privateAddress){const ids=await transaction(async c=>{await authorize(c);return released(c,reservation,q.folder)});result.rows=result.rows.filter(x=>ids?.includes(x.id));}
  if(result.kind==='list'&&q.folder==='inbox')return out({...result,rows:result.rows.map(m=>({...m,replyProof:replyProof(m.id,m.from.replace(/^<|>$/g,''))})),rateNotice:gateway.state.message});
  return out({...result,rateNotice:gateway.state.message});
 }
@@ -909,6 +1024,8 @@ try{
    if(!settled)fail(409,'Invitation changed. Refresh before reissuing.');
    return out({ok:true,invited:true,id,expires_at:expires,delivery:accepted?'accepted':'failed'},accepted?200:202);
   }
+  if(b.action==='mail-account')return await manageAccount(r,b);
+  if(b.action==='mail-operation')return await mailOperation(r,b);
   if(b.action==='email-desk')return await transaction(c=>mailDesk(c,r,b));
   if(typeof b.action==='string'&&['zoho-read-status','zoho-read-mail','zoho-send-status','zoho-send-mail','zoho-attachment-list','zoho-attachment-download'].includes(b.action)){
   const owner=await transaction(async c=>(await actor(c,r)).is_owner);
@@ -1656,14 +1773,14 @@ try{
   return {ok:true};
  }));
  if(b.action==='email-item-save')return out(await transaction(async c=>{const a=await actor(c,r);if(!canAccessEmail(a))fail(403,'Owner access required.');const p=validateEmailDraft(b.item);if(!p||Object.keys(b).length!==2)fail(400,'Invalid preparation record.');if(!await saveEmailItem(c,p))fail(409,'Record changed, archived, expired, limit reached, mailbox inactive or planned date outside retention. Refresh and review.');await log(c,a.id,p.revision===null?'email_preparation_created':p.state==='archived'?'email_preparation_archived':'email_preparation_updated','email',p.id);return {ok:true};}));
- if(b.action==='email-account-save')return out(await transaction(async c=>{const a=await actor(c,r);if(!canAccessEmail(a))fail(403,'Owner access required.');const p=validateEmailAccount(b.account);if(!p||Object.keys(b).length!==2)fail(400,'Invalid mailbox label.');if(!await saveEmailAccount(c,p))fail(409,'Mailbox label changed, already exists or limit reached. Refresh.');await log(c,a.id,p.revision===null?'email_mailbox_label_created':'email_mailbox_label_updated','email',p.id);return {ok:true};}));
+ if(b.action==='email-account-save')return out(await transaction(async c=>{const a=await actor(c,r);if(!canAccessEmail(a))fail(403,'Owner access required.');const p=validateEmailAccount(b.account);if(!p||Object.keys(b).length!==2)fail(400,'Invalid mailbox.');if(p.revision===null?p.active:!(await c.query('select 1 from welmity_admin.email_mailboxes where id=$1 and active=$2',[p.id,p.active])).rowCount)fail(409,'Use the mailbox connection controls.');if(!await saveEmailAccount(c,p))fail(409,'Mailbox label changed, already exists or limit reached. Refresh.');await log(c,a.id,p.revision===null?'email_mailbox_label_created':'email_mailbox_label_updated','email',p.id);return {ok:true};}));
  if(b.action==='email-item-erase')return out(await transaction(async c=>{const a=await actor(c,r);if(!canAccessEmail(a))fail(403,'Owner access required.');const p=validateEmailRef(b.item);if(!p||Object.keys(b).length!==2)fail(400,'Invalid preparation reference.');if(!await eraseEmailItem(c,p.id,p.revision))fail(409,'Record changed or missing. Refresh.');await log(c,a.id,'email_preparation_erased','email',p.id);return {ok:true};}));
  if(b.action==='email-purge')return out(await transaction(async c=>{const a=await actor(c,r);if(!canAccessEmail(a))fail(403,'Owner access required.');if(Object.keys(b).length!==1)fail(400,'Invalid purge request.');const removed=await purgeEmailItems(c);await log(c,a.id,'email_preparation_purged','email',String(removed));return {ok:true,removed};}));
  if(b.action==='zoho-outgoing-drive-list')return out(await transaction(async c=>{const a=await actor(c,r);if(!canAccessEmail(a)||!canAccessDocuments(a)||!zohoOutgoingAttachmentsEnabled()||!pilotEnabled())fail(403,'Outgoing document attachments disabled or denied.');if(Object.keys(b).length!==1)fail(400,'Invalid request.');const allowed=publicFolders().filter(f=>departmentEnabled()||f.name==='16 Templates');const rows=(await c.query("select id,drive_id,name,mime,size_bytes,sha256,status,folder_id,subfolder_id,subfolder_name,version_no from welmity_admin.drive_document_registry where status='ready' and folder_id=any($1::text[]) order by updated_at desc limit 200",[allowed.map(f=>f.id)])).rows;return {rows:rows.map(row=>({id:row.id,name:row.name,mime:row.mime,size_bytes:row.size_bytes,folder_id:row.folder_id,subfolder_name:row.subfolder_name,version_no:row.version_no,revision:driveMailRevision(row)})),categories:allowed.map(f=>({id:f.id,name:f.name}))};}));
  if(b.action==='zoho-composer-load'||b.action==='zoho-composer-save-draft'||b.action==='zoho-composer-save-library'){
   if(!mailComposerLibraryEnabled())fail(403,'Saved composer data is disabled.');const req=composerRequest(b);if(!req)fail(400,'Invalid composer request.');
   return out(await transaction(async c=>{const a=await actor(c,r);if(!canAccessEmail(a)||!mailComposerLibraryEnabled())fail(403,'Owner access required.');
-   const m=(await c.query('select id,address from welmity_admin.email_mailboxes where id=$1 and active',[req.mailboxId])).rows[0];if(!m||!zohoSendConfig().has(m.address))fail(403,'Sender unavailable.');
+   const m=(await c.query('select id,address from welmity_admin.email_mailboxes where id=$1 and active',[req.mailboxId])).rows[0];if(!m||!(await credentialsFor(c,m)).send)fail(403,'Sender unavailable.');
    await c.query("select set_config('welmity.mail_actor',$1,true)",[a.id]);
    if(req.kind!=='load'){
     await c.query('insert into welmity_admin.mail_composer_library(user_id,mailbox_id) values($1,$2) on conflict do nothing',[a.id,req.mailboxId]);
@@ -1677,9 +1794,9 @@ try{
    return saved??{draft:null,draft_revision:0,draft_updated_at:null,library:{signature:'',templates:[]},library_revision:0};
   }));
  }
- if(b.action==='zoho-send-status')return out(await transaction(async c=>{const a=await actor(c,r);if(!canAccessEmail(a))fail(403,'Owner access required.');if(Object.keys(b).length!==1)fail(400,'Invalid request.');const config=zohoSendConfig();const {rows}=await c.query('select id,address,label from welmity_admin.email_mailboxes where active order by label,address limit 30');return {enabled:zohoSendEnabled(),outgoingAttachments:zohoOutgoingAttachmentsEnabled()&&canAccessDocuments(a)&&pilotEnabled(),localAttachments:zohoLocalAttachmentsEnabled(),composerLibrary:mailComposerLibraryEnabled(),mailboxes:rows.filter(m=>config.has(m.address))};}));
+ if(b.action==='zoho-send-status')return out(await transaction(async c=>{const a=await actor(c,r);if(!canAccessEmail(a))fail(403,'Owner access required.');if(Object.keys(b).length!==1)fail(400,'Invalid request.');const config=await ownerChannels(c,'send');const {rows}=await c.query('select id,address,label from welmity_admin.email_mailboxes where active order by label,address limit 30');return {enabled:zohoSendEnabled(),outgoingAttachments:zohoOutgoingAttachmentsEnabled()&&canAccessDocuments(a)&&pilotEnabled(),localAttachments:zohoLocalAttachmentsEnabled(),composerLibrary:mailComposerLibraryEnabled(),mailboxes:rows.filter(m=>config.has(m.address))};}));
  if(b.action==='zoho-send-mail'){
-  const reservation=await transaction(async c=>{const a=await actor(c,r);if(!canAccessEmail(a))fail(403,'Owner access required.');const d=validateZohoSend(b.message);const keys=Object.keys(b).sort().join(',');const allowedKeys=['action,message','action,attachments,message','action,localAttachments,message','action,attachments,localAttachments,message'];const selected='attachments' in b?validateDriveMailSelection(b.attachments):[];if(!d||!selected||!allowedKeys.includes(keys))fail(400,'Invalid or unconfirmed email.');if('localAttachments' in b&&(d.replyId||!zohoLocalAttachmentsEnabled()))fail(403,'Local attachments disabled or denied.');const local='localAttachments' in b?validateLocalMailFiles(b.localAttachments):[];if(!local||selected.length+local.length>3)fail(400,'Invalid local attachments or combined file count.');if(selected.length&&(d.replyId||!canAccessDocuments(a)||!pilotEnabled()||!zohoOutgoingAttachmentsEnabled()))fail(403,'Outgoing attachments disabled or denied.');if(!zohoSendEnabled())fail(403,'Sending is disabled.');const m=(await c.query('select id,address from welmity_admin.email_mailboxes where id=$1 and active',[d.mailboxId])).rows[0];if(!m)fail(404,'Active mailbox not found.');const credential=zohoSendConfig().get(m.address);if(!credential)fail(409,'Send credential not configured.');
+  const reservation=await transaction(async c=>{const a=await actor(c,r);if(!canAccessEmail(a))fail(403,'Owner access required.');const d=validateZohoSend(b.message);const keys=Object.keys(b).sort().join(',');const allowedKeys=['action,message','action,attachments,message','action,localAttachments,message','action,attachments,localAttachments,message'];const selected='attachments' in b?validateDriveMailSelection(b.attachments):[];if(!d||!selected||!allowedKeys.includes(keys))fail(400,'Invalid or unconfirmed email.');if('localAttachments' in b&&(d.replyId||!zohoLocalAttachmentsEnabled()))fail(403,'Local attachments disabled or denied.');const local='localAttachments' in b?validateLocalMailFiles(b.localAttachments):[];if(!local||selected.length+local.length>3)fail(400,'Invalid local attachments or combined file count.');if(selected.length&&(d.replyId||!canAccessDocuments(a)||!pilotEnabled()||!zohoOutgoingAttachmentsEnabled()))fail(403,'Outgoing attachments disabled or denied.');if(!zohoSendEnabled())fail(403,'Sending is disabled.');const m=(await c.query('select id,address from welmity_admin.email_mailboxes where id=$1 and active',[d.mailboxId])).rows[0];if(!m)fail(404,'Active mailbox not found.');const credential=(await credentialsFor(c,m)).send;if(!credential)fail(409,'Send credential not configured.');
    // Serialize duplicate reservations across all application instances. Record UUID only, no body or recipients.
    await c.query('select pg_advisory_xact_lock(784392638)');const prior=(await c.query(`select action from welmity_admin.audit where module='email' and target=$1 and action in ('zoho_send_reserved','zoho_send_accepted','zoho_send_unknown','zoho_send_not_submitted') order by created_at desc,id desc limit 1`,[d.id])).rows[0];if(prior)return {duplicate:true as const,result:prior.action==='zoho_send_accepted'?'accepted':prior.action==='zoho_send_not_submitted'?'not_submitted':'unknown'};
    let draftRevision:number|null=null;if(mailComposerLibraryEnabled()&&!d.replyId){const value=draftValue({to:d.to,cc:d.cc,bcc:d.bcc,subject:d.subject,content:d.content,rich:d.format==='formatted',hasAttachments:!!(selected.length||local.length)});if(value){await c.query("select set_config('welmity.mail_actor',$1,true)",[a.id]);const row=(await c.query('select draft_revision from welmity_admin.mail_composer_library where user_id=$1 and mailbox_id=$2 and draft=$3::jsonb',[a.id,d.mailboxId,JSON.stringify(value)])).rows[0];draftRevision=row?Number(row.draft_revision):null;}}await log(c,a.id,'zoho_send_reserved','email',d.id);return {duplicate:false as const,actorId:a.id,id:String(m.id),address:String(m.address),credential,d,selected,local,draftRevision};});
@@ -1696,12 +1813,12 @@ try{
     result=await sendZohoMail(reservation.address,reservation.credential,reservation.d,guarded,files);
    }else result=await sendZohoMail(reservation.address,reservation.credential,reservation.d,gateway.request);
   }catch{result='not_submitted';}
-  await transaction(async c=>{await log(c,reservation.actorId,'zoho_send_'+result,'email',reservation.d.id);});if(result==='accepted'&&reservation.draftRevision!==null&&mailComposerLibraryEnabled()){try{await transaction(async c=>{const a=await actor(c,r);if(a.id!==reservation.actorId||!canAccessEmail(a))return;await c.query("select set_config('welmity.mail_actor',$1,true)",[a.id]);const cleared=await c.query('update welmity_admin.mail_composer_library set draft=null,draft_revision=draft_revision+1,draft_updated_at=now() where user_id=$1 and mailbox_id=$2 and draft_revision=$3 returning draft_revision',[a.id,reservation.d.mailboxId,reservation.draftRevision]);if(cleared.rows.length===1)await log(c,a.id,'zoho_draft_cleared_after_acceptance','email',reservation.d.mailboxId);});}catch{/* Accepted delivery is independent of draft cleanup; retain on any uncertainty. */}}await transaction(async c=>{const a=await actor(c,r);if(!canAccessEmail(a)||a.id!==reservation.actorId)fail(403,'Owner session changed.');});return out({result,duplicate:false,rateNotice:gateway.state.message});
+  await transaction(async c=>{await log(c,reservation.actorId,'zoho_send_'+result,'email',reservation.d.id);if(reservation.d.schedule&&result==='accepted')await log(c,reservation.actorId,'zoho_scheduled','email',reservation.d.schedule);});if(result==='accepted'&&reservation.draftRevision!==null&&mailComposerLibraryEnabled()){try{await transaction(async c=>{const a=await actor(c,r);if(a.id!==reservation.actorId||!canAccessEmail(a))return;await c.query("select set_config('welmity.mail_actor',$1,true)",[a.id]);const cleared=await c.query('update welmity_admin.mail_composer_library set draft=null,draft_revision=draft_revision+1,draft_updated_at=now() where user_id=$1 and mailbox_id=$2 and draft_revision=$3 returning draft_revision',[a.id,reservation.d.mailboxId,reservation.draftRevision]);if(cleared.rows.length===1)await log(c,a.id,'zoho_draft_cleared_after_acceptance','email',reservation.d.mailboxId);});}catch{/* Accepted delivery is independent of draft cleanup; retain on any uncertainty. */}}await transaction(async c=>{const a=await actor(c,r);if(!canAccessEmail(a)||a.id!==reservation.actorId)fail(403,'Owner session changed.');});return out({result,duplicate:false,rateNotice:gateway.state.message});
  }
  if(b.action==='zoho-attachment-list'||b.action==='zoho-attachment-download'||b.action==='zoho-attachment-save'){
   const action=b.action,save=action==='zoho-attachment-save',list=action==='zoho-attachment-list';
   const q=validateAttachmentQuery(b.query);if(!q||(list?q.attachmentId!==null:q.attachmentId===null)||Object.keys(b).sort().join(',')!==(save?'action,destination,query':'action,query'))fail(400,'Invalid attachment request.');
-  const reservation=await transaction(async c=>{const a=await actor(c,r);if(!canAccessEmail(a)||!zohoAttachmentsEnabled()||(save&&(!canAccessDocuments(a)||!pilotEnabled()||!departmentEnabled())))fail(403,'Attachment access disabled or denied.');const m=(await c.query('select id,address from welmity_admin.email_mailboxes where id=$1 and active',[q.mailboxId])).rows[0];if(!m)fail(404,'Active mailbox not found.');const credential=zohoReadConfig().get(m.address);if(!credential)fail(409,'Read credential not configured.');return {actorId:a.id,id:String(m.id),address:String(m.address),credential};});
+  const reservation=await transaction(async c=>{const a=await actor(c,r);if(!canAccessEmail(a)||!zohoAttachmentsEnabled()||(save&&(!canAccessDocuments(a)||!pilotEnabled()||!departmentEnabled())))fail(403,'Attachment access disabled or denied.');const m=(await c.query('select id,address from welmity_admin.email_mailboxes where id=$1 and active',[q.mailboxId])).rows[0];if(!m)fail(404,'Active mailbox not found.');const credential=(await credentialsFor(c,m)).read;if(!credential)fail(409,'Read credential not configured.');return {actorId:a.id,id:String(m.id),address:String(m.address),credential};});
   const gateway=zohoProviderGateway(r,reservation,true);
   let result:Awaited<ReturnType<typeof readZohoAttachment>>;try{result=await readZohoAttachment(reservation.address,reservation.credential,q,gateway.request);}catch{if(gateway.state.message)fail(429,gateway.state.message);fail(502,'Attachment unavailable or too large. Check the mailbox and refresh.');}
   await transaction(async c=>{const a=await actor(c,r);if(a.id!==reservation.actorId||!canAccessEmail(a)||!zohoAttachmentsEnabled()||(save&&(!canAccessDocuments(a)||!pilotEnabled()||!departmentEnabled())))fail(403,'Access changed.');if(!(await c.query('select 1 from welmity_admin.email_mailboxes where id=$1 and address=$2 and active',[reservation.id,reservation.address])).rowCount)fail(403,'Mailbox disabled.');});
@@ -1711,21 +1828,13 @@ try{
   let file:ReturnType<typeof validatePilotFile>;try{file=validatePilotFile({name:d.name,mime:result.verifiedMime,data:result.bytes.toString('base64'),folderId:d.folderId,nonConfidential:true,...('organization' in d?{organization:d.organization}:{})});}catch(e){fail(400,e instanceof Error?e.message:'Invalid destination.');}
   return await persistPilotUpload(r,reservation.actorId,file,{mailboxId:q.mailboxId,address:reservation.address,folder:q.folder,messageId:q.messageId,attachmentId:q.attachmentId!});
  }
- if(b.action==='zoho-read-status')return out(await transaction(async c=>{const a=await actor(c,r);if(!canAccessEmail(a))fail(403,'Owner access required.');if(Object.keys(b).length!==1)fail(400,'Invalid request.');const config=zohoReadConfig();const {rows}=await c.query(`select id,address,label from welmity_admin.email_mailboxes where active order by label,address limit 30`);const count=(await c.query(`select count(*)::int as n from welmity_admin.audit where module='email' and action='zoho_api_attempt' and created_at>=now()-interval '60 seconds'`)).rows[0].n;const mailboxes=rows.filter(m=>config.has(m.address));const enabled=zohoReadEnabled();const cacheScope=enabled?sha(JSON.stringify(['welmity-mail-memory-v1',a.id,r.cookies.get(cookieName)?.value,[...config],mailboxes.map(m=>[m.id,m.address])])):null;return {enabled,mailboxes,used:count,limit:30,cacheScope};}));
+ if(b.action==='zoho-read-status')return out(await transaction(async c=>{const a=await actor(c,r);if(!canAccessEmail(a))fail(403,'Owner access required.');if(Object.keys(b).length!==1)fail(400,'Invalid request.');const config=await ownerChannels(c,'read');const {rows}=await c.query(`select id,address,label from welmity_admin.email_mailboxes where active order by label,address limit 30`);const count=(await c.query(`select count(*)::int as n from welmity_admin.audit where module='email' and action='zoho_api_attempt' and created_at>=now()-interval '60 seconds'`)).rows[0].n;const mailboxes=rows.filter(m=>config.has(m.address));const enabled=zohoReadEnabled();const cacheScope=enabled?sha(JSON.stringify(['welmity-mail-memory-v1',a.id,r.cookies.get(cookieName)?.value,[...config],mailboxes.map(m=>[m.id,m.address])])):null;return {enabled,mailboxes,used:count,limit:30,cacheScope};}));
  if(b.action==='zoho-read-mail'){
-  const reservation=await transaction(async c=>{const a=await actor(c,r);if(!canAccessEmail(a))fail(403,'Owner access required.');const q=validateZohoRead(b.query);if(!q||Object.keys(b).length!==2)fail(400,'Invalid read request.');if(!zohoReadEnabled())fail(403,'Live read access is disabled.');await c.query('select pg_advisory_xact_lock(784392637)');const m=(await c.query('select id,address from welmity_admin.email_mailboxes where id=$1 and active',[q.mailboxId])).rows[0];if(!m)fail(404,'Active mailbox not found.');const credential=zohoReadConfig().get(m.address);if(!credential)fail(409,'Read credential not configured.');await log(c,a.id,'zoho_read_reserved','email',m.id);return {actorId:a.id,address:String(m.address),id:String(m.id),credential,q};});
+  const reservation=await transaction(async c=>{const a=await actor(c,r);if(!canAccessEmail(a))fail(403,'Owner access required.');const q=validateZohoRead(b.query);if(!q||Object.keys(b).length!==2)fail(400,'Invalid read request.');if(!zohoReadEnabled())fail(403,'Live read access is disabled.');await c.query('select pg_advisory_xact_lock(784392637)');const m=(await c.query('select id,address from welmity_admin.email_mailboxes where id=$1 and active',[q.mailboxId])).rows[0];if(!m)fail(404,'Active mailbox not found.');const credential=(await credentialsFor(c,m)).read;if(!credential)fail(409,'Read credential not configured.');await log(c,a.id,'zoho_read_reserved','email',m.id);return {actorId:a.id,address:String(m.address),id:String(m.id),credential,q};});
   const gateway=zohoProviderGateway(r,reservation,true);
   const result=await readZohoMailbox(reservation.address,reservation.credential,reservation.q,gateway.request,true);
   await transaction(async c=>{const a=await actor(c,r);if(!canAccessEmail(a)||a.id!==reservation.actorId||!zohoReadEnabled())fail(403,'Access changed.');const stillActive=(await c.query('select 1 from welmity_admin.email_mailboxes where id=$1 and address=$2 and active',[reservation.id,reservation.address])).rowCount;if(!stillActive)fail(403,'Mailbox disabled.');await log(c,a.id,result.ok?'zoho_read_ok':'zoho_read_failed','email',reservation.id);});
   if(!result.ok&&gateway.state.message)fail(429,gateway.state.message);if(!result.ok)fail(502,result.reason==='primary_required'?'A verified primary mailbox is required. Aliases do not have separate inboxes.':result.reason==='folder_unavailable'?'The requested system folder could not be verified.':'Zoho read unavailable. Check read scopes, authorization and plan eligibility.');return out({...result,rateNotice:gateway.state.message});
- }
- if(b.action==='zoho-connection-status')return out(await transaction(async c=>{const a=await actor(c,r);if(!canAccessEmail(a))fail(403,'Owner access required.');if(Object.keys(b).length!==1)fail(400,'Invalid request.');const config=zohoConfig();const {rows}=await c.query(`select m.id,m.address,m.label,m.active,(select replace(x.action,'zoho_probe_','') from welmity_admin.audit x where x.module='email' and x.target=m.id::text and x.action in ('zoho_probe_reserved','zoho_probe_verified_primary','zoho_probe_verified_alias','zoho_probe_identity_mismatch','zoho_probe_provider_unavailable') order by x.created_at desc,x.id desc limit 1) as latest,(select max(x.created_at)::text from welmity_admin.audit x where x.module='email' and x.target=m.id::text and x.action like 'zoho_probe_%') as checked_at,(select count(*)::int from welmity_admin.audit x where x.module='email' and x.target=m.id::text and x.action='zoho_probe_reserved' and x.created_at>=date_trunc('day',now() at time zone 'UTC') at time zone 'UTC') as attempts from welmity_admin.email_mailboxes m order by m.label,m.address limit 30`);const counts=await c.query(`select count(*)::int as n from welmity_admin.audit where module='email' and action='zoho_probe_reserved' and created_at>=date_trunc('day',now() at time zone 'UTC') at time zone 'UTC'`);return {enabled:zohoEnabled(),planConfirmed:process.env.WELMITY_ZOHO_PLAN_CONFIRMED==='true',rows:rows.map(x=>({...x,configured:config.has(x.address)})),attempts:counts.rows[0].n};}));
- if(b.action==='zoho-connection-test'){
-  const reservation=await transaction(async c=>{const a=await actor(c,r);if(!canAccessEmail(a))fail(403,'Owner access required.');if(Object.keys(b).length!==2||!validId(b.mailboxId))fail(400,'Invalid mailbox reference.');if(!zohoEnabled())fail(403,'Connection testing is disabled or plan eligibility is not confirmed.');await c.query('select pg_advisory_xact_lock(784392636)');const mailbox=(await c.query('select id,address from welmity_admin.email_mailboxes where id=$1 and active',[b.mailboxId])).rows[0];if(!mailbox)fail(404,'Active mailbox not found.');const credential=zohoConfig().get(mailbox.address);if(!credential)fail(409,'Server credential not configured.');await log(c,a.id,'zoho_probe_reserved','email',mailbox.id);return {actorId:a.id,id:String(mailbox.id),address:String(mailbox.address),credential};});
-  // No external call until authorization and the durable quota reservation commit. No secrets in responses or logs.
-  const gateway=zohoProviderGateway(r,reservation,false);
-  const result=await probeZoho(reservation.address,reservation.credential,gateway.request);
-  await transaction(async c=>{const a=await actor(c,r);if(!canAccessEmail(a)||a.id!==reservation.actorId)fail(403,'Owner session changed.');await log(c,a.id,'zoho_probe_'+result,'email',reservation.id);});if(gateway.state.message)fail(429,gateway.state.message);return out({result});
  }
  if(b.action==='amity-knowledge-lookup'){await transaction(async c=>{const a=await actor(c,r);if(!canReadReport(a,'amity-knowledge')||!can(a,'amity-knowledge.lookup'))fail(403,'Knowledge lookup unavailable.');});const query=str(b.query,160);const kind=choice(b.kind,['all','disease','medication','ambiguous']);return out(await lookupKnowledge(query,kind));}
  if(b.action==='amity-public-control')return out(await transaction(async c=>{const a=await actor(c,r);if(!a.is_owner||a.must_change_password)fail(403,'Owner access required.');return {control:await getPublicControl(c)};}));

@@ -91,7 +91,7 @@ export default function PermissionMatrix({value,onChange,disabled=false,owner=fa
   if(altered&&!(next.includes(altered[1])&&!grants.has(altered[2])))return warn(`Choose the ${altered[0]} record scope first. Some actions require broader access. No changes made.`);
   apply(next,actions,on);
  }
- const bulkKeys=(ids:string[])=>ids.filter(k=>!restrictions.includes(k)&&!scopes.some(([,a,b])=>k===a||k===b));
+ const bulkKeys=(ids:string[])=>ids.filter(k=>!k.startsWith('email-accounts.assign')&&!restrictions.includes(k)&&!scopes.some(([,a,b])=>k===a||k===b));
  const moduleActions=bulkKeys(keys);
  function level(ids:string[],label:string,group:string){
   const applicable=scopes.filter(([,a,b])=>ids.includes(a)||ids.includes(b));

@@ -1,6 +1,12 @@
 import {allowedPage,pageGrant} from './page-policy';
 
 export const communicationActions={
+ 'email-inbox.manage':['email-inbox','Change read status, flags and folders in the business inbox.'],
+ 'email-sent.manage':['email-sent','Change flags and folders in sent mail.'],
+ 'email-starred.view':['email-starred','View important messages from permitted folders.'],
+ 'email-scheduled.view':['email-scheduled','Review your scheduled submissions.'],
+ 'email-scheduled.send':['email-scheduled','Schedule new messages with Zoho.'],
+ 'email-settings.view':['email-settings','View workspace capabilities and retention.'],
  'email-accounts.assignments':['email-accounts','Inspect eligible employee mailbox scopes, not content.'],
  'email-accounts.assign':['email-accounts','Assign or revoke matching primary mailboxes after recent sign-in. No self or administrator changes.'],
  'email-accounts.assign_shared':['email-accounts','Manage approved employee/shared mailbox pairs within their read and send ceilings.'],
@@ -154,6 +160,9 @@ export function communicationDependencies(k:string):CommunicationAction[]{
  if(k==='whatsapp-inbox.assign'||k==='whatsapp-inbox.reassign')return [];
  if(k==='whatsapp-operations.reduce_budget')return ['whatsapp-operations.budget'];
  if(k==='whatsapp-operations.limits'||k==='whatsapp-operations.stop')return ['whatsapp-operations.controls'];
+ if(k==='email-scheduled.send')return ['email-scheduled.view','email-compose.send'];
+ if(k==='email-inbox.manage')return ['email-inbox.view'];
+ if(k==='email-sent.manage')return ['email-sent.view'];
  if(k==='email-compose.attach'||k==='email-compose.forward')return [];
  if(k==='email-inbox.download')return ['email-inbox.attachments','email-inbox.view'];
  if(k==='email-sent.download')return ['email-sent.attachments','email-sent.view'];
