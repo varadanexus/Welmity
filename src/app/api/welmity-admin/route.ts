@@ -666,9 +666,10 @@ async function liveRead(r:NextRequest,b:Record<string,unknown>){
  if(!Number.isSafeInteger(start)||start<1||start>10001||term.length>120||/[:\r\n]/.test(term)||thread&&!/^\d{1,32}$/.test(thread))fail(400,'Invalid search or page.');
  const folders:LiveFolder[]=view==='starred'||view==='archive'||thread&&['inbox','sent'].includes(view)?(['inbox','sent',...(view==='archive'?['archive']:[])] as LiveFolder[]).filter(f=>can(`email-${f}.view` as MailAction)):[folder];
  const gateway=liveGateway(r,b,m),message=String(b.message??'');
- const result=await (op==='list'?liveList(m.address,m.credential,gateway.request,folders,view,start,filter,term,field,thread).then(data=>({kind:'list' as const,...data})):liveMessage(m.address,m.credential,gateway.request,folder,message,op,String(b.attachment??''),destination)).catch(()=>null);
+ let reason=op==='list'?'Zoho message retrieval failed. Refresh the folder to retry.':'Zoho did not confirm this request. Check the address, file size and folder.';
+ const result=await (op==='list'?liveList(m.address,m.credential,gateway.request,folders,view,start,filter,term,field,thread).then(data=>({kind:'list' as const,...data})):liveMessage(m.address,m.credential,gateway.request,folder,message,op,String(b.attachment??''),destination)).catch((e:unknown)=>{if(e instanceof ZohoFailure)reason=e.message;return null});
  await transaction(async c=>{await gateway.authorize(c);await log(c,m.actorId,'mail_'+op+(result?'':'_unconfirmed'),'email',m.id)});
- if(!result)fail(gateway.state.message?429:502,gateway.state.message||'Zoho did not confirm this request. Check the address, file size and folder.');
+ if(!result)fail(gateway.state.message?429:502,gateway.state.message||reason);
  if(result.kind!=='binary')return out(result);
  if(op==='drive'){
   const d=b.destination as Record<string,unknown>;
@@ -809,11 +810,13 @@ async function manageAccount(r:NextRequest,b:Record<string,unknown>,grant?:{code
  };
  if(op==='status')return out(await transaction(async c=>{
   const {info}=await load(c),{accounts}=await emailSnapshot(c,'accounts');
+  const register=(await c.query<LiveIdentity>('select mailbox,address,alias from welmity_admin.mail_book_167()')).rows;
   const rows=[];
   for(const m of accounts){
    const x=info.find(i=>i.id===m.id),channels=await credentialsFor(c,m);
    const saved=m.active&&zohoEnabled()&&x?.binding===sha(JSON.stringify(channels))?x?.probe:null;
-   const probe=saved?{identity:saved.identity,aliases:saved.aliases,read:saved.read,send:saved.send}:null;
+   const identities=register.filter(i=>i.mailbox===m.id);
+   const probe=saved?{identity:saved.identity,primary:identities.find(i=>!i.alias)?.address,aliases:identities.filter(i=>i.alias).map(i=>i.address),read:saved.read==='primary inbox only'?'Verify to check reading':saved.read,send:saved.send}:null;
    rows.push({...m,approved:x?.approved,version:x?.version,eligible:x?.eligible,checked:x?.checked,probe,
     configured:!!(channels.account||channels.read||channels.send),read:!m.active||!zohoReadEnabled()?'disabled':probe?.read??(channels.read?'configured':'not configured'),send:!m.active||!zohoSendEnabled()?'disabled':probe?.send??(channels.send?'configured':'not configured')});
   }

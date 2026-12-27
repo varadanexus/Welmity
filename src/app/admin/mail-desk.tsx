@@ -138,7 +138,7 @@ function Reader({desk:d,mode}:{desk:Desk;mode:string}){
  {q.thread&&<button onClick={()=>update({thread:''})}>Exit conversation</button>}
  <Icon name="Refresh folder" click={reload}>↻</Icon><Icon name="Previous page" disabled={q.start===1} click={()=>update({start:q.start-100})}>‹</Icon>Page {(q.start-1)/100+1}<Icon name="Next page" disabled={!data?.more} click={()=>update({start:q.start+100})}>›</Icon></div>
  {error&&<p role="alert">{error}</p>}
- <div className={'md-panes '+(m?'opened':'')}><div className="md-list">{!data&&!error?<Loading/>:!data?.rows.length?<Empty title={data?.more?'No matches here · next page available':'No matching messages'}/>:data.rows.map(x=>{
+ <div className={'md-panes '+(m?'opened':'')}><div className="md-list">{error&&!data?.rows.length?<button onClick={reload}>Retry retrieval</button>:!data?<Loading/>:!data.rows.length?<Empty title={data.more?'No matches here · next page available':'No matching messages'}/>:data.rows.map(x=>{
  const name=x.folder==='sent'?x.to:x.sender||x.from;
  return <div key={x.id} className={'md-row '+(x.unread?'unread ':'')+(m?.id===x.id?'selected':'')}>
  <button className="md-item" onClick={()=>m?.id===x.id&&q.thread?pick(undefined):open(x)}><span className="md-avatar">{name.replace(/[^a-z0-9]/gi,'').slice(0,2).toUpperCase()}</span><span><strong>{x.unread?'● ':''}{name}</strong><b>{x.subject}</b><small>{x.summary}</small><small>{x.folder==='sent'?x.from+' · ':''}{stamp(x.date)} {x.attachment?' · 📎':''} {x.threadId?' · ↳ '+(x.count||''):''}</small></span></button>{star(x)}</div>})}</div>
@@ -183,7 +183,12 @@ function Overview({desk:d}:{desk:Desk}){
  const stats:Record<string,number>={'Authorized identities':d.session.boxes.length};if(d.session.registered!=null)stats['Linked accounts']=d.session.registered;
  if(scheduled.data)stats['Schedule requests · page']=scheduled.data.rows.length;
  if(data){stats['Inbox · page']=data.rows.length;stats['Unread · page']=data.rows.filter(x=>x.unread).length}
- if(drafts.data)stats.Drafts=drafts.data.rows.length;
+ if(drafts.data)stats['Saved drafts · loaded']=drafts.data.rows.length;
  for(const mode of ['sent','starred']){const hit=d.cache.get(JSON.stringify(query(d,mode)));if(data&&hit)stats[mode+' · cached page']=hit.data.rows.length}
- return <><p>{d.session.boxes.map(b=>b.address).join(' · ')}</p><div className="md-grid">{Object.entries(stats).map(([k,v])=><section key={k}>{k}<h2>{v}</h2></section>)}</div>{inbox&&<><a href="?page=email-inbox">Open Inbox →</a><h3>Recent messages</h3>{error||data?.rows.slice(0,5).map(x=><p key={x.id}>{x.sender||x.from} · {x.subject}</p>)}</>}{d.can('email-delivery.reports')&&<History desk={d} owner={d.session.owner} mini/>}</>;
+ return <><details className="md-authorized"><summary>Authorized mailboxes ({d.session.boxes.length}) · <strong>{d.box.address}</strong></summary>
+ <ul>{d.session.boxes.map(b=><li key={b.id} aria-current={b.id===d.box.id}>{b.address}</li>)}</ul></details>
+ <div className="md-grid">{Object.entries(stats).map(([k,v])=><section key={k}>{k}<h2>{v}</h2></section>)}</div>
+ {inbox&&<><h3>Recent messages · <a href="?page=email-inbox">Open Inbox →</a></h3>
+ {error?<p role="alert">{error}</p>:!data?<Loading/>:!data.rows.length?<Empty title={data.more?'No matches on the first page':'No matching messages'}/>:data.rows.slice(0,5).map(x=><div className="md-recent" key={x.id}><strong>{x.unread?'● ':''}{x.sender||x.from}</strong><span>{x.subject}</span><small>{stamp(x.date)}</small></div>)}</>}
+ {d.can('email-delivery.reports')&&<History desk={d} owner={d.session.owner} mini/>}</>;
 }

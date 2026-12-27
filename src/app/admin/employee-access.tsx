@@ -70,6 +70,7 @@ function EmployeeAccessPanel({request}:{request:Request}){
    for(const item of items){
     const key=item.parent??item.name;
     const group=groups.get(key)??{key,name:item.mailboxLabel??key,address:key,items:[]};
+    if(!item.alias)group.address=item.name;
     group.items.push(item);groups.set(key,group);
    }
    return [...groups.values()].sort((a,b)=>a.name.localeCompare(b.name));
@@ -141,7 +142,8 @@ function EmployeeAccessPanel({request}:{request:Request}){
       <p className="wr-access-hint">Select a mailbox for all verified addresses, or expand it to choose individual aliases.</p>
       <div className="wr-mailbox-list">{visibleMailboxes.map(group=>{const count=mailboxCount(group),all=count===group.items.length;return <details key={group.key} open={openMailboxes[group.key]??true} onToggle={e=>{const isOpen=(e.currentTarget as HTMLDetailsElement).open;setOpenMailboxes(old=>({...old,[group.key]:isOpen}))}}>
        <summary><span className="wr-mailbox-summary"><span><b>{group.name}</b><small>{group.address} · {group.items.filter(x=>x.alias).length} alias{group.items.filter(x=>x.alias).length===1?'':'es'}</small></span><strong>{count}/{group.items.length} selected</strong></span></summary>
-       <label className="wr-mailbox-primary"><input type="checkbox" disabled={!enabled} checked={all} onChange={()=>toggleMailbox(group)}/><span><b>{group.address}</b><small>Primary mailbox · includes all aliases</small></span></label>
+       <label className="wr-mailbox-primary"><input type="checkbox" disabled={!enabled} checked={all} onChange={()=>toggleMailbox(group)}/><span><b>{group.address}</b><small>Select all currently verified addresses</small></span></label>
+       {group.items.filter(x=>!x.alias).map(x=><label className="wr-mailbox-alias" key={x.id}><input type="checkbox" disabled={!enabled} checked={selectedIds.has(x.id)} onChange={()=>setSelected(selectedIds.has(x.id)?[...selectedIds].filter(id=>id!==x.id):[...selectedIds,x.id])}/><span>{x.name}<small>Verified primary</small></span></label>)}
        {group.items.filter(x=>x.alias).map(x=><label className="wr-mailbox-alias" key={x.id}><input type="checkbox" disabled={!enabled} checked={selectedIds.has(x.id)} onChange={()=>setSelected([...selectedIds].includes(x.id)?[...selectedIds].filter(id=>id!==x.id):[...selectedIds,x.id])}/><span>{x.name}<small>Verified alias</small></span></label>)}
       </details>})}</div>
      <details open={entire}><summary>Business addresses for Entire Inbox · all employees with this scope</summary>

@@ -82,7 +82,8 @@ export function verifyAccount(data:unknown,address:string,onMismatch?:(actual:st
  if(matches.length!==1)return null;
  const match=matches[0];
  const aliases=match.addresses.filter(id=>id!==match.canonical&&id!==expected&&!accounts.some(other=>other!==match&&other.addresses.includes(id)));
- return {accountId:match.accountId,alias:expected!==match.canonical,aliases,addresses:match.addresses};
+ const addresses=match.addresses.filter(id=>!accounts.some(other=>other!==match&&other.addresses.includes(id)));
+ return {accountId:match.accountId,canonical:addresses.includes(match.canonical)?match.canonical:'',alias:expected!==match.canonical,aliases,addresses};
 }
 // Never pass through provider response text, authorization headers or request URLs.
 async function provider(stage:string,response:Promise<Response>,scope?:string){
@@ -197,7 +198,7 @@ export async function inspectZoho(address:string,credentials:MailCredentials,req
  if(!identity&&failure)throw failure;
  const same=(i:typeof identity)=>!!identity&&!!i&&i.accountId===identity.accountId&&i.alias===identity.alias;
  let read=!zohoReadEnabled()?'disabled':!credentials.read?'not configured':'unavailable';
- if(same(reader)&&reader&&!reader.alias&&credentials.read)try{
+ if(same(reader)&&reader&&credentials.read)try{
   const c=credentials.read,token=access??await accessToken(c,request),base=hosts[c.region][1]+'/api/accounts/'+reader.accountId;
   const get=async(path:string,stage:string,scope:string)=>(await provider(stage,request(base+path,{headers:{Authorization:'Zoho-oauthtoken '+token},signal:AbortSignal.timeout(5000),cache:'no-store',redirect:'error'}),scope)).data;
   const folders=await get('/folders','Mail folder lookup',mailScopes[1]);
@@ -207,14 +208,16 @@ export async function inspectZoho(address:string,credentials:MailCredentials,req
  }catch(e){read=e instanceof ZohoFailure?e.message:'Inbox read check failed during token refresh.';}
  if(identity&&[account,reader,sender].some(i=>i&&i.accountId!==identity.accountId))throw new ZohoFailure('Mail credentials resolve to different Zoho accounts. No connection was changed.');
  const providerKey=identity?createHash('sha256').update('zoho-mail:'+identity.accountId).digest('hex'):undefined;
- return {providerKey,addresses:identity?.addresses??[],identity:identity?identity.alias?'alias':'primary':'unverified',aliases:identity?.aliases??[],read:identity?.alias?'primary inbox only':read,send:!zohoSendEnabled()?'disabled':!credentials.send?'not configured':same(sender)?'connected':'unavailable'};
+ return {providerKey,primary:identity?.canonical??'',addresses:identity?.addresses??[],identity:identity?identity.alias?'alias':'primary':'unverified',aliases:identity?.aliases??[],read,send:!zohoSendEnabled()?'disabled':!credentials.send?'not configured':same(sender)?'connected':'unavailable'};
 }
 
 function scopedIdentity(data:unknown,address:string,c:Credential){
  const identity=verifyAccount(data,address),scope=c.delegation;
  if(!scope)return identity;
  const parent=verifyAccount(data,scope.parent);
- if(!identity||!parent||parent.accountId!==identity.accountId||identity.alias!==scope.alias||scope.parent!==address&&parent.alias)return null;
+ // The OAuth binding can itself be an alias. Both addresses must resolve
+ // independently to the same unique native account, not just the same domain.
+ if(!identity||!parent||parent.accountId!==identity.accountId||identity.alias!==scope.alias)return null;
  return identity;
 }
 // An alias has no separate folder. Match structured address fields only,
@@ -481,14 +484,21 @@ async function liveBox(address:string,c:Credential,request:typeof fetch){
   let task=resolving.get(k);
   if(!task){task=(async()=>{
    const identity=scopedIdentity(await discover(host,token,request,address),address,c);
-   if(!identity||identity.alias&&!c.delegation)throw Error('Identity');
-   const folders=await get('/api/accounts/'+identity.accountId+'/folders');if(!Array.isArray(folders))throw Error('Folders');
+   if(!identity||identity.alias&&!c.delegation)throw new ZohoFailure('Zoho could not verify this mailbox identity.');
+   const folders=await get('/api/accounts/'+identity.accountId+'/folders').catch(()=>null);
+   if(!Array.isArray(folders))throw new ZohoFailure('Zoho folder discovery failed. Refresh the mailbox.');
    return {accountId:identity.accountId,folders,until:Date.now()+120000};
   })();resolving.set(k,task)}
   try{meta=await task;if(folderCache.size>=60)folderCache.clear();folderCache.set(k,meta)}finally{resolving.delete(k)}
  }
  const folders=meta!.folders.filter(object);
- function folder(name:string){const matches=folders.filter(f=>String(f.folderType).toLowerCase()===name&&providerId(f.folderId));return matches.length===1?String(matches[0].folderId):''}
+ function folder(name:string){
+  // Custom folders also report folderType=Inbox. Never select those by type.
+  const matches=folders.filter(f=>String(f.folderType).toLowerCase()===name&&providerId(f.folderId)&&
+   (name!=='inbox'||f.path==='/Inbox'));
+  if(matches.length!==1&&name==='inbox')throw new ZohoFailure('Zoho did not return a unique /Inbox folder.');
+  return matches.length===1?String(matches[0].folderId):'';
+ }
  return {get,folder,base:'/api/accounts/'+meta!.accountId,host,headers,token};
 }
 export type LiveFolder='inbox'|'sent'|'trash'|'archive';
@@ -529,7 +539,7 @@ export async function liveList(address:string,c:Credential,request:typeof fetch,
   }
   const key=new URLSearchParams({includeto:'true',searchKey:field+':'+term+'::in:'+folder+(folder==='trash'?'::inclspamtrash:true':''),start:String(start),limit:String(limit),receivedTime:String(Date.now())});
   const data=search?await box.get(url+'search?'+key):await read(args);if(archive&&Array.isArray(data))await compareActive(data);
-  if(!Array.isArray(data))throw Error('List');
+  if(!Array.isArray(data)||data.some(x=>!object(x)||!providerId(x.messageId)||!providerId(x.folderId)))throw new ZohoFailure('Zoho returned an invalid message list.');
   const rows=data.filter(x=>object(x)&&providerId(x.messageId)&&String(x.folderId)===folderId&&belongs(x,folder,c,address)&&(!thread||x.threadId===thread)&&(!archive||!active.has(x.messageId))).map(x=>messageRow(x,folder)).filter(m=>(view!=='starred'||m.star)&&(filter==='all'||m.unread===(filter==='unread'))&&(!archive||!term||[m.from,m.to,m.subject,m.summary].join(' ').toLowerCase().includes(term.toLowerCase())));
   return {rows,more:data.length===limit};
  }));
