@@ -1,6 +1,8 @@
 'use client';
 import {Component,useEffect,useMemo,useState,type ErrorInfo,type ReactNode} from 'react';
 import PermissionMatrix from './permission-matrix';
+import RecordModal,{recordFormId} from './record-modal';
+import OtpLoginForm from './otp-login-form';
 import {assignable,selection} from '../../lib/admin/staff-access';
 const emailKey=(k:string)=>(k.startsWith('email-')||k.startsWith('page:email/'))&&!k.startsWith('email-accounts.assign');
 const same=(a:string[],b:string[])=>a.length===b.length&&a.every(k=>b.includes(k));
@@ -11,10 +13,10 @@ import {permissionName} from '../../lib/admin/staff-access';
 
 type Person={id:string;name:string;preset:string};
 type Thread={id:string;label:string;suffix:string|null;assigned:boolean;revision:number};
-type Review={version:string;mailVersion?:string|null;permissions:string[];owner:boolean;allowed?:string[];mail?:Mail|null;threads:boolean;documents:boolean};
+type Review={administrator?:string;version:string;mailVersion?:string|null;permissions:string[];owner:boolean;allowed?:string[];mail?:Mail|null;threads:boolean;documents:boolean};
 type Request=(path:string,body:Record<string,unknown>,signal?:AbortSignal)=>Promise<unknown>;
 
-type ReviewPayload={version?:unknown;mailVersion?:unknown;permissions?:unknown;owner?:unknown;allowed?:unknown;mail?:unknown;threads?:unknown;documents?:unknown};
+type ReviewPayload={administrator?:string;version?:unknown;mailVersion?:unknown;permissions?:unknown;owner?:unknown;allowed?:unknown;mail?:unknown;threads?:unknown;documents?:unknown};
 function reviewPayload(value:unknown):Review{
  const v=value as ReviewPayload|null;
  if(!v||typeof v!=='object'||typeof v.version!=='string'||!v.version||!Array.isArray(v.permissions)||!v.permissions.every(k=>typeof k==='string')||typeof v.owner!=='boolean'||typeof v.threads!=='boolean'||typeof v.documents!=='boolean')throw Error('Incomplete Employee Access review. Refresh to retry.');
@@ -23,7 +25,7 @@ function reviewPayload(value:unknown):Review{
  if(v.mail!==undefined&&v.mail!==null){
   const mail=v.mail as Partial<Mail>|null;
   if(!mail||!Array.isArray(mail.items)||typeof mail.wide!=='boolean'||mail.version!==null&&typeof mail.version!=='string'||!mail.items.every(item=>item&&typeof item.id==='string'&&typeof item.name==='string'&&typeof item.alias==='boolean'&&typeof item.business==='boolean'&&typeof item.assigned==='boolean'))throw Error('Incomplete mailbox scope. Refresh to retry.');
-  return {version:v.version,mail:{items:mail.items,wide:mail.wide===true,version:typeof mail.version==='string'?mail.version:null},mailVersion:typeof v.mailVersion==='string'?v.mailVersion:null,permissions:v.permissions as string[],owner:v.owner,allowed:v.allowed as string[]|undefined,threads:v.threads,documents:v.documents};
+  return {administrator:v.administrator,version:v.version,mail:{items:mail.items,wide:mail.wide===true,version:typeof mail.version==='string'?mail.version:null},mailVersion:typeof v.mailVersion==='string'?v.mailVersion:null,permissions:v.permissions as string[],owner:v.owner,allowed:v.allowed as string[]|undefined,threads:v.threads,documents:v.documents};
  }
  return {version:v.version,mail:null,mailVersion:typeof v.mailVersion==='string'?v.mailVersion:null,permissions:v.permissions as string[],owner:v.owner,allowed:v.allowed as string[]|undefined,threads:v.threads,documents:v.documents};
 }
@@ -106,24 +108,50 @@ function EmployeeAccessPanel({request}:{request:Request}){
  const campaignEdit=delta.some(k=>k.startsWith('whatsapp-campaigns.')||k==='page:whatsapp/whatsapp-campaigns.open')&&draft.includes('whatsapp-campaigns.view');
 
  const dirty=drive.length>0||delta.length>0||mailChange||Object.keys(members).length>0;
+ const [dialog,show]=useState<'review'|'signin'|'discard'>(),[switchTo,destination]=useState('');
+ function switchEmployee(id:string){pick(id);setReview(undefined);clear();warn('');notify('');show(undefined)}
+ async function reviewChanges(){
+  warn('');notify('');
+  if(!mailChange){show('review');return}
+  lock(true);
+  try{
+   const state=await request('',{action:'employee-access',op:'mail-review',employee}) as {administrator:string;fresh:boolean};
+   if(state.administrator!==review?.administrator){warn('Sign in with the original Administrator account to review your staged changes.');show('signin');return}
+   show(state.fresh?'review':'signin');
+  }catch(e){
+   const status=(e as {status?:number}).status;
+   warn((e as Error).message||'Could not check your session. Retry Save employee access.');
+   if(status===401||status===403)show('signin');
+  }finally{lock(false)}
+ }
+ function addressChanges(v:Review){
+  const old=v.mail;if(!old)return null;
+  const changed=old.items.filter(x=>(old.wide?x.business:x.assigned)!==(entire?business:ids).includes(x.id));
+  return <>{old.wide!==entire&&<p>Scope: {entire?'Entire Inbox':'Assigned Only'}</p>}
+   {changed.map(x=><div key={x.id}>{(entire?business:ids).includes(x.id)?'＋ Add':'− Remove'} · {x.name}</div>)}</>;
+ }
  async function submit(op:'save'|'threads',cursor=''){
   if(!review||busy||op==='save'&&!dirty)return;
-  if(op==='save'&&!confirm('Save changes for the selected employee?'+(group.length?'\nReplace Email permissions and address selections for: '+group.map(x=>people.find(p=>p.id===x.id)?.name).join(', '):'')+(mailChange?'\nEmail: '+(!enabled?'No Access':entire?'Entire Inbox':items.filter(x=>ids.includes(x.id)).map(x=>x.name).join(', ')||'No assigned addresses'):'')+(pool.length?'\nChange the business list for ALL Entire Inbox users.':'')+(campaignEdit?'\nCampaigns: grant selected actions across all campaigns.':'')+'\nDocument changes: '+drive.length+' · Conversations: '+Object.keys(members).length+'\n'+delta.map(k=>(draft.includes(k)?'+ ':'− ')+permissionName(k)).join('\n')))return;
+  if(op==='save'&&dialog!=='review')return;
   lock(true);warn('');notify('');
   try{
    const result=await request('',{action:'employee-access',employee,op,confirm:true,
     ...(op==='save'?{version:review.version,mailVersion:review.mailVersion,permissions:draft,...(mailChange?{delegation:{wide:entire,ids,pool:business},group}:{}),boxes:[],drive,threads:Object.values(members).map(t=>({chat:t.id,revision:t.revision,add:!t.assigned}))}:{after:cursor})});
    if(op==='save'){
-    const data=result as Review;setReview(data.mail?data:{...data,mail:review.mail,mailVersion:review.mailVersion});edit(data.permissions);clear();notify('Employee permissions saved.');
+    const data=reviewPayload(result);setReview(data);edit(data.permissions);clear();show(undefined);notify('Employee permissions saved.');
    }else{list((result as {items:Thread[]}).items);page(cursor)}
-  }catch(e){warn(e instanceof Error?e.message:'Access changed. Refresh and review again.')}
+  }catch(e){
+   const status=(e as {status?:number}).status;
+   if(op==='save'&&mailChange&&(status===428||status===401))show('signin');
+   warn(e instanceof Error?e.message:'Save could not be confirmed. Your selections are still staged.');
+  }
   finally{lock(false)}
  }
  return <section className="wr-card" id="employee-access">
   <h2>Employee access</h2>
    <label>Employee <select value={employee} disabled={busy} onChange={e=>{
-   if(dirty&&!confirm('Discard unsaved employee changes?'))return;
-   pick(e.target.value);setReview(undefined);clear();warn('');notify('');
+   if(dirty){destination(e.target.value);show('discard');return}
+   switchEmployee(e.target.value);
    }}><option value="">Select employee</option>{people.map(p=><option key={p.id} value={p.id}>{p.name} · {p.preset}</option>)}</select></label>
   {error&&<p role="alert">{error}</p>}{notice&&<p role="status">{notice}</p>}
   {review&&<><PermissionMatrix key={employee} owner={review.owner} allowed={review.allowed} assigned={1} disabled={busy} value={draft} baseline={review.permissions} onChange={edit}/>
@@ -161,7 +189,19 @@ function EmployeeAccessPanel({request}:{request:Request}){
     <DocumentAccessPanel key={employee+review.version} subject={people.find(p=>p.id===employee)} stage={change=>stage(old=>[...old.filter(x=>x.kind!==change.kind||x.id!==change.id),...(change.op==='undo'?[]:[change])])}/>
     {drive.map(x=><p key={x.kind+String(x.id)}>{x.op} · {x.kind} · {x.id} <button onClick={()=>stage(old=>old.filter(y=>y!==x))}>Undo</button></p>)}
    </fieldset>}
-   <button className="wr-primary" disabled={busy||!dirty} onClick={()=>void submit('save')}>Save employee access</button>
+   <button className="wr-primary" disabled={busy||!dirty} onClick={()=>void reviewChanges()}>Save employee access</button>
+   {dialog&&<RecordModal title={dialog==='signin'?'Confirm your Administrator identity':dialog==='discard'?'Discard unsaved changes?':'Review access changes'} eyebrow="WELMITY / EMPLOYEE ACCESS" busy={busy} error={error} close={()=>show(undefined)} write={dialog!=='signin'} saveLabel={dialog==='discard'?'Discard changes':'Confirm and save'}>
+    {dialog==='signin'?<><p>Mailbox assignments require a sign-in within the last 10 minutes. Sign in with the same Administrator account. Your selections will stay here for review.</p><OtpLoginForm onDone={()=>void reviewChanges()}/></>:
+     <form id={recordFormId} onSubmit={e=>{e.preventDefault();if(dialog==='discard')switchEmployee(switchTo);else void submit('save')}}>
+      <h3>{people.find(x=>x.id===employee)?.name}</h3>
+      {mailChange&&addressChanges(review)}
+      {delta.map(k=><div key={k}>{draft.includes(k)?'＋ Grant':'− Revoke'} · {permissionName(k)}</div>)}
+      {group.map(x=><section key={x.id}><h3>{people.find(p=>p.id===x.id)?.name} · replace Email settings</h3>{addressChanges(others[x.id])}</section>)}
+      {!!pool.length&&<><h3>All Entire Inbox employees</h3>{items.filter(x=>pool.includes(x.id)).map(x=><div key={x.id}>{x.business?'− Remove':'＋ Add'} · {x.name}</div>)}</>}
+      {campaignEdit&&<p>Campaigns: grant selected actions across all campaigns.</p>}
+      {!!drive.length&&<p>Document changes: {drive.length}</p>}{!!Object.keys(members).length&&<p>Conversation changes: {Object.keys(members).length}</p>}
+     </form>}
+   </RecordModal>}
   </>}
  </section>;
  }

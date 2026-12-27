@@ -667,8 +667,18 @@ async function liveRead(r:NextRequest,b:Record<string,unknown>){
  const folders:LiveFolder[]=view==='starred'||view==='archive'||thread&&['inbox','sent'].includes(view)?(['inbox','sent',...(view==='archive'?['archive']:[])] as LiveFolder[]).filter(f=>can(`email-${f}.view` as MailAction)):[folder];
  const gateway=liveGateway(r,b,m),message=String(b.message??'');
  let reason=op==='list'?'Zoho message retrieval failed. Refresh the folder to retry.':'Zoho did not confirm this request. Check the address, file size and folder.';
- const result=await (op==='list'?liveList(m.address,m.credential,gateway.request,folders,view,start,filter,term,field,thread).then(data=>({kind:'list' as const,...data})):liveMessage(m.address,m.credential,gateway.request,folder,message,op,String(b.attachment??''),destination)).catch((e:unknown)=>{if(e instanceof ZohoFailure)reason=e.message;return null});
- await transaction(async c=>{await gateway.authorize(c);await log(c,m.actorId,'mail_'+op+(result?'':'_unconfirmed'),'email',m.id)});
+ const trace:Record<string,number>|undefined=m.owner&&op==='list'&&view==='inbox'&&folder==='inbox'&&!thread&&!term&&filter==='all'?{resolved:0}:undefined;
+ const read:typeof fetch=trace?async(input,init)=>{
+  const response=await gateway.request(input,init);
+  const path=new URL(response.url).pathname;
+  if(path.endsWith('/folders'))trace.folderStatus=response.status;
+  if(path.endsWith('/messages/view'))trace.listStatus=response.status;
+  return response;
+ }:gateway.request;
+ const result=await (op==='list'?liveList(m.address,m.credential,read,folders,view,start,filter,term,field,thread,trace).then(data=>({kind:'list' as const,...data})):liveMessage(m.address,m.credential,gateway.request,folder,message,op,String(b.attachment??''),destination)).catch((e:unknown)=>{if(e instanceof ZohoFailure)reason=e.message;return null});
+ await transaction(async c=>{await gateway.authorize(c);await log(c,m.actorId,'mail_'+op+(result?'':'_unconfirmed'),'email',m.id);
+  if(trace)await log(c,m.actorId,'owner_inbox_counts_168','email',JSON.stringify(trace));
+ });
  if(!result)fail(gateway.state.message?429:502,gateway.state.message||reason);
  if(result.kind!=='binary')return out(result);
  if(op==='drive'){
@@ -1142,7 +1152,7 @@ try{
  if(profile==='auth'&&!authAction||profile==='operations'&&authAction)fail(403,'Operation unavailable in this service.');
   bindDocumentOperation(r,b.action,b.operation);
   if(b.action==='employee-access'){
-   const op=choice(b.op,['people','inspect','save','threads']);
+   const op=choice(b.op,['people','inspect','save','threads','mail-review']);
    let step=op;
    try{return out(await transaction(async c=>{
    await c.query('set transaction isolation level read committed');
@@ -1157,6 +1167,13 @@ try{
    const id=uuid(b.employee);
    if(op==='threads')return {items:(await c.query('select welmity_admin.wa_assignments_v1($1,$2,null,null,null) items',[id,b.after?uuid(b.after):null])).rows[0].items};
    const manageMail=a.is_owner;
+   // Match mail_delegate's step-up window. Never substitute a client timestamp
+   // for the database check, including after a sign-in in the review dialog.
+   const freshMailSession=async()=>!!(await c.query(`select 1 from welmity_admin.sessions where token_hash=current_setting('welmity.register_session',true) and user_id=$1 and expires_at>clock_timestamp() and created_at>clock_timestamp()-interval '10 minutes'`,[a.id])).rowCount;
+   if(op==='mail-review'){
+    if(!manageMail)fail(403,'Sign in as the Administrator who reviewed these assignments.');
+    return {administrator:a.id,fresh:await freshMailSession()};
+   }
    const threads=a.is_owner||permitsCommunication(a,'whatsapp-inbox.assign')||permitsCommunication(a,'whatsapp-inbox.reassign');
    const documents=a.is_owner||a.permissions.includes('document_ops.list')&&adminPageAllowed(a,'document-management/documents-registry');
    await c.query('select pg_advisory_xact_lock(28410,77)');
@@ -1170,7 +1187,7 @@ try{
      if(!row)fail(409,'Employee access changed.');
      const mail:AddressBook|undefined=manageMail?await delegate(c,'inspect',{employee:id}):undefined;
     const mailVersion=mail?sha(JSON.stringify([id,mail])):undefined;
-    return {campaignReady:row.campaign?.central===true,mail,mailVersion,threads,documents,version:sha(JSON.stringify([id,row,a.permissions,manageMail])),permissions:row.permissions as string[],owner:a.is_owner,allowed:a.is_owner?undefined:[...new Set([...a.permissions,...(a.permissions.includes('whatsapp-inbox.all')?['whatsapp-inbox.assigned']:[]),...['cases','leads'].filter(m=>a.permissions.includes(m+'.view_all')).map(m=>m+'.view_assigned')])].filter(k=>!k.startsWith('roles.')&&!k.startsWith('users.'))};
+    return {administrator:a.id,campaignReady:row.campaign?.central===true,mail,mailVersion,threads,documents,version:sha(JSON.stringify([a.id,id,row,a.permissions,manageMail])),permissions:row.permissions as string[],owner:a.is_owner,allowed:a.is_owner?undefined:[...new Set([...a.permissions,...(a.permissions.includes('whatsapp-inbox.all')?['whatsapp-inbox.assigned']:[]),...['cases','leads'].filter(m=>a.permissions.includes(m+'.view_all')).map(m=>m+'.view_assigned')])].filter(k=>!k.startsWith('roles.')&&!k.startsWith('users.'))};
    };
    step='inspect';
    const prior=await inspect(id);
@@ -1197,7 +1214,9 @@ try{
    if(b.boxes.length||b.wide!==undefined)fail(409,'Refresh Employee Access before saving.');
    if(delegation){
     if(!a.is_owner||!prior.mail||prior.mailVersion!==b.mailVersion)fail(409,'Refresh mailbox settings before saving.');
+    if(!await freshMailSession())fail(428,'Sign in again to confirm mailbox assignments. Your changes are still selected.');
     if(typeof delegation.wide!=='boolean'||!Array.isArray(b.group)||b.group.length>200)fail(400,'Invalid employee selection.');
+    if(delegation.wide&&Array.isArray(delegation.ids)&&delegation.ids.length)fail(400,'Choose either Entire Inbox or individual addresses.');
     for(const list of [delegation.ids,delegation.pool])if(!Array.isArray(list)||list.length>500||new Set(list).size!==list.length||list.some(x=>!prior.mail?.items.some(m=>m.id===x)))fail(409,'Refresh available addresses.');
     const keys=[...next].filter(mailKey);
     if((delegation.wide||delegation.ids.length)&&!keys.some(k=>k.startsWith('email-')))fail(400,'Select Email actions first.');
@@ -1219,7 +1238,10 @@ try{
    for(const p of pending){
     if(p.add.length||p.drop.length)await c.query('select welmity_admin.employee_grants_v1($1::uuid,$2::text[],$3::text[],false)',[p.id,p.add,p.drop]);
     await delegate(c,'save',{employee:p.id,version:p.version,ids:delegation!.ids,pool:delegation!.pool,wide:delegation!.wide});
-    if(p.id!==id){const result=await inspect(p.id);if(result.permissions.length!==p.target.size||result.permissions.some(k=>!p.target.has(k)))fail(409,'Email grants differ. No changes saved.');}
+    const result=await inspect(p.id);
+    const expected=new Set(delegation!.ids),shared=new Set(delegation!.pool);
+    if(!result.mail||result.mail.wide!==delegation!.wide||result.mail.items.some(x=>x.assigned!==expected.delete(x.id)||x.business!==shared.delete(x.id))||expected.size||shared.size)fail(409,'Mailbox assignments changed. No changes saved. Review the selected addresses.');
+    if(result.permissions.length!==p.target.size||result.permissions.some(k=>!p.target.has(k)))fail(409,'Email grants differ. No changes saved.');
    }
    step='conversations';
    for(const item of b.threads){
