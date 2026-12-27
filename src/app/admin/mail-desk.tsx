@@ -30,10 +30,16 @@ function useData<T>(desk:Desk,args:Record<string,unknown>,enabled=true){
  const {cache,pending,epoch,call}=desk,key=JSON.stringify(args),[tick,paint]=useState(0),[error,warn]=useState('');
  const generation=(epoch.current[String(args.op)]??0)+(epoch.current[String(args.view)]??0);
  const entry=cache.get(key),[verified,authorize]=useState('');
+ const inbox=args.op==='list'&&args.view==='inbox';
+ const [retry,refetch]=useState(0);
+ const evicted=inbox&&enabled&&verified===key&&!entry;
+ useEffect(()=>{if(evicted)refetch(n=>n+1)},[evicted]);
  useEffect(()=>{
   if(!enabled){authorize('');return}const ac=new AbortController();warn('');const current=()=>generation===(epoch.current[String(args.op)]??0)+(epoch.current[String(args.view)]??0);
   const timer=setTimeout(()=>{
-   const hit=cache.get(key),fresh=hit&&Date.now()-hit.at<90000;
+   // An empty address-filtered page is not a reliable negative cache hit.
+   const cached=cache.get(key),hit=inbox&&!cached?.data?.rows?.length?undefined:cached;
+   const fresh=hit&&Date.now()-hit.at<90000;
    let job=pending.get(key);
    if(hit&&!fresh&&args.op==='list')call('verify').then(()=>{if(!ac.signal.aborted&&current())authorize(key)}).catch(()=>{});
    if(!job){job=call(fresh?'verify':String(args.op),fresh?{}:args,ac.signal).then(value=>{
@@ -42,8 +48,12 @@ function useData<T>(desk:Desk,args:Record<string,unknown>,enabled=true){
    job.then(ok=>{if(!ac.signal.aborted){if(ok){authorize(key);paint(n=>n+1)}else warn('Refresh to see current messages.')}}).catch(e=>{if(!ac.signal.aborted)warn(fail(e))});
   },0);
   return()=>{clearTimeout(timer);ac.abort();pending.delete(key)};
- },[key,enabled,desk.session.scope,generation]);
- return {data:enabled&&verified===key?entry?.data as T|undefined:undefined,error,reload:()=>desk.invalidate(String(args.op))};
+ },[key,enabled,desk.session.scope,generation,retry]);
+ function reload(){
+  if(!inbox){desk.invalidate(String(args.op));return}
+  authorize('');cache.delete(key);refetch(n=>n+1);
+ }
+ return {data:enabled&&verified===key?entry?.data as T|undefined:undefined,error,reload};
 }
 export default function MailDesk({page,staff,management}:{page:string;staff?:CommandActor;management:ReactNode}){
  const [session,set]=useState<Session>(),[id,select]=useState(''),[note,warn]=useState(''),[version,restart]=useState(0);
@@ -84,6 +94,9 @@ function Workspace({page,session,staff,management,id,select,update}:{page:string
 }
 function Loading(){return <div className="md-skeleton" role="status" aria-label="Loading mail"><i/><i/><i/></div>}
 function Empty({title}:{title:string}){return <div className="md-empty"><span aria-hidden>✉</span><h3>{title}</h3></div>}
+function InboxEmpty({more,reload}:{more:boolean;reload:()=>void}){
+ return <div className="md-empty"><h3>No matches for this address on this page</h3><p>Only messages addressed to the selected identity in To or Cc are shown.{more?' Check the next page for older mail.':''}</p><button onClick={reload}>Refresh Inbox</button></div>;
+}
 function Icon({name,children,click,disabled=false}:{name:string;children:ReactNode;click:()=>void;disabled?:boolean}){return <button title={name} aria-label={name} disabled={disabled} onClick={click}>{children}</button>}
 const folderFor=(mode:string,can:Can)=>mode==='starred'||mode==='archive'?can('email-inbox.view')?'inbox':can('email-sent.view')?'sent':'archive':mode;
 const query=(d:Desk,mode:string)=>({op:'list',mailbox:d.box.id,view:mode,folder:folderFor(mode,d.can),filter:'all',start:1,field:'entire',search:'',thread:''});
@@ -138,7 +151,7 @@ function Reader({desk:d,mode}:{desk:Desk;mode:string}){
  {q.thread&&<button onClick={()=>update({thread:''})}>Exit conversation</button>}
  <Icon name="Refresh folder" click={reload}>↻</Icon><Icon name="Previous page" disabled={q.start===1} click={()=>update({start:q.start-100})}>‹</Icon>Page {(q.start-1)/100+1}<Icon name="Next page" disabled={!data?.more} click={()=>update({start:q.start+100})}>›</Icon></div>
  {error&&<p role="alert">{error}</p>}
- <div className={'md-panes '+(m?'opened':'')}><div className="md-list">{error&&!data?.rows.length?<button onClick={reload}>Retry retrieval</button>:!data?<Loading/>:!data.rows.length?<Empty title={data.more?'No matches here · next page available':'No matching messages'}/>:data.rows.map(x=>{
+ <div className={'md-panes '+(m?'opened':'')}><div className="md-list">{error&&!data?.rows.length?<button onClick={reload}>Retry retrieval</button>:!data?<Loading/>:!data.rows.length?mode==='inbox'&&!q.search&&!q.thread&&q.filter==='all'?<InboxEmpty more={data.more} reload={reload}/>:<Empty title={data.more?'No matches here · next page available':'No matching messages'}/>:data.rows.map(x=>{
  const name=x.folder==='sent'?x.to:x.sender||x.from;
  return <div key={x.id} className={'md-row '+(x.unread?'unread ':'')+(m?.id===x.id?'selected':'')}>
  <button className="md-item" onClick={()=>m?.id===x.id&&q.thread?pick(undefined):open(x)}><span className="md-avatar">{name.replace(/[^a-z0-9]/gi,'').slice(0,2).toUpperCase()}</span><span><strong>{x.unread?'● ':''}{name}</strong><b>{x.subject}</b><small>{x.summary}</small><small>{x.folder==='sent'?x.from+' · ':''}{stamp(x.date)} {x.attachment?' · 📎':''} {x.threadId?' · ↳ '+(x.count||''):''}</small></span></button>{star(x)}</div>})}</div>
@@ -177,7 +190,7 @@ function History({desk:d,scheduled=false,owner,mini=false}:{desk:Desk;scheduled?
  {!mini&&<><button disabled={!offset} onClick={()=>move(offset-25)}>Previous</button> {offset/25+1} <button disabled={!data?.more} onClick={()=>move(offset+25)}>Next</button></>}</>;
 }
 function Overview({desk:d}:{desk:Desk}){
- const inbox=d.can('email-inbox.view'),{data,error}=useData<Page>(d,query(d,'inbox'),inbox);
+ const inbox=d.can('email-inbox.view'),{data,error,reload}=useData<Page>(d,query(d,'inbox'),inbox);
  const drafts=useData<{rows:Draft[]}>(d,{op:'drafts',mailbox:d.box.id},d.can('email-drafts.view'));
  const scheduled=useData<{rows:Activity[];more:boolean}>(d,{op:'scheduled',mailbox:d.box.id,offset:0},d.can('email-scheduled.view'));
  const stats:Record<string,number>={'Authorized identities':d.session.boxes.length};if(d.session.registered!=null)stats['Linked accounts']=d.session.registered;
@@ -189,6 +202,6 @@ function Overview({desk:d}:{desk:Desk}){
  <ul>{d.session.boxes.map(b=><li key={b.id} aria-current={b.id===d.box.id}>{b.address}</li>)}</ul></details>
  <div className="md-grid">{Object.entries(stats).map(([k,v])=><section key={k}>{k}<h2>{v}</h2></section>)}</div>
  {inbox&&<><h3>Recent messages · <a href="?page=email-inbox">Open Inbox →</a></h3>
- {error?<p role="alert">{error}</p>:!data?<Loading/>:!data.rows.length?<Empty title={data.more?'No matches on the first page':'No matching messages'}/>:data.rows.slice(0,5).map(x=><div className="md-recent" key={x.id}><strong>{x.unread?'● ':''}{x.sender||x.from}</strong><span>{x.subject}</span><small>{stamp(x.date)}</small></div>)}</>}
+ {error?<p role="alert">{error} <button onClick={reload}>Retry retrieval</button></p>:!data?<Loading/>:!data.rows.length?<InboxEmpty more={data.more} reload={reload}/>:data.rows.slice(0,5).map(x=><div className="md-recent" key={x.id}><strong>{x.unread?'● ':''}{x.sender||x.from}</strong><span>{x.subject}</span><small>{stamp(x.date)}</small></div>)}</>}
  {d.can('email-delivery.reports')&&<History desk={d} owner={d.session.owner} mini/>}</>;
 }

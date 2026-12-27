@@ -667,18 +667,8 @@ async function liveRead(r:NextRequest,b:Record<string,unknown>){
  const folders:LiveFolder[]=view==='starred'||view==='archive'||thread&&['inbox','sent'].includes(view)?(['inbox','sent',...(view==='archive'?['archive']:[])] as LiveFolder[]).filter(f=>can(`email-${f}.view` as MailAction)):[folder];
  const gateway=liveGateway(r,b,m),message=String(b.message??'');
  let reason=op==='list'?'Zoho message retrieval failed. Refresh the folder to retry.':'Zoho did not confirm this request. Check the address, file size and folder.';
- const trace:Record<string,number>|undefined=m.owner&&op==='list'&&view==='inbox'&&folder==='inbox'&&!thread&&!term&&filter==='all'?{resolved:0}:undefined;
- const read:typeof fetch=trace?async(input,init)=>{
-  const response=await gateway.request(input,init);
-  const path=new URL(response.url).pathname;
-  if(path.endsWith('/folders'))trace.folderStatus=response.status;
-  if(path.endsWith('/messages/view'))trace.listStatus=response.status;
-  return response;
- }:gateway.request;
- const result=await (op==='list'?liveList(m.address,m.credential,read,folders,view,start,filter,term,field,thread,trace).then(data=>({kind:'list' as const,...data})):liveMessage(m.address,m.credential,gateway.request,folder,message,op,String(b.attachment??''),destination)).catch((e:unknown)=>{if(e instanceof ZohoFailure)reason=e.message;return null});
- await transaction(async c=>{await gateway.authorize(c);await log(c,m.actorId,'mail_'+op+(result?'':'_unconfirmed'),'email',m.id);
-  if(trace)await log(c,m.actorId,'owner_inbox_counts_168','email',JSON.stringify(trace));
- });
+ const result=await (op==='list'?liveList(m.address,m.credential,gateway.request,folders,view,start,filter,term,field,thread).then(data=>({kind:'list' as const,...data})):liveMessage(m.address,m.credential,gateway.request,folder,message,op,String(b.attachment??''),destination)).catch((e:unknown)=>{if(e instanceof ZohoFailure)reason=e.message;return null});
+ await transaction(async c=>{await gateway.authorize(c);await log(c,m.actorId,'mail_'+op+(result?'':'_unconfirmed'),'email',m.id)});
  if(!result)fail(gateway.state.message?429:502,gateway.state.message||reason);
  if(result.kind!=='binary')return out(result);
  if(op==='drive'){

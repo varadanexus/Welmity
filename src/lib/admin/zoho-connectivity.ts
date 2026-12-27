@@ -507,11 +507,10 @@ function messageRow(x:Record<string,unknown>,folder:LiveFolder){
  return {id:String(x.messageId),folder,subject:plainMail(x.subject,300)||'(No subject)',sender:plainMail(x.sender,150),from:decode(x.fromAddress),to:decode(x.toAddress),cc:decode(x.ccAddress),summary:plainMail(x.summary,400),date:Number(x.receivedTime||x.receivedtime||x.sentDateInGMT)||null,threadId:providerId(x.threadId)&&x.threadId!=='0'?x.threadId:null,count:Number(x.threadCount)||0,attachment:['true','1'].includes(String(x.hasAttachment)),unread:['0','unread'].includes(String(x.status)),star:['important','2'].includes(String(x.flagid))};
 }
 function belongs(x:unknown,f:LiveFolder,c:Credential,address:string){return visibleMail(x,c,address,f==='sent'?'sent':'inbox',f==='archive'||f==='trash')}
-export async function liveList(address:string,c:Credential,request:typeof fetch,folders:LiveFolder[],view:string,start:number,filter:string,term:string,field:string,thread:string,trace?:Record<string,number>){
+export async function liveList(address:string,c:Credential,request:typeof fetch,folders:LiveFolder[],view:string,start:number,filter:string,term:string,field:string,thread:string){
  const box=await liveBox(address,c,request),limit=100;
  const parts=await Promise.all(folders.map(async folder=>{
   const folderId=box.folder(folder);if(!folderId){if(folder==='archive')return {rows:[],more:false};throw Error('Folder')}
-  if(trace)Object.assign(trace,{resolved:1,start,limit});
   const args=new URLSearchParams({folderId,start:String(start),limit:String(limit),includeto:'true',includesent:String(folder!=='inbox'),status:filter});
   if(thread)args.set('threadId',thread);
   if(view==='starred')args.set('flagid','2');
@@ -542,29 +541,6 @@ export async function liveList(address:string,c:Credential,request:typeof fetch,
   const data=search?await box.get(url+'search?'+key):await read(args);if(archive&&Array.isArray(data))await compareActive(data);
   if(!Array.isArray(data)||data.some(x=>!object(x)||!providerId(x.messageId)||!providerId(x.folderId)))throw new ZohoFailure('Zoho returned an invalid message list.');
   const rows=data.filter(x=>object(x)&&providerId(x.messageId)&&String(x.folderId)===folderId&&belongs(x,folder,c,address)&&(!thread||x.threadId===thread)&&(!archive||!active.has(x.messageId))).map(x=>messageRow(x,folder)).filter(m=>(view!=='starred'||m.star)&&(filter==='all'||m.unread===(filter==='unread'))&&(!archive||!term||[m.from,m.to,m.subject,m.summary].join(' ').toLowerCase().includes(term.toLowerCase())));
-  if(trace){
-   Object.assign(trace,{before:data.length,after:rows.length,more:Number(data.length===limit),sameFolder:data.filter(x=>String(x.folderId)===folderId).length});
-   for(const x of data)for(const k of ['toAddress','ccAddress','deliveredTo','envelopeTo']){
-    const v=x[k],s=typeof v==='string'?v.toLowerCase().trim():'';
-    const add=(kind:string)=>{const key=k+'_'+kind;trace[key]=(trace[key]??0)+1};
-    add(Array.isArray(v)?'array':v&&typeof v==='object'?'object':!s||s==='not provided'?'missing':'text');
-    if(!s)continue;
-    if(s.includes(address))add('contains');
-    const decoded=s.replace(/&lt;|&#60;|&#x3c;/g,'<').replace(/&gt;|&#62;|&#x3e;/g,'>').replace(/&quot;|&#34;/g,'"');
-    if(decoded!==s)add('encoded');
-    if(decoded.includes('<'))add('brackets');
-    if(decoded.includes('"'))add('quotes');
-    if(decoded.includes(','))add('comma');
-    if(decoded.includes(';'))add('semicolon');
-    if(decoded===address)add('exact');
-    if(decoded.includes('<'+address+'>'))add('angleMatch');
-    if(decoded.includes('"'+address+'"'))add('quotedMatch');
-    if(decoded.includes(address+' <'+address+'>'))add('repeated');
-    if(decoded.includes('"'+address+'" <'+address+'>'))add('quotedRepeated');
-    if(/<\s+|\s+>/.test(decoded))add('padding');
-    if(/&#|&amp;|&nbsp;/.test(s))add('entity');
-   }
-  }
   return {rows,more:data.length===limit};
  }));
  return {rows:parts.flatMap(p=>p.rows).sort((a,b)=>((b.date??0)-(a.date??0))*(thread?-1:1)),more:parts.some(p=>p.more)};
