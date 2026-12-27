@@ -37,7 +37,11 @@ function Editor({subject,stage}:Props){
   if(!s||!data||!person||busy)return;
   const mode=form?.get('mode'),ends=op==='scope'?String(form?.get('expiry')||''):op==='grant'?until:'';
   if(stage&&row){
-   stage({op,kind:'kind' in row?row.kind:kind,id:row.id,department:row.department,child:row.child,ends:ends?new Date(ends).toISOString():null,generation:s.generation,revision:data.revision});
+   const prior='kind' in row?row:row.assignment;
+   const until=ends?new Date(ends).toISOString():null;
+   const same=op==='grant'&&prior?.active&&(prior.ends?new Date(prior.ends).toISOString():null)===until;
+   stage({op:same?'undo':op,kind:'kind' in row?row.kind:kind,id:row.id,department:row.department,child:row.child,ends:until,generation:s.generation,revision:data.revision});
+   if(same){note('Assignment unchanged.');return}
    note('Pending employee save.');return;
   }
   const label=row?('name' in row?row.name:row.id):String(mode);

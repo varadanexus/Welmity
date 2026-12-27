@@ -668,7 +668,8 @@ async function assignedMail(c:PoolClient,r:NextRequest,key:MailAction,expected?:
  if(a.is_owner||!permitsCommunication(a,key)||expected&&a.id!==expected.actorId)fail(403,'Mail access changed.');
  const {readId,sendId,revision,shared}=await mailScope(c,a.id);
  const id=sending?sendId:readId;
- if(!id||expected&&expected.id!==id||key==='email-inbox.reply'&&(readId!==id||!zohoReadEnabled()))fail(403,'Mailbox not assigned.');
+ if(!id)fail(403,sending?'No eligible sending mailbox. Check business approval and mailbox scope.':'No eligible mailbox. Check business approval and inbox scope.');
+ if(expected&&expected.id!==id||key==='email-inbox.reply'&&(readId!==id||!zohoReadEnabled()))fail(403,'Mailbox access changed or reading is disabled.');
  const m=(await c.query<{id:string;address:string;label:string}>('select id,address,label from welmity_admin.email_mailboxes where active and id=$1 and (address=$2 or $3::boolean)',[id,a.email,shared])).rows[0];
  if(key==='email-inbox.reply'&&(!m||!zohoReadConfig().has(m.address)))fail(403,'Inbox not available.');
  const credential=m&&(sending?zohoSendConfig():zohoReadConfig()).get(m.address);
@@ -804,8 +805,10 @@ try{
      and welmity_admin.employee_target_v1(u.id)
      for update of u for share of r`,[id])).rows[0];
     if(!row)fail(409,'Employee access changed.');
-    const mail=manageMail?await mailbox({op:'choices'}):undefined;
-    return {campaignReady:row.campaign?.central===true,campaignActive:row.campaign?.active===true,mail,threads,documents,version:sha(JSON.stringify([id,row,a.permissions,mail])),permissions:row.permissions as string[],owner:a.is_owner,allowed:a.is_owner?undefined:[...new Set([...a.permissions,...(a.permissions.includes('whatsapp-inbox.all')?['whatsapp-inbox.assigned']:[]),...['cases','leads'].filter(m=>a.permissions.includes(m+'.view_all')).map(m=>m+'.view_assigned')])].filter(k=>!k.startsWith('roles.')&&!k.startsWith('users.'))};
+    const needsMail=op==='inspect'||b.wide!==undefined||Array.isArray(b.boxes)&&b.boxes.length>0;
+    const mail=manageMail&&needsMail?await mailbox({op:'choices'}):undefined;
+    const mailVersion=mail?sha(JSON.stringify([id,mail])):undefined;
+    return {campaignReady:row.campaign?.central===true,mail,mailVersion,threads,documents,version:sha(JSON.stringify([id,row,a.permissions,manageMail])),permissions:row.permissions as string[],owner:a.is_owner,allowed:a.is_owner?undefined:[...new Set([...a.permissions,...(a.permissions.includes('whatsapp-inbox.all')?['whatsapp-inbox.assigned']:[]),...['cases','leads'].filter(m=>a.permissions.includes(m+'.view_all')).map(m=>m+'.view_assigned')])].filter(k=>!k.startsWith('roles.')&&!k.startsWith('users.'))};
    };
    step='inspect';
    const prior=await inspect();
@@ -824,30 +827,37 @@ try{
     const initial=(await c.query('select welmity_admin.drive_access($1) v',[id])).rows[0].v;
     if(b.drive.some(x=>!x||!['grant','revoke'].includes(x.op)||x.generation!==initial.generation))fail(409,'Document assignments changed.');
    }
-   const campaignGrant=b.campaignEdit===true&&next.has('whatsapp-campaigns.view')&&(!next.has('pages.explicit')||next.has('page:whatsapp/whatsapp-campaigns.open'));
-   if(!campaignGrant&&changes.some(k=>next.has(k)&&(k.startsWith('whatsapp-campaigns.')||k==='page:whatsapp/whatsapp-campaigns.open')))fail(400,'Confirm Campaigns page access.');
+   const campaignGrant=changes.some(k=>k.startsWith('whatsapp-campaigns.')||k==='page:whatsapp/whatsapp-campaigns.open')&&next.has('whatsapp-campaigns.view')&&(!next.has('pages.explicit')||next.has('page:whatsapp/whatsapp-campaigns.open'));
    if(!Array.isArray(b.boxes)||!Array.isArray(b.threads)||b.threads.length>500||b.boxes.length>500)fail(400,'Invalid assignments.');
    if(b.wide!==undefined&&typeof b.wide!=='boolean')fail(400,'Invalid mailbox scope.');
+   if((b.wide!==undefined||b.boxes.length)&&(!prior.mail||prior.mailVersion!==b.mailVersion))fail(409,'Refresh mailbox settings before saving.');
    const currentMail=prior.mail?.workspace;
-   const changeScope=b.wide===true?!(currentMail?.can_read&&currentMail.can_send&&!currentMail.expires_at):
-    b.wide===false&&!!(currentMail?.can_read||currentMail?.can_send);
-   if(changeScope||b.boxes.length){
+   const active=currentMail&&(!currentMail.expires_at||Date.parse(currentMail.expires_at)>Date.now());
+   const changeScope=b.wide!==undefined&&(!!(active&&currentMail.can_read)!==b.wide||!!(active&&currentMail.can_send)!==b.wide);
+   const seen=new Set<string>();
+   const edits:{id:string;version:string|null;assigned:boolean}[]=[];
+   for(const input of b.boxes){
+    if(typeof input?.assigned!=='boolean')fail(409,'Refresh employee access before saving mailbox assignments.');
+    const mid=uuid(input.id),box=prior.mail?.items.find((x:{id:string})=>x.id===mid);
+    if(!box?.approved||seen.has(mid))fail(409,'Mailbox approval or assignment changed.');
+    seen.add(mid);
+    if(input.assigned!==!!box.assigned)edits.push({id:mid,version:box.pair,assigned:input.assigned});
+   }
+   if(changeScope||edits.length){
     if(!prior.mail||!manageMail)fail(403,'Mailbox management denied.');
     const fresh=await c.query(`select 1 from welmity_admin.sessions where token_hash=current_setting('welmity.register_session',true)
      and user_id=$1 and expires_at>clock_timestamp() and created_at>clock_timestamp()-interval '10 minutes'`,[a.id]);
     if(!fresh.rowCount)fail(403,'Mailbox changes require a recent sign-in. Sign in again and save within 10 minutes. No changes were saved.');
    }
    step='grants';
-   if(changes.length||campaignGrant)await c.query('select welmity_admin.employee_grants_v1($1::uuid,$2::text[],$3::text[],$4::boolean)',[id,changes.filter(k=>next.has(k)),changes.filter(k=>!next.has(k)),campaignGrant]);
+   if(changes.length)await c.query('select welmity_admin.employee_grants_v1($1::uuid,$2::text[],$3::text[],$4::boolean)',[id,changes.filter(k=>next.has(k)),changes.filter(k=>!next.has(k)),campaignGrant]);
    step='mailboxes';
-   if(changeScope||b.boxes.length){
+   if(changeScope||edits.length){
     if(changeScope){
      await mailbox({op:'workspace',version:prior.mail.workspace?.version??null,read:b.wide,send:b.wide,confirm:true});
     }
-    for(const input of b.boxes){
-     const mid=uuid(input),box=prior.mail.items.find((x:{id:string})=>x.id===mid);
-     if(!box?.approved)fail(409,'Mailbox approval changed.');
-     await mailbox({op:'assignBox',mailbox:mid,version:box.pair,read:!box.assigned,send:!box.assigned,confirm:true});
+    for(const box of edits){
+     await mailbox({op:'assignBox',mailbox:box.id,version:box.version,read:box.assigned,send:box.assigned,confirm:true});
     }
    }
    step='conversations';

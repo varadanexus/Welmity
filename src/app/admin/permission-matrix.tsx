@@ -44,7 +44,7 @@ for(const key of assignable){
  if(match)match.keys.push(key);else matrixPages.push({workspace,label,route:workspace+'#'+label,keys:[key]});
 }
 export const changePermission=(v:string[],id:string,p:string,on:boolean)=>selection(v,[`${id}.${p}`],on);
-export default function PermissionMatrix({value,onChange,disabled=false,owner=false,roleId,baseline=[],assigned=0,allowed,campaignReady=true,campaignActive=true,onCampaignEdit}:{campaignReady?:boolean;campaignActive?:boolean;onCampaignEdit?:(grant:boolean)=>void;value:string[];onChange:(v:string[])=>void;disabled?:boolean;owner?:boolean;roleId?:string;baseline?:string[];assigned?:number;allowed?:string[]}){
+export default function PermissionMatrix({value,onChange,disabled=false,owner=false,roleId,baseline=[],assigned=0,allowed}:{value:string[];onChange:(v:string[])=>void;disabled?:boolean;owner?:boolean;roleId?:string;baseline?:string[];assigned?:number;allowed?:string[]}){
  const [q,search]=useState(''),[ws,select]=useState('Administration');
  const [orgReady,ready]=useState(false);useEffect(()=>{const ac=new AbortController();void fetch('/api/welmity-admin',{method:'POST',credentials:'same-origin',cache:'no-store',signal:ac.signal,headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'organization',op:'ready'})}).then(async r=>{if(r.ok){const x=await r.json();if(!ac.signal.aborted)ready(x.installed===true)}}).catch(()=>{});return()=>ac.abort()},[]);
  const ceiling=new Set(allowed);
@@ -80,10 +80,6 @@ export default function PermissionMatrix({value,onChange,disabled=false,owner=fa
   if(scope&&!(next.includes(scope[1])&&!grants.has(scope[2])))return warn(`Choose ${scope[0]} record access first. No changes made.`);
   if(draft.some(k=>!next.includes(k)&&k!=='cases.update'&&(!selectable(k)||restrictions.includes(k)&&!ids.includes(k))))return warn('This change would remove a protected permission or restriction.');
   if(next.some(k=>!grants.has(k)&&!selectable(k))){warn('A prerequisite is outside your reviewed permission ceiling.');return}
-  if(ids.some(k=>k.startsWith('whatsapp-campaigns.')||k==='page:whatsapp/whatsapp-campaigns.open')){
-   const open=next.includes('whatsapp-campaigns.view')&&(!next.includes(explicitPages)||next.includes('page:whatsapp/whatsapp-campaigns.open'));
-   if(!open||on)onCampaignEdit?.(open);
-  }
   const extra=on?next.filter(k=>!grants.has(k)&&!ids.includes(k)):value.filter(k=>!next.includes(k)&&!ids.includes(k));
   warn(extra.length?(on?'Also selected: ':'Also removed: ')+extra.map(permissionName).join(', '):'');onChange(next);
  }
@@ -97,7 +93,6 @@ export default function PermissionMatrix({value,onChange,disabled=false,owner=fa
  }
  const bulkKeys=(ids:string[])=>ids.filter(k=>!restrictions.includes(k)&&!scopes.some(([,a,b])=>k===a||k===b));
  const moduleActions=bulkKeys(keys);
- const [custom,customize]=useState('');
  function level(ids:string[],label:string,group:string){
   const applicable=scopes.filter(([,a,b])=>ids.includes(a)||ids.includes(b));
   // Full describes actions, never promotion from assigned to workspace-wide data.
@@ -105,20 +100,16 @@ export default function PermissionMatrix({value,onChange,disabled=false,owner=fa
 
   const full=[...bulkKeys(ids),...selectedScopes];
   if(!full.length)return null;
-  const fingerprint=JSON.stringify([group,draft]);
   const legacyDrive=ids.some(k=>k.startsWith('document_ops.'))&&!grants.has(documentExplicit);
-  const campaigns=ids.includes('whatsapp-campaigns.view');
-  const status=custom===fingerprint?'custom':campaigns&&!campaignActive&&ids.every(k=>k.startsWith('whatsapp-campaigns.')||k==='page:whatsapp/whatsapp-campaigns.open')?'none':(!campaigns||campaignReady)&&full.every(k=>grants.has(k)&&roleDependencies(k,grants).every(d=>grants.has(d)))?'full':legacyDrive||ids.some(k=>grants.has(k))?'custom':'none';
+  const status=full.every(k=>grants.has(k))?'full':legacyDrive||ids.some(k=>grants.has(k))?'custom':'none';
   return <select aria-label={label+' access'} disabled={disabled} value={status} onChange={e=>{
    const mode=e.target.value;
    if(mode==='custom'){
-    if(campaigns&&ids.every(k=>k.startsWith('whatsapp-campaigns.')||k==='page:whatsapp/whatsapp-campaigns.open')&&onCampaignEdit){
-     const start=campaignActive?draft:selection(draft,ids,false);
-     apply(selection(start,['whatsapp-campaigns.view'],true),ids,true);
-    }
-    customize(fingerprint);warn('Select or clear individual actions below.');return
+     if(ids.includes('whatsapp-campaigns.view')&&ids.every(k=>k.startsWith('whatsapp-campaigns.')||k==='page:whatsapp/whatsapp-campaigns.open')){
+      apply(selection(selection(draft,ids,false),['whatsapp-campaigns.view'],true),ids,true);
+     }else warn('Select or clear individual actions below.');
+     return
    }
-   customize('');
    const on=mode==='full';
    const next=selection(draft,on?full:ids,on);
    if(on&&scopes.some(([label,a,b])=>label==='Inbox'&&!grants.has(b)&&next.includes(b)))return warn('This operation needs a wider record scope. Your current scope has not changed.');

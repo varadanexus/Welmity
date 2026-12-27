@@ -173,11 +173,12 @@ export function communicationDependencies(k:string):CommunicationAction[]{
 type Staff={permissions:readonly string[];is_owner:boolean;must_change_password:boolean;qa_account?:boolean};
 export function permitsCommunication(a:Staff,k:CommunicationAction):boolean{
  if(a.must_change_password||a.qa_account)return false;
- return a.is_owner||a.permissions.includes(k)&&allowedPage(a,communicationPage(communicationActions[k][0]));
+ return a.is_owner||a.permissions.includes(k)&&(!k.startsWith('whatsapp-campaigns.')||a.permissions.includes('whatsapp-campaigns.view'))&&allowedPage(a,communicationPage(communicationActions[k][0]));
 }
 export function staffCommunicationPage(a:Staff & {whatsapp_staff_read?:boolean},id:string){
  // A released read plan controls record access, not whether the role has a page.
  if(id==='whatsapp-live-contacts')return permitsCommunication(a,'whatsapp-live-contacts.view');
+ if(id==='whatsapp-campaigns')return permitsCommunication(a,'whatsapp-campaigns.view');
  if(id==='whatsapp-inbox')return permitsCommunication(a,'whatsapp-inbox.all')||assignedInboxAccess(a);
  return communicationKeys.some(k=>communicationActions[k][0]===id&&permitsCommunication(a,k));
 }
