@@ -509,38 +509,50 @@ function messageRow(x:Record<string,unknown>,folder:LiveFolder){
 function belongs(x:unknown,f:LiveFolder,c:Credential,address:string){return visibleMail(x,c,address,f==='sent'?'sent':'inbox',f==='archive'||f==='trash')}
 export async function liveList(address:string,c:Credential,request:typeof fetch,folders:LiveFolder[],view:string,start:number,filter:string,term:string,field:string,thread:string){
  const box=await liveBox(address,c,request),limit=100;
- const parts=await Promise.all(folders.map(async folder=>{
-  const folderId=box.folder(folder);if(!folderId){if(folder==='archive')return {rows:[],more:false};throw Error('Folder')}
+ const sources=view!=='archive'?folders:folders.includes('archive')&&box.folder('archive')?['archive'] as LiveFolder[]:folders.filter(f=>f!=='archive');
+ if(!sources.length)throw new ZohoFailure('In-place archives require access to the original Inbox or Sent folder.');
+ const parts=await Promise.all(sources.map(async folder=>{
+  const folderId=box.folder(folder);if(!folderId)throw new ZohoFailure('Could not resolve the authorized Zoho folder. Refresh Mail.');
   const args=new URLSearchParams({folderId,start:String(start),limit:String(limit),includeto:'true',includesent:String(folder!=='inbox'),status:filter});
   if(thread)args.set('threadId',thread);
   if(view==='starred')args.set('flagid','2');
   const archive=view==='archive'&&folder!=='archive';
-  if(archive||view==='starred'||thread)args.set('includearchive','true');
-  if(archive)args.set('sortBy','messageId');
+  if(view==='archive'||view==='starred'||thread)args.set('includearchive','true');
   const search=!!term&&view!=='archive';
   const url=box.base+'/messages/';
-  const read=async(params:URLSearchParams)=>{const rows=await box.get(url+'view?'+params);if(!Array.isArray(rows))throw Error('Messages');return rows};
+  const read=async(params:URLSearchParams)=>{
+   const rows=await box.get(url+'view?'+params).catch(()=>null);
+   if(!Array.isArray(rows))throw new ZohoFailure(view==='archive'?`Zoho did not return the ${folder} ${params.get('includearchive')==='false'?'active':'archive-inclusive'} list. Retry Archive.`:'Zoho message retrieval failed. Refresh the folder to retry.');
+   return rows;
+  };
   const active=new Set<string>();
-  // Seek to the matching window of the non-archived subsequence instead of
-  // repeatedly downloading every earlier page. Do not classify malformed results.
+  // In-place archives stay in the original folder. Under identical date
+  // ordering, removing archived mail can only move active rows earlier.
+  // Compare IDs as opaque strings, never as sortable timestamps.
   async function compareActive(combined:unknown[]){
    if(!combined.length)return;
-   const a=new URLSearchParams(args);a.set('includearchive','false');a.set('limit','200');
-   const ids=(page:unknown[])=>page.map(x=>{if(!object(x)||!providerId(x.messageId)||String(x.folderId)!==folderId)throw Error('Archive');return x.messageId.padStart(32,'0')});
-   const target=ids(combined);if(target.some((x,i)=>i&&x>target[i-1]))throw Error('Order');
-   let lo=0,hi=Math.floor((start-1)/200);
-   while(lo<=hi){const mid=Math.floor((lo+hi)/2);a.set('start',String(1+mid*200));const page=await read(a),keys=ids(page);
-    if(!keys.length||keys[0]<target[target.length-1]){hi=mid-1;continue}
-    if(keys[keys.length-1]>target[0]&&keys.length===200){lo=mid+1;continue}
-    for(const x of page)active.add(String(x.messageId));
-    if(mid>0&&keys[0]<target[0]){a.set('start',String(1+(mid-1)*200));for(const x of await read(a))active.add(String(x.messageId))}
-    if(keys.length===200&&keys[keys.length-1]>target[target.length-1]){a.set('start',String(1+(mid+1)*200));for(const x of await read(a))active.add(String(x.messageId))}break;
+   const ids=(page:unknown[])=>page.map(x=>{
+    if(!object(x)||!providerId(x.messageId)||String(x.folderId)!==folderId)throw new ZohoFailure('Zoho returned inconsistent archive metadata. Refresh Archive.');
+    return x.messageId;
+   });
+   const combinedIds=ids(combined),wanted=new Set(combinedIds);
+   const a=new URLSearchParams(args);a.set('includearchive','false');
+   // Walk backward only until an active page crosses the combined page's
+   // leading boundary. Active rows form a subsequence of the combined list.
+   for(let end=start+limit-1;end>0;){
+    const first=Math.max(1,end-limit+1);
+    a.set('start',String(first));
+    const page=ids(await read(a));
+    for(const id of page)if(wanted.has(id))active.add(id);
+    if(active.size===wanted.size||page.some(id=>wanted.has(id))&&!wanted.has(page[0]))break;
+    if(page.length&&page[0]===combinedIds[0])break;
+    end=first-1;
    }
   }
   const key=new URLSearchParams({includeto:'true',searchKey:field+':'+term+'::in:'+folder+(folder==='trash'?'::inclspamtrash:true':''),start:String(start),limit:String(limit),receivedTime:String(Date.now())});
   const data=search?await box.get(url+'search?'+key):await read(args);if(archive&&Array.isArray(data))await compareActive(data);
   if(!Array.isArray(data)||data.some(x=>!object(x)||!providerId(x.messageId)||!providerId(x.folderId)))throw new ZohoFailure('Zoho returned an invalid message list.');
-  const rows=data.filter(x=>object(x)&&providerId(x.messageId)&&String(x.folderId)===folderId&&belongs(x,folder,c,address)&&(!thread||x.threadId===thread)&&(!archive||!active.has(x.messageId))).map(x=>messageRow(x,folder)).filter(m=>(view!=='starred'||m.star)&&(filter==='all'||m.unread===(filter==='unread'))&&(!archive||!term||[m.from,m.to,m.subject,m.summary].join(' ').toLowerCase().includes(term.toLowerCase())));
+  const rows=data.filter(x=>object(x)&&providerId(x.messageId)&&String(x.folderId)===folderId&&belongs(x,folder,c,address)&&(!thread||x.threadId===thread)&&(!archive||!active.has(x.messageId))).map(x=>messageRow(x,folder)).filter(m=>(view!=='starred'||m.star)&&(filter==='all'||m.unread===(filter==='unread'))&&(view!=='archive'||!term||[m.from,m.to,m.subject,m.summary].join(' ').toLowerCase().includes(term.toLowerCase())));
   return {rows,more:data.length===limit};
  }));
  return {rows:parts.flatMap(p=>p.rows).sort((a,b)=>((b.date??0)-(a.date??0))*(thread?-1:1)),more:parts.some(p=>p.more)};
@@ -581,7 +593,7 @@ export async function liveMessage(address:string,c:Credential,request:typeof fet
  if(!Object.hasOwn(modes,op))throw Error('Operation');
  const move=op==='trash'||op==='restoreTrash'||op==='unarchive'&&folder==='archive';
  const dest=move?resolve(op==='trash'?'trash':destination):'';if(move&&!dest)throw Error('Destination');
- const body={messageId:[message],mode:move?'moveMessage':modes[op],...(op==='star'||op==='unstar'?{flagid:op==='star'?'important':'flag_not_set'}:{}),...(move?{folderId,isFolderSpecific:true,destfolderId:dest}:{})};
+ const body={messageId:[message],mode:move?'moveMessage':modes[op],...(op==='star'||op==='unstar'?{flagid:op==='star'?'important':'flag_not_set'}:{}),...(move?{folderId,isFolderSpecific:true,destfolderId:dest}:{}),...(move&&op==='unarchive'?{isArchive:true}:{})};
  const v=await jsonResponse(await request(host+base+'/updatemessage',{method:'PUT',headers,body:JSON.stringify(body),signal:AbortSignal.timeout(7500),cache:'no-store',redirect:'error'}));
  if(!object(v)||!object(v.status)||Number(v.status.code)!==200)throw Error('Change');
  return {kind:'changed' as const};

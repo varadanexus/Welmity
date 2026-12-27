@@ -9,7 +9,7 @@ import Composer,{type Composition} from './mail-compose';
 import './mail-desk.css';
 export type Box={address:string;id:string;signature:string};
 export type Settings={compact?:boolean;plain?:boolean;autoRead?:boolean;notify?:boolean;autoFiles?:boolean;signature?:string;signatureOn?:boolean;preferred?:string};
-export type Session={owner:boolean;registered:number|null;boxes:Box[];scope:string;settings:Settings;drive:boolean;upload:boolean};
+export type Session={owner:boolean;registered:number|null;boxes:Box[];selected?:string|null;scope:string;settings:Settings;drive:boolean;upload:boolean};
 export type Row={id:string;folder:'inbox'|'sent'|'trash'|'archive';subject:string;to:string;cc:string;from:string;sender:string;summary:string;date:number;threadId:string|null;count:number;attachment:boolean;unread:boolean;star:boolean};
 type Body={body:string;html:string|null;inlineImages:Record<string,string>;row:Row};
 type Page={rows:Row[];more:boolean};
@@ -21,7 +21,7 @@ export type Desk={session:Session;box:Box;call:Call;can:Can;cache:Map<string,Ent
 const fail=(e:unknown)=>(e as Error).message;
 async function api(payload:object,signal?:AbortSignal,files:File[]=[]){
  const json=JSON.stringify({action:'mail-live',...payload}),form=new FormData();if(files.length){form.set('payload',json);for(const file of files)form.append('file',file)}
- const r=await fetch('/api/welmity-admin',{method:'POST',cache:'no-store',credentials:'same-origin',headers:files.length?{}:{'Content-Type':'application/json'},body:files.length?form:json,signal:signal??AbortSignal.timeout(45000)});
+ const r=await fetch('/api/welmity-admin',{method:'POST',cache:'no-store',credentials:'same-origin',keepalive:(payload as {op?:string}).op==='selectMailbox',headers:files.length?{}:{'Content-Type':'application/json'},body:files.length?form:json,signal:signal??AbortSignal.timeout(45000)});
  if(r.status===401)window.dispatchEvent(new Event('mail-clear'));
  if(r.status===403)window.dispatchEvent(new Event((payload as {op?:string}).op==='verify'?'mail-clear':'mail-verify'));
  const v=await r.json().catch(()=>null);if(!r.ok||!v)throw Object.assign(Error(v?.error||'Mail request interrupted. Check History before retrying a submission.'),{status:r.status<500?r.status:undefined});return v;
@@ -59,18 +59,29 @@ export default function MailDesk({page,staff,management}:{page:string;staff?:Com
  const [session,set]=useState<Session>(),[id,select]=useState(''),[note,warn]=useState(''),[version,restart]=useState(0);
  useEffect(()=>{const ac=new AbortController();const reset=()=>{ac.abort();set(undefined);select('');warn('Access changed. Reopen Mail.');};
   window.addEventListener('mail-clear',reset);window.addEventListener('pagehide',reset);
-  api({op:'init'},ac.signal).then((s:Session)=>{if(!ac.signal.aborted){set(s);select(s.boxes.find(x=>x.id===s.settings.preferred)?.id??s.boxes[0]?.id??'')}}).catch(e=>{if(!ac.signal.aborted)warn(fail(e))});
+  api({op:'init'},ac.signal).then((s:Session)=>{if(!ac.signal.aborted){select(s.selected??'');set(s)}}).catch(e=>{if(!ac.signal.aborted)warn(fail(e))});
   return()=>{ac.abort();window.removeEventListener('mail-clear',reset);window.removeEventListener('pagehide',reset)};
  },[version]);
  if(!session)return <section className="md">{note?<p role="alert">{note} <button onClick={()=>{warn('');restart(n=>n+1)}}>Reopen Mail</button></p>:<Loading/>}</section>;
  return <Workspace key={session.scope} session={session} staff={staff} page={page} management={management} select={select} id={id} update={settings=>set({...session,settings})}/>;
 }
-function Workspace({page,session,staff,management,id,select,update}:{page:string;session:Session;staff?:CommandActor;management:ReactNode;id:string;select:(id:string)=>void;update:(s:Settings)=>void}){
+function Workspace({page,session,staff,management,id,select:setAddress,update}:{page:string;session:Session;staff?:CommandActor;management:ReactNode;id:string;select:(id:string)=>void;update:(s:Settings)=>void}){
  const [all,group]=useState(false);
  const mode=emailPage(page)?.mode??'overview',box=session.boxes.find(x=>x.id===id)!,can:Can=k=>!staff||permitsCommunication(staff,k);
  const [note,warn]=useState(''),[seed,edit]=useState<Partial<Composition>|null>(null),[nonce,refresh]=useState(0),[locked,lock]=useState(false);
  const cache=useRef(new Map<string,Entry>()).current,pending=useRef(new Map<string,Promise<any>>()).current,epoch=useRef<Record<string,number>>({});
  const checking=useRef<Promise<any>|null>(null);
+ const saving=useRef(Promise.resolve()),latest=useRef(id);
+ function select(next:string){
+  if(next===latest.current||!session.boxes.some(x=>x.id===next))return;
+  latest.current=next;setAddress(next);
+  // Serialize rapid changes without delaying the reader or fetching mail twice.
+  saving.current=saving.current.then(async()=>{
+   if(latest.current!==next)return;
+   try{await api({op:'selectMailbox',mailbox:next,scope:session.scope})}
+   catch{if(latest.current===next){latest.current='';warn('Could not remember this address. Switch addresses to retry.')}}
+  });
+ }
  const call:Call=(op,args,signal,files)=>{
   if(op==='verify')return checking.current??(checking.current=api({op,scope:session.scope}).finally(()=>{checking.current=null}));
   return api({op,mailbox:id,...args,scope:session.scope},signal,files);
@@ -151,14 +162,16 @@ function Reader({desk:d,mode}:{desk:Desk;mode:string}){
  {q.thread&&<button onClick={()=>update({thread:''})}>Exit conversation</button>}
  <Icon name="Refresh folder" click={reload}>↻</Icon><Icon name="Previous page" disabled={q.start===1} click={()=>update({start:q.start-100})}>‹</Icon>Page {(q.start-1)/100+1}<Icon name="Next page" disabled={!data?.more} click={()=>update({start:q.start+100})}>›</Icon></div>
  {error&&<p role="alert">{error}</p>}
- <div className={'md-panes '+(m?'opened':'')}><div className="md-list">{error&&!data?.rows.length?<button onClick={reload}>Retry retrieval</button>:!data?<Loading/>:!data.rows.length?mode==='inbox'&&!q.search&&!q.thread&&q.filter==='all'?<InboxEmpty more={data.more} reload={reload}/>:<Empty title={data.more?'No matches here · next page available':'No matching messages'}/>:data.rows.map(x=>{
+ <div className={'md-panes '+(m?'opened':'')}><div className="md-list">{error&&!data?.rows.length?<button onClick={reload}>Retry retrieval</button>:!data?<Loading/>:!data.rows.length?mode==='inbox'&&!q.search&&!q.thread&&q.filter==='all'?<InboxEmpty more={data.more} reload={reload}/>:<Empty title={data.more?'No matches here · next page available':mode==='archive'&&q.start===1&&!q.search&&!q.thread&&q.filter==='all'?'No archived messages for this address':'No matching messages'}/>:data.rows.map(x=>{
  const name=x.folder==='sent'?x.to:x.sender||x.from;
  return <div key={x.id} className={'md-row '+(x.unread?'unread ':'')+(m?.id===x.id?'selected':'')}>
  <button className="md-item" onClick={()=>m?.id===x.id&&q.thread?pick(undefined):open(x)}><span className="md-avatar">{name.replace(/[^a-z0-9]/gi,'').slice(0,2).toUpperCase()}</span><span><strong>{x.unread?'● ':''}{name}</strong><b>{x.subject}</b><small>{x.summary}</small><small>{x.folder==='sent'?x.from+' · ':''}{stamp(x.date)} {x.attachment?' · 📎':''} {x.threadId?' · ↳ '+(x.count||''):''}</small></span></button>{star(x)}</div>})}</div>
  <article>{!m?<Empty title="Select a message"/>:<><div className="md-tools"><Icon name="Back to list" click={()=>pick(undefined)}>←</Icon>{star(m)}
  {manage(m)&&<><button disabled={!!busy} onClick={()=>act(m,m.unread?'read':'unread')}>Mark {m.unread?'read':'unread'}</button>
  {mode!=='archive'&&mode!=='trash'&&<button disabled={!!busy} onClick={()=>act(m,'archive')}>Archive</button>}{mode!=='trash'&&<button disabled={!!busy} onClick={()=>act(m,'trash')}>Trash</button>}</>}
- {mode==='archive'&&can('email-archive.restore')&&<button disabled={!!busy} onClick={()=>act(m,'unarchive')}>Restore</button>}
+ {mode==='archive'&&can('email-archive.restore')&&(m.folder==='archive'?<>
+ {can('email-inbox.view')&&<button disabled={!!busy} onClick={()=>act(m,'unarchive','inbox')}>Restore to Inbox</button>}
+ {can('email-sent.view')&&<button disabled={!!busy} onClick={()=>act(m,'unarchive','sent')}>Restore to Sent</button>}</>:<button disabled={!!busy} onClick={()=>act(m,'unarchive')}>Restore</button>)}
  {mode==='trash'&&can('email-trash.restore')&&['inbox','sent'].map(dest=><button disabled={!!busy} key={dest} onClick={()=>act(m,'restoreTrash',dest)}>Restore to {dest}</button>)}
  {m.threadId&&!q.thread&&<button onClick={()=>{type('');update({thread:m.threadId!,filter:'all',search:''})}}>Conversation</button>}</div>
  <h2>{m.subject}</h2><p>{m.sender} · {m.from}<br/>To: {m.to} {m.cc&&' · Cc: '+m.cc}<br/>{stamp(m.date)} IST</p>

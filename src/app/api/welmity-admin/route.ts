@@ -590,14 +590,21 @@ async function personalMail(c:PoolClient,r:NextRequest,b:Record<string,unknown>)
  const op=b.op;
  if(op==='init'){
   const access=a.is_owner||communicationKeys.some(k=>k.startsWith('email-')&&permitsCommunication(a,k));
-  const settings=(await c.query(`select value from ${personal} where employee=$1 and kind='settings'`,[a.id])).rows[0]?.value??{};
-  return {owner:a.is_owner,scope,boxes:access?boxes.map(({address,id,signature})=>({address,id,signature:allowed('email-compose.send')||allowed('email-accounts.view')?signature:''})):[],settings,upload:zohoLocalAttachmentsEnabled()&&allowed('email-compose.attach'),drive:a.is_owner&&pilotEnabled()&&zohoOutgoingAttachmentsEnabled(),registered:a.is_owner?new Set(boxes.map(x=>x.mailbox)).size:null};
+  const {lastMailbox,...settings}=(await c.query(`select value from ${personal} where employee=$1 and kind='settings' and id=$1`,[a.id])).rows[0]?.value??{};
+  if(settings.preferred&&!boxes.some(x=>x.id===settings.preferred))delete settings.preferred;
+  const selected=access?(boxes.find(x=>x.id===lastMailbox)??boxes.find(x=>x.id===settings.preferred)??boxes[0])?.id:null;
+  return {owner:a.is_owner,scope,selected,boxes:access?boxes.map(({address,id,signature})=>({address,id,signature:allowed('email-compose.send')||allowed('email-accounts.view')?signature:''})):[],settings,upload:zohoLocalAttachmentsEnabled()&&allowed('email-compose.attach'),drive:a.is_owner&&pilotEnabled()&&zohoOutgoingAttachmentsEnabled(),registered:a.is_owner?new Set(boxes.map(x=>x.mailbox)).size:null};
  }
  if(op==='verify')return {scope};
+ if(op==='selectMailbox'){
+  if(!box||!a.is_owner&&!communicationKeys.some(k=>k.startsWith('email-')&&permitsCommunication(a,k)))fail(403,'Mailbox no longer authorized. Reopen Mail.');
+  await c.query(`insert into ${personal} as current_settings(employee,id,kind,value) values($1,$1,'settings',$2) on conflict(employee,kind,id) do update set value=current_settings.value||excluded.value,updated_at=now()`,[a.id,{lastMailbox:box.id}]);
+  return {ok:true};
+ }
  if(op==='settings'){
   need('email-settings.view');const value=b.value as Record<string,unknown>;
   if(!value||typeof value!=='object'||Object.entries(value).some(([k,v])=>['compact','plain','autoRead','notify','autoFiles','signatureOn'].includes(k)?typeof v!=='boolean':k==='signature'?typeof v!=='string'||v.length>2000:k==='preferred'?v!==''&&!boxes.some(x=>x.id===v):true))fail(400,'Invalid settings.');
-  await c.query(`insert into ${personal}(employee,id,kind,value) values($1,$1,'settings',$2) on conflict(employee,kind,id) do update set value=excluded.value,updated_at=now()`,[a.id,value]);return {ok:true};
+  await c.query(`insert into ${personal} as current_settings(employee,id,kind,value) values($1,$1,'settings',$2) on conflict(employee,kind,id) do update set value=excluded.value||jsonb_strip_nulls(jsonb_build_object('lastMailbox',current_settings.value->'lastMailbox')),updated_at=now()`,[a.id,value]);return {ok:true};
  }
  if(op==='templates'){
   if(!allowed('email-compose.send')&&!allowed('email-inbox.reply')&&!allowed('email-compose.forward'))fail(403,'Compose unavailable.');
@@ -661,6 +668,7 @@ async function liveRead(r:NextRequest,b:Record<string,unknown>){
   if(!zohoAttachmentsEnabled()||!m.owner&&!(folder==='inbox'||folder==='sent'?access(folder):access('inbox')&&access('sent'))||op==='drive'&&(!m.owner||!canAccessDocuments(m.a)||!pilotEnabled()||!departmentEnabled()||folder!=='inbox'&&folder!=='sent'))fail(403,'Attachment access denied.');
  }else if(op==='restoreTrash'||op==='unarchive'){
   if(op==='restoreTrash'?(folder!=='trash'||!can('email-trash.restore')):(!can('email-archive.restore')||view!=='archive'))fail(403,'Restore unavailable.');
+  if(op==='unarchive'&&folder==='archive'&&!can(`email-${destination}.view` as MailAction))fail(403,'Restore destination is not authorized.');
  }else if(!['list','body'].includes(op)&&(!m.owner&&(folder!=='inbox'&&folder!=='sent'||!can(`email-${folder}.manage` as MailAction))||folder==='trash'&&['trash','archive'].includes(op)))fail(403,'Message action unavailable.');
  const start=Number(b.start??1),filter=choice(b.filter??'all',['all','read','unread']),term=String(b.search??'').trim(),field=choice(b.field??'entire',['entire','sender','to','subject','content']),thread=String(b.thread??'');
  if(!Number.isSafeInteger(start)||start<1||start>10001||term.length>120||/[:\r\n]/.test(term)||thread&&!/^\d{1,32}$/.test(thread))fail(400,'Invalid search or page.');
@@ -1290,7 +1298,7 @@ try{
   if(b.action==='mail-live'){
    if(['download','drive','send'].includes(String(b.op)))sensitiveTransfers.add(r);
    if(b.op==='send')return await liveSend(r,b,(form?.getAll('file')??[]).filter((v):v is File=>typeof v!=='string'));
-   if(['init','verify','drafts','save','discard','settings','templates','scheduled','history'].includes(String(b.op)))return out(await transaction(c=>personalMail(c,r,b)));
+   if(['init','verify','selectMailbox','drafts','save','discard','settings','templates','scheduled','history'].includes(String(b.op)))return out(await transaction(c=>personalMail(c,r,b)));
    return await liveRead(r,b);
   }
   if(b.action==='mail-account')return await manageAccount(r,b);
