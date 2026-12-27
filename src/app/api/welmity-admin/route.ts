@@ -982,16 +982,19 @@ try{
    const threads=a.is_owner||permitsCommunication(a,'whatsapp-inbox.assign')||permitsCommunication(a,'whatsapp-inbox.reassign');
    const documents=a.is_owner||a.permissions.includes('document_ops.list')&&adminPageAllowed(a,'document-management/documents-registry');
    await c.query('select pg_advisory_xact_lock(28410,77)');
-   const inspect=async(id:string)=>{
-    const row=(await c.query(`select ${effectiveGrants} permissions,welmity_admin.employee_campaign_v1(u.id) campaign,u.xmin::text revision,r.xmin::text preset,s.version,
+    const inspect=async(id:string)=>{
+     step='inspect-target';
+     const row=(await c.query(`select ${effectiveGrants} permissions,welmity_admin.employee_campaign_v1(u.id) campaign,u.xmin::text revision,r.xmin::text preset,s.version,
      (select array_agg(t.xmin::text order by permission) from welmity_admin.staff_permission_terms t where t.user_id=u.id) terms
      from welmity_admin.users u join welmity_admin.roles r on r.id=u.role_id join welmity_admin.business_role_scope s on s.role_id=r.id
      where u.id=$1 and u.active and not r.is_owner and not u.qa_account and s.approved and not s.archived
      and welmity_admin.employee_target_v1(u.id)
      for update of u for share of r`,[id])).rows[0];
-    if(!row)fail(409,'Employee access changed.');
-    const mail:AddressBook|undefined=manageMail?await delegate(c,'inspect',{employee:id}):undefined;
+     if(!row)fail(409,'Employee access changed.');
+     step='inspect-mail-delegation';
+     const mail:AddressBook|undefined=manageMail?await delegate(c,'inspect',{employee:id}):undefined;
     if(mail){
+      step='inspect-mailbox-enrichment';
      const ids=mail.items.map(x=>x.id);
      const parents=ids.length?(await c.query(`select d.id,m.address parent,m.label "mailboxLabel"
       from welmity_admin.mail_address d join welmity_admin.email_mailboxes m on m.id=d.mailbox
