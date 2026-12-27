@@ -11,18 +11,26 @@ type Review={ticket:string;requestId:string;expires:number;rendered:string};
 const usable=(t:Choice)=>t.enabled&&!t.reason;
 const filters={category:'Category',language:'Language',kind:'Content type'};
 type Mapping={purpose:string;revision:number};
-type Props={conversationId:string;recipientId:string;close:()=>void;done:(s:string)=>void;
+export async function scopedMessage(id:string,all:boolean,fields:object,file?:File,signal?:AbortSignal){
+ const suffix=file?'?'+new URLSearchParams({conversation:id,scope:all?'all':'assigned'}):'';
+ const r=await fetch('/api/welmity-whatsapp-assigned'+suffix,{method:'POST',credentials:'same-origin',cache:'no-store',signal,headers:{'Content-Type':file?.type||'application/json'},body:file??JSON.stringify({...fields,id,all})});
+ if(!r.ok)throw Error('Messaging unavailable. Check eligibility and any pending submission before retrying.');
+ return r.json();
+}
+type Props={conversationId:string;recipientId:string;close:()=>void;done:(s:string)=>void;wide?:boolean;
  mappings:Mapping[];blocked:string;contact:string;sendFixed:(mapping:Mapping)=>void};
-export function TemplatePicker({conversationId,recipientId,close,done,mappings,blocked,contact,sendFixed}:Props){
+export function TemplatePicker({conversationId,recipientId,close,done,mappings,blocked,contact,sendFixed,wide}:Props){
  const [options,load]=useState<Options>(),[error,warn]=useState(''),[search,find]=useState('');
  const [filter,setFilter]=useState({category:'',language:'',kind:''}),[item,select]=useState<Choice>();
  const [values,set]=useState<Record<string,string>>({}),[review,confirm]=useState<Review>(),[busy,lock]=useState(false);
  const running=useRef(false),panel=useRef<HTMLDivElement>(null);
  useEffect(()=>{
   const controller=new AbortController();
-  post({action:'template_options',conversationId,recipientId},controller.signal).then(load).catch(e=>{if(!controller.signal.aborted)warn(e.message)});
+  const options=wide===undefined?post({action:'template_options',conversationId,recipientId},controller.signal):
+   scopedMessage(conversationId,wide,{key:'whatsapp-inbox.initiate',phase:'options'},undefined,controller.signal).then(items=>({items:items.map((t:Choice)=>({...t,language:t.language||'—',category:'Utility',kind:'Text',purpose:null,reason:''})),name:'',phone:contact,price:-1}));
+  options.then(load).catch(e=>{if(!controller.signal.aborted)warn(e.message)});
   return ()=>controller.abort();
- },[conversationId,recipientId]);
+ },[conversationId,recipientId,wide,contact]);
  useEffect(()=>{panel.current?.focus();panel.current?.closest('dialog')?.scrollTo(0,0)},[item,review]);
  const keys=Object.keys(filters) as (keyof typeof filters)[];
  // Only the verified Inbox mappings authorize fixed sends, never a catalogue purpose alone.
@@ -44,6 +52,12 @@ export function TemplatePicker({conversationId,recipientId,close,done,mappings,b
   running.current=true;lock(true);warn('');
   const fields={conversationId,recipientId,values,templateId:item.id,revision:item.revision,version:item.version};
   try{
+   if(wide!==undefined){
+    const v=await scopedMessage(conversationId,wide,{key:'whatsapp-inbox.initiate',template:item.id,values,revision:item.revision,version:item.version,phase:review?'send':'review',confirm:!!review,ticket:review?.ticket,request:review?.requestId,expires:review?.expires});
+    if(review){done(v.outcome==='accepted'?'Template accepted.':v.outcome==='failed'?'Template not submitted.':'Template outcome uncertain. Reconcile before resending.');return}
+    if(v.text!==message.rendered||!Number.isSafeInteger(v.price))throw Error('Review changed. Reopen the picker.');
+    load({...options,price:v.price});confirm({ticket:v.ticket,requestId:v.request,expires:v.expires,rendered:v.text});return;
+   }
    if(!review){
     const v=await post({...fields,action:'template_review'});
     if(v.rendered!==message.rendered||v.price!==options.price||v.name!==options.name||v.phone!==options.phone)throw Error('Recipient, estimate or content changed. Reopen the picker.');
@@ -61,7 +75,7 @@ export function TemplatePicker({conversationId,recipientId,close,done,mappings,b
   <div className="wtp" ref={panel} tabIndex={-1}>
    {error&&<p role="alert">{error}</p>}
    {!options&&!error&&<p role="status">Checking messaging availability…</p>}
-   {(options||error)&&<><div className="wtp-recipient"><strong>{options?`${options.name||'Saved contact'} · ${options.phone}`:contact}</strong>{options&&<span>Consent granted · {estimate(options.price)}</span>}</div>
+   {(options||error)&&<><div className="wtp-recipient"><strong>{options?`${options.name||'Saved contact'} · ${options.phone}`:contact}</strong>{options&&options.price>=0&&<span>Consent granted · {estimate(options.price)}</span>}</div>
    {!item?<>
     <input type="search" aria-label="Search templates" placeholder="Search templates" value={search} onChange={e=>find(e.target.value)}/>
     <div className="wtp-filters">{keys.map(k=><label key={k}>{filters[k]}<select value={filter[k]} onChange={e=>setFilter({...filter,[k]:e.target.value})}><option value="">All</option>{[...new Set([...fixed,...dynamic].map(t=>t[k]))].map(v=><option key={v}>{v}</option>)}</select></label>)}</div>

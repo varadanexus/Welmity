@@ -1,3 +1,5 @@
+import {communicationActions,permitsCommunication,type CommunicationAction} from './communication-access';
+
 export const emailPages=[
  {id:'email-inbox',title:'Inbox',icon:'email',group:'Mailbox',mode:'inbox'},
  {id:'email-compose',title:'Compose',icon:'email',group:'Mailbox',mode:'compose'},
@@ -15,7 +17,14 @@ export const emailPages=[
 export type EmailMode=typeof emailPages[number]['mode']|'overview';
 export const emailPage=(id:string)=>emailPages.find(p=>p.id===id);
 export const emailModule=(id:string):EmailMode|null=>id==='email-overview'?'overview':emailPage(id)?.mode??null;
+// Owner-only mailbox administration/provider operations use this guard.
+// Delegated page visibility is resolved by the shared communication registry.
 export const canAccessEmail=(a:{is_owner:boolean;must_change_password:boolean})=>a.is_owner&&!a.must_change_password;
+export function canAccessEmailPage(a:{is_owner:boolean;must_change_password:boolean;qa_account?:boolean;permissions:readonly string[]},page:string){
+ if(a.must_change_password||a.qa_account)return false;
+ if(a.is_owner)return true;
+ return (Object.keys(communicationActions) as CommunicationAction[]).some(k=>communicationActions[k][0]===page&&permitsCommunication(a,k));
+}
 export type EmailAccount={id:string;address:string;label:string;signature:string;active:boolean;revision:number};
 export type EmailItem={id:string;kind:'draft'|'template';mailbox_id:string|null;recipient:string;subject:string;body:string;state:'draft'|'planned'|'archived';planned_at:string|null;starred:boolean;revision:number;updated_at:string;expires_at:string};
 export type EmailDraft={id:string;revision:number|null;kind:'draft'|'template';mailboxId:string|null;recipient:string;subject:string;body:string;state:'draft'|'planned'|'archived';plannedAt:string|null;starred:boolean};

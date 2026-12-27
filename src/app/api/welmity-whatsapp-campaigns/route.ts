@@ -4,6 +4,7 @@ import {adminOrigin,transaction} from '../../../lib/admin/db';
 import {sha} from '../../../lib/admin/security';
 import {validAdminSessionToken} from '../../../lib/admin/otp-login';
 import {effectiveGrants} from '../../../lib/admin/staff-access-db';
+import {resolveAdministrator} from '../../../lib/admin/administrator';
 import {permitsCommunication} from '../../../lib/admin/communication-access';
 import {campaignRequest} from '../../../lib/server/whatsapp-campaign-store';
 import {campaignOperation} from '../../../lib/server/whatsapp-campaign-access';
@@ -47,7 +48,10 @@ export async function POST(r:NextRequest){
     join welmity_admin.roles r on r.id=u.role_id where s.token_hash=$1 and s.expires_at>clock_timestamp()
     and u.active and not u.qa_account and not u.must_change_password for share of u,r`,[sha(token)])).rows[0];
    if(!user)fail(401,'An active administration session is required.');
+   await c.query("select set_config('welmity.register_session',$1,true)",[sha(token)]);
+   await resolveAdministrator(c,user);
    if(!permitsCommunication(user,'whatsapp-campaigns.view'))fail(403,'Campaign access required.');
+   if(!user.is_owner&&['launch','schedule','resume','releaseStop','saveControls'].includes(body?.op))fail(403,'Staff campaign activation is not released.');
    const owner=user.id;
    if(['saveControls','releaseStop','launch','resume'].includes(body?.op)&&!(await c.query(`select 1 from welmity_admin.sessions where user_id=$1 and token_hash=$2 and created_at>=clock_timestamp()-interval '10 minutes' and expires_at>clock_timestamp()`,[owner,sha(token)])).rowCount)fail(403,'Sign in again before enabling or launching campaigns.');
    await c.query("select set_config('welmity.whatsapp_actor',$1,true)",[owner]);

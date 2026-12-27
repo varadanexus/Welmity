@@ -1,6 +1,7 @@
 'use client';
 import Link from 'next/link';
 import OperationalPolicy from './operational-policy';
+import {RegisterAuthority,useRegisterActions} from './register-authority';
 import {allowedPage as allowsSummaryPage,summaryPages} from '../../lib/admin/page-policy';
 import AdministrationOverview from './administration-overview';
 import OrganizationWorkspace from './organization-workspace';
@@ -52,7 +53,8 @@ import {canWriteDirectory} from '../../lib/admin/contact-directory';
 import {getWorkspaceCache,loadWorkspaceCache,workspaceCacheKey,clearWorkspaceCache,setWorkspaceCache} from './workspace-cache';
 type Actor={emsRevision?:string;leadScope:string;id:string;email:string;display_name:string;role_name:string;is_owner:boolean;permissions:string[];must_change_password:boolean;document_read?:boolean;whatsapp_staff_read?:boolean;qa_account?:boolean};
 type QueueCase={id:string;coordinator:string;version:string;stage:string;due_at:string|null;review_at:string|null;next_action:string|null;reviewable:boolean};
-function CaseQueue({update}:{update:boolean}){
+function CaseQueue({permissions}:{permissions:string[]}){
+ const update=permissions.includes('cases.update'),stageAccess=update||permissions.includes('cases.stage'),closeAccess=update||permissions.includes('cases.close'),reviewAccess=update||permissions.includes('cases.review');
  const [fields,setFields]=useState<Record<string,string>>({});
  const [query,search]=useState(''),[stage,filter]=useState(''),[offset,go]=useState(0),[selected,select]=useState(''),[advanced,toggle]=useState(false);
  const dialog=useRef<HTMLDialogElement>(null);
@@ -78,13 +80,13 @@ function CaseQueue({update}:{update:boolean}){
   {error?<p role="alert">{error}</p>:!data?<p role="status">Loading cases…</p>:<CaseTable rows={rows.slice(offset,offset+25)} offset={offset} go={go} total={rows.length} open={id=>{const row=data.rows.find(r=>r.id===id);if(row){setFields({caseOwner:row.coordinator,caseStage:row.stage,caseNext:row.next_action??'',caseDue:localTime(row.due_at)});select(id)}}}/>}
   {data&&data.rows.filter(r=>r.id===selected).map(row=><dialog key={row.id} ref={dialog} className="lead-detail-modal" aria-label="Patient case" onClose={()=>{select('');setFields({})}}><div className="lead-modal-shell"><header className="lead-modal-header"><strong>Patient case</strong><button type="button" onClick={()=>dialog.current?.close()}>Close</button></header><article className="lead-body">
    <h2>Coordination · {row.id.slice(0,8).toUpperCase()}</h2>
-   <CaseDetail stage={row.stage} owner={row.coordinator} next={row.next_action} due={row.due_at} owners={data.owners} busy={busy}
-    bind={update&&row.reviewable?k=>({value:fields[k]??'',onChange:e=>{const v=e.target.value;setFields(old=>({...old,[k]:v}))}}):undefined}
-    commit={kind=>{if(!update||!row.reviewable)return;if(kind==='reassign'){if(data.owners?.some(o=>o.id===fields.caseOwner))void change(row,'case-reassign',{coordinator:fields.caseOwner,reason:fields.caseReason});return}
+   <CaseDetail stage={row.stage} owner={row.coordinator} next={row.next_action} due={row.due_at} owners={data.owners} busy={busy} stageAccess={stageAccess} closeAccess={closeAccess}
+    bind={(stageAccess||closeAccess||!!data.owners)&&row.reviewable?k=>({value:fields[k]??'',onChange:e=>{const v=e.target.value;setFields(old=>({...old,[k]:v}))}}):undefined}
+    commit={kind=>{if(!row.reviewable)return;if(kind==='reassign'){if(data.owners?.some(o=>o.id===fields.caseOwner))void change(row,'case-reassign',{coordinator:fields.caseOwner,reason:fields.caseReason});return}
      const closed=['completed','cancelled'].includes(fields.caseStage);void change(row,'case-transition',{stage:fields.caseStage,next:closed?null:fields.caseNext,due:!closed&&fields.caseDue?new Date(fields.caseDue).toISOString():null})}}>
    {row.review_at&&<p>Review: {new Date(row.review_at).toLocaleString()}</p>}
    {data.history&&<details><summary>Assignment history</summary>{data.history.filter(h=>h.case_id===row.id).map((h,i)=><p key={i}>{new Date(h.created_at).toLocaleString()} · {h.previous_name??'Initial'} → {h.new_name} · {h.reason}</p>)}</details>}
-   {update&&row.reviewable&&<button disabled={busy} onClick={()=>change(row,'case-review')}>Record necessity review</button>}
+   {reviewAccess&&row.reviewable&&<button disabled={busy} onClick={()=>change(row,'case-review')}>Record necessity review</button>}
    </CaseDetail>
   </article></div></dialog>)}{data?.more&&<p>Search and filters cover the first 100 cases.</p>}
  </section>;
@@ -102,7 +104,42 @@ function initial(m:string,row:Row|null,roles:Row[]){const d:Row={};for(const f o
 function Modal({title,close,children,wide=false}:{title:string;close:()=>void;children:ReactNode;wide?:boolean}){const ref=useRef<HTMLDialogElement>(null);useEffect(()=>{const el=ref.current;el?.showModal();return()=>{el?.close()}},[]);return <dialog ref={ref} className={"wa-modal"+(wide?" wa-role-modal":"")} onCancel={e=>{e.preventDefault();close()}}><header><h2>{title}</h2><button onClick={close} aria-label="Close dialog">×</button></header><PasswordForm newCredential>{children}</PasswordForm></dialog>}
 function Editor({module,row,roles,close,saved}:{module:string;row:Row|null;roles:Row[];close:()=>void;saved:()=>void}){const [data,setData]=useState<Row>(()=>initial(module,row,roles));const [busy,setBusy]=useState(false);const [error,setError]=useState('');const set=(k:string,v:unknown)=>setData(d=>({...d,[k]:v}));async function save(e:FormEvent){e.preventDefault();if(module==='users'&&!window.confirm(`Confirm changes to ${data.display_name??data.name}? Access changes take effect on the next authorized request.`))return;setBusy(true);setError('');try{await request('',{...data,...(module==='users'?{active:data.lifecycle==='active',inactive_reason:data.lifecycle==='active'?null:data.lifecycle}:{}),action:'save',module,edit:!!row?.id});saved();}catch(e){setError((e as Error).message)}finally{setBusy(false)}}return <Modal title={`${row?.id?'Edit':'Create'} · ${modules.find(m=>m[0]===module)?.[1]}`} close={close}><form className="wa-form" onSubmit={save}>{module==='users'&&!data.qa_account?<StaffForm data={data} roles={roles} editing={!!row?.id} disabled={busy} set={set}/>:fields(module,roles).filter(f=>!(row?.detail_editable===false&&(module==='media'||module==='seo')&&f.key==='detail')).map(f=>f.key==='mobile_e164'?<div key={f.key}><CountryPhoneInput value={value(data,f.key)} onChange={v=>set(f.key,v)} disabled={busy} label={f.label}/><small>Contact only. Mobile OTP login is not enabled.</small></div>:<label key={f.key} className={f.kind==='checkbox'?'wa-check':''}>{f.kind==='checkbox'?<><input type="checkbox" checked={Boolean(data[f.key])} onChange={e=>set(f.key,e.target.checked)}/>{f.label}</>:<>{f.label}{f.kind==='select'?<select value={value(data,f.key)} onChange={e=>set(f.key,e.target.value)} required>{f.key==='role_id'&&<option value="">Choose a role</option>}{f.options?.map(([v,l])=><option key={v} value={v}>{l}</option>)}</select>:f.kind==='textarea'?<textarea rows={4} maxLength={2000} value={value(data,f.key)} onChange={e=>set(f.key,e.target.value)} required={f.required}/>:f.kind==='password'?<PasswordField label="" newCredential required={f.required} value={value(data,f.key)} onChange={e=>set(f.key,e.target.value)}/>:f.kind==='number'?<input type="number" value={value(data,f.key)} onChange={e=>set(f.key,Number(e.target.value))} required={f.required}/>:<input value={value(data,f.key)} onChange={e=>set(f.key,e.target.value)} required={f.required}/>}</>}</label>)}{error&&<p className="wa-error" role="alert">{error}</p>}<button className="wa-primary" disabled={busy}>{busy?'Saving…':'Save changes'}</button></form></Modal>}
 
-import {ordinaryCatalogs} from '../../lib/admin/ems-access';
+import {ordinaryCatalogs,statusChoices} from '../../lib/admin/ems-access';
+function CatalogRows({module:m,rows,roles,refresh,creating,dismiss}:{module:string;rows:Row[];roles:Row[];refresh:()=>void;creating:boolean;dismiss:()=>void}){
+ const can=useRegisterActions(m),guide=m==='treatments',columns=cols[m]??['title','status',...(can('detail')?['detail']:[]),'updated_at'];
+ const [query,search]=useState(''),[editing,open]=useState<Row|null>(),[busy,wait]=useState(false),[error,note]=useState('');
+ const [data,set]=useState<Row>({});
+ const visible=rows.filter(r=>Object.values(r).some(v=>String(v).toLowerCase().includes(query.trim().toLowerCase())));
+ function edit(row:Row|null){const d=initial(m,row,roles);if(!guide&&(!can('detail')||row?.detail_editable===false))delete d.detail;set(d);open(row);note('')}
+ useEffect(()=>{if(creating&&can('create'))edit(null)},[creating]);
+ function close(){open(undefined);dismiss();note('')}
+ async function submit(payload:Row){
+  if(busy)return;wait(true);note('');
+  try{await request('',{...payload,action:'save',module:m});close();refresh()}catch(e){note((e as Error).message)}finally{wait(false)}
+ }
+ return <div className="wa-panel" data-welmity-editing={editing!==undefined||busy?'true':'false'}>
+  <div className="wa-toolbar"><label className="wa-search">⌕ <input placeholder="Search records" value={query} onChange={e=>search(e.target.value)}/></label><span>{visible.length} of {rows.length}</span></div>
+  {error&&editing===undefined&&<p className="wa-error" role="alert">{error}</p>}
+  <div className="wa-table-scroll"><table><thead><tr>{columns.map(k=><th key={k}>{pretty(k)}</th>)}<th>Action</th></tr></thead>
+  <tbody>{visible.map(r=>{
+   const op=guide?r.published?'unpublish':'publish':r.status==='archived'?'restore':'archive';
+   const editable=can('edit')&&(guide?!r.published||can('publish'):r.status==='active'?can('activate'):r.status!=='archived'||can('archive'));
+   return <tr key={String(r.slug??r.id)}>{columns.map(k=><td key={k}><Cell k={k} v={r[k]}/></td>)}<td>
+    {editable&&<button className="wa-text" disabled={busy} onClick={()=>edit(r)}>Edit</button>}
+    {can(op)&&<button className="wa-text" disabled={busy} onClick={()=>void submit({operation:op,edit:true,id:r.id,slug:r.slug,expected:guide?r.published:r.status,updated:r.updated_at})}>{pretty(op)}</button>}
+   </td></tr>})}{!visible.length&&<tr><td className="wa-empty" colSpan={columns.length+1}>No matching records.</td></tr>}</tbody></table></div>
+  {editing!==undefined&&<Modal title={`${editing?'Edit':'Create'} · ${modules.find(x=>x[0]===m)?.[1]}`} close={()=>{if(!busy)close()}}>
+   <form className="wa-form" onSubmit={e=>{e.preventDefault();if(can(editing?'edit':'create'))void submit({...data,edit:!!editing})}}>
+    {fields(m,roles).filter(f=>Object.hasOwn(data,f.key)&&f.key!=='published').map(f=>{
+     const change=(v:unknown)=>set(d=>({...d,[f.key]:v}));const v=value(data,f.key);
+     return <label key={f.key}>{f.label}{f.kind==='select'?<select required value={v} onChange={e=>change(e.target.value)}>{f.options?.filter(([key])=>statusChoices(f.key,[key],editing?.status,can).length).map(([key,label])=><option key={key} value={key}>{label}</option>)}</select>:
+      f.kind==='textarea'?<textarea rows={4} maxLength={2000} required={f.required} value={v} onChange={e=>change(e.target.value)}/>:<input type={f.kind==='number'?'number':'text'} readOnly={!!editing&&f.key==='slug'} required={f.required} value={v} onChange={e=>change(f.kind==='number'?Number(e.target.value):e.target.value)}/>}</label>
+    })}
+    {guide&&!editing&&can('publish')&&<label className="wa-check"><input type="checkbox" checked={!!data.published} onChange={e=>set({...data,published:e.target.checked})}/>Published on website</label>}
+    {error&&<p className="wa-error" role="alert">{error}</p>}<button className="wa-primary" disabled={busy}>Save</button>
+   </form></Modal>}
+ </div>
+}
 import {permissionName} from '../../lib/admin/staff-access';
 function RoleAudit(){
  const [roles,set]=useState<ReviewedRole[]>([]),[id,pick]=useState(''),[events,history]=useState<string[]>([]);
@@ -110,7 +147,7 @@ function RoleAudit(){
  useEffect(()=>{if(!id)return;const ac=new AbortController();history(['Loading…']);void request('',{action:'role-history',id},ac.signal).then(v=>{if(!ac.signal.aborted)history(v.events.map((e:{created_at:string;added:string[]|null;removed:string[]|null})=>new Date(e.created_at).toLocaleString()+' · '+(e.added&&e.removed?'Added: '+(e.added.map(permissionName).join(', ')||'none')+' · Removed: '+(e.removed.map(permissionName).join(', ')||'none'):'Change recorded')))}).catch(()=>{if(!ac.signal.aborted)history(['History unavailable.'])});return()=>ac.abort()},[id]);
  return <details className="wa-panel"><summary>Role history</summary><label>Role <select value={id} onChange={e=>{history([]);pick(e.target.value)}}><option value="">Choose a role</option>{roles.map(r=><option key={r.id} value={r.id}>{r.name}</option>)}</select></label>{events.map((v,i)=><p key={i}>{v}</p>)}{id&&!events.length&&<p>No recorded changes.</p>}</details>;
 }
-type ReviewedRole={id:string;name:string;permissions:string[];approved:boolean;archived:boolean;assigned_count:number;occupied:boolean;manageable:boolean;role_reads:boolean;catalog_defaults:boolean};
+type ReviewedRole={id:string;name:string;permissions:string[];approved:boolean;archived:boolean;assigned_count:number;occupied:boolean;manageable:boolean;role_reads:boolean;catalog_defaults:boolean;limits?:{display_name:string;permission:string}[]};
 function RoleEditor({owner}:{owner:boolean}){
  const [review,setReview]=useState<{version:string;ops:string[];allowed:string[];roles:ReviewedRole[];cutover:boolean}>();
  const [id,pick]=useState(''),[name,setName]=useState(''),[permissions,setPermissions]=useState<string[]>([]);
@@ -118,7 +155,7 @@ function RoleEditor({owner}:{owner:boolean}){
  const preferred=useRef('');
  const role=review?.roles.find(r=>r.id===id),op=role?'edit':'create';
  const dirty=name!==(role?.name??'')||permissions.length!==(role?.permissions.length??0)||permissions.some(k=>!role?.permissions.includes(k));
- const writable=!!review?.ops.includes(op)&&!role?.archived&&(owner||!role||role.manageable&&role.approved&&!role.occupied);
+ const writable=!!review?.ops.includes(op)&&!role?.archived&&(owner||!role||role.manageable&&role.approved&&(!role.occupied||'editAssigned' in role&&role.editAssigned===true));
  const [reviewing,showReview]=useState(false),[useCatalog,chooseCatalog]=useState(false),[useReads,chooseReads]=useState(false);
  const additions=permissions.filter(k=>!role?.permissions.includes(k));
  const reads=permissions.filter(k=>['whatsapp-live-contacts.view','whatsapp-inbox.all','whatsapp-inbox.assigned'].includes(k));
@@ -131,7 +168,8 @@ function RoleEditor({owner}:{owner:boolean}){
  const changes=[...(role&&!role.approved?['Activate this role for assigned employees']:[]),
   ...(reviewReads?['WhatsApp: enable '+[reads.includes('whatsapp-inbox.all')?'all eligible conversations':reads.includes('whatsapp-inbox.assigned')?'assigned conversations only':'',reads.includes('whatsapp-live-contacts.view')?'active contacts':''].filter(Boolean).join(' and ')]:[]),
   ...(reviewCatalogs?['All records where no individual limit exists: '+catalogs.map(pretty).join(', ')]:[]),
-  ...['pages.explicit','document_ops.explicit'].filter(k=>role?.permissions.includes(k)&&!permissions.includes(k)).map(k=>k==='pages.explicit'?'Remove selected-page limits across modules':'Allow all document operations permitted by folder policy'),
+   ...(role?.permissions??[]).filter(k=>k.endsWith('.selected')&&!permissions.includes(k)&&permissions.includes(k.split('.')[0]+'.read')).map(k=>'Restore legacy operation limits: '+permissionName(k)),
+   ...['pages.explicit','document_ops.explicit'].filter(k=>role?.permissions.includes(k)&&!permissions.includes(k)).map(k=>k==='pages.explicit'?'Remove selected-page limits across modules':'Allow all document operations permitted by folder policy'),
   ...additions.filter(k=>!['pages.explicit','document_ops.explicit'].includes(k)&&!(reviewReads&&reads.includes(k))&&!(reviewCatalogs&&catalogs.some(m=>k===m+'.read'))&&(
     /^(users|roles|staff_|security|campaign_ops|document_ops|whatsapp-|email-|workspace_summary|amity_enterprise)/.test(k)||/\.(view_all|view_assigned|export|download|assign|approve|publish|delete|erase)$/.test(k)||!!role?.occupied&&(k.startsWith('page:')||k.endsWith('.read'))
   )).map(k=>k==='whatsapp-inbox.all'?'WhatsApp Inbox · All authorized conversations':k==='leads.view_all'?'Leads · All authorized records':k==='cases.view_all'?'Patient coordination · All authorized records':permissionName(k))];
@@ -175,6 +213,8 @@ function RoleEditor({owner}:{owner:boolean}){
    {!role&&!writable?<p>No manageable roles in this scope.</p>:<section className="wr-card">
     <div className="wr-bar"><label>{role?'Role name':'New role'} <input required minLength={2} maxLength={80} disabled={!writable||busy} value={name} onChange={e=>setName(e.target.value)}/></label>
     {role?.manageable&&(role.archived?actionButton('restore','Restore'):<>{actionButton('duplicate','Duplicate')}{!role.occupied&&actionButton('archive','Archive')}</>)}</div>
+    {owner&&<small>Appoint or remove an Administrator in Users → Actions. Copying a role never copies authority.</small>}
+    {role?.limits?.filter(l=>permissions.includes(l.permission)).map((l,i)=><p key={i} role="alert">{l.display_name} · {permissionName(l.permission)} remains restricted during the individual exception. Review in Users → Profile.</p>)}
     <PermissionMatrix key={id} owner={owner} value={permissions} onChange={setPermissions} disabled={busy||!writable} roleId={id} baseline={role?.permissions} assigned={role?.assigned_count} allowed={writable?review.allowed:undefined}/>
     {writable&&eligibleReads&&!reads.some(k=>additions.includes(k))&&<label><input type="checkbox" disabled={busy} checked={useReads} onChange={e=>chooseReads(e.target.checked)}/> Enable existing WhatsApp access for this role</label>}
     {writable&&eligibleCatalogs&&catalogs.some(m=>role?.permissions.includes(m+'.read'))&&<p><label><input type="checkbox" disabled={busy} checked={useCatalog} onChange={e=>chooseCatalog(e.target.checked)}/> Allow all records without individual limits for {catalogs.map(pretty).join(', ')}</label></p>}
@@ -267,14 +307,14 @@ export default function AdminConsole({workspaceId="command",initialPage="",passw
  return <CommandShell actor={actor} workspace={workspaceId} page={module} onLogout={logout} onPassword={()=>setChangePassword(true)}>{notice&&<p role="alert" className="wa-error">{notice}</p>}
   <LeadTransfer key={actor.leadScope} actor={actor.is_owner?actor.id:''} page={module}>
    {workspaceId==='call-management'&&actor.is_owner&&<CallRecord/>}
-   {(cases||workspaceId==='leads')&&canRead(actor,module)?<Leads owner={actor.is_owner&&!actor.qa_account} permissions={actor.permissions} key={contentKey} userId={actor.id} cases={cases} page={module} qa={actor.qa_account} scopedCases={cases&&staff?<CaseQueue update={actor.permissions.includes('cases.update')}/>:undefined}/>:
+   {(cases||workspaceId==='leads')&&canRead(actor,module)?<Leads owner={actor.is_owner&&!actor.qa_account} permissions={actor.permissions} key={contentKey} userId={actor.id} cases={cases} page={module} qa={actor.qa_account} scopedCases={cases&&staff?<CaseQueue permissions={actor.permissions}/>:undefined}/>:
     workspaceId==='amity-ai'&&(actor.is_owner||canRead(actor,module))?<AmityCommand key={contentKey} page={module} owner={actor.is_owner} lookupEnabled={actor.permissions.includes('amity-knowledge.lookup')}/>:
     workspaceId==='email'&&(actor.is_owner||module&&canRead(actor,module))?<EmailWorkspace key={contentKey} page={module} staff={staff}/>:
     workspaceId==='document-management'&&(actor.is_owner||canRead(actor,'documents-registry'))?<DocumentWorkspace key={contentKey} page={module||(!actor.is_owner?'documents-registry':'')} scoped={!!staff}/>:
     workspaceId==='contact-directory'?<ContactDirectory key={contentKey} page={module} owner={actor.is_owner} write={canWriteDirectory(actor)}/>:
     workspaceId==='whatsapp'&&(actor.is_owner||module&&canRead(actor,module))?<WhatsAppDashboard key={contentKey} actor={actor} page={module}/>:
     isCommunicationWorkspace(workspaceId)&&(actor.is_owner||workspaceId==='call-management'||workspaceId==='follow-up-centre')?<CommunicationsOverview key={contentKey} workspace={workspaceId} delegated={!actor.is_owner} leadPage={workspaceId==='follow-up-centre'?'leads-followups':canRead(actor,'leads-all')?'leads-all':'leads-mine'}/>:
-    <WorkspaceContent key={contentKey} actor={actor} workspaceId={workspaceId} module={module} onAccessDenied={()=>void session(false)}/>}
+    <RegisterAuthority.Provider value={actor}><WorkspaceContent key={contentKey} actor={actor} workspaceId={workspaceId} module={module} onAccessDenied={()=>void session(false)}/></RegisterAuthority.Provider>}
   </LeadTransfer></CommandShell>;
 }
 function RegisterSkeleton(){return <div className="wa-panel wc-register-skeleton" role="status" aria-live="polite"><div className="wc-register-loading-label"><span className="wc-loading-dot" aria-hidden="true"/>Retrieving records…</div><div className="wc-skeleton-head" aria-hidden="true"><span/><span/><span/><span/></div>{Array.from({length:5},(_,i)=><div className="wc-skeleton-row" key={i} aria-hidden="true"><span/><span/><span/><span/></div>)}</div>}
@@ -292,7 +332,7 @@ const can=(p:string)=>actor.is_owner||actor.permissions.includes(p);const write=
   if(cached&&!background){setRows(cached.value.rows??[]);setRoles(cached.value.roles??[]);setStats(cached.value.stats??[]);setLoaded(true);setBusy(false);}
   else if(!cached)setBusy(true);
   try{const v=actor.is_owner?await loadWorkspaceCache(cacheKey,signal=>request('?module='+encodeURIComponent(m),undefined,signal),background):await request('?module='+encodeURIComponent(m));if(!mounted.current||version!==seq.current)return;setRows(v.rows??[]);setRoles(v.roles??[]);setStats(v.stats??[]);setLoaded(true);}
-  catch(e){if(version!==seq.current||!mounted.current)return;const status=(e as {status?:number}).status;if(status===401){setRows([]);setRoles([]);setStats([]);setLoaded(false);window.location.replace('/admin?sessionExpired=1');return;}if(status===403||status===404){setRows([]);setRoles([]);setStats([]);setLoaded(false);onAccessDenied();}setNotice((e as Error).message);}
+  catch(e){if(version!==seq.current||!mounted.current)return;if(m==='dashboard')setStats([]);const status=(e as {status?:number}).status;if(status===401){setRows([]);setRoles([]);setStats([]);setLoaded(false);window.location.replace('/admin?sessionExpired=1');return;}if(status===403||status===404){setRows([]);setRoles([]);setStats([]);setLoaded(false);onAccessDenied();}setNotice((e as Error).message);}
   finally{if(version===seq.current&&mounted.current)setBusy(false);}
  }
  // New register fetches are scoped to this mounted content instance; an old response cannot replace a new register.
@@ -303,9 +343,17 @@ const can=(p:string)=>actor.is_owner||actor.permissions.includes(p);const write=
    setRows(old=>JSON.stringify(old)===JSON.stringify(v.rows??[])?old:v.rows??[]);
    setRoles(old=>JSON.stringify(old)===JSON.stringify(v.roles??[])?old:v.roles??[]);
    setStats(old=>JSON.stringify(old)===JSON.stringify(v.stats??[])?old:v.stats??[]);if(actor.is_owner)setWorkspaceCache(cacheKey,v);setLoaded(true);setNotice('');
-  }catch(e){if(!mayApply()||current!==seq.current||!mounted.current)return;const status=(e as {status?:number}).status;if(status===401||status===403||status===404){setRows([]);setRoles([]);setStats([]);setLoaded(false);if(status===401){window.location.replace('/admin?sessionExpired=1');return;}setNotice((e as Error).message);onAccessDenied();return;}throw e;}
+  }catch(e){if(!mayApply()||current!==seq.current||!mounted.current)return;if(m==='dashboard')setStats([]);const status=(e as {status?:number}).status;if(status===401||status===403||status===404){setRows([]);setRoles([]);setStats([]);setLoaded(false);if(status===401){window.location.replace('/admin?sessionExpired=1');return;}setNotice((e as Error).message);onAccessDenied();return;}throw e;}
   },!busy&&editor===undefined&&!!(module||(workspaceId==='command'&&canRead(actor,'dashboard'))),workspaceId+':'+module+':'+actor.id);
- if(!module)return <>{notice&&<p role="alert" className="wa-error">{notice}</p>}{workspaceId==='command'&&syncState==='stale'&&<p className="wa-small" role="status">Background updates unavailable. Showing last loaded data.</p>}<CommandHome actor={actor} workspace={workspaceId} stats={stats}/></>;
-const filtered=rows.filter(r=>(!qaOnly||r.qa_account===true)&&Object.values(r).map(String).join(' ').toLowerCase().includes(search.toLowerCase()));const columns=cols[module]??['title','status','detail','updated_at'];const selected=modules.find(m=>m[0]===module);return <>
+ if(!module)return <>{notice&&<p role="alert" className="wa-error">{notice}</p>}{workspaceId==='command'&&syncState==='stale'&&<p className="wa-small" role="status">Dashboard update unavailable.</p>}<CommandHome actor={actor} workspace={workspaceId} stats={stats}/></>;
+const filtered=rows.filter(r=>(!qaOnly||r.qa_account===true)&&Object.values(r).map(String).join(' ').toLowerCase().includes(search.toLowerCase()));const columns=cols[module]??['title','status','detail','updated_at'];const selected=modules.find(m=>m[0]===module);
+ if(loaded&&['treatments','media','seo','settings'].includes(module))return <main className="wa-main" data-welmity-sync={syncState}><div className="wa-content">
+  {syncState==='stale'&&<p className="wa-small" role="status">Background updates unavailable. Showing last loaded records.</p>}
+  <div className="wa-heading"><div><span className="wa-eyebrow">WELMITY / {selected?.[2]}</span><h1>{selected?.[1]}</h1><p>{registerInfo[module]??'Manage authorized records and review current status.'}</p></div>
+  <div className="wa-actions">{write&&can(module+'.create')&&<button className="wa-primary" onClick={()=>setEditor(null)}>＋ Add record</button>}</div></div>
+  {notice&&<p role="alert" className="wa-error">{notice}</p>}
+  <CatalogRows key={module} module={module} rows={rows} roles={roles} creating={editor===null} dismiss={()=>setEditor(undefined)} refresh={()=>void load(module)}/>
+ </div></main>;
+ return <>
  {module==='audit'&&actor.is_owner&&loaded&&<RoleAudit/>}
 <main className="wa-main" data-welmity-sync={syncState} data-welmity-editing={busy||editor!==undefined?'true':'false'}><div className="wa-content">{syncState==='stale'&&<p className="wa-small" role="status">Background updates unavailable. Showing last loaded records.</p>}<div className="wa-heading"><div><span className="wa-eyebrow">WELMITY / {selected?.[2]??'ACCESS'}</span><h1>{selected?.[1]??'No modules assigned'}</h1><p>{module==='dashboard'?'Your authorized workspace at a glance.':registerInfo[module]??'Manage authorized records and review current status.'}</p></div>{module&&<div className="wa-actions">{loaded&&write&&module!=='users'&&module!=='cms'&&!isHospitalModule(module)&&!isDoctorModule(module)&&!isPricingModule(module)&&!isOperationsModule(module)&&module!=='portal-accounts'&&<button className="wa-primary" onClick={()=>setEditor(null)}>＋ Add record</button>}</div>}</div>{notice&&<p role="alert" className="wa-error">{notice}</p>}{!loaded?(busy?<RegisterSkeleton/>:<div className="wa-panel" role="status">Records are not available. Automatic updates will retry.</div>):module==='users'||module==='roles'?<StaffRegister key={module} module={module} rows={rows} owner={actor.is_owner} refresh={()=>void load(module)} profileDelegate={!actor.is_owner&&can('staff_profile.rename')} sessionDelegate={!actor.is_owner&&can('staff_sessions.revoke')} edit={setEditor} request={request}/>:module==='cms'?<CmsEditor rows={rows} selected={cmsSelected} setSelected={setCmsSelected} write={write} publish={write&&can('cms.publish')} request={request} refresh={()=>void load(module)}/>:module==='portal-accounts'?<TestPortalWorkspace rows={rows} options={roles} write={write} request={request} refresh={()=>void load(module)}/>:isOperationsModule(module)?<OperationsWorkspace key={module} module={module} rows={rows} options={roles} write={write} request={request} refresh={()=>void load(module)}/>:isPricingModule(module)?<PricingWorkspace key={module} module={module} rows={rows} options={roles} write={write} request={request} refresh={()=>void load(module)}/>:isDoctorModule(module)?<DoctorWorkspace key={module} module={module} rows={rows} options={roles} write={write} verify={write&&can(`${module}.verify`)} publish={write&&can(`${module}.publish`)} request={request} refresh={()=>void load(module)}/>:isHospitalModule(module)?<HospitalWorkspace key={module} module={module} rows={rows} options={roles} write={write} verify={write&&can(`${module}.verify`)} publish={write&&can(`${module}.publish`)} request={request} refresh={()=>void load(module)}/>:module?<div className="wa-panel"><div className="wa-toolbar">{module==='users'&&actor.is_owner&&<label><input type="checkbox" checked={qaOnly} onChange={e=>setQaOnly(e.target.checked)}/> QA accounts only</label>}<label className="wa-search">⌕ <input placeholder="Search loaded records" value={search} onChange={e=>setSearch(e.target.value)}/></label><span>{filtered.length} of {rows.length} records · up to 500</span></div><div className="wa-table-scroll"><table><thead><tr>{columns.map(c=><th key={c}>{pretty(c)}</th>)}{write&&<th>Actions</th>}</tr></thead><tbody>{filtered.map((r,i)=><tr key={value(r,'id')||value(r,'slug')||i}>{columns.map(k=><td key={k}>{module==='roles'&&k==='permissions'&&r.is_owner?'Full access':<Cell v={r[k]} k={k}/>}</td>)}{write&&<td>{r.is_owner?<span>Protected</span>:<button className="wa-text" onClick={()=>setEditor(r)}>Edit →</button>}</td>}</tr>)}{!filtered.length&&<tr><td colSpan={columns.length+(write?1:0)} className="wa-empty">No matching records.</td></tr>}</tbody></table></div></div>:<div className="wa-panel">Ask the owner to assign module permissions.</div>}<div className="wa-footer">WELMITY · Development administration workspace · No live patient data</div></div></main>{editor!==undefined&&<Editor module={module} row={editor} roles={roles} close={()=>setEditor(undefined)} saved={()=>{clearWorkspaceCache();setEditor(undefined);void load(module)}}/>}</>}

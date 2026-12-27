@@ -3,7 +3,7 @@ import {publicFolders,departmentEnabled,pilotEnabled,organizationEnabled} from '
 import {zohoReadEnabled,zohoAttachmentsEnabled,zohoOutgoingAttachmentsEnabled,zohoReadConfig,zohoSendConfig} from './zoho-connectivity';
 import {delegatedWriteEnabled,delegatedLifecycleEnabled,delegatedTransferEnabled,delegatedSubfolderTransferEnabled,delegatedSubfolderWriteEnabled,delegatedVersionEnabled,delegatedIncomingEnabled,delegatedEmailEnabled} from './document-policy-plan';
 import {effectiveGrants} from './staff-access-db';
-import {allowedDocumentOperation,documentOperations,documentLocation,type DocumentAuthority} from './document-operation-access';
+import {allowedDocumentOperation,documentOperations,documentLocation,documentDependencies,documentExplicit,type DocumentAuthority} from './document-operation-access';
 import {delegatedReadEnabled,delegatedScope,subfolderBlocks,subfolderOperationDenials,subfolderOperationPreview} from './document-policy-plan';
 
 type Fail=(status:number,message:string)=>never;
@@ -21,7 +21,7 @@ async function ready(c:PoolClient,fail:Fail){
 }
 function released(k:string){
  if(k.startsWith('incoming-'))return delegatedIncomingEnabled()&&zohoReadEnabled()&&zohoAttachmentsEnabled()&&(k!=='incoming-save'||delegatedWriteEnabled());
- if(k.startsWith('email-'))return departmentEnabled()&&delegatedEmailEnabled()&&zohoOutgoingAttachmentsEnabled();
+ if(k.startsWith('email-'))return process.env.WELMITY_ZOHO_STAFF_SEND_ENABLED==='true'&&departmentEnabled()&&delegatedEmailEnabled()&&zohoOutgoingAttachmentsEnabled();
  if(k.startsWith('version-'))return departmentEnabled()&&delegatedVersionEnabled();
  if(['lifecycle-list','archive','restore','recycle'].includes(k))return delegatedLifecycleEnabled();
  if(['move','copy','transfer-scope'].includes(k))return departmentEnabled()&&delegatedTransferEnabled();
@@ -31,9 +31,10 @@ function released(k:string){
  return ['list','download','star'].includes(k);
 }
 function permitted(a:Staff,s:DocumentAuthority){
- return documentOperations.filter(k=>s.operations.includes(k)&&released(k)&&allowedDocumentOperation(a,'document_ops.'+k)
+ const eligible=documentOperations.filter(k=>s.operations.includes(k)&&released(k)&&allowedDocumentOperation(a,'document_ops.'+k)
   &&(!k.startsWith('incoming-')||s.resources.some(x=>x.active&&x.kind==='incoming'))
   &&(!k.startsWith('email-')||s.resources.some(x=>x.active&&x.kind==='outgoing')));
+ return eligible.filter(k=>documentDependencies('document_ops.'+k).every(p=>p===documentExplicit||eligible.includes(p.slice('document_ops.'.length))));
 }
 // Actor objects are freshly loaded by actor() at every authorization boundary.
 export async function bindDrive(c:PoolClient,a:Staff,key:string,fail:Fail){

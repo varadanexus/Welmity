@@ -5,10 +5,10 @@ import {orgAllows} from '../../lib/admin/org-grants';
 import {organizationPages} from '../../lib/admin/organization-pages';
 import {modules} from '../../lib/admin/modules';
 import {documentPages,documentPage,canAccessDocuments} from '../../lib/admin/document-pages';
-import {emailPages,emailPage,canAccessEmail} from '../../lib/admin/email-workspace';
+import {emailPages,emailPage,canAccessEmailPage} from '../../lib/admin/email-workspace';
 import {directoryPages,directoryPage,canAccessDirectory,canBrowseBusinessLabels} from '../../lib/admin/contact-directory';
 import {communicationWorkspaces,isCommunicationWorkspace} from '../../lib/admin/communications-foundation';
-import {whatsappPages,whatsappPage,canAccessWhatsApp} from '../../lib/admin/whatsapp-pages';
+import {whatsappPages,whatsappPage,canAccessWhatsAppPage} from '../../lib/admin/whatsapp-pages';
 export type CommandActor={id?:string;email?:string;display_name:string;role_name:string;is_owner:boolean;permissions:string[];must_change_password:boolean;document_read?:boolean;whatsapp_staff_read?:boolean;qa_account?:boolean};
 export type Department={id:string;title:string;category:string;icon:string;description:string;pages:readonly string[]};
 export const departments:readonly Department[]=[
@@ -51,7 +51,8 @@ export const canRead=(actor:CommandActor,id:string)=>{
   const grant=leadPageAccess[id];
   return actor.permissions.includes(`leads.${grant}`)||(grant==='view_assigned'&&actor.permissions.includes('leads.view_all'));
  }
- return id.startsWith('leads-')?(!actor.must_change_password&&(actor.is_owner||actor.permissions.includes(`leads.${leadPageAccess[id]??'view_assigned'}`)||leadPageAccess[id]==='view_assigned'&&actor.permissions.includes('leads.view_all'))): (id==='leads'||id==='patient-cases')?actor.is_owner&&!actor.must_change_password:id==='whatsapp-assigned-read'?canOpenAssignedWhatsApp(actor):whatsappPage(id)?canAccessWhatsApp(actor):documentPage(id)?(canAccessDocuments(actor)||id==='documents-registry'&&canOpenDelegatedDocuments(actor)):emailPage(id)?canAccessEmail(actor):directoryPage(id)?canAccessDirectory(actor,directoryPage(id)!.scope):(!['portal-accounts','amity-control','amity-personality','amity-sandbox','amity-knowledge','amity-languages','amity-engagement','amity-analytics','amity-conversion','amity-enterprise','amity-performance','amity-safety'].includes(id)||actor.is_owner)&&(actor.is_owner||actor.permissions.includes(id+'.read'));
+ if(id==='leads-assignments'&&actor.permissions.includes('leads.reassign'))return true;
+  return id.startsWith('leads-')?(!actor.must_change_password&&(actor.is_owner||actor.permissions.includes(`leads.${leadPageAccess[id]??'view_assigned'}`)||leadPageAccess[id]==='view_assigned'&&actor.permissions.includes('leads.view_all'))): (id==='leads'||id==='patient-cases')?actor.is_owner&&!actor.must_change_password:id==='whatsapp-assigned-read'?canOpenAssignedWhatsApp(actor):whatsappPage(id)?canAccessWhatsAppPage(actor,id):documentPage(id)?(canAccessDocuments(actor)||id==='documents-registry'&&canOpenDelegatedDocuments(actor)):emailPage(id)?canAccessEmailPage(actor,id):directoryPage(id)?canAccessDirectory(actor,directoryPage(id)!.scope):(!['portal-accounts','amity-control','amity-personality','amity-sandbox','amity-knowledge','amity-languages','amity-engagement','amity-analytics','amity-conversion','amity-enterprise','amity-performance','amity-safety'].includes(id)||actor.is_owner)&&(actor.is_owner||actor.permissions.includes(id+'.read'));
 };
 export const departmentFor=(id:string)=>departments.find(d=>d.pages.includes(id));
 export function departmentHref(id:string){return id==='whatsapp-assigned'?'/admin/whatsapp-assigned':id==='security'?'/admin/security':'/admin/workspaces/'+id;}

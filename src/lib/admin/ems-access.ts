@@ -6,17 +6,42 @@ export const emsAreas:Record<string,string>={
 };
 export const scopedRegister=(m:string)=>Object.hasOwn(emsAreas,m);
 export const ordinaryCatalogs=['hospitals','doctors','treatments','cms','media','seo'];
+export const evidenceRegisters=['doctor-credentials','doctor-affiliations','hospital-credentials'];
+export const statusRegisters=['media','seo','settings','doctor-schedules','doctor-commercial','hospital-commercial','packages','treatment-pricing'];
+export function reviewAction(status:unknown){return status==='confirmed'?'verify':status==='rejected'?'reject':status==='archived'?'archive':'invalid'}
+export function statusChoices(key:string,values:readonly string[]|undefined,current:unknown,can:(op:string)=>boolean){
+ return (values??[]).filter(v=>key!=='status'||v===current||
+  (current!=='archived'||can('restore'))&&(v!=='archived'||can('archive'))&&(v!=='active'||can('activate')));
+}
 export type Limit={mode:'none'|'assigned'|'full';resources:string[];operations:string[];generation:string;ends:string|null;active:boolean};
 export function emsOptions(m:string){
  const ops=['read','edit'];
  if(m!=='cms')ops.push('create');
  if(['cms','directory-business'].includes(m))ops.push('history');
- if(['media','seo','settings'].includes(m))ops.push('detail','activate','archive');
+ if(['media','seo','settings'].includes(m))ops.push('detail');
+ if(statusRegisters.includes(m))ops.push('activate','archive','restore');
+ if(evidenceRegisters.includes(m))ops.push('reject','archive','restore');
+ if(['doctors','hospitals','treatments'].includes(m))ops.push('unpublish');
  if(m==='directory-business')ops.push('archive','erase','purge');
  if(['doctors','hospitals','doctor-credentials','hospital-credentials','doctor-affiliations'].includes(m))ops.push('verify');
  if(['doctors','hospitals','cms','treatments'].includes(m))ops.push('publish');
- if(['cases','enquiries','referrals'].includes(m))ops.push('follow-up');
+ if(['cases','enquiries','referrals'].includes(m))ops.push('follow-up','archive','restore');
  if(['cases','referrals'].includes(m))ops.push('link');
  if(m.endsWith('-commercial')||emsAreas[m]==='pricing')ops.push('financial');
  return ops;
+}
+// Existing coarse roles retain their resource policy until explicitly narrowed.
+export const registerActions=Object.fromEntries(Object.keys(emsAreas).map(m=>[m,
+  emsOptions(m).filter(op=>op!=='read')]));
+export const registerKeys=Object.entries(registerActions).flatMap(([m,ops])=>[m+'.selected',...ops.map(op=>m+'.'+op)]);
+export function registerDependencies(k:string){
+ const [m,op]=k.split('.');
+ if(!Object.hasOwn(registerActions,m))return;
+ if(op==='selected')return [m+'.read'];
+ if(!registerActions[m].includes(op))return;
+ if(k==='directory-business.purge')return [m+'.read'];
+ const read=['financial','detail','history'].includes(op);
+ const legacy=['verify','publish','erase','purge'].includes(op)&&k!=='treatments.publish';
+ return [m+'.read',...(!read?[m+'.write']:[]),...(!legacy?[m+'.selected']:[]),
+  ...(!read&&registerActions[m].includes('financial')?[m+'.financial']:[])];
 }

@@ -3,7 +3,11 @@ import {register} from './organization';
 import {orgAllows,type OrgActor} from './org-grants';
 import {randomUUID} from 'node:crypto';
 import {employeeProjection,scopedMutationReady} from './employee-projection';
-export async function orgInstalled(c:PoolClient){return (await c.query("select to_regprocedure('welmity_admin.ops_snapshot(text,date)') is not null ready")).rows[0].ready===true;}
+export async function orgInstalled(c:PoolClient){
+ const signatures=['ops_snapshot(text,date)','ops_list(text,uuid)','ops_labels(text,text,uuid)','ops_people(text)','ops_apply(uuid,jsonb,text,uuid)'];
+ return (await c.query(`select not exists(select from unnest($1::text[]) f where
+  has_function_privilege(to_regprocedure('welmity_admin.'||f),'EXECUTE') is not true) ready`,[signatures])).rows[0]?.ready===true;
+}
 export async function orgOperations(c:PoolClient,a:OrgActor,b:Record<string,unknown>,fail:(s:number,m:string)=>never){
  const v=b.register,after=b.after??null;
  const denied=()=>fail(403,'Organization access denied.');

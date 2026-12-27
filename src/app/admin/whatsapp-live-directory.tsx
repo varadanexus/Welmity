@@ -82,7 +82,7 @@ function Directory({staff}:{staff?:CommandActor}){
    {staff?<button className="wa-secondary" onClick={()=>refresh(n=>n+1)}>Refresh</button>:<button className="wl-bin" onClick={()=>act({op:'bin',ids:[]})}><CommandIcon name="wa-bin" size={16}/>Recycle Bin</button>}</div>
   <div className="wcd-overview">{staff&&<span>On this page</span>}<span><b>{data?.metrics.total??'—'}</b> contacts</span><span><b>{data?.metrics.active??'—'}</b> active</span><span><b>{data?.metrics.granted??'—'}</b> with consent</span></div>
   <div className="wcd-card"><div className="wcd-tools">
-   <input type="search" aria-label="Search contacts" placeholder={staff?filter!=='archived'&&permitsCommunication(staff,'whatsapp-live-contacts.profile')?'Name, organisation, language, country or last digits':'Last digits, category, reference or consent':'Search name, number, email, tag or reference'} value={query} maxLength={100} onChange={e=>{search(e.target.value);if(staff)reset();else go(0)}}/>
+   <input type="search" aria-label="Search contacts" placeholder={staff?`${filter!=='archived'&&permitsCommunication(staff,'whatsapp-live-contacts.profile')?'Name, organisation, ':''}${permitsCommunication(staff,'whatsapp-live-contacts.phone')?'phone number':'last digits'}, category or reference`:'Search name, number, email, tag or reference'} value={query} maxLength={100} onChange={e=>{search(e.target.value);if(staff)reset();else go(0)}}/>
    <select aria-label="Filter contacts" value={staff&&filter==='all'?'active':filter} onChange={e=>{select(e.target.value);if(staff)reset();else go(0)}}>{filters.map(k=><option key={k} value={k}>{k==='all'?'All contacts':label(k)}</option>)}</select>
   </div>
   <div className="wl-actions">
@@ -147,7 +147,7 @@ function ContactOverview({contact,details}:{contact:Summary;details?:Detail}){
  const values={'Record status':contact.archived?'Archived':'Active',Consent:label(contact.consent),...(details?{'Service window':details.windowOpen?'Open':'Closed','Last communication':date(details.activity),Tags:details.tags,Directory:details.linkedName||(details.directoryKey?'Link inactive':'Not linked'),Created:date(details.created)}:{})};
  return <dl>{Object.entries(values).map(([k,v])=><div key={k}><dt>{k}</dt><dd>{v||'—'}</dd></div>)}</dl>;
 }
-export function ContactDrawer({initial,sender,close,changed,edit=false,prefill,scope}:{scope?:Scope;prefill?:string;initial:string;sender?:Sender;close:()=>void;changed:()=>void;edit?:boolean}){
+export function ContactDrawer({initial,sender,allConversations=false,suffix,delegated=false,close,changed,edit=false,prefill,scope}:{scope?:Scope;prefill?:string;initial:string;sender?:Sender;allConversations?:boolean;suffix?:string;delegated?:boolean;close:()=>void;changed:()=>void;edit?:boolean}){
  const ref=useRef<HTMLDialogElement>(null),lock=useRef(false);
  const [id,select]=useState(initial),[data,set]=useState<Profile>(),[editing,toggle]=useState(!initial||edit);
  const [section,tab]=useState(0),[busy,working]=useState(false),[error,report]=useState('');
@@ -188,7 +188,16 @@ export function ContactDrawer({initial,sender,close,changed,edit=false,prefill,s
   e.preventDefault();const v=Object.fromEntries(new FormData(e.currentTarget));
   if(editing){
    const displayName=String(v.displayName||'').trim()||[v.firstName,v.lastName].filter(Boolean).join(' ');
-   void mutate('save_contact',{...v,displayName,confirm:v.review==='on',distinct:v.directoryKey==='distinct',directoryKey:v.directoryKey==='distinct'?null:v.directoryKey});
+    if(sender&&delegated){
+     if(lock.current)return;
+     lock.current=true;working(true);report('');
+     void scopedRequest<ResponseData>('convert',{phone:v.phone,category:v.category,all:allConversations,
+      unknownId:sender.unknown_id,unknownRevision:sender.unknown_revision,conversationId:sender.id,confirm:v.review==='on'})
+      .then(result=>{if(!result.ok)throw Error();changed();close();})
+      .catch(()=>report('Could not save this sender. Check the number and refresh the unsaved list.'))
+      .finally(()=>{lock.current=false;working(false);});
+    }
+    else void mutate('save_contact',{...v,displayName,confirm:v.review==='on',distinct:v.directoryKey==='distinct',directoryKey:v.directoryKey==='distinct'?null:v.directoryKey});
   }else void mutate('consent',{...v,confirm:v.confirm==='on'});
  }
  function reset(){show(undefined);report('');}
@@ -201,8 +210,14 @@ export function ContactDrawer({initial,sender,close,changed,edit=false,prefill,s
  async function saveScoped(action:string,values:object={}){
   if(lock.current||!scope?.can(action)||id&&!row||action==='edit'&&!canEdit)return;
   lock.current=true;working(true);
-  try{await scopedRequest(action,{...values,id:row?.id,revision:row?.revision,confirm:true});changed();close()}
-  catch{report('Update unavailable. Close and refresh to verify the current record before retrying.')}
+  try{
+   const result=await scopedRequest<ResponseData>(action,{...values,id:row?.id,revision:row?.revision,confirm:true});
+   if(action==='start'){
+    if(!result.ok||!result.conversationId)throw Error();
+    window.location.assign(thread(result.conversationId));return;
+   }
+   changed();close();
+  }catch{report(action==='start'?'Check Inbox for an existing conversation. Otherwise refresh and verify consent, approved templates, release and budget eligibility.':'Update unavailable. Close and refresh to verify the current record before retrying.')}
   finally{lock.current=false;working(false)}
  }
  return <dialog className="wcd-drawer" ref={ref} aria-label="Contact profile" onCancel={e=>{e.preventDefault();if(!busy)close();}}>
@@ -212,6 +227,7 @@ export function ContactDrawer({initial,sender,close,changed,edit=false,prefill,s
    {scope?<>{editing?(!id||row)&&<form autoComplete="off" onSubmit={e=>{e.preventDefault();const fields=Object.fromEntries(new FormData(e.currentTarget));void (row?saveScoped('edit',{fields,profileRevision:row.profileRevision}):saveScoped('enroll',fields))}}><ContactForm restricted={row??true} matches={[]}/></form>:row&&<>
     <div className="wcd-tools">{canEdit&&<button onClick={()=>toggle(true)}>Edit Contact</button>}
     {!row.archived&&row.consent==='granted'&&scope.can('start')&&<button onClick={()=>{if(confirm('Open a conversation without sending a message?'))void saveScoped('start')}}>Start Conversation</button>}
+    {!row.archived&&(!scope.can('start')||row.consent!=='granted')&&<small>{row.consent!=='granted'?'New chat requires granted consent.':'New chat requires Contacts Start, Inbox All, Initiate and Send access, and an active template messaging release.'}</small>}
     {!row.archived&&row.consent==='granted'?<p>Withdraw consent with evidence before archiving.</p>:scope.can(row.archived?'restore':'archive')&&<button onClick={()=>{if(confirm('Change archive status? History will be retained.'))void saveScoped(row.archived?'restore':'archive')}}>{row.archived?'Restore':'Archive'}</button>}</div>
     {navigation}
     {section===0&&<ContactOverview contact={row}/>}
@@ -219,7 +235,11 @@ export function ContactDrawer({initial,sender,close,changed,edit=false,prefill,s
     {section===1&&row.profileReady&&<ProfileFields row={row}/>}
     {section===2&&<ConsentForm contact={row} scoped decisions={decisions.filter(scope.can)} submit={e=>{e.preventDefault();const f=new FormData(e.currentTarget),k=String(f.get('state'));if(decisions.includes(k)&&f.has('confirm'))void saveScoped(k,{source:f.get('source'),date:f.get('date'),evidence:f.get('evidence')})}}/>}
    </>}</>:<>{id&&!item&&!error&&<p>Loading profile…</p>}
-   {editing&&(!id||item)?<form onSubmit={submit} autoComplete="off"><ContactForm prefill={prefill} item={item} sender={sender} matches={result?.matches??data?.matches??[]}/></form>:item&&data&&<>
+   {editing&&(!id||item)?<form onSubmit={submit} autoComplete="off">{sender&&delegated?<><p>Verify the original sender{suffix?' ending in '+suffix:''}. Saving keeps the conversation and does not grant consent.</p>
+    <label>Full WhatsApp number with country code<input name="phone" required type="tel" defaultValue={sender.phone.startsWith('+')?sender.phone:''} placeholder="+91…" maxLength={16}/></label>
+    <label>Category<select name="category" defaultValue="general"><option value="general">General</option><option value="patient">Patient</option><option value="partner">Partner</option></select></label>
+    <label><input type="checkbox" name="review" required/> I verified the sender and number.</label>
+    <button type="submit" className="wa-primary" disabled={busy}>Save contact</button></>:<ContactForm prefill={prefill} item={item} sender={sender} matches={result?.matches??data?.matches??[]}/>}</form>:item&&data&&<>
     {task&&<Lifecycle task={task} close={()=>act(undefined)} done={()=>{act(undefined);changed();close();}}/>}<div className="wcd-tools"><ContactMenu c={item} view={()=>tab(0)} edit={()=>toggle(true)} act={act}/>{!item.archived&&<button onClick={()=>{reset();toggle(true);}}>Edit Contact</button>}
      {item.conversationId?<a href={thread(item.conversationId)}>Open Conversation <CommandIcon name="arrow" size={16}/></a>:data.canStart&&<button onClick={()=>mutate('start_thread')}>Start Conversation</button>}</div>
     {navigation}

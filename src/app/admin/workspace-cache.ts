@@ -4,7 +4,10 @@ type Entry={value:unknown;expires:number;loaded:number;pending?:Promise<unknown>
 const entries=new Map<string,Entry>();
 const MAX_AGE=45_000;
 const MAX_ENTRIES=40;
-const policySensitive=(key:string)=>['media','seo','audit','users','roles','dashboard'].includes(key.slice(key.lastIndexOf('|')+1));
+// Authorization-dependent projections must never survive a role, term, scope or
+// page revocation. Sensitive workspaces are always fetched from the server and
+// are not retained in this process cache.
+const policySensitive=(key:string)=>['media','seo','audit','users','roles','dashboard','email','whatsapp','document-management','administration'].includes(key.slice(key.lastIndexOf('|')+1));
 
 export function workspaceCacheKey(actor:string,scope:string,permissions:string[],workspace:string,page:string){
  return [actor,scope,[...permissions].sort().join(','),workspace,page].join('|');

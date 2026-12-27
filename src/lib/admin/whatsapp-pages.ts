@@ -1,3 +1,5 @@
+import {communicationActions,permitsCommunication,type CommunicationAction} from './communication-access';
+
 export const whatsappPages=[
  {id:'whatsapp-inbox',label:'Inbox',title:'WhatsApp Inbox',icon:'whatsapp',group:'WhatsApp operations',description:'Manage live customer conversations, verified service windows and operational messaging.'},
  {id:'whatsapp-live-contacts',label:'Contacts',title:'Contacts',icon:'contact-directory',group:'WhatsApp operations',description:'Contact directory, profiles and communication consent.'},
@@ -16,3 +18,8 @@ export const whatsappPages=[
 export const whatsappPage=(id:string)=>whatsappPages.find(p=>p.id===id);
 export const whatsappPageHref=(id:string)=>'/admin/workspaces/whatsapp'+(whatsappPage(id)?'?page='+encodeURIComponent(id):'');
 export const canAccessWhatsApp=(actor:{is_owner:boolean;must_change_password:boolean})=>actor.is_owner&&!actor.must_change_password;
+export function canAccessWhatsAppPage(actor:{is_owner:boolean;must_change_password:boolean;qa_account?:boolean;permissions:readonly string[]},page:string){
+ if(actor.must_change_password||actor.qa_account)return false;
+ if(actor.is_owner)return true;
+ return (Object.keys(communicationActions) as CommunicationAction[]).some(k=>communicationActions[k][0]===page&&permitsCommunication(actor,k));
+}

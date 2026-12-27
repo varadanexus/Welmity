@@ -5,7 +5,7 @@ import {moduleHref} from './command-navigation';
 import {Choice} from '../../components/choice';
 type Row=Record<string,unknown>;
 type Request=(path:string,b:Row,signal?:AbortSignal)=>Promise<Row>;
-type Employee={id:string;name:string;role_id:string;active:boolean;inactive_reason:string;revision:string;invitation_eligible:boolean};
+type Employee={id:string;name:string;role_id:string;active:boolean;inactive_reason:string;revision:string;invitation_eligible:boolean;appointed?:boolean;appointmentRevision?:string|null};
 type Scope={version:string;ops:string[];invitationReady:boolean;deliveryReady:boolean;people:Employee[];roles:{name:string;id:string;approved:boolean;archived:boolean}[]};
 type Invitation={id:string;user_id:string;status:string;expires_at:string};
 async function invitation(body:Row,signal?:AbortSignal){
@@ -16,6 +16,7 @@ export default function StaffLifecyclePanel({request,owner,rows,edit,profile,rel
  const [scope,setScope]=useState<Scope|null>(null),[records,setRecords]=useState<Invitation[]|null>(null),[busy,wait]=useState(false),[error,fail]=useState(''),[notice,notify]=useState(''),[revision,refresh]=useState(0);
  const [query,search]=useState(''),[role,select]=useState(''),[roleFilter,filterRole]=useState(''),[dept,filterDept]=useState(''),[state,filterState]=useState(''),[page,turn]=useState(1),[menu,open]=useState(''),[qa,setQA]=useState(false),[adding,add]=useState(false);
  const [org,setOrg]=useState(new Map<string,{department:string;designation:string}>()),[orgError,setOrgError]=useState('');
+ const [reviewAdmin,review]=useState('');
  useEffect(()=>{
   if(!owner)return;
   const ac=new AbortController();
@@ -47,7 +48,9 @@ export default function StaffLifecyclePanel({request,owner,rows,edit,profile,rel
   }catch(e){if(!signal.aborted)fail((e as Error).message)}})();return()=>ac.abort();
  },[revision,owner,request]);
  async function change(op:string,person?:Employee,fields:Row={}){
-  if(!scope||busy||!window.confirm(`${op} · ${person?.name??fields.email}?`))return;
+  const administrator=op==='appoint'||op==='withdraw';
+  if(!scope||busy||(administrator?reviewAdmin!==scope.version+person?.id:!window.confirm(`${op} · ${person?.name??fields.email}?`)))return;
+  review('');
   wait(true);notify('');
   try{
    const body={...fields,version:scope.version,confirm:true};
@@ -89,6 +92,12 @@ export default function StaffLifecyclePanel({request,owner,rows,edit,profile,rel
   return <Fragment key={id}><tr><td>{String(r.display_name??'Restricted')}</td><td>{String(r.email??'—')}</td><td>{o?.department||'—'}</td><td>{o?.designation||'—'}</td><td>{String(r.role_name??'—')}</td><td>{account(r)}{i&&<small>{i.status}</small>}</td><td>{r.email_verified===true?'Verified':r.email_verified===false?'Unverified':'—'}</td><td><button aria-expanded={menu===id} onClick={()=>open(menu===id?'':id)}>Actions</button></td></tr>
   {menu===id&&<tr><td className="wr-context" colSpan={8}><button onClick={()=>profile(r)}>Profile</button>
   {owner&&!r.is_owner&&<button onClick={()=>edit(r)}>Edit profile</button>}
+  {owner&&!qa&&!r.is_owner&&scope&&p&&allowed('appoint')&&(p.appointed||p.active&&!pending)&&<>
+   {reviewAdmin!==scope.version+id?<button disabled={busy} onClick={()=>review(scope.version+id)}>{p.appointed?'Remove Administrator':'Appoint Administrator'}</button>:
+    <div className="wr-bar"><strong>{p.appointed?'Remove delegated Administrator access from':'Grant delegated Administrator access to'} {p.name}?</strong>
+     <span>Business role unchanged. Administrator access includes business records, documents and campaign administration within applicable restrictions. Ownership cannot be transferred. Sign-in within 10 minutes required.</span>
+     <button disabled={busy} onClick={()=>void change(p.appointed?'withdraw':'appoint',p,{appointmentRevision:p.appointmentRevision})}>Confirm {p.appointed?'removal':'appointment'}</button><button disabled={busy} onClick={()=>review('')}>Cancel</button></div>}
+  </>}
   {owner&&!qa&&!r.is_owner&&<a href={moduleHref('org-memberships')+'&view=memberships'}>Manage department</a>}
   {p&&<>{!owner&&!pending&&allowed('rename')&&<form className="wr-bar" onSubmit={e=>{e.preventDefault();void change('rename',p,{name:new FormData(e.currentTarget).get('name')})}}><input name="name" required maxLength={100} aria-label="Employee name" defaultValue={p.name}/><button disabled={busy}>Update name</button></form>}
   {!pending&&allowed('assign')&&!busy&&assignable.some(x=>x.value!==p.role_id)&&<Choice label="Assign role" options={assignable} value={p.role_id} onChange={role=>{if(role&&role!==p.role_id)void change('assign',p,{role})}}/>}

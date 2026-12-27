@@ -4,13 +4,16 @@ export const communicationActions={
  'email-accounts.assignments':['email-accounts','Inspect eligible employee mailbox scopes, not content.'],
  'email-accounts.assign':['email-accounts','Assign or revoke matching primary mailboxes after recent sign-in. No self or administrator changes.'],
  'email-accounts.assign_shared':['email-accounts','Manage approved employee/shared mailbox pairs within their read and send ceilings.'],
+ 'whatsapp-live-contacts.phone':['whatsapp-live-contacts','Show and search verified full phone numbers in Contacts. Does not reveal Inbox numbers or authorize sending.'],
  'whatsapp-live-contacts.profile':['whatsapp-live-contacts','Read encrypted business profile fields for active contacts.'],
  'whatsapp-live-contacts.edit':['whatsapp-live-contacts','Edit business profile fields, not phone or consent.'],
+ 'whatsapp-live-contacts.convert':['whatsapp-live-contacts','Convert a reviewed unsaved WhatsApp sender into an enrolled contact without granting consent.'],
  'whatsapp-live-contacts.archive':['whatsapp-live-contacts','Archive active recipients without deleting history.'],
  'whatsapp-live-contacts.restore':['whatsapp-live-contacts','List and restore archived recipients without granting consent.'],
  'whatsapp-live-contacts.grant':['whatsapp-live-contacts','Record first consent with evidence.'],
  'whatsapp-live-contacts.reinstate':['whatsapp-live-contacts','Record fresh opt-in after withdrawal or refusal.'],
  'whatsapp-live-contacts.decline':['whatsapp-live-contacts','Record an initial refusal with evidence.'],
+ 'whatsapp-inbox.send':['whatsapp-inbox','Permit sending only with Reply or Initiate, eligible records and operational release.'],
  'whatsapp-inbox.attach':['whatsapp-inbox','Upload and send validated local media in an eligible reply window.'],
  'whatsapp-live-templates.author':['whatsapp-live-templates','Create and edit your own Utility text drafts.'],
  'whatsapp-live-templates.submit':['whatsapp-live-templates','Submit your own reviewed Utility text drafts for provider approval.'],
@@ -38,6 +41,20 @@ export const communicationActions={
  'email-accounts.label':['email-accounts','Change only the assigned mailbox display label.'],
  'email-accounts.signature':['email-accounts','Update the assigned mailbox signature. No credentials or routing changes.'],
  'email-delivery.reports':['email-delivery','Review your own last 30 days of EMS send outcomes, not recipient data.'],
+ 'whatsapp-inbox.forward':['whatsapp-inbox','Forward retained text between authorized conversations after review. Requires Reply and Send.'],
+ 'whatsapp-inbox.search':['whatsapp-inbox','Search technical references and retained message history across authorized pages.'],
+ 'whatsapp-inbox.unsaved':['whatsapp-inbox','List pending inbound contacts within the retained conversation scope. No conversion or sending.'],
+ 'whatsapp-inbox.status':['whatsapp-inbox','Change the status of an active conversation.'],
+ 'whatsapp-inbox.archive':['whatsapp-inbox','Archive an eligible conversation without deleting content.'],
+ 'whatsapp-inbox.reopen':['whatsapp-inbox','List and reopen archived conversations within your scope.'],
+ 'whatsapp-inbox.recycle':['whatsapp-inbox','Move a conversation and its retained messages to the Recycle Bin.'],
+ 'whatsapp-inbox.bin':['whatsapp-inbox','List recoverable conversations within your scope.'],
+ 'whatsapp-inbox.restore':['whatsapp-inbox','Restore an unexpired conversation without extending message retention.'],
+ 'whatsapp-inbox.phone':['whatsapp-inbox','Reveal the verified full phone number on an eligible conversation.'],
+ 'whatsapp-inbox.star':['whatsapp-inbox','Star retained messages for your account.'],
+ 'whatsapp-inbox.pin':['whatsapp-inbox','Pin conversations for your account.'],
+ 'whatsapp-inbox.notifications':['whatsapp-inbox','Manage personal sound, browser and conversation mute preferences.'],
+ 'whatsapp-inbox.read_status':['whatsapp-inbox','Mark retained conversation activity read for your account only.'],
  'whatsapp-inbox.all':['whatsapp-inbox','Read all active consented conversations within the released staff inbox.'],
  'whatsapp-inbox.assign':['whatsapp-inbox','Assign an unassigned conversation to eligible staff. Requires all conversations.'],
  'whatsapp-inbox.reassign':['whatsapp-inbox','Transfer an assigned conversation to eligible staff. Requires all conversations.'],
@@ -116,10 +133,16 @@ export const communicationKeys=Object.keys(communicationActions) as Communicatio
 export const communicationPage=(id:string)=>id.split('-')[0]+'/'+id;
 export const communicationGrants=[...new Set([...communicationKeys,...communicationKeys.map(k=>pageGrant(communicationPage(communicationActions[k][0])))])];
 export function communicationDependencies(k:string):CommunicationAction[]{
+ if(k==='whatsapp-inbox.restore')return ['whatsapp-inbox.bin'];
+ if(k==='whatsapp-inbox.notifications')return ['whatsapp-inbox.read_status'];
+ if(k==='whatsapp-inbox.phone'||k==='whatsapp-inbox.search'||k==='whatsapp-inbox.unsaved')return ['whatsapp-live-contacts.view'];
+ if(k==='whatsapp-inbox.forward')return ['whatsapp-inbox.reply','whatsapp-inbox.send'];
  if(k==='email-accounts.assign_shared')return ['email-accounts.assignments','email-accounts.assign'];
  if(k==='email-accounts.assign')return ['email-accounts.assignments'];
- if(k==='whatsapp-inbox.attach')return ['whatsapp-inbox.reply'];
+ if(k==='whatsapp-inbox.reply'||k==='whatsapp-inbox.initiate')return ['whatsapp-inbox.send'];
+ if(k==='whatsapp-inbox.attach')return ['whatsapp-inbox.send','whatsapp-inbox.reply'];
  if(k==='whatsapp-live-contacts.start')return ['whatsapp-live-contacts.view','whatsapp-inbox.all','whatsapp-inbox.initiate'];
+ if(k==='whatsapp-live-contacts.convert')return ['whatsapp-live-contacts.view','whatsapp-inbox.unsaved'];
  if(k==='whatsapp-live-contacts.edit')return ['whatsapp-live-contacts.view','whatsapp-live-contacts.profile'];
  if(k.startsWith('whatsapp-live-contacts.')&&k!=='whatsapp-live-contacts.view')return ['whatsapp-live-contacts.view'];
  if(k==='whatsapp-live-templates.submit')return ['whatsapp-live-templates.view','whatsapp-live-templates.author'];

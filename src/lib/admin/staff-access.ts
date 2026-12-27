@@ -10,6 +10,9 @@ export function permissionName(p:string){
  const [id,act]=p.split('.');if(id.startsWith('page:'))return 'Open '+id.slice(5).split('/').map(human).join(' / ');
  if(p==='pages.explicit')return 'Restrict access to selected pages';if(p==='account.view_own_access')return 'View own effective access';
  if(!act)return 'Existing permission';
+ if(p==='cases.update')return 'Patient coordination · Legacy updates (stage, closure and review)';
+ if(act==='selected')return `${human(id)} · Limit to selected operations`;
+ if(act==='financial')return `${human(id)} · View financial details`;
  const labels:Record<string,string>={document_ops:'Documents',campaign_ops:'Campaigns',staff_admin:'Staff administration',staff_duty:'Staff duties',workspace_summary:'Workspace overview','whatsapp-live-contacts':'WhatsApp Contacts','whatsapp-live-templates':'WhatsApp Templates','whatsapp-inbox':'WhatsApp Inbox'};
  return `${labels[id]??modules.find(m=>m[0]===id)?.[1]??human(id)} · ${act==='explicit'?'Limit operations to selected actions':human(act)}`;
 }
@@ -17,6 +20,7 @@ export function grantDescription(k:string){
  if(Object.hasOwn(communicationActions,k))return communicationActions[k as CommunicationAction][1];
  if(Object.hasOwn(operationDescriptions,k))return operationDescriptions[k];
  const [id,act]=k.split('.'),name=modules.find(m=>m[0]===id)?.[1]??human(id);
+ if(act==='selected')return 'Apply the individual operation choices within existing record restrictions. Clearing this restores the legacy role policy.';
  if(id.startsWith('org_')){if(id==='org_chart')return 'View the full dated reporting chart, including position, unit, occupant and manager labels. Does not open the underlying registers.';if(id==='org_overview')return 'View organization-wide staffing counts and unit distribution. Requires the underlying register reads; recent changes also require history access.';if(id==='org_change_events')return 'Read audited changes only for registers this role may read.';const subject=human(id.slice(4));return `${({read:'Read records in',create:'Create records in',revise:'Change editable fields in',close:'Close an effective term in'} as Record<string,string>)[act]} ${subject}. ${act==='create'&&id==='org_memberships'?'Includes active staff name lookup. ':''}Does not grant role administration.`;}
  if(k==='workspace_summary.mail_counts')return 'Read organization-wide email preparation and mailbox counts only. No addresses, message contents, delivery or provider access.';
  if(k==='workspace_summary.ai_config')return 'Read the current AI configuration revision, routing mode and pause state. No edit, rollback or provider operation.';
@@ -40,7 +44,12 @@ export function grantDescription(k:string){
  return `${actions[act]??human(act)}: ${name}. Other operation and record checks still apply.`;
 }
 export function selection(value:string[],keys:string[],on:boolean){
+ if(on&&keys.includes('cases.assign')&&!value.includes('cases.view_all')&&!keys.includes('cases.view_all'))return value;
  const s=new Set(value),seen=new Set<string>();
+ const caseActions=['cases.stage','cases.review','cases.close'];
+ // Only migrate a legacy role when its coordination actions are edited.
+ if(keys.includes('cases.update'))keys=[...new Set(keys.flatMap(k=>k==='cases.update'?caseActions:[k]))];
+ if(keys.some(k=>caseActions.includes(k))&&s.delete('cases.update'))for(const k of caseActions)s.add(k);
  if(on)for(const k of keys)if(assignable.includes(k))s.add(k);
  function visit(k:string){
   if(seen.has(k)||!assignable.includes(k))return;
