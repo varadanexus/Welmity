@@ -658,7 +658,7 @@ async function manageAccount(r:NextRequest,b:Record<string,unknown>,grant?:{code
    // check; the owner/session checks below and final server-side identity
    // verification still protect the credential write. Keep the freshness gate
    // for other mailbox-security mutations.
-   if(op!=='probe'&&op!=='connect'&&!(await c.query(`select 1 from welmity_admin.sessions where token_hash=current_setting('welmity.register_session',true) and created_at>now()-interval '10 minutes'`)).rowCount)fail(403,'Sign in again to change mailbox security.');
+   if(op!=='probe'&&op!=='connect'&&op!=='link'&&!(await c.query(`select 1 from welmity_admin.sessions where token_hash=current_setting('welmity.register_session',true) and created_at>now()-interval '10 minutes'`)).rowCount)fail(403,'Sign in again to change mailbox security.');
   const channels=await credentialsFor(c,m);
   if(op!=='probe'&&op!=='link'&&op!=='connect'){
    await control(c,op,{mailbox,version:x.version,revision:m.revision,confirm:true,binding:sha(JSON.stringify(channels)),folder:b.folder,message:b.message});return null;
