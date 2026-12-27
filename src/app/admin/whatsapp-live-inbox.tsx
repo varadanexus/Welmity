@@ -119,7 +119,7 @@ function delivery(m:Message){
 
 function day(value:string){return new Date(value).toLocaleDateString('en-GB',{dateStyle:'medium',timeZone:'Asia/Kolkata'});}
 type ScopedThread={id:string;reference?:string;category:string;status:string;updatedAt:string;revision?:number;assigned?:boolean;windowOpen?:boolean;verifiedInbound?:string|null;name?:string;phone?:string;preview?:string;unread?:number};
-type ScopedInbox={reply?:boolean;attach?:boolean;initiate?:boolean;items:ScopedThread[];conversation?:ScopedThread;messages:Message[];hasMore:boolean;hasOlder:boolean;media:boolean;manage:boolean;next?:string;older?:string;asOf?:string;limited?:boolean;historyLimited?:boolean};
+type ScopedInbox={reply?:boolean;attach?:boolean;initiate?:boolean;templateReason?:string|null;items:ScopedThread[];conversation?:ScopedThread;messages:Message[];hasMore:boolean;hasOlder:boolean;media:boolean;manage:boolean;next?:string;older?:string;asOf?:string;limited?:boolean;historyLimited?:boolean};
 async function scopedInbox(id:string,wide:boolean,signal:AbortSignal,after?:string,before?:string,asOf?:string,searching=false):Promise<ScopedInbox>{
  const params=new URLSearchParams({scope:wide?'all':'assigned',workspace:'1'});
  if(searching)params.set('scan','1');
@@ -131,7 +131,7 @@ async function scopedInbox(id:string,wide:boolean,signal:AbortSignal,after?:stri
  if(!r.ok)throw new InboxReadError('Inbox unavailable',r.status);
  const v=await r.json();
  if(!v.ok||!Array.isArray(v.items)||v.items.length>100||id&&(v.conversation?.id!==id||!Array.isArray(v.messages)||v.messages.length>100))throw new InboxReadError('Invalid inbox',422);
- return {...v,messages:(v.messages??[]).map((m:Pick<Message,'id'|'direction'|'text'|'contentRemoved'|'occurredAt'>)=>({...m,unread:false,contentAvailable:!m.contentRemoved&&m.text!==null,outcome:null,providerStatus:null}))};
+  return {...v,messages:(v.messages??[]).map((m:Message)=>({...m,unread:false,contentAvailable:!m.contentRemoved&&m.text!==null}))};
 }
 function secondary(c:Conversation){
  if(!c.phone)return c.category;
@@ -1017,10 +1017,10 @@ function Inbox({staff,assignedOnly}:{staff?:CommandActor|true;assignedOnly:boole
      {staff&&!staffCompose?null:current.unknown_id?<div className="wli-composer-placeholder">Unsaved sender · Replies unavailable. Saving does not grant consent or establish a service window.{current.unknown_state==="ignored"&&" Previously ignored; review required."}</div>:
       <div className="wli-composer" onDragOver={e=>{if(canAttach&&e.dataTransfer.types.includes('Files'))e.preventDefault();}}
        onDrop={e=>{if(e.dataTransfer.files.length){e.preventDefault();if(canAttach)pickMedia(e.dataTransfer.files);}}}>
-       <button className="wtp-open" type="button" title="Templates" aria-haspopup="dialog" disabled={!canInitiate||sending||uncertain} onClick={()=>show('templates')}>
+        <button className="wtp-open" type="button" title={scope?.templateReason??'Templates'} aria-label={scope?.templateReason?`Templates unavailable: ${scope.templateReason}`:'Templates'} aria-haspopup="dialog" disabled={!canInitiate||sending||uncertain} onClick={()=>show('templates')}>
         <CommandIcon name="documents-settings" size={17}/>Templates
        </button>
-       {staff&&!canFreeform&&!canInitiate&&!loading&&<small role="status" className="wli-compose-warning">{historyPage?'Return to the latest messages to send.':!windowOpen?'Replies require an open service window. No template dispatch is currently available.':'Sending is currently unavailable for this conversation.'}</small>}
+        {staff&&!canFreeform&&!canInitiate&&!loading&&<small role="status" className="wli-compose-warning">{historyPage?'Return to the latest messages to send.':scope?.templateReason??(!windowOpen?'Replies require an open service window. No template dispatch is currently available.':'Sending is currently unavailable for this conversation.')}</small>}
        {freeformReasons.length>0&&<ul className="wli-compose-warning">{freeformReasons.map(reason=><li key={reason}>{reason}</li>)}</ul>}
         {data&&!data.features.outboundMedia.effective&&<small>{data.features.outboundMedia.reasons.join(' · ')}</small>}
 
