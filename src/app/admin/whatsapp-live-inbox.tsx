@@ -118,7 +118,7 @@ function delivery(m:Message){
 }
 
 function day(value:string){return new Date(value).toLocaleDateString('en-GB',{dateStyle:'medium',timeZone:'Asia/Kolkata'});}
-type ScopedThread={id:string;reference?:string;category:string;status:string;updatedAt:string;revision?:number;assigned?:boolean;windowOpen?:boolean;verifiedInbound?:string|null;name?:string;phone?:string;preview?:string;unread?:number};
+type ScopedThread={id:string;pendingSender?:boolean;reference?:string;category:string;status:string;updatedAt:string;revision?:number;assigned?:boolean;windowOpen?:boolean;verifiedInbound?:string|null;name?:string;phone?:string;preview?:string;unread?:number};
 type ScopedInbox={reply?:boolean;attach?:boolean;initiate?:boolean;templateReason?:string|null;items:ScopedThread[];conversation?:ScopedThread;messages:Message[];hasMore:boolean;hasOlder:boolean;media:boolean;manage:boolean;next?:string;older?:string;asOf?:string;limited?:boolean;historyLimited?:boolean};
 async function scopedInbox(id:string,wide:boolean,signal:AbortSignal,after?:string,before?:string,asOf?:string,searching=false):Promise<ScopedInbox>{
  const params=new URLSearchParams({scope:wide?'all':'assigned',workspace:'1'});
@@ -386,7 +386,7 @@ function Inbox({staff,assignedOnly}:{staff?:CommandActor|true;assignedOnly:boole
  const staffStart=!!actor&&wide&&permitsCommunication(actor,'whatsapp-live-contacts.start')&&permitsCommunication(actor,'whatsapp-live-contacts.view')&&permitsCommunication(actor,'whatsapp-inbox.initiate')&&permitsCommunication(actor,'whatsapp-inbox.send');
  const staffCompose=!!actor&&permitsCommunication(actor,'whatsapp-inbox.send')&&(permitsCommunication(actor,'whatsapp-inbox.initiate')||permitsCommunication(actor,'whatsapp-inbox.reply'));
  const advancedAllowed=!staff||!!actor&&permitsCommunication(actor,'whatsapp-inbox.search');
-  const cards=staff?scope?.items.map(t=>({...card(t),service_window_open:t.windowOpen===true,last_verified_inbound_at:t.verifiedInbound??null,unread_count:t.unread??0,reference:advancedAllowed?t.reference??'':''})):data?.conversations;
+  const cards=staff?scope?.items.map(t=>({...card(t),...(t.pendingSender?{name:t.phone||'Unsaved contact',unknown_id:t.id,unknown_state:'pending',consent_state:'not_recorded'}:{}),service_window_open:t.windowOpen===true,last_verified_inbound_at:t.verifiedInbound??null,unread_count:t.unread??0,reference:advancedAllowed?t.reference??'':''})):data?.conversations;
  const current=thread?{...card(thread),service_window_open:thread.windowOpen===true,last_verified_inbound_at:thread.verifiedInbound??null,unread_count:thread.unread??0,reference:advancedAllowed?thread.reference??'':''}:data?.conversationId===selected?data.conversations.find(c=>c.id===selected):undefined;
  const list=current?(scope??data)?.messages??[]:[];
  const original=list.find(m=>m.id===reply&&m.contentAvailable);
@@ -512,7 +512,7 @@ function Inbox({staff,assignedOnly}:{staff?:CommandActor|true;assignedOnly:boole
  async function searchMessages(){
   if(scanning||!scope||!staff||!advancedAllowed||!needle||loading||error||document.hidden)return;
   const ac=searchJob.current=new AbortController();scan(true);
-  const pos:SearchPosition=resume.current??{ids:scope.items.map(t=>t.id),at:0,path:[]};
+   const pos:SearchPosition=resume.current??{ids:scope.items.filter(t=>!t.pendingSender).map(t=>t.id),at:0,path:[]};
   try{
    for(let n=0;n<8&&pos.at<pos.ids.length;n++){
     const id=pos.ids[pos.at];
@@ -914,7 +914,7 @@ function Inbox({staff,assignedOnly}:{staff?:CommandActor|true;assignedOnly:boole
        disabled={(!staff&&!data?.inbox.enabled)||sending||managing||loading||profileActive}
        aria-pressed={selected===c.id}
        className={'wli-contact '+(selected===c.id?'wli-active':'')}
-       onClick={()=>selectConversation(c.id)}>
+       onClick={()=>staff&&c.unknown_id?void lifecycle('unsaved'):selectConversation(c.id)}>
        <Avatar name={c.name}/>
        <span className="wli-contact-text">
         <strong>{pref('pin',c.id)&&<span role="img" aria-label="Pinned" title="Pinned"><CommandIcon name="wa-pin" size={15}/></span>}{pref('mute',c.id)&&<span role="img" aria-label="Muted" title="Muted"><CommandIcon name="wa-muted" size={15}/></span>}{c.name||c.phone}</strong>
@@ -1005,9 +1005,9 @@ function Inbox({staff,assignedOnly}:{staff?:CommandActor|true;assignedOnly:boole
           {current.recipient_id&&<><button title="Reply" aria-label="Reply" disabled={!canFreeform} onClick={()=>{quote(m.id);editor.current?.focus();}}><CommandIcon name="wa-reply" size={16}/></button><button title="Forward" aria-label="Forward" onClick={()=>setForward(m.id)}><CommandIcon name="wa-forward" size={16}/></button></>}
          </>}
          <time>{new Date(m.occurredAt).toLocaleTimeString("en-GB",{hour:"2-digit",minute:"2-digit",timeZone:"Asia/Kolkata"})} IST</time>
-         {!staff&&<span className={'wli-delivery wli-status-'+delivery(m)}>
+         <span className={'wli-delivery wli-status-'+delivery(m)}>
           {delivery(m)}
-         </span>}
+         </span>
         </footer>
        </article>
       </Fragment>)}

@@ -27,7 +27,10 @@ export function TemplatePicker({conversationId,recipientId,close,done,mappings,b
  useEffect(()=>{
   const controller=new AbortController();
   const options=wide===undefined?post({action:'template_options',conversationId,recipientId},controller.signal):
-   scopedMessage(conversationId,wide,{key:'whatsapp-inbox.initiate',phase:'options'},undefined,controller.signal).then(items=>({items:items.map((t:Choice)=>({...t,language:t.language||'—',category:'Utility',kind:'Text',purpose:null,reason:''})),name:'',phone:contact,price:-1}));
+   scopedMessage(conversationId,wide,{key:'whatsapp-inbox.initiate',phase:'options'},undefined,controller.signal).then(v=>{
+    if(!Array.isArray(v?.items))throw Error('Template catalogue unavailable. Refresh and try again.');
+    return {...v,name:'',phone:contact,price:-1};
+   });
   options.then(load).catch(e=>{if(!controller.signal.aborted)warn(e.message)});
   return ()=>controller.abort();
  },[conversationId,recipientId,wide,contact]);
@@ -79,7 +82,7 @@ export function TemplatePicker({conversationId,recipientId,close,done,mappings,b
    {!item?<>
     <input type="search" aria-label="Search templates" placeholder="Search templates" value={search} onChange={e=>find(e.target.value)}/>
     <div className="wtp-filters">{keys.map(k=><label key={k}>{filters[k]}<select value={filter[k]} onChange={e=>setFilter({...filter,[k]:e.target.value})}><option value="">All</option>{[...new Set([...fixed,...dynamic].map(t=>t[k]))].map(v=><option key={v}>{v}</option>)}</select></label>)}</div>
-    {!list.length&&!operational.length&&<p>No matching templates.</p>}
+    {options&&!error&&!list.length&&!operational.length&&<p>No matching templates.</p>}
     {operational.map(t=><button key={t.mapping.purpose} className="wtp-choice wtp-fixed" disabled={!!blocked} onClick={()=>sendFixed(t.mapping)}>
      <strong>{t.name}</strong><span>Verified operational template · No variables</span><small>{blocked||'Confirm before sending'}</small></button>)}
     {options&&list.map(t=><button className="wtp-choice" key={t.id} disabled={!usable(t)} onClick={()=>{

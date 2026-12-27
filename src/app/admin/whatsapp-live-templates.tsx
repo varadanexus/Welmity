@@ -9,7 +9,7 @@ import {fieldTypes,type Choice,type InputField} from '../../lib/admin/whatsapp-t
 import {CampaignGrant} from './whatsapp-campaign-preferences';
 
 type Component={kind:string;supported:boolean;header:string;body:string;footer:string;media:number;mediaKind?:string;buttons:{title:string;type:string}[]};
-type Utility=Pick<Choice,'id'|'name'|'body'|'fields'|'revision'|'version'|'enabled'>;
+type Utility=Pick<Choice,'id'|'name'|'body'|'fields'|'revision'|'version'|'enabled'|'reason'>;
 type Template={utility?:Utility;messaging?:Choice;id:string;sid:string;name:string;whatsappName:string;status:string;category:string;language:string;kinds:string[];purpose:string|null;seen:string;revision:number;missing:boolean;
  mediaKind?:string;detail:{variables:string[];components:Component[];reason:string;approvedType:string;created:string;updated:string}|null};
 type Catalogue={items:Template[];success:string|null;events:{outcome:string;started:string;finished:string;records:number|null}[];history:{revision:number;recorded:string;status:string;category:string}[]};
@@ -89,9 +89,8 @@ function Details({id,close,start,edit,projection,availability}:{id:string;close:
   <header><strong>Template details</strong><button aria-label="Close" onClick={close}><Icon name="wa-close"/></button></header>
   {error?<p role="alert">{error}</p>:!item||!detail?<p role="status">Loading details…</p>:<>
    <h2>{title(nameOf(item))}</h2><p>{nameOf(item)}</p><Status value={item.status}/> · {item.category}{item.language&&' · '+language(item.language)} · Revision {item.revision}
-   {!projection&&<><div className="wlt-actions"><Copy sid={item.sid}/><button onClick={()=>edit(duplicate(item))}>Duplicate as draft</button></div>
-   {(item.missing||stale(item.seen)||data?.events[0]?.outcome!=='success')&&<p className="wlt-warning">Historical evidence only. Refresh before relying on this status.</p>}
-   </>}
+   {!projection&&<div className="wlt-actions"><Copy sid={item.sid}/><button onClick={()=>edit(duplicate(item))}>Duplicate as draft</button></div>}
+   {(item.missing||stale(item.seen)||(!projection&&data?.events[0]?.outcome!=='success'))&&<p className="wlt-warning">Historical evidence only. Refresh before relying on this status.</p>}
    <div className="wlt-tabs">{['Overview','Preview','Variables','Approval',...(!projection?['History']:[]),...(item.messaging||projection?['Messaging']:[])].map(v=><button key={v} aria-pressed={tab===v} onClick={()=>select(v)}>{v}</button>)}</div>
    {tab==='Messaging'&&availability}
    {tab==='Messaging'&&item.messaging&&<Availability item={item.messaging} done={close}/>}
@@ -113,9 +112,6 @@ function Details({id,close,start,edit,projection,availability}:{id:string;close:
 
 import type {CommandActor} from './command-navigation';
 import {permitsCommunication,type CommunicationAction} from '../../lib/admin/communication-access';
-function project(t:Utility):Template{
- return {utility:t,id:t.id,name:t.name,whatsappName:t.name,revision:t.revision,category:'utility',status:'approved',kinds:['twilio/text'],missing:false,language:'',sid:'',purpose:null,seen:'',detail:{variables:t.fields.map(f=>f.key),components:[{kind:'twilio/text',supported:true,header:'',footer:'',body:t.body,buttons:[],media:0}],reason:'',approvedType:'twilio/text',created:'',updated:''}};
-}
 import {TemplateTable,TemplatePages} from './whatsapp-template-table';
 export default function WhatsAppLiveTemplates({staff}:{staff?:CommandActor}){
  return <TemplateManager key={staff?JSON.stringify([staff.id,staff.permissions]):'owner'} staff={staff}/>;
@@ -143,7 +139,8 @@ function TemplateManager({staff}:{staff?:CommandActor}){
    set(undefined);fail('');open('');
    assigned(drafts?'whatsapp-live-templates.author':'whatsapp-live-templates.view',ac.signal,drafts?{action:'list'}:{}).then(rows=>{
     if(ac.signal.aborted)return;if(!Array.isArray(rows))throw Error();
-    set({success:null,events:[],history:[],items:drafts?[]:rows.map(project),drafts:drafts?rows.filter(d=>fixedUtility(d.form)).map(d=>({id:d.id,form:d.form,revision:d.revision,state:d.state,outcome:d.outcome,created:'',updated:'',sid:null,provider:null,reason:null})):[]});
+    if(!drafts&&(!rows.length||rows.some(t=>!t.detail||!t.utility||!Array.isArray(t.kinds))))throw Error();
+    set({success:null,events:[],history:[],items:drafts?[]:rows,drafts:drafts?rows.filter(d=>fixedUtility(d.form)).map(d=>({id:d.id,form:d.form,revision:d.revision,state:d.state,outcome:d.outcome,created:'',updated:'',sid:null,provider:null,reason:null})):[]});
    }).catch(()=>{if(!ac.signal.aborted){edit(undefined);fail('Catalogue unavailable. Check access and refresh.')}});
    return ()=>ac.abort();
   }
@@ -163,7 +160,7 @@ function TemplateManager({staff}:{staff?:CommandActor}){
  const keys=Object.keys(fields) as (keyof typeof fields)[];
  const pending=(s:string)=>['pending','received'].includes(s);
  const missing=items.filter(t=>t.missing).length;
- const recent=items.filter(t=>t.utility||!t.missing&&!stale(t.seen));
+ const recent=items.filter(t=>!t.missing&&!stale(t.seen));
  const matches=(t:Template,s:string)=>s==='pending'?pending(t.status):t.status===s||(s==='paused'&&t.status==='suspended');
  const local=tab==='drafts',term=query.trim().toLowerCase();
  const results=(tab==='total'?items:recent.filter(t=>matches(t,tab))).filter(t=>[title(nameOf(t)),t.name,t.whatsappName,t.sid,t.purpose,t.utility?.body].join(' ').toLowerCase().includes(term)&&keys.every(k=>!filters[k]||[t[k]].flat().includes(filters[k]))&&(!filters.live||filters.live===(t.utility?.enabled?'Enabled':'Disabled')));
@@ -192,7 +189,7 @@ function TemplateManager({staff}:{staff?:CommandActor}){
    catch{notify('Change not confirmed. Check availability before retrying.')}
    finally{write.current=null;syncing(false);open('');reload(n=>n+1)}
   }
-  return <Availability item={t} done={()=>open('')} controls={can(key)&&<button disabled={busy} onClick={apply}>{label} for messaging</button>}/>;
+  return <Availability item={t} done={()=>open('')} controls={can(key)&&!t.reason&&<button disabled={busy} onClick={apply}>{label} for messaging</button>}/>;
  }
  const change:Change=async body=>{
   if(staff)throw Error('Action unavailable.');
@@ -255,7 +252,7 @@ function TemplateManager({staff}:{staff?:CommandActor}){
       const availability=t.utility??t.messaging;
       return <tr key={t.id}><td><button className="wlt-row" onClick={()=>view(t)}><b>{title(nameOf(t))}</b><small>{nameOf(t)}</small></button></td><td><span className="wlt-category">{title(t.category.toLowerCase())}</span></td>{!staff&&<td>{language(t.language)}</td>}
        <td><Icon name={/video/.test(kind)?'meetings':/media|image/.test(kind)?'media':/document/.test(kind)?'documents':/reply|card|action/.test(kind)?'wa-reply':'communications'} size={15}/> {kind}</td>
-       <td><Status value={t.status}/>{!staff&&(t.missing||stale(t.seen))&&<small>Stale evidence</small>}{availability&&<button className="wlt-row" onClick={()=>view(t,'Messaging')}><small>{availability.enabled?'Enabled':'Disabled'} for messaging</small><small>{t.messaging?.reason}</small></button>}</td>{!staff&&<><td>{t.purpose?title(t.purpose):'Unmapped'}</td><td>{date(t.seen)}</td></>}
+       <td><Status value={t.status}/>{(t.missing||stale(t.seen))&&<small>Stale evidence</small>}{availability&&<button className="wlt-row" onClick={()=>view(t,'Messaging')}><small>{availability.enabled?'Enabled':'Disabled'} for messaging</small><small>{availability.reason}</small></button>}</td>{!staff&&<><td>{t.purpose?title(t.purpose):'Unmapped'}</td><td>{date(t.seen)}</td></>}
        <td><button popoverTarget={'menu'+t.id} aria-label={'Actions for '+nameOf(t)} onClick={e=>{const box=e.currentTarget.getBoundingClientRect(),menu=document.getElementById('menu'+t.id)!;menu.style.top=Math.max(4,Math.min(innerHeight-228,box.bottom))+'px';menu.style.right=Math.max(4,innerWidth-box.right)+'px'}}><Icon name="wa-more" size={16}/></button>
         <div popover="auto" className="wlt-menu" id={'menu'+t.id} onClick={e=>e.currentTarget.hidePopover()}>{['Overview','Preview',staff?'Messaging':'History'].map(s=><button key={s} onClick={()=>view(t,s)}>{s==='Overview'?'View details':s==='History'?'View revision history':s}</button>)}{!staff&&<Copy sid={t.sid}/>}{author&&(!staff||t.utility?.fields.length===0)&&<button onClick={async()=>{if(staff){asCopy(duplicate(t),true);return}try{asCopy(duplicate((await read(AbortSignal.timeout(8000),t.id)).items[0]))}catch{notify('Unable to load content. Refresh and retry.')}}}>Duplicate as draft</button>}</div></td></tr>})}</TemplateTable>}
      <TemplatePages count={count} current={current} pages={pages} go={go}/></>}

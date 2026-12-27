@@ -10,7 +10,7 @@ import {randomBytes,randomUUID,createHmac,createHash} from 'node:crypto';
 import type {PoolClient} from 'pg';
 import {sealInboxText} from '../../../lib/server/whatsapp-live-inbox-crypto';
 import {CatalogueError,catalogueIdentity,fingerprint} from '../../../lib/server/whatsapp-content-api';
-import {confirmProvider} from '../../../lib/server/whatsapp-template-access';
+import {confirmProvider,projectChoice} from '../../../lib/server/whatsapp-template-access';
 import {personalize,schemaKeys,validFields} from '../../../lib/admin/whatsapp-template-messaging';
 import {verifiedNumber} from '../../../lib/server/whatsapp-directory-access';
 import {correlatedStatusUrl,newDispatchCorrelation} from '../../../lib/server/whatsapp-live-callback-security';
@@ -34,9 +34,9 @@ export const runtime='nodejs';
 export const dynamic='force-dynamic';
 const out=(data:unknown,status=200)=>NextResponse.json(data,{status,headers:{'Cache-Control':'no-store, private','X-Robots-Tag':'noindex, nofollow','Cross-Origin-Resource-Policy':'same-origin'}});
 const uuid=(v:string)=>/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);
-type Thread={id:string;reference:string;category:string;status:string;updated_at:string};
+type Thread={id:string;reference:string;category:string;status:string;updated_at:string;pending_sender?:boolean};
 type Stored={id:string;direction:'inbound'|'outbound';provider_message_sid:string;dispatch_request_id:string;body_ciphertext:string;key_fingerprint:string;occurred_at:string;content_removed_at:string|null};
-const project=(t:Thread)=>({id:t.id,reference:'',category:t.category,status:t.status,updatedAt:t.updated_at});
+const project=(t:Thread)=>({id:t.id,reference:'',category:t.category,status:t.status,updatedAt:t.updated_at,pendingSender:t.pending_sender===true});
 // Preserve PostgreSQL microseconds. Cursors position a fresh authorized read only.
 const stamp=(s:string)=>/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d{1,6})?(?:Z|[+-]\d\d:\d\d)$/.test(s)&&Number.isFinite(Date.parse(s));
 class StalePage extends Error{}
@@ -78,11 +78,14 @@ export async function GET(r:NextRequest){
    const reviewed=async(target:string|null=id)=>(await c.query('select welmity_admin.rbac_inbox_v1($1,$2) v',[target,wide])).rows[0].v;
    const all=async(target:string|null=id)=>(await c.query("select welmity_admin.wa_daily('whatsapp-inbox.all',$1) v",[JSON.stringify({id:target,all:true})])).rows[0].v;
    const workspace=r.nextUrl.searchParams.get('workspace')==='1';
-   const after=cursor(r.nextUrl.searchParams.get('after')),before=cursor(r.nextUrl.searchParams.get('before')),asOf=r.nextUrl.searchParams.get('asOf');
+   const parts=r.nextUrl.searchParams.get('after')?.split('|');
+   if(parts&&(parts.length!==3||!/^([a-f0-9]{64})$/.test(parts[2])))throw new StalePage();
+   const after=cursor(parts?parts.slice(0,2).join('|'):null),before=cursor(r.nextUrl.searchParams.get('before')),asOf=r.nextUrl.searchParams.get('asOf');
    if(after===false||before===false||asOf!==null&&!stamp(asOf)||!workspace&&(after||before||asOf)||!id&&(before||asOf))return out({error:'Invalid page.'},400);
    const features=workspace?(await c.query(`select to_regprocedure('welmity_admin.workspace_threads_v1(boolean,boolean,boolean)') is not null enriched,
-    to_regprocedure('welmity_admin.workspace_threads_page_v1(boolean,boolean,boolean,timestamptz,uuid)') is not null pages,
-    to_regprocedure('welmity_admin.workspace_history_v1(uuid,boolean,timestamptz,uuid,timestamptz)') is not null history`)).rows[0]:undefined;
+    to_regprocedure('welmity_admin.wa_activity_page_v1(boolean,timestamptz,uuid)') is not null pages,
+    to_regprocedure('welmity_admin.wa_activity_history_v1(uuid,boolean,timestamptz,uuid,timestamptz)') is not null history`)).rows[0]:undefined;
+   if(workspace&&(!features?.pages||!features?.history))return out({error:'Inbox migration unavailable.'},503);
    if(asOf&&!features?.history||before&&features?.history&&!asOf)return out({error:'Refresh history.'},409);
     const personal=workspace&&(await c.query("select to_regprocedure('welmity_admin.inbox_personal_v1(boolean,uuid[],text,uuid,boolean)') is not null ready")).rows[0].ready;
      let sidebar:{items:ReturnType<typeof project>[];hasMore:boolean;next?:string|null;limited?:boolean;preferences?:{kind:string;target:string}[];personal?:boolean;manage?:boolean}={items:[],hasMore:false};
@@ -90,10 +93,14 @@ export async function GET(r:NextRequest){
    if(id===null||workspace){
     const contacts=permitsCommunication(staff,'whatsapp-live-contacts.view');
     const args=[wide,contacts,contacts&&permitsCommunication(staff,'whatsapp-live-contacts.profile')];
-    const v=(features?.pages?(await c.query('select welmity_admin.workspace_threads_page_v1($1,$2,$3,$4,$5) v',[...args,after?.time,after?.id])).rows[0].v:
+    const v=(features?.pages?(await c.query('select welmity_admin.wa_activity_page_v1($1,$2,$3) v',[wide,after?.time,after?.id])).rows[0].v:
      features?.enriched?(await c.query('select welmity_admin.workspace_threads_v1($1,$2,$3) v',args)).rows[0].v:mode==='role'?await reviewed(null):wide?await all(null):(await c.query('select welmity_admin.whatsapp_live_staff_threads() as value')).rows[0]?.value) as {items:(Thread&{suffix?:string;last?:Stored;profile?:{id:string;cipher:string;fp:string}})[]}|null;
     if(!v)return out({error:'Assigned inbox unavailable.'},403);
-    const threads=windowPage(v.items,after,!!features?.pages,workspace&&!features?.pages?25:100,t=>t.updated_at);
+    const ordering='ordering' in v?v.ordering:null;
+    if(workspace&&(typeof ordering!=='string'||!/^[a-f0-9]{64}$/.test(ordering)))throw Error('Invalid inbox ordering');
+    if(parts&&parts[2]!==ordering)throw new StalePage();
+    const threads=windowPage(v.items,after,!!features?.pages,100,t=>t.updated_at);
+    if(workspace&&threads.next)threads.next+='|'+ordering;
     sidebar={items:threads.items.map(t=>{
      let name='',preview='';const m=t.last,p=t.profile;
       if(p&&contacts&&permitsCommunication(staff,'whatsapp-live-contacts.profile'))try{name=openCustomerProfile(p.id,p.cipher,p.fp).displayName}catch{}
@@ -101,7 +108,7 @@ export async function GET(r:NextRequest){
       return {...project(t),...(workspace?{reference:contacts&&permitsCommunication(staff,'whatsapp-inbox.search')?t.reference:'',name,preview,phone:contacts&&t.suffix?'•••• '+t.suffix:''}:{})};
     }),hasMore:workspace?!!threads.next:v.items.length>100,...(workspace?{next:threads.next,limited:threads.limited}:{})};
      if(personal){
-      const ids=[...new Set([...threads.items.map(t=>t.id),...(id?[id]:[])])];
+       const ids=[...new Set([...threads.items.filter(t=>!t.pending_sender).map(t=>t.id),...(id?[id]:[])])];
       const extra=(await c.query('select welmity_admin.inbox_personal_v1($1,$2,null,null,null) v',[wide,ids])).rows[0].v;
       sidebar.personal=true;sidebar.preferences=extra.preferences;sidebar.manage=mode==='role'||mode==='legacy';
       if(id&&!sidebar.items.some(t=>t.id===id)){
@@ -120,18 +127,18 @@ export async function GET(r:NextRequest){
      if(!id)return out({ok:true,...sidebar});
    }
    if(!id)return out({error:'Conversation unavailable.'},404);
-   const v=(features?.history?(await c.query('select welmity_admin.workspace_history_v1($1,$2,$3,$4,$5) v',[id,wide,before?.time,before?.id,asOf])).rows[0].v:
+   const v=(features?.history?(await c.query('select welmity_admin.wa_activity_history_v1($1,$2,$3,$4,$5) v',[id,wide,before?.time,before?.id,asOf])).rows[0].v:
     mode==='role'?await reviewed():wide?await all():(await c.query('select welmity_admin.whatsapp_live_staff_thread($1::uuid) as value',[id])).rows[0]?.value) as {asOf?:string;conversation:Thread & {revision?:number;assigned?:boolean};messages:Stored[]}|null;
    if(!v)return out({error:'Conversation unavailable.'},404);
    const history=windowPage(v.messages,before,!!features?.history,workspace?50:100,m=>m.occurred_at);
     const stars=new Set(sidebar.preferences?.filter(p=>p.kind==='star').map(p=>p.target));
-     const statusByRequest=await dispatchStatusMap(c,history.items);
+     const statusByRequest=features?.history?null:await dispatchStatusMap(c,history.items);
      const messages=history.items.reverse().map(m=>{
     let text:string|null=null;
     if(m.content_removed_at===null)try{text=openInboxText(m.direction==='inbound'?m.provider_message_sid:m.dispatch_request_id,m.body_ciphertext,m.key_fingerprint,m.direction)}catch{}
-      const status=statusByRequest.get(m.dispatch_request_id);
+      const status=statusByRequest?statusByRequest.get(m.dispatch_request_id):m as Stored & {providerStatus:string|null;outcome:string|null;submission:string|null};
       return {id:m.id,direction:m.direction,text,starred:stars.has(m.id),occurredAt:m.occurred_at,contentRemoved:m.content_removed_at!==null,
-       outcome:status?.outcome??null,providerStatus:status?.providerStatus??null,submission:status?.submission??null};
+       template:'template' in m&&m.template===true,outcome:status?.outcome??null,providerStatus:status?.providerStatus??null,submission:status?.submission??null};
    });
    const manage=mode==='role'||mode==='legacy';
    const send=workspace&&permitsCommunication(staff,'whatsapp-inbox.send');
@@ -182,15 +189,12 @@ async function templateReadiness(c:PoolClient,actor:EmployeeActor,workspace:bool
  if(!workspace)return {initiate:false,templateReason:null as string|null};
  const env=environmentStatus();
  const initiate=send&&release&&!!env.provider&&env.gates.template&&permitsCommunication(actor,'whatsapp-inbox.initiate');
- const templateCount=Number((await c.query(`select count(*)::int n from welmity_admin.whatsapp_operational_templates
-  where provider_verified and content_sid is not null`)).rows[0]?.n??0);
  const reasons:string[]=[];
  if(!send)reasons.push('WhatsApp Send permission is not granted.');
  else if(!release)reasons.push('Staff template dispatch release is disabled.');
  if(!env.provider)reasons.push('WhatsApp provider configuration is unavailable.');
  if(!env.gates.template)reasons.push('WhatsApp outbound deployment configuration is disabled.');
  if(!permitsCommunication(actor,'whatsapp-inbox.initiate'))reasons.push('WhatsApp Initiate permission is not granted.');
- if(templateCount<1)reasons.push('No approved operational template is configured.');
  if(conversationId){
   const row=(await c.query(`select c.status,r.consent_state,r.archived,
     exists(select 1 from welmity_admin.whatsapp_live_dispatch d where d.recipient_id=r.id and d.outcome in ('reserved','uncertain')) unresolved,
@@ -214,10 +218,26 @@ async function templateReadiness(c:PoolClient,actor:EmployeeActor,workspace:bool
    if(row.budget_enabled&&row.cap_units!==null&&Number(row.template_used??0)*Number(row.template_units??0)+Number(row.freeform_used??0)*Number(row.freeform_units??0)+Number(row.template_units??0)>Number(row.cap_units))reasons.push('Monthly messaging budget exhausted.');
   }
  }
- return {initiate,templateReason:reasons.length?reasons.join(' '):null,approvedTemplateCount:templateCount,templateReviewRequired:true};
+ return {initiate,templateReason:reasons.length?reasons.join(' '):null,templateReviewRequired:true};
 }
 
 class PickerBlocked extends Error {}
+
+async function evidence(c:PoolClient,chat:string|null,wide:boolean){
+ const {binding,otp}=catalogueIdentity();
+ const rows=(await c.query('select welmity_admin.wa_catalogue_read_v1($1,$2,$3,$4) v',[binding,otp,chat,wide])).rows[0]?.v;
+ if(!Array.isArray(rows)||!rows.length)throw new CatalogueError('unavailable');
+ return rows.map(row=>{
+  const {item,snapshot:s}=projectChoice(row,binding);
+  if(chat){
+   if(!item.reason&&(!item.enabled||!choice(row)))item.reason='Not enabled for delegated messaging';
+   return item;
+  }
+  return {id:item.id,revision:item.revision,utility:item,sid:'',name:s.name,whatsappName:s.whatsappName,status:s.status,
+   category:s.category,language:s.language,kinds:s.components.map((p:{kind:string})=>p.kind),purpose:item.purpose,seen:row.seen,missing:row.missing,
+   detail:{variables:s.variables,components:s.components,reason:s.reason,approvedType:s.approvedType,created:s.created,updated:s.updated}};
+ });
+}
 
 async function templateOptions(id:unknown,wide:boolean,access:(c:PoolClient)=>Promise<void>){
  if(typeof id!=='string'||!uuid(id))return out({error:'Select a valid conversation.'},400);
@@ -235,20 +255,9 @@ async function templateOptions(id:unknown,wide:boolean,access:(c:PoolClient)=>Pr
     $1,array[$2::uuid],null,null,null)->'chats') ? ($2::uuid)::text as allowed`,[wide,conversation]);
    if(visible.rows[0]?.allowed!==true)throw new PickerBlocked('An active saved conversation in your scope with granted consent is required.');
    stage='catalogue';
-   const {binding,otp}=catalogueIdentity();
-   // Keep the same initiate authority used by review. Template management is not a fallback.
-   const result=await c.query("select welmity_admin.wa_daily('whatsapp-inbox.initiate',$1::jsonb) v",
-    [JSON.stringify({id:conversation,all:wide,binding,otp})]);
-   return result.rows[0]?.v as unknown;
+   return evidence(c,conversation,wide);
   });
-  if(!Array.isArray(rows))return out({error:'Template catalogue response unavailable.'},503);
-  const items=rows.flatMap(row=>{
-   const part=row?.snapshot?.components?.[0];
-   if(row?.enabled!==true||typeof part?.body!=='string'||!Array.isArray(part.buttons))return [];
-   const item=choice(row);
-   return item?[item]:[];
-  });
-  return out(items);
+  return out({items:rows});
  }catch(e){
   if(e instanceof PickerBlocked)return out({error:e.message},403);
   if(e instanceof CatalogueError)return out({error:'WhatsApp provider or catalogue configuration is unavailable.'},503);
@@ -480,7 +489,7 @@ export async function POST(r:NextRequest){
    if(!uuid(b.id)||!Number.isInteger(b.revision)||typeof b.evidence!=='string'||!/^[-a-zA-Z0-9_.:/]{3,100}$/.test(b.evidence)||!['direct_whatsapp_opt_in','web_form_opt_in','written_consent','partner_business_contact'].includes(b.source)||!/^\d{4}-\d\d-\d\d$/.test(b.date)||b.date<'1970-01-01'||new Date(b.date).toISOString().slice(0,10)!==b.date)throw Error();
    return out(await daily({source:b.source,date:b.date,evidence:sealContactField('consent/'+b.id.toLowerCase()+'/'+(b.revision+1),b.evidence)}));
   }
-  if(key==='whatsapp-live-templates.view')return out((await daily()).map(choice).filter(Boolean));
+  if(key==='whatsapp-live-templates.view')return out(await transaction(async c=>{await access(c);return evidence(c,null,false)}));
   if(!template&&!media&&!forwarding&&key!=='whatsapp-inbox.reply')return out(await daily());
   const dispatchKey=forwarding?'whatsapp-inbox.reply':key;
   if(forwarding)Object.assign(ctx,{source:b.source,message:b.message});

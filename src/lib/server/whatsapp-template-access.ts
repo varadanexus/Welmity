@@ -21,7 +21,10 @@ export async function choices(c:PoolClient,id:string|null=null,planning=false){
    left join welmity_admin.whatsapp_operational_templates m on lower(m.content_sid)=lower(t.content_sid)
   where t.binding=$1 and t.content_sid<>$2 and ($3::uuid is null or t.id=$3) and v.snapshot->>'isolated'='false'
    and v.snapshot->>'category'<>'authentication'`,[binding,otp,id]);
- return result.rows.map(r=>{
+ return result.rows.map(r=>projectChoice(r,binding,planning));
+}
+// The caller owns row authorization. Shared evidence and schema checks never grant dispatch.
+export function projectChoice(r:Record<string,any>,binding:string,planning=false){
   const s=r.snapshot,part=s.components[0],body:string=part?.body??'',keys=schemaKeys(body);
   const reason=!r.fresh?'Stale approval evidence — sync templates':s.status!=='approved'?(['pending','received'].includes(s.status)?'Approval pending':`Provider ${s.status}`):
    s.category!=='utility'&&!(planning&&s.category==='marketing')?'Only Utility messaging is enabled':s.components.length!==1||part.kind!=='twilio/text'||!part.supported||part.media||part.buttons.length||part.header||part.footer||
@@ -32,7 +35,6 @@ export async function choices(c:PoolClient,id:string|null=null,planning=false){
   const item:Choice={id:r.id,revision:r.revision,version:r.version??0,name:displayTemplate(s.whatsappName||s.name),language:s.language,category:s.category,
    kind:part?.kind??'Unknown',body,fields,enabled:!!r.enabled&&same,reason,purpose:r.purpose,lastUsed:r.recent};
   return {item,sid:String(r.content_sid),binding,snapshot:s,previous:r.enabled===true};
- });
 }
 export async function configure(c:PoolClient,actor:string,b:Record<string,unknown>){
  await c.query('select pg_advisory_xact_lock(28410,77)');
