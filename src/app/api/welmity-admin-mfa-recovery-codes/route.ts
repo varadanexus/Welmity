@@ -1,3 +1,4 @@
+import {requireSecurity} from '../../../lib/admin/security-centre';
 import {adminMaintenanceEnabled,adminMaintenanceResponse} from '../../../lib/admin/maintenance';
 import {NextRequest,NextResponse} from 'next/server';
 import type {PoolClient} from 'pg';
@@ -13,20 +14,21 @@ const out=(v:unknown,status=200)=>NextResponse.json(v,{status,headers:{'Cache-Co
 class Denied extends Error{constructor(readonly status:number,message:string){super(message)}}
 function fail(status:number,message:string):never{throw new Denied(status,message)}
 function error(e:unknown){if(e instanceof Denied)return out({error:e.message},e.status);console.error('Welmity MFA recovery code management unavailable');return out({error:'Recovery code management unavailable.'},503)}
-function gate(){if(!recoveryCodesEnabled(process.env)||adminOrigin().origin!=='http://localhost:3000')fail(404,'Recovery code trial disabled.');}
 type Account=Factor&{id:string;email:string;verified:boolean;is_owner:boolean;password_hash:string};
 async function account(c:PoolClient,r:NextRequest):Promise<Account>{
+ await requireSecurity(c,r,'security/mfa/recovery-codes',fail);
+ 
  const t=r.cookies.get('welmity_admin_session')?.value;if(!mfaSessionToken(t,process.env))fail(401,'Sign in with MFA first.');
  const u=(await c.query<Account>(`select u.id,u.email,u.email_verified_at is not null as verified,r.is_owner,u.password_hash,a.factor_id,a.encrypted_secret,a.last_step,(extract(epoch from clock_timestamp())*1000)::bigint::text as now_ms from ${S}sessions s join ${S}users u on u.id=s.user_id join ${S}roles r on r.id=u.role_id join ${S}admin_mfa_active a on a.user_id=u.id where s.token_hash=$1 and s.expires_at>clock_timestamp() and u.active and not u.must_change_password for update of u,r,a`,[sha(t)])).rows[0];
  if(!u||!mfaEligible(process.env,u.email,u.verified,u.is_owner))fail(403,'Account not eligible for recovery codes.');return u;
 }
 export async function GET(r:NextRequest){
  if(adminMaintenanceEnabled())return adminMaintenanceResponse();
-try{gate();return out(await transaction(async c=>{await mfaLock(c);const u=await account(c,r);const row=(await c.query<{remaining:number;total:number}>(`select count(*) filter(where used_at is null)::int as remaining,count(*)::int as total from ${S}admin_mfa_recovery_codes where factor_id=$1`,[u.factor_id])).rows[0];return row;}));}catch(e){return error(e)}}
+try{return out(await transaction(async c=>{await mfaLock(c);const u=await account(c,r);const row=(await c.query<{remaining:number;total:number}>(`select count(*) filter(where used_at is null)::int as remaining,count(*)::int as total from ${S}admin_mfa_recovery_codes where factor_id=$1`,[u.factor_id])).rows[0];return row;}));}catch(e){return error(e)}}
 export async function POST(r:NextRequest){
  if(adminMaintenanceEnabled())return adminMaintenanceResponse();
 try{
- gate();if(r.headers.get('origin')!=='http://localhost:3000')fail(403,'Invalid request origin.');if(!r.headers.get('content-type')?.startsWith('application/json'))fail(415,'JSON required.');const raw=await r.text();if(raw.length>2000)fail(413,'Request too large.');let b:Record<string,unknown>;try{const v=JSON.parse(raw);if(!v||typeof v!=='object'||Array.isArray(v))throw Error();b=v;}catch{fail(400,'Invalid request.')}
+ if(r.headers.get('origin')!==adminOrigin().origin)fail(403,'Invalid request origin.');if(!r.headers.get('content-type')?.startsWith('application/json'))fail(415,'JSON required.');const raw=await r.text();if(raw.length>2000)fail(413,'Request too large.');let b:Record<string,unknown>;try{const v=JSON.parse(raw);if(!v||typeof v!=='object'||Array.isArray(v))throw Error();b=v;}catch{fail(400,'Invalid request.')}
  const password=b.password,code=b.code;if(b.action!=='generate'||b.confirm!==true||typeof password!=='string'||Buffer.byteLength(password)>256||typeof code!=='string'||!/^\d{6}$/.test(code))fail(400,'Current password, fresh authenticator code and confirmation required.');
  const result=await transaction(async c=>{await mfaLock(c);const u=await account(c,r);if(!await mfaReserve(c,u.id,'manage'))return {state:'limited'} as const;
   if(!await verifyPassword(password,u.password_hash)){await mfaAudit(c,u.id,'mfa_recovery_codes_invalid');return {state:'invalid'} as const;}

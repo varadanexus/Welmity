@@ -5,7 +5,6 @@ import useSafeRefresh from '../../use-safe-refresh';
 import {useEffect,useState} from 'react';
 import {extraSecurityEvents,alertPriorities} from '../../../../lib/admin/security-notice';
 import {policyKinds,type AlertPolicy,type PolicyKind,type Candidate,type Decision} from '../../../../lib/admin/alert-policy';
-import '../security.css';
 import '../alerts/alerts.css';
 type Data={policy:AlertPolicy;rows:(Candidate&{decision:Decision})[];actualAttempts:number;initialRemaining:number;wouldSend:number;projectedRemaining:number;evaluatedAt:string};
 const label:Record<Decision,string>={would_send:'Would send (simulation)',suspended:'Simulation suspended',event_disabled:'Event not selected',already_claimed:'Already claimed / duplicate',cooldown:'Event cooldown',budget:'Budget exhausted',outside_window:'Outside 24-hour window'};

@@ -1,4 +1,5 @@
-export function sessionTimeoutEnabled(env:Record<string,string|undefined>){return env.NODE_ENV==='development'&&env.WELMITY_ADMIN_ORIGIN==='http://localhost:3000'&&env.WELMITY_ADMIN_MFA_ENFORCEMENT_ENABLED==='true'&&env.WELMITY_ADMIN_SESSION_CENTRE_ENABLED==='true'&&env.WELMITY_ADMIN_SESSION_TIMEOUT_ENABLED==='true';}
+import {productionTotp} from './security-environment';
+export function sessionTimeoutEnabled(env:Record<string,string|undefined>){return productionTotp(env)&&(env.WELMITY_ADMIN_SESSION_TIMEOUT_ENABLED??'true')==='true'||env.NODE_ENV==='development'&&env.WELMITY_ADMIN_ORIGIN==='http://localhost:3000'&&env.WELMITY_ADMIN_MFA_ENFORCEMENT_ENABLED==='true'&&env.WELMITY_ADMIN_SESSION_CENTRE_ENABLED==='true'&&env.WELMITY_ADMIN_SESSION_TIMEOUT_ENABLED==='true';}
 export type TimeoutPolicy={absoluteMinutes:number;idleMinutes:number;trial:boolean};
 export function parseTimeoutPolicy(input:unknown):TimeoutPolicy|null{
  if(!input||typeof input!=='object'||Array.isArray(input))return null;

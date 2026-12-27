@@ -1,9 +1,10 @@
+import {productionTotp} from './security-environment';
 import {policySimulationEnabled,simulatePolicy,type AlertPolicy,type Candidate,type Attempt,type Decision} from './alert-policy';
 export type AutoMode='off'|'observe'|'live';
 export type AutoSettings={mode:AutoMode;version:number;policyVersion:number;startedAt:string|null};
 export const defaultAutoSettings:AutoSettings={mode:'off',version:0,policyVersion:0,startedAt:null};
-export function autoAlertsEnabled(e:Record<string,string|undefined>){return policySimulationEnabled(e)&&e.WELMITY_ADMIN_AUTO_ALERTS_ENABLED==='true';}
-export function autoEmailEnabled(e:Record<string,string|undefined>){return autoAlertsEnabled(e)&&e.WELMITY_ADMIN_AUTO_ALERTS_EMAIL_ENABLED==='true'&&e.WELMITY_ADMIN_SECURITY_NOTICES_ENABLED==='true'&&e.WELMITY_EMAIL_ENABLED==='true';}
+export function autoAlertsEnabled(e:Record<string,string|undefined>){return policySimulationEnabled(e)&&(e.WELMITY_ADMIN_AUTO_ALERTS_ENABLED??(productionTotp(e)?'true':'false'))==='true';}
+export function autoEmailEnabled(e:Record<string,string|undefined>){return autoAlertsEnabled(e)&&e.WELMITY_ADMIN_AUTO_ALERTS_ENABLED==='true'&&e.WELMITY_ADMIN_AUTO_ALERTS_EMAIL_ENABLED==='true'&&e.WELMITY_ADMIN_SECURITY_NOTICES_ENABLED==='true'&&e.WELMITY_EMAIL_ENABLED==='true';}
 export function parseAutoSettings(v:unknown):{mode:AutoMode;version:number;policyVersion:number}|null{
  if(!v||typeof v!=='object'||Array.isArray(v))return null;
  const {mode,version,policyVersion}=v as Record<string,unknown>;

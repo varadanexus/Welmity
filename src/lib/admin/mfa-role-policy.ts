@@ -1,7 +1,8 @@
+import {productionTotp} from './security-environment';
 export const ROLE_METHODS=['totp','recovery','email','whatsapp'] as const;
 export type RoleMethod=typeof ROLE_METHODS[number];
 export type RolePolicy={required:boolean;methods:RoleMethod[];graceDays:number;trial:boolean};
-export function rolePolicyEnabled(env:Record<string,string|undefined>){return env.NODE_ENV==='development'&&env.WELMITY_ADMIN_ORIGIN==='http://localhost:3000'&&env.WELMITY_ADMIN_MFA_ENFORCEMENT_ENABLED==='true'&&env.WELMITY_ADMIN_MFA_ROLE_POLICY_ENABLED==='true';}
+export function rolePolicyEnabled(env:Record<string,string|undefined>){return productionTotp(env)&&(env.WELMITY_ADMIN_MFA_ROLE_POLICY_ENABLED??'true')==='true'||env.NODE_ENV==='development'&&env.WELMITY_ADMIN_ORIGIN==='http://localhost:3000'&&env.WELMITY_ADMIN_MFA_ENFORCEMENT_ENABLED==='true'&&env.WELMITY_ADMIN_MFA_ROLE_POLICY_ENABLED==='true';}
 export function parseRolePolicy(v:unknown):RolePolicy|null{
  if(!v||typeof v!=='object'||Array.isArray(v))return null;
  const b=v as Record<string,unknown>;

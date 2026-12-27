@@ -1,11 +1,12 @@
+import {productionTotp} from './security-environment';
 import {createCipheriv,createDecipheriv,createHmac,randomBytes,timingSafeEqual} from 'node:crypto';
 
-// Enrollment trial only. No session issuance or login enforcement in this module.
+// Enrollment only. No session issuance or login enforcement in this module.
 export function trialEnabled(env:Record<string,string|undefined>){
-  return env.NODE_ENV==='development'&&env.WELMITY_ADMIN_ORIGIN==='http://localhost:3000'&&env.WELMITY_ADMIN_MFA_ENROLLMENT_ENABLED==='true';
+  return productionTotp(env)&&(env.WELMITY_ADMIN_MFA_ENROLLMENT_ENABLED??'true')==='true'||env.NODE_ENV==='development'&&env.WELMITY_ADMIN_ORIGIN==='http://localhost:3000'&&env.WELMITY_ADMIN_MFA_ENROLLMENT_ENABLED==='true';
 }
 export function eligible(env:Record<string,string|undefined>,email:string,verified:boolean,owner:boolean){
-  return trialEnabled(env)&&verified&&!owner&&!!env.WELMITY_ADMIN_OTP_TEST_EMAIL&&email===env.WELMITY_ADMIN_OTP_TEST_EMAIL;
+  return productionTotp(env)?trialEnabled(env)&&verified:trialEnabled(env)&&verified&&!owner&&!!env.WELMITY_ADMIN_OTP_TEST_EMAIL&&email===env.WELMITY_ADMIN_OTP_TEST_EMAIL;
 }
 const alphabet='ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
 export function base32(bytes:Buffer){let acc=0,bits=0,out='';for(const b of bytes){acc=(acc<<8)|b;bits+=8;while(bits>=5){bits-=5;out+=alphabet[(acc>>>bits)&31];}}if(bits)out+=alphabet[(acc<<(5-bits))&31];return out;}

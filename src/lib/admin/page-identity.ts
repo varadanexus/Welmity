@@ -27,16 +27,6 @@ export async function pageIdentity():Promise<CommandActor|null>{
 const pageChecks:Record<string,()=>Promise<{GET:(r:NextRequest)=>Promise<Response>}>>={
  'email-verification':()=>import('../../app/api/welmity-admin-email/route'),
  'mobile-verification':()=>import('../../app/api/welmity-admin-mobile/route'),
- 'security/mfa':()=>import('../../app/api/welmity-admin-mfa-policy/route'),
- 'security/authenticator':()=>import('../../app/api/welmity-admin-mfa/route'),
- 'security/mfa/recovery-codes':()=>import('../../app/api/welmity-admin-mfa-recovery-codes/route'),
- 'security/devices':()=>import('../../app/api/welmity-admin-devices/route'),
- 'security/sessions':()=>import('../../app/api/welmity-admin-sessions/route'),
- 'security/role-policies':()=>import('../../app/api/welmity-admin-mfa-role-policy/route'),
- 'security/session-policies':()=>import('../../app/api/welmity-admin-session-policy/route'),
- 'security/alerts':()=>import('../../app/api/welmity-admin-security-alerts/route'),
- 'security/alert-policy':()=>import('../../app/api/welmity-admin-alert-policy/route'),
- 'security/auto-alerts':()=>import('../../app/api/welmity-admin-auto-alerts/route'),
 };
 export async function requireStaticPage(key:string){
  const user=await pageIdentity();

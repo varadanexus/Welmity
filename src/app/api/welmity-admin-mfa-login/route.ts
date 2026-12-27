@@ -19,7 +19,15 @@ export const runtime='nodejs';export const dynamic='force-dynamic';
 const out=(v:unknown,status=200)=>NextResponse.json(v,{status,headers:{'Cache-Control':'no-store, private','X-Content-Type-Options':'nosniff','X-Robots-Tag':'noindex, nofollow','Referrer-Policy':'no-referrer'}});
 export async function GET(r:NextRequest){
  if(adminMaintenanceEnabled())return adminMaintenanceResponse();
-try{if(!mfaLocal(process.env))return out({recoveryCodes:false,contacts:{}});const pending=r.cookies.get(pendingCookie)?.value;const options=validBrowserToken(pending)?await transaction(async c=>{await mfaLock(c);const policy=await pendingRolePolicy(c,sha(pending));return {recoveryCodes:recoveryCodesEnabled(process.env)&&methodAllowed(policy,'recovery'),contacts:contactMfaEnabled(process.env)?await contactOptions(c,pending):{}}}):{recoveryCodes:recoveryCodesEnabled(process.env),contacts:{}};return out(options);}catch{return out({error:'MFA options unavailable.'},503)}}
+try{if(productionTotp(process.env)){
+ const challenge=r.cookies.get(pendingCookie)?.value;
+ if(!validBrowserToken(challenge))return out({error:'Sign in again.'},401);
+ return out(await transaction(async c=>{
+  const hash=pendingHash(challenge);
+  const available=(await c.query(`select exists(select from welmity_admin.admin_mfa_pending p join welmity_admin.admin_mfa_recovery_codes x on x.factor_id=p.factor_id where p.token_hash=$1 and p.expires_at>clock_timestamp() and p.attempts<5 and x.used_at is null) available`,[hash])).rows[0].available;
+  return {contacts:{},recoveryCodes:available&&recoveryCodesEnabled(process.env)&&methodAllowed(await pendingRolePolicy(c,hash),'recovery')};
+ }));
+}if(!mfaLocal(process.env))return out({recoveryCodes:false,contacts:{}});const pending=r.cookies.get(pendingCookie)?.value;const options=validBrowserToken(pending)?await transaction(async c=>{await mfaLock(c);const policy=await pendingRolePolicy(c,sha(pending));return {recoveryCodes:recoveryCodesEnabled(process.env)&&methodAllowed(policy,'recovery'),contacts:contactMfaEnabled(process.env)?await contactOptions(c,pending):{}}}):{recoveryCodes:recoveryCodesEnabled(process.env),contacts:{}};return out(options);}catch{return out({error:'MFA options unavailable.'},503)}}
 export async function POST(r:NextRequest){
  if(adminMaintenanceEnabled())return adminMaintenanceResponse();
 try{
@@ -31,7 +39,7 @@ try{
  let b:Record<string,unknown>;try{const v=JSON.parse(raw);if(!v||typeof v!=='object'||Array.isArray(v))throw Error();b=v;}catch{return out({error:'Invalid request.'},400)}
  const pending=r.cookies.get(pendingCookie)?.value;
  if(b.action==='cancel'){if(validBrowserToken(pending))await transaction(async c=>{await mfaLock(c);await c.query('delete from welmity_admin.admin_mfa_pending where token_hash=$1',[pendingHash(pending)]);});return clearPending(out({ok:true}));}
- if(production&&(b.action!=='verify'||(b.kind!==undefined&&b.kind!=='totp')))return out({error:'Authenticator code required.'},403);
+ if(production&&(b.action!=='verify'||(b.kind!==undefined&&b.kind!=='totp'&&b.kind!=='recovery')))return out({error:'Authenticator code required.'},403);
  if(b.action==='send-contact'){
   if(!contactMfaEnabled(process.env)||!validBrowserToken(pending)||b.consent!==true||(b.channel!=='email'&&b.channel!=='whatsapp'))return out({error:'This verification method is unavailable.'},403);
   const channel=b.channel;const prepared=await transaction(async c=>{await mfaLock(c);return prepareContact(c,pending,channel)});

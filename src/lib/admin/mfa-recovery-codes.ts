@@ -1,6 +1,7 @@
+import {productionTotp} from './security-environment';
 import {createHash,randomBytes} from 'node:crypto';
 export const RECOVERY_CODE_COUNT=10;
-export function recoveryCodesEnabled(env:Record<string,string|undefined>){return env.NODE_ENV==='development'&&env.WELMITY_ADMIN_ORIGIN==='http://localhost:3000'&&env.WELMITY_ADMIN_MFA_ENFORCEMENT_ENABLED==='true'&&env.WELMITY_ADMIN_MFA_RECOVERY_CODES_ENABLED==='true';}
+export function recoveryCodesEnabled(env:Record<string,string|undefined>){return productionTotp(env)&&(env.WELMITY_ADMIN_MFA_RECOVERY_CODES_ENABLED??'true')==='true'||env.NODE_ENV==='development'&&env.WELMITY_ADMIN_ORIGIN==='http://localhost:3000'&&env.WELMITY_ADMIN_MFA_ENFORCEMENT_ENABLED==='true'&&env.WELMITY_ADMIN_MFA_RECOVERY_CODES_ENABLED==='true';}
 // 128 random bits per code; formatting is purely for legibility.
 export function normalizeRecoveryCode(input:unknown):string|null{
  if(typeof input!=='string'||input.length>64)return null;

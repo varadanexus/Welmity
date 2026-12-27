@@ -5,7 +5,7 @@ import {canRead, departmentHref, moduleHref, securityItems, type CommandActor, t
 // Navigation only. Never use these entries to authorize an API operation.
 export function administrationItems(a:CommandActor):NavItem[] {
   if(a.must_change_password)return [];
-  const security=securityItems.filter(i=>(!i.ownerOnly||a.is_owner)&&allowedPage(a,i.href.slice(7))).map(i=>({...i,group:'Security & Governance',icon:i.id==='security-overview'?'security':i.id==='security-activity'?'audit':i.id==='mfa'?'MFA & Authentication':i.label,detail:(i.ownerOnly?'Owner policy':'Personal security')+(i.probe?' · eligibility required':'')}));
+  const security=securityItems.filter(i=>(!i.securityCheck||a.securityPages?.includes(i.href.slice(7)))&&(!i.ownerOnly||a.is_owner)&&allowedPage(a,i.href.slice(7))).map(i=>({...i,group:'Security & Governance',icon:i.id==='security-overview'?'security':i.id==='security-activity'?'audit':i.id==='mfa'?'MFA & Authentication':i.label,detail:(i.ownerOnly?'Owner policy':'Personal security')+(i.probe?' · eligibility required':'')}));
   if(a.qa_account || !(canRead(a,'users') || canRead(a,'roles') || organizationPages.some(p=>canRead(a,p.id)))) return a.qa_account?[]:security;
   const base=departmentHref('administration');
   const items:NavItem[]=[];

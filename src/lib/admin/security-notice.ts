@@ -1,3 +1,4 @@
+import {productionTotp} from './security-environment';
 // Fixed labels, never accept arbitrary message content or recipients from a client.
 export const extraSecurityEvents={
  device_unrecognized_login:'Sign-in without current browser recognition',
@@ -16,13 +17,13 @@ export const extraSecurityKinds=Object.keys(extraSecurityEvents) as ExtraSecurit
 export function isExtraSecurityEvent(v:unknown):v is ExtraSecurityEvent{return typeof v==='string'&&Object.hasOwn(extraSecurityEvents,v);}
 export const alertPriorities:Record<ExtraSecurityEvent,'Critical'|'High'|'Normal'>={device_unrecognized_login:'High',mfa_activated:'High',mfa_deactivated:'Critical',mfa_challenge_exhausted:'High',device_registered:'Normal',device_removed:'High',session_revoked_other:'Normal',session_revoked_others:'Normal',mfa_role_policy_changed:'High',session_role_policy_changed:'High'};
 export const dailyManualAlertLimit=3;
-export function alertCentreEnabled(env:Record<string,string|undefined>){return env.NODE_ENV==='development'&&env.WELMITY_ADMIN_ORIGIN==='http://localhost:3000'&&env.WELMITY_ADMIN_MFA_ENFORCEMENT_ENABLED==='true'&&env.WELMITY_ADMIN_ALERT_CENTRE_ENABLED==='true';}
+export function alertCentreEnabled(env:Record<string,string|undefined>){return productionTotp(env)&&(env.WELMITY_ADMIN_ALERT_CENTRE_ENABLED??'true')==='true'||env.NODE_ENV==='development'&&env.WELMITY_ADMIN_ORIGIN==='http://localhost:3000'&&env.WELMITY_ADMIN_MFA_ENFORCEMENT_ENABLED==='true'&&env.WELMITY_ADMIN_ALERT_CENTRE_ENABLED==='true';}
 export function alertDeliveryRequested(env:Record<string,string|undefined>){return alertCentreEnabled(env)&&env.WELMITY_ADMIN_ALERT_CENTRE_EMAIL_ENABLED==='true';}
 export function validAlertId(v:unknown):v is string{return typeof v==='string'&&/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(v);}
 export type SecurityNoticeKind = 'password_changed' | 'password_recovered_email' | 'password_recovered_whatsapp' | 'mfa_recovery_codes_generated' | 'mfa_recovery_code_used' | ExtraSecurityEvent;
 export type SecurityNotice = {userId:string;email:string;eventId:string;kind:SecurityNoticeKind;at:string};
 export function noticeEnabled(env:Record<string,string|undefined>,email:string,verified:boolean,owner:boolean):boolean {
-  return env.NODE_ENV==='development' && env.WELMITY_ADMIN_ORIGIN==='http://localhost:3000' && env.WELMITY_ADMIN_SECURITY_NOTICES_ENABLED==='true' && env.WELMITY_EMAIL_ENABLED==='true' && verified && !owner && email===env.WELMITY_ADMIN_OTP_TEST_EMAIL && email.length<=254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) && !/@(?:example\.(?:com|net|org)|[^@]*\.(?:invalid|test|localhost)|localhost)$/i.test(email);
+  return (productionTotp(env)||env.NODE_ENV==='development'&&env.WELMITY_ADMIN_ORIGIN==='http://localhost:3000'&&!owner&&email===env.WELMITY_ADMIN_OTP_TEST_EMAIL) && env.WELMITY_ADMIN_SECURITY_NOTICES_ENABLED==='true' && env.WELMITY_EMAIL_ENABLED==='true' && verified && email.length<=254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) && !/@(?:example\.(?:com|net|org)|[^@]*\.(?:invalid|test|localhost)|localhost)$/i.test(email);
 }
 export function buildSecurityNotice(kind:SecurityNoticeKind,at:string,eventId:string,automatic=false) {
   const labels={...extraSecurityEvents,password_changed:'Password changed from account settings',password_recovered_email:'Password reset via email OTP',password_recovered_whatsapp:'Password reset via WhatsApp OTP',mfa_recovery_codes_generated:'Emergency recovery codes generated or replaced',mfa_recovery_code_used:'Emergency recovery code used to sign in'};

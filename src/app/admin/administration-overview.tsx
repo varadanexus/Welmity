@@ -43,7 +43,7 @@ export default function AdministrationOverview({actor}:{actor:CommandActor}){
   const [revision,refresh]=useState(0);
   const overview=useObservation('/api/welmity-admin?module=administration-overview',revision,snapshot);
   const spending=useObservation(actor.is_owner?'/api/welmity-whatsapp-live?view=budget':null,revision,budget);
-  const alerts=useObservation('/api/welmity-admin-security-alerts?view=count',revision,alertCount);
+  const alerts=useObservation(actor.securityPages?.includes('security/alerts')?'/api/welmity-admin-security-alerts?view=count':null,revision,alertCount);
   const data=overview.state==='Operational'?overview.data:null;
 
   const users=data?.users;

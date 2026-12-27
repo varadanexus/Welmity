@@ -1,3 +1,4 @@
+import {productionTotp} from './security-environment';
 // Simulation only. This module cannot send or claim an email.
 export const policyKinds=['device_unrecognized_login','mfa_activated','mfa_deactivated','mfa_challenge_exhausted','device_registered','device_removed','session_revoked_other','session_revoked_others','mfa_role_policy_changed','session_role_policy_changed'] as const;
 export type PolicyKind=typeof policyKinds[number];
@@ -5,7 +6,7 @@ export type AlertPolicy={enabled:boolean;kinds:PolicyKind[];cooldownMinutes:numb
 export type Candidate={id:string;action:PolicyKind;created_at:string;status:string|null};
 export type Attempt={action:PolicyKind;claimed_at:string};
 export const defaultPolicy:AlertPolicy={enabled:false,kinds:['mfa_deactivated','mfa_challenge_exhausted','device_unrecognized_login'],cooldownMinutes:60,dailyLimit:3,version:0};
-export function policySimulationEnabled(e:Record<string,string|undefined>){return e.NODE_ENV==='development'&&e.WELMITY_ADMIN_ORIGIN==='http://localhost:3000'&&e.WELMITY_ADMIN_MFA_ENFORCEMENT_ENABLED==='true'&&e.WELMITY_ADMIN_ALERT_CENTRE_ENABLED==='true'&&e.WELMITY_ADMIN_ALERT_POLICY_ENABLED==='true';}
+export function policySimulationEnabled(e:Record<string,string|undefined>){return productionTotp(e)&&(e.WELMITY_ADMIN_ALERT_CENTRE_ENABLED??'true')==='true'&&(e.WELMITY_ADMIN_ALERT_POLICY_ENABLED??'true')==='true'||e.NODE_ENV==='development'&&e.WELMITY_ADMIN_ORIGIN==='http://localhost:3000'&&e.WELMITY_ADMIN_MFA_ENFORCEMENT_ENABLED==='true'&&e.WELMITY_ADMIN_ALERT_CENTRE_ENABLED==='true'&&e.WELMITY_ADMIN_ALERT_POLICY_ENABLED==='true';}
 export function parseAlertPolicy(v:unknown):AlertPolicy|null{
  if(!v||typeof v!=='object'||Array.isArray(v))return null;
  const p=v as Record<string,unknown>;

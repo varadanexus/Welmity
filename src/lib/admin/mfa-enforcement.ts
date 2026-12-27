@@ -30,7 +30,7 @@ export function pendingHash(value:string){
 function loginEligible(row:{email:string;verified:boolean;is_owner:boolean},method:Method){
  if(!productionTotp(process.env))return mfaEligible(process.env,row.email,row.verified,row.is_owner);
  const key=process.env.WELMITY_ADMIN_MFA_ENCRYPTION_KEY??'';
- return method==='password' && row.verified===true && row.is_owner===false
+ return method==='password' && row.verified===true
    && /^[A-Za-z0-9_-]{43}$/.test(key) && Buffer.from(key,'base64url').toString('base64url')===key;
 }
 // Called only after successful primary authentication, inside its locked transaction.
@@ -45,7 +45,7 @@ export function clearPending(response:NextResponse){response.cookies.set(pending
 // Only this path issues an MFA-protected session. No session exists during step one.
 export async function finishMfa(c:PoolClient,pending:string,code:string,kind:'totp'|'recovery'|'email'|'whatsapp'='totp',userAgent='',recognizedDeviceToken?:string):Promise<{session:string;notice:SecurityNotice|null}|null>{
  const production=productionTotp(process.env);
- if(production?kind!=='totp':!mfaLocal(process.env))return null;
+ if(production?kind!=='totp'&&kind!=='recovery':!mfaLocal(process.env))return null;
  const row=(await c.query<Factor&{user_id:string;email:string;verified:boolean;is_owner:boolean;active:boolean;must_change_password:boolean;attempts:number;method:Method}>(`select p.user_id,p.attempts,p.method,a.factor_id,a.encrypted_secret,a.last_step,u.email,u.email_verified_at is not null as verified,r.is_owner,u.active,u.must_change_password,(extract(epoch from clock_timestamp())*1000)::bigint::text as now_ms from ${S}admin_mfa_pending p join ${S}admin_mfa_active a on a.user_id=p.user_id and a.factor_id=p.factor_id join ${S}users u on u.id=p.user_id join ${S}roles r on r.id=u.role_id where p.token_hash=$1 and p.expires_at>clock_timestamp() and p.attempts<5 and p.account_revision=u.xmin::text||':'||r.xmin::text for update of p,a,u,r`,[pendingHash(pending)])).rows[0];
  if(!row||!row.active||(row.must_change_password&&row.method!=='password')||!loginEligible(row,row.method))return null;
  if(!await roleMethodAllowed(c,row.user_id,kind))return null;

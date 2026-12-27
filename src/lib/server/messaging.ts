@@ -1,3 +1,4 @@
+import {productionTotp} from '../admin/security-environment';
 import { Buffer } from 'node:buffer';
 import {buildSecurityNotice,type SecurityNoticeKind} from '../admin/security-notice';
 
@@ -77,7 +78,7 @@ export async function sendEmailOtp(to:string, code:string): Promise<void> {
 }
 export async function sendSecurityNotice(to:string,kind:SecurityNoticeKind,at:string,eventId:string,automatic=false):Promise<void>{
   if(automatic&&(process.env.WELMITY_ADMIN_AUTO_ALERTS_ENABLED!=='true'||process.env.WELMITY_ADMIN_AUTO_ALERTS_EMAIL_ENABLED!=='true'))throw Error('Automatic security notices disabled');
-  if(process.env.NODE_ENV!=='development'||process.env.WELMITY_ADMIN_ORIGIN!=='http://localhost:3000'||process.env.WELMITY_ADMIN_SECURITY_NOTICES_ENABLED!=='true'||to!==process.env.WELMITY_ADMIN_OTP_TEST_EMAIL)throw Error('Security notice delivery disabled');
+  if(process.env.WELMITY_ADMIN_SECURITY_NOTICES_ENABLED!=='true'||(!productionTotp(process.env)&&(process.env.NODE_ENV!=='development'||process.env.WELMITY_ADMIN_ORIGIN!=='http://localhost:3000'||to!==process.env.WELMITY_ADMIN_OTP_TEST_EMAIL)))throw Error('Security notice delivery disabled');
   return sendTransactionalEmail(to,buildSecurityNotice(kind,at,eventId,automatic));
 }
 async function sendTransactionalEmail(to:string,message:{subject:string;textbody:string;htmlbody:string}):Promise<void> {

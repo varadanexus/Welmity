@@ -4,7 +4,6 @@ import Link from 'next/link';
 // WELMITY safe background synchronization
 import useSafeRefresh from '../../../use-safe-refresh';
 import {useEffect,useState,type FormEvent} from 'react';
-import '../../security.css';
 import '../../authenticator/authenticator.css';
 import './recovery-codes.css';
 const path='/api/welmity-admin-mfa-recovery-codes';

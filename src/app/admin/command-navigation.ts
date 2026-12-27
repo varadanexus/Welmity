@@ -9,7 +9,7 @@ import {emailPages,emailPage,canAccessEmailPage} from '../../lib/admin/email-wor
 import {directoryPages,directoryPage,canAccessDirectory,canBrowseBusinessLabels} from '../../lib/admin/contact-directory';
 import {communicationWorkspaces,isCommunicationWorkspace} from '../../lib/admin/communications-foundation';
 import {whatsappPages,whatsappPage,canAccessWhatsAppPage} from '../../lib/admin/whatsapp-pages';
-export type CommandActor={id?:string;email?:string;display_name:string;role_name:string;is_owner:boolean;permissions:string[];must_change_password:boolean;document_read?:boolean;whatsapp_staff_read?:boolean;qa_account?:boolean};
+export type CommandActor={securityPages?:string[];managedSession?:boolean;id?:string;email?:string;display_name:string;role_name:string;is_owner:boolean;permissions:string[];must_change_password:boolean;document_read?:boolean;whatsapp_staff_read?:boolean;qa_account?:boolean};
 export type Department={id:string;title:string;category:string;icon:string;description:string;pages:readonly string[]};
 export const departments:readonly Department[]=[
  {id:'hospitals',title:'Hospital Management',category:'Healthcare network',icon:'HM',description:'Partner hospitals, accreditation and commercial arrangements.',pages:['hospitals','hospital-credentials','hospital-commercial']},
@@ -29,7 +29,7 @@ export const departments:readonly Department[]=[
  {id:'document-management',title:'Document Management',category:'Administration & governance',icon:'documents',description:'Google Shared Drive connectivity, departmental mapping and storage readiness.',pages:documentPages.map(p=>p.id)},
  {id:'governance',title:'System Governance',category:'Administration & governance',icon:'SG',description:'Audit history and administrative settings register.',pages:['audit','settings']},
 ];
-export type NavItem={id:string;label:string;href:string;icon:string;group:string;probe?:string;ownerOnly?:boolean;detail?:string;planned?:boolean};
+export type NavItem={id:string;label:string;href:string;icon:string;group:string;probe?:string;securityCheck?:boolean;ownerOnly?:boolean;detail?:string;planned?:boolean};
 const canOpenDelegatedDocuments=(actor:CommandActor)=>actor.document_read===true&&!actor.is_owner&&!actor.must_change_password&&!actor.qa_account&&allowedPage(actor,'document-management/documents-registry');
 export const canOpenAssignedWhatsApp=(actor:CommandActor)=>actor.whatsapp_staff_read===true&&assignedInboxAccess(actor);
 export const leadPageAccess:Record<string,string|undefined>={'leads-overview':'view_assigned','leads-all':'view_all','leads-patients':'view_all','leads-hospitals':'view_all','leads-referrals':'view_all','leads-concierge':'view_all','leads-others':'view_all','leads-new':'view_all','leads-mine':'view_assigned','leads-followups':'view_assigned','leads-pipeline':'view_assigned','leads-closed':'view_assigned','leads-assignments':'assign','leads-reports':'reports','leads-retention':'settings','leads-activity':'audit','leads-settings':'settings'};
@@ -72,16 +72,16 @@ export const workspaceItems=departmentItems;
 export const securityItems:readonly NavItem[]=[
  {id:'security-overview',label:'Security Overview',href:'/admin/security',icon:'security',group:'Overview'},
  {id:'security-activity',label:'Security Activity',href:'/admin/security/activity',icon:'audit',group:'Overview'},
- {id:'mfa',label:'MFA settings',href:'/admin/security/mfa',icon:'◇',group:'Authentication',probe:'/api/welmity-admin-mfa-policy'},
- {id:'authenticator',label:'Authenticator setup',href:'/admin/security/authenticator',icon:'▦',group:'Authentication',probe:'/api/welmity-admin-mfa'},
- {id:'recovery-codes',label:'Recovery codes',href:'/admin/security/mfa/recovery-codes',icon:'▤',group:'Authentication',probe:'/api/welmity-admin-mfa-recovery-codes'},
- {id:'sessions',label:'Active sessions',href:'/admin/security/sessions',icon:'◷',group:'Session management',probe:'/api/welmity-admin-sessions'},
- {id:'devices',label:'Recognized devices',href:'/admin/security/devices',icon:'▣',group:'Session management',probe:'/api/welmity-admin-devices'},
- {id:'role-policies',label:'Role-based MFA policies',href:'/admin/security/role-policies',icon:'⊞',group:'Owner policies',probe:'/api/welmity-admin-mfa-role-policy',ownerOnly:true},
- {id:'session-policies',label:'Session duration policies',href:'/admin/security/session-policies',icon:'◷',group:'Owner policies',probe:'/api/welmity-admin-session-policy',ownerOnly:true},
- {id:'alerts',label:'Security notifications',href:'/admin/security/alerts',icon:'✉',group:'Notifications',probe:'/api/welmity-admin-security-alerts'},
- {id:'alert-policy',label:'Notification policy simulator',href:'/admin/security/alert-policy',icon:'▤',group:'Notifications',probe:'/api/welmity-admin-alert-policy'},
- {id:'auto-alerts',label:'Automatic security alerts',href:'/admin/security/auto-alerts',icon:'↗',group:'Notifications',probe:'/api/welmity-admin-auto-alerts'},
+ {id:'mfa',label:'MFA settings',href:'/admin/security/mfa',icon:'◇',group:'Authentication',securityCheck:true},
+ {id:'authenticator',label:'Authenticator setup',href:'/admin/security/authenticator',icon:'▦',group:'Authentication',securityCheck:true},
+ {id:'recovery-codes',label:'Recovery codes',href:'/admin/security/mfa/recovery-codes',icon:'▤',group:'Authentication',securityCheck:true},
+ {id:'sessions',label:'Active sessions',href:'/admin/security/sessions',icon:'◷',group:'Session management',securityCheck:true},
+ {id:'devices',label:'Recognized devices',href:'/admin/security/devices',icon:'▣',group:'Session management',securityCheck:true},
+ {id:'role-policies',label:'Role-based MFA policies',href:'/admin/security/role-policies',icon:'⊞',group:'Owner policies',securityCheck:true,ownerOnly:true},
+ {id:'session-policies',label:'Session duration policies',href:'/admin/security/session-policies',icon:'◷',group:'Owner policies',securityCheck:true,ownerOnly:true},
+ {id:'alerts',label:'Security notifications',href:'/admin/security/alerts',icon:'✉',group:'Notifications',securityCheck:true},
+ {id:'alert-policy',label:'Notification policy simulator',href:'/admin/security/alert-policy',icon:'▤',group:'Notifications',securityCheck:true},
+ {id:'auto-alerts',label:'Automatic security alerts',href:'/admin/security/auto-alerts',icon:'↗',group:'Notifications',securityCheck:true},
 ];
 export const accountItems:readonly NavItem[]=[
  {id:'account',label:'Account information',href:'/admin/account',icon:'◈',group:'My account'},

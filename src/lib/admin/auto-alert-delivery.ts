@@ -1,3 +1,4 @@
+import {productionTotp} from './security-environment';
 import type {PoolClient} from 'pg';
 import {authTransaction as transaction} from './db';
 import {startAlertCapture,stopAlertCapture} from './auto-alert-audit';
@@ -17,8 +18,8 @@ export async function readAutoRules(c:PoolClient,user:string):Promise<AlertPolic
  if(!p)return defaultPolicy;const valid=parseAlertPolicy(p);if(!valid)throw Error('Invalid stored alert rules');return valid;
 }
 async function eligible(c:PoolClient,user:string){
- const u=(await c.query<{email:string;verified:boolean;is_owner:boolean}>(`select u.email,u.email_verified_at is not null as verified,r.is_owner from ${S}users u join ${S}roles r on r.id=u.role_id where u.id=$1 and u.active and not u.must_change_password`,[user])).rows[0];
- return u&&u.verified&&!u.is_owner&&!!process.env.WELMITY_ADMIN_OTP_TEST_EMAIL&&u.email===process.env.WELMITY_ADMIN_OTP_TEST_EMAIL?u:null;
+ const u=(await c.query<{email:string;verified:boolean;is_owner:boolean}>(`select u.email,u.email_verified_at is not null as verified,r.is_owner from ${S}users u join ${S}roles r on r.id=u.role_id where u.id=$1 and u.active and not u.qa_account and not u.must_change_password`,[user])).rows[0];
+ return u&&u.verified&&productionTotp(process.env)?u:u&&u.verified&&!u.is_owner&&!!process.env.WELMITY_ADMIN_OTP_TEST_EMAIL&&u.email===process.env.WELMITY_ADMIN_OTP_TEST_EMAIL?u:null;
 }
 async function handleEvent(id:string){
  if(!autoAlertsEnabled(process.env))return;
