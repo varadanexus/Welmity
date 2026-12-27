@@ -19,32 +19,100 @@ function mailId(value:unknown){
  const s=typeof value==='string'?value.trim().toLowerCase():'';
  return s.length<=254&&/^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9.-]+\.[a-z0-9-]+$/.test(s)?s:'';
 }
+export const mailScopes=['ZohoMail.accounts.READ','ZohoMail.folders.READ','ZohoMail.messages.READ','ZohoMail.messages.CREATE','ZohoMail.messages.UPDATE'];
+export class ZohoFailure extends Error{}
+const yes=(v:unknown)=>v===true||v==='true';
+const no=(v:unknown)=>v===false||v==='false';
+function accountNumber(v:unknown){
+ const id=typeof v==='string'?v:typeof v==='number'&&Number.isSafeInteger(v)?String(v):'';
+ return /^[1-9]\d{0,31}$/.test(id)?id:'';
+}
+function accountRows(data:unknown){
+ if(!object(data)||!object(data.status)||!['200',200].includes(data.status.code as string|number))return [];
+ const rows:unknown[]=Array.isArray(data.data)?data.data:[data.data];
+ return rows.filter(object);
+}
+function activeAccount(a:Record<string,unknown>){
+ return a.type==='ZOHO_ACCOUNT'&&[a.enabled,a.status].every(v=>v===undefined||yes(v))&&
+  (a.mailboxStatus===undefined?yes(a.enabled)&&yes(a.status):String(a.mailboxStatus).toLowerCase()==='enabled');
+}
+function confirmed(a:Record<string,unknown>){
+ const primary=new Set<string>(),aliases=new Set<string>();
+ const entries=Array.isArray(a.emailAddress)?a.emailAddress:[a.emailAddress];
+ for(const e of entries){
+  if(!object(e)||!yes(e.isConfirmed))continue;
+  const id=mailId(e.mailId);if(!id)continue;
+  const main=id===mailId(a.primaryEmailAddress)||!a.primaryEmailAddress&&id===mailId(a.mailboxAddress);
+  if(yes(e.isPrimary)&&yes(e.isAlias))return null;
+  if(yes(e.isPrimary)||main&&e.isPrimary===undefined&&(no(e.isAlias)||e.isAlias===undefined))primary.add(id);
+  else if(yes(e.isAlias)&&corporate(id))aliases.add(id);
+ }
+ if(primary.size>1||[...primary].some(id=>aliases.has(id)))return null;
+ return {primary,aliases};
+}
 export function verifyAccount(data:unknown,address:string,onMismatch?:(actual:string)=>void){
- if(!object(data)||!object(data.status)||data.status.code!==200||!Array.isArray(data.data))return null;
  const expected=mailId(address),primaries=new Set<string>(),matches=[];
  if(!expected)return null;
- for(const a of data.data){
-  if(!object(a)||a.type!=='ZOHO_ACCOUNT'||a.enabled!==true||a.status!==true||a.mailboxStatus!=='enabled'||typeof a.accountId!=='string'||!/^\d{1,32}$/.test(a.accountId)||!Array.isArray(a.emailAddress))continue;
-  const primary=new Set<string>(),aliases=new Set<string>();
-  for(const e of a.emailAddress){
-   if(!object(e)||e.isConfirmed!==true)continue;
-   const id=mailId(e.mailId);if(!id)continue;
-   // A top-level primary address can clarify a confirmed entry, never replace it.
-   if(e.isPrimary===true&&e.isAlias===true)return null;
-   if(e.isPrimary===true||e.isPrimary===undefined&&e.isAlias===false&&id===mailId(a.primaryEmailAddress))primary.add(id);
-   else if(e.isAlias===true&&corporate(id))aliases.add(id);
-  }
-  if(primary.size>1)return null;
-  for(const id of primary){if(aliases.has(id))return null;primaries.add(id);}
-  if(primary.has(expected)||aliases.has(expected))matches.push({accountId:a.accountId,alias:!primary.has(expected),aliases:[...aliases]});
+ for(const a of accountRows(data)){
+  const accountId=accountNumber(a.accountId);if(!activeAccount(a)||!accountId)continue;
+  const ids=confirmed(a);if(!ids)return null;
+  for(const id of ids.primary)primaries.add(id);
+  if(ids.primary.has(expected)||ids.aliases.has(expected))matches.push({accountId,alias:!ids.primary.has(expected),aliases:[...ids.aliases]});
  }
  if(!matches.length&&primaries.size===1)onMismatch?.([...primaries][0]);
  return matches.length===1?matches[0]:null;
 }
+// Never pass through provider response text, authorization headers or request URLs.
+async function provider(stage:string,response:Promise<Response>,scope?:string){
+ const r=await response.catch((e:unknown)=>{throw new ZohoFailure(stage+(e instanceof Error&&['AbortError','TimeoutError'].includes(e.name)?': request timed out.':': could not reach Zoho securely.'));});
+ const value=await jsonResponse(r,true).catch(()=>null);
+ const v=object(value)?value:{};
+ const status=object(v.status)?v.status:{};
+ const code=Number(status.code),failed=!r.ok||!!v.error||scope!==undefined&&code!==200;
+ if(!failed&&object(value))return value;
+ const reason=[v.error,v.error_description,status.description,object(v.data)?v.data.errorCode:null].filter(x=>typeof x==='string').join(' ').toLowerCase();
+ const label=stage+' (HTTP '+r.status+(Number.isInteger(code)&&code>=100&&code<=599&&code!==r.status?', Zoho '+code:'')+'): ';
+ const message=/scope/.test(reason)?'permission denied. Reauthorize '+(scope??'the requested Mail scopes')+'.':
+ /invalid_client|invalid_secret/.test(reason)?'check the Zoho India server client ID and secret.':
+ /redirect/.test(reason)?'the registered callback URI does not match.':
+ /invalid_code|invalid_grant|code_verifier/.test(reason)?'the grant expired or was rejected. Reconnect with fresh consent.':
+ /too many|throttl/.test(reason)||code===429?'Zoho rate limit reached. Wait before retrying.':
+ r.status===401||code===401||/invalid.*token/.test(reason)?'Zoho rejected the token. Check the data centre and '+(scope??'authorization')+'.':
+ r.status===403||code===403?'access denied. Check the Zoho organization API policy and '+(scope??'client permissions')+'.':
+ !object(value)?'empty, oversized or invalid JSON response.':scope&&!status.code?'missing Mail response status.':'Zoho rejected the request.';
+ throw new ZohoFailure(label+message);
+}
+async function discover(host:string,token:string,request:typeof fetch,address:string){
+ const get=(suffix:string)=>provider(suffix?'Mail account details':'Mail account discovery',request(host+'/api/accounts'+suffix,{headers:{Accept:'application/json',Authorization:'Zoho-oauthtoken '+token},redirect:'error',cache:'no-store',signal:AbortSignal.timeout(5000)}),mailScopes[0]);
+ const list=await get(''),rows=accountRows(list);
+ if(!rows.length)throw new ZohoFailure(Array.isArray(list.data)?'Zoho returned no Mail accounts. Check mailbox provisioning in Zoho India.':'Mail account discovery: missing account data.');
+ if(verifyAccount(list,address))return list;
+ const candidates=rows.filter(a=>(a.type===undefined||a.type==='ZOHO_ACCOUNT')&&accountNumber(a.accountId)&&!no(a.enabled)&&!no(a.status)&&(a.mailboxStatus===undefined||String(a.mailboxStatus).toLowerCase()==='enabled'));
+ if(!candidates.length)throw new ZohoFailure(rows.some(a=>a.type==='ZOHO_ACCOUNT')?'Zoho returned a disabled mailbox or an invalid account ID.':'No native Zoho Mail account was returned. External IMAP accounts cannot verify ownership.');
+ // Only follow a single account ID supplied by this user's Mail API, never a URI or user input.
+ if(candidates.length===1){
+  const a=candidates[0],id=accountNumber(a.accountId);
+  const entries=Array.isArray(a.emailAddress)?a.emailAddress:[a.emailAddress];
+  if(entries.some(e=>object(e)&&mailId(e.mailId)===address&&no(e.isConfirmed)))throw new ZohoFailure('Zoho marks the requested address as unconfirmed. Verify it in Zoho Mail first.');
+  if(!confirmed(a))throw new ZohoFailure('Zoho returned conflicting primary and alias indicators.');
+  const details=accountRows(await get('/'+id));
+  if(details.length!==1||accountNumber(details[0].accountId)!==id)throw new ZohoFailure('Mail account details did not match the authenticated account ID.');
+  const detail={...a,...details[0]};
+  if(!activeAccount(detail))throw new ZohoFailure('Zoho did not return an enabled native mailbox in account details.');
+  const ids=confirmed(detail);
+  if(!ids)throw new ZohoFailure('Mail account details contain conflicting primary or alias flags.');
+  if(!ids.primary.size&&!ids.aliases.size)throw new ZohoFailure('Mail account details contain no confirmed primary address or alias. Check address verification in Zoho Mail.');
+  return {status:list.status,data:[detail]};
+ }
+ return list;
+}
 type Cached={token:string;until:number};const cache=new Map<string,Cached>();const pending=new Map<string,Promise<string>>();
-async function jsonResponse(r:Response):Promise<unknown>{if(!r.ok||!r.body)throw Error('provider');const reader=r.body.getReader();let size=0;const chunks:Uint8Array[]=[];try{for(;;){const next=await reader.read();if(next.done)break;size+=next.value.byteLength;if(size>1048576)throw Error('response');chunks.push(next.value);}return JSON.parse(Buffer.concat(chunks).toString('utf8'));}finally{await reader.cancel().catch(()=>{});}}
+async function jsonResponse(r:Response,includeFailure=false):Promise<unknown>{if((!includeFailure&&!r.ok)||!r.body)throw Error('provider');const reader=r.body.getReader();let size=0;const chunks:Uint8Array[]=[];try{for(;;){const next=await reader.read();if(next.done)break;size+=next.value.byteLength;if(size>1048576)throw Error('response');chunks.push(next.value);}return JSON.parse(Buffer.concat(chunks).toString('utf8'),(key:string,value:unknown,context?:{source?:string})=>{
+ if(key==='accountId'&&typeof value==='number'&&context?.source&&/^\d{1,32}$/.test(context.source))return context.source;
+ return value;
+});}finally{await reader.cancel().catch(()=>{});}}
 async function accessToken(c:Credential,request:typeof fetch){const key=createHash('sha256').update(JSON.stringify(c)).digest('hex');const cached=cache.get(key);if(cached&&cached.until>Date.now())return cached.token;const existing=pending.get(key);if(existing)return existing;
- const task=(async()=>{const r=await request(hosts[c.region][0]+'/oauth/v2/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({client_id:c.clientId,client_secret:c.clientSecret,refresh_token:c.refreshToken,grant_type:'refresh_token'}),signal:AbortSignal.timeout(5000),cache:'no-store',redirect:'error'});const v=await jsonResponse(r);if(!object(v)||!secret(v.access_token)||typeof v.expires_in!=='number'||v.expires_in<60)throw Error('oauth');if(cache.size>=30)cache.clear();cache.set(key,{token:v.access_token,until:Date.now()+Math.min(2700,v.expires_in-30)*1000});return v.access_token;})();pending.set(key,task);try{return await task;}finally{pending.delete(key);}}
+ const task=(async()=>{const r=await request(hosts[c.region][0]+'/oauth/v2/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({client_id:c.clientId,client_secret:c.clientSecret,refresh_token:c.refreshToken,grant_type:'refresh_token'}),signal:AbortSignal.timeout(5000),cache:'no-store',redirect:'error'});const v=await provider('OAuth refresh',Promise.resolve(r));if(!object(v)||!secret(v.access_token)||typeof v.expires_in!=='number'||v.expires_in<60)throw Error('oauth');if(cache.size>=30)cache.clear();cache.set(key,{token:v.access_token,until:Date.now()+Math.min(2700,v.expires_in-30)*1000});return v.access_token;})();pending.set(key,task);try{return await task;}finally{pending.delete(key);}}
 export async function probeZoho(address:string,c:Credential,request:typeof fetch=fetch):Promise<'verified_primary'|'verified_alias'|'identity_mismatch'|'provider_unavailable'>{try{const token=await accessToken(c,request);const r=await request(hosts[c.region][1]+'/api/accounts',{method:'GET',headers:{Accept:'application/json',Authorization:'Zoho-oauthtoken '+token},signal:AbortSignal.timeout(5000),cache:'no-store',redirect:'error'});const v=await jsonResponse(r);const matched=verifyAccount(v,address);return matched?(matched.alias?'verified_alias':'verified_primary'):'identity_mismatch';}catch{return 'provider_unavailable';}}
 // Separate opt-in read grant; preserve the original account verification credentials.
 export const zohoReadConfig=()=>parseZohoConfig(process.env.WELMITY_ZOHO_READ_CONNECTIONS_JSON);
@@ -77,34 +145,43 @@ export const zohoRedirect='https://www.welmity.com/api/zoho/callback';
 export async function linkZoho(id:string,code:string,verifier:string,request:typeof fetch){
  const client=zohoServerClient();if(!client||!secret(code))throw Error('Grant unavailable');
  const c={...client,refreshToken:''};
- const v=await jsonResponse(await request(hosts.in[0]+'/oauth/v2/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({client_id:c.clientId,client_secret:c.clientSecret,code,code_verifier:verifier,redirect_uri:zohoRedirect,grant_type:'authorization_code'}),signal:AbortSignal.timeout(6000),redirect:'error',cache:'no-store'}));
- if(!object(v)||!secret(v.refresh_token)||!secret(v.access_token))throw Error('Grant unavailable');
+ const v=await provider('OAuth exchange',request(hosts.in[0]+'/oauth/v2/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({client_id:c.clientId,client_secret:c.clientSecret,code,code_verifier:verifier,redirect_uri:zohoRedirect,grant_type:'authorization_code'}),signal:AbortSignal.timeout(6000),redirect:'error',cache:'no-store'}));
+ if(!secret(v.access_token))throw new ZohoFailure('OAuth exchange: Zoho returned no usable access token.');
+ if(!secret(v.refresh_token))throw new ZohoFailure('OAuth exchange: missing offline refresh token. Retry consent with offline access.');
+ if(v.scope!==undefined){
+  const granted=new Set((Array.isArray(v.scope)?v.scope.join(' '):String(v.scope)).split(/[\s,]+/));
+  const missing=mailScopes.filter(k=>!granted.has(k)&&!granted.has(k.replace(/\.[A-Z]+$/,'.ALL')));
+  if(missing.length)throw new ZohoFailure('OAuth exchange: missing permissions: '+missing.join(', ')+'. Reauthorize the Mail scopes.');
+ }
  const iv=randomBytes(12),cipher=createCipheriv('aes-256-gcm',keyFor(c,id),iv);
  const bytes=Buffer.concat([cipher.update(v.refresh_token),cipher.final()]);
- return Buffer.concat([iv,cipher.getAuthTag(),bytes]).toString('base64');
+ return {sealed:Buffer.concat([iv,cipher.getAuthTag(),bytes]).toString('base64'),access:v.access_token};
 }
-export async function inspectZoho(address:string,credentials:MailCredentials,request:typeof fetch,onMismatch?:(actual:string)=>void){
+export async function inspectZoho(address:string,credentials:MailCredentials,request:typeof fetch,onMismatch?:(actual:string)=>void,access?:string){
+ let failure:ZohoFailure|undefined;
  const identities=new Map<string,Promise<ReturnType<typeof verifyAccount>>>();
  const check=async(c?:Credential)=>{
   if(!c)return null;
   const key=JSON.stringify(c);
   if(!identities.has(key))identities.set(key,(async()=>{
-   const token=await accessToken(c,request);
-   return verifyAccount(await jsonResponse(await request(hosts[c.region][1]+'/api/accounts',{headers:{Authorization:'Zoho-oauthtoken '+token},redirect:'error',cache:'no-store',signal:AbortSignal.timeout(5000)})),address,onMismatch);
-  })().catch(()=>null));
+   const token=access??await accessToken(c,request);
+   return verifyAccount(await discover(hosts[c.region][1],token,request,address),address,onMismatch);
+  })().catch((e:unknown)=>{failure=e instanceof ZohoFailure?e:new ZohoFailure('Zoho token refresh or account lookup failed. Retry authorization.');return null;}));
   return identities.get(key)!;
  };
  const account=await check(credentials.account),reader=zohoReadEnabled()?await check(credentials.read):null,sender=zohoSendEnabled()?await check(credentials.send):null;
  const identity=account??reader??sender;
+ if(!identity&&failure)throw failure;
  const same=(i:typeof identity)=>!!identity&&!!i&&i.accountId===identity.accountId&&i.alias===identity.alias;
  let read=!zohoReadEnabled()?'disabled':!credentials.read?'not configured':'unavailable';
  if(same(reader)&&reader&&!reader.alias&&credentials.read)try{
-  const c=credentials.read,token=await accessToken(c,request),base=hosts[c.region][1]+'/api/accounts/'+reader.accountId;
-  const get=async(path:string)=>payload(await jsonResponse(await request(base+path,{headers:{Authorization:'Zoho-oauthtoken '+token},signal:AbortSignal.timeout(5000),cache:'no-store',redirect:'error'})));
-  const folders=await get('/folders');
+  const c=credentials.read,token=access??await accessToken(c,request),base=hosts[c.region][1]+'/api/accounts/'+reader.accountId;
+  const get=async(path:string,stage:string,scope:string)=>(await provider(stage,request(base+path,{headers:{Authorization:'Zoho-oauthtoken '+token},signal:AbortSignal.timeout(5000),cache:'no-store',redirect:'error'}),scope)).data;
+  const folders=await get('/folders','Mail folder lookup',mailScopes[1]);
   const inbox=Array.isArray(folders)&&folders.find(x=>x?.folderType==='Inbox'&&x.path==='/Inbox'&&providerId(x.folderId));
-  if(inbox&&Array.isArray(await get('/messages/view?limit=1&folderId='+inbox.folderId)))read='verified';
- }catch{/* The identity grant alone does not establish read access. */}
+  if(!inbox)read='Zoho did not return an accessible Inbox folder.';
+  else read=Array.isArray(await get('/messages/view?limit=1&folderId='+inbox.folderId,'Inbox read check',mailScopes[2]))?'verified':'Zoho returned an invalid Inbox message list.';
+ }catch(e){read=e instanceof ZohoFailure?e.message:'Inbox read check failed during token refresh.';}
  return {identity:identity?identity.alias?'alias':'primary':'unverified',aliases:identity?.aliases??[],read:identity?.alias?'primary inbox only':read,send:!zohoSendEnabled()?'disabled':!credentials.send?'not configured':same(sender)?'connected':'unavailable'};
 }
 
@@ -145,7 +222,7 @@ function checkDetails(data:unknown,id:string,folderId:string,c:Credential,addres
 export async function mailboxOperation(address:string,c:Credential,request:typeof fetch,folder:'inbox'|'sent',op:string,message:string,start:number){
  const token=await accessToken(c,request),host=hosts[c.region][1],headers={Authorization:'Zoho-oauthtoken '+token,'Content-Type':'application/json'};
  const get=async(path:string)=>jsonResponse(await request(host+path,{headers,signal:AbortSignal.timeout(5500),cache:'no-store',redirect:'error'}));
- const identity=scopedIdentity(await get('/api/accounts'),address,c);if(!identity||identity.alias&&!c.delegation)throw Error('Primary required');
+ const identity=scopedIdentity(await discover(hosts[c.region][1],token,request,address),address,c);if(!identity||identity.alias&&!c.delegation)throw Error('Primary required');
  const base='/api/accounts/'+identity.accountId,folders=payload(await get(base+'/folders'));
  function resolve(name:string){
   if(!Array.isArray(folders))throw Error('Folders');
@@ -217,7 +294,7 @@ async function stageOutgoingFile(host:string,accountId:string,headers:Record<str
 export async function sendZohoMail(address:string,c:Credential,d:ZohoSendInput,request:typeof fetch=fetch,files:OutgoingZohoFile[]=[],primaryOnly=false):Promise<'accepted'|'not_submitted'|'unknown'>{
  let submitted=false;
  try{const token=await accessToken(c,request),host=hosts[c.region][1];const headers={Accept:'application/json',Authorization:'Zoho-oauthtoken '+token};
- const identity=scopedIdentity(await jsonResponse(await request(host+'/api/accounts',{method:'GET',headers,signal:AbortSignal.timeout(5000),redirect:'error',cache:'no-store'})),address,c);
+ const identity=scopedIdentity(await discover(host,token,request,address),address,c);
  if(!identity||primaryOnly&&identity.alias)return 'not_submitted';
  const attachments:Awaited<ReturnType<typeof stageOutgoingFile>>[]=[];
  if(files.length){if(!zohoOutgoingAttachmentsEnabled()||d.replyId||files.length>3||files.reduce((n,f)=>n+f.bytes.length,0)>6*1024*1024||new Set(files.map(f=>f.name.toLowerCase())).size!==files.length)return 'not_submitted';for(const file of files)attachments.push(await stageOutgoingFile(host,identity.accountId,headers,file,request));}
@@ -309,7 +386,7 @@ export async function readZohoAttachment(address:string,c:Credential,q:Attachmen
  const headers={Authorization:'Zoho-oauthtoken '+token};
  const get=async(path:string)=>jsonResponse(await request(host+path,{method:'GET',headers:{...headers,Accept:'application/json'},signal:AbortSignal.timeout(5000),cache:'no-store',redirect:'error'}));
  // Account and folder are resolved server-side, never accepted from the browser.
- const identity=scopedIdentity(await get('/api/accounts'),address,c);if(!identity||identity.alias&&!c.delegation)throw Error('Mailbox identity mismatch.');
+ const identity=scopedIdentity(await discover(hosts[c.region][1],token,request,address),address,c);if(!identity||identity.alias&&!c.delegation)throw Error('Mailbox identity mismatch.');
  const base='/api/accounts/'+identity.accountId,folders=payload(await get(base+'/folders'));
  if(!Array.isArray(folders))throw Error('Folder unavailable.');const folderName=q.folder==='inbox'?'Inbox':'Sent';
  const matched=folders.filter((f):f is Record<string,unknown>=>object(f)&&f.folderType===folderName&&f.path==='/'+folderName&&providerId(f.folderId));if(matched.length!==1)throw Error('Folder unavailable.');
@@ -334,7 +411,7 @@ export async function readZohoMailbox(address:string,c:Credential,q:ZohoReadRequ
  const get=async(path:string)=>jsonResponse(await request(hosts[c.region][1]+path,{method:'GET',headers:{Accept:'application/json',Authorization:'Zoho-oauthtoken '+token},signal:AbortSignal.timeout(5000),cache:'no-store',redirect:'error'}));
  const cached=cacheMetadata?folderCache.get(metadataKey):undefined;
  let metadata=cached&&cached.until>Date.now()?cached:undefined;
- if(!metadata){const identity=scopedIdentity(await get('/api/accounts'),address,c);
+ if(!metadata){const identity=scopedIdentity(await discover(hosts[c.region][1],token,request,address),address,c);
   if(!identity||identity.alias&&!c.delegation)return {ok:false as const,reason:'primary_required' as const};
   const folders=payload(await get('/api/accounts/'+identity.accountId+'/folders'));
   if(!Array.isArray(folders))throw Error('folders');

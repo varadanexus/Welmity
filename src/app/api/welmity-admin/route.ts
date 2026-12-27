@@ -130,7 +130,7 @@ import {beginMfa,pendingResponse,clearPending,mfaActive} from '../../../lib/admi
 import {prepareSecurityNotice,dispatchSecurityNotice} from '../../../lib/admin/security-notifications';
 
 import {createHmac,randomBytes as oauthRandom,timingSafeEqual as oauthEqual} from 'node:crypto';
-import {zohoServerClient,zohoRedirect} from '../../../lib/admin/zoho-connectivity';
+import {zohoServerClient,zohoRedirect,mailScopes,ZohoFailure} from '../../../lib/admin/zoho-connectivity';
 import {sha,token,hashPassword,verifyPassword,dummyHash} from '../../../lib/admin/security';
 import {driveStatus,driveEnabled,driveCredential,checkDrive,checkDriveCached,getDriveToken} from '../../../lib/admin/drive-connectivity';
 import {scanLimit,scanLocation,inventory,reconciliation,type ScanObject} from '../../../lib/admin/document-reconciliation';
@@ -618,6 +618,7 @@ async function finishOAuth(r:NextRequest){
  try{
   if(result.issue==='denied')fail(409,'Zoho consent was declined. Your mailbox was not changed.');
   if(result.issue==='region')fail(409,'Choose a mailbox hosted in Zoho India.');
+  if(result.issue==='scope')fail(409,'Zoho rejected the requested Mail scopes. Check the India application permissions.');
   if(result.issue||!result.code)fail(409,'Zoho did not authorize access. Check the India client, redirect URI and Mail scopes.');
   return await manageAccount(r,{...flow,confirm:true},{...proof,code:result.code});
  }catch(e){
@@ -672,24 +673,26 @@ async function manageAccount(r:NextRequest,b:Record<string,unknown>,grant?:{code
  if(op==='connect'){
   const data=Buffer.from(JSON.stringify({mailbox,address:reservation.address,revision:reservation.revision,version:b.version,until:Date.now()+300000,nonce:oauthRandom(32).toString('base64url')})).toString('base64url');
   const {state,clientId,verifier}=oauthProof(r,data);
-  const params=new URLSearchParams({client_id:clientId,redirect_uri:zohoRedirect,response_type:'code',access_type:'offline',prompt:'consent',state,code_challenge_method:'S256',code_challenge:Buffer.from(sha(verifier),'hex').toString('base64url'),scope:'ZohoMail.accounts.READ,ZohoMail.folders.READ,ZohoMail.messages.READ,ZohoMail.messages.CREATE,ZohoMail.messages.UPDATE'});
+  const params=new URLSearchParams({client_id:clientId,redirect_uri:zohoRedirect,response_type:'code',access_type:'offline',prompt:'consent',state,code_challenge_method:'S256',code_challenge:Buffer.from(sha(verifier),'hex').toString('base64url'),scope:mailScopes.join(',')});
   // Consent is mandatory; the hint is advisory and never proof of identity.
   params.set('login_hint',reservation.address);
   const response=out({authorization:'https://accounts.zoho.in/oauth/v2/auth?'+params});
   response.cookies.set(flowCookie,data,{...oauthCookie,maxAge:300});return response;
  }
  const gateway=zohoProviderGateway(r,reservation,false);
- let sealed:string|undefined;
- if(grant)try{sealed=await linkZoho(mailbox,grant.code,grant.verifier,gateway.request)}catch{fail(409,gateway.state.message||'Zoho did not issue usable tokens. Retry consent promptly or check the server client secret and callback URI.')}
+ const stop=(e:unknown):never=>fail(gateway.state.message?429:409,gateway.state.message||(e instanceof ZohoFailure?e.message:'Zoho authorization could not be completed securely.'));
+ const issued=grant?await linkZoho(mailbox,grant.code,grant.verifier,gateway.request).catch(stop):undefined;
+ const sealed=issued?.sealed;
  const channels=sealed?unsealMail(mailbox,sealed):reservation.channels;
+ if(issued&&!channels.account)fail(409,'The new mailbox credential could not be decrypted. Check the server client configuration.');
  const actual=new Set<string>();
- const probe=await inspectZoho(reservation.address,channels,gateway.request,id=>actual.add(id));
+ const probe=await inspectZoho(reservation.address,channels,gateway.request,id=>actual.add(id),issued?.access).catch(stop);
  if(gateway.state.message)fail(429,gateway.state.message);
  if(probe.identity==='unverified'){
   await transaction(async c=>{const {a}=await load(c);if(!a.is_owner||a.id!==reservation.actorId||a.must_change_password)fail(403,'Owner session changed.');});
   const expected=reservation.address;
   const verified=actual.size===1?[...actual][0]:null;
-  const message=verified?`Expected ${expected}. Zoho verified ${verified} instead. The requested address was not confirmed as a primary address or alias.`:`Zoho did not confirm ${expected}. Check the account, mailbox status and Mail permissions.`;
+  const message=verified?`Expected ${expected}. Zoho verified ${verified} instead. The requested address was not confirmed as a primary address or alias.`:`Zoho returned no unique confirmed primary or alias match for ${expected}.`;
   return out({error:message+' No connection was changed.',expected,verified,retry:grant?{mailbox,address:expected,version:b.version,revision:reservation.revision}:undefined},409);
  }
  await transaction(async c=>{

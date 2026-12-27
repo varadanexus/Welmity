@@ -7,7 +7,7 @@ export async function GET(r:NextRequest){
  const p=r.nextUrl.searchParams,nonce=randomBytes(24).toString('base64');
  const state=p.get('state')??'',code=p.get('code')??'';
  const duplicate=['state','code','location','accounts-server','error'].some(k=>p.getAll(k).length>1);
- const issue=duplicate||!/^[\w-]{43}$/.test(state)?'invalid':p.has('error')?p.get('error')==='access_denied'?'denied':'provider':
+ const issue=duplicate||!/^[\w-]{43}$/.test(state)?'invalid':p.has('error')?p.get('error')==='access_denied'?'denied':p.get('error')==='invalid_scope'?'scope':'provider':
   (p.has('location')&&p.get('location')!=='in')||(p.has('accounts-server')&&p.get('accounts-server')!=='https://accounts.zoho.in')?'region':
   !/^[A-Za-z0-9._~-]{8,1600}$/.test(code)?'invalid':'';
  const response=new NextResponse(`<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Connect Zoho · WELMITY Mail</title>
@@ -30,9 +30,9 @@ export async function GET(r:NextRequest){
   const v=await r.json();return {...v,success:r.ok};
  };
  function failed(v){
-  el('title').textContent=v.verified?'Zoho account mismatch':'Connection not confirmed';
-  el('status').textContent=v.verified?'The requested mailbox was not confirmed on this account. No connection was changed.':v.error||'Check the mailbox in Email Accounts before starting again.';
-  if(v.expected){el('expected').textContent=v.expected;el('actual').textContent=v.verified||'Not confirmed';el('addresses').hidden=false;}
+  el('title').textContent=v.verified?'Zoho account mismatch':'Mailbox connection interrupted';
+  el('status').textContent=v.error||'WELMITY did not receive a completion response. Check Email Accounts before retrying.';
+  if(v.expected&&v.verified){el('expected').textContent=v.expected;el('actual').textContent=v.verified;el('addresses').hidden=false;}
   retry.hidden=false;el('help').hidden=!v.retry;
   retry.onclick=async()=>{
    if(!v.retry){location.replace(el('back').href);return;}
