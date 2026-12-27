@@ -192,11 +192,12 @@ async function actor(c:PoolClient,r:NextRequest,operation:Parameters<typeof qaAc
  const t=r.cookies.get(cookieName)?.value;
  const qa=isQaSession(t);
  if(!t||(!qa&&!validAdminSessionToken(t,process.env.NODE_ENV,adminOrigin().origin,process.env.WELMITY_ADMIN_OTP_LOGIN_ENABLED)))fail(401,'Sign in required.');
- if(fence&&!qa){await c.query("select set_config('welmity.register_session',$1,true)",[sha(sessionLookupInput(t))]);await employeeProjection(c,fence==='write');}
+ if(fence&&!qa)await c.query("select set_config('welmity.register_session',$1,true)",[sha(sessionLookupInput(t))]);
  const {rows}=await c.query<Actor>(`select u.id,u.email,u.display_name,u.role_id,u.must_change_password,u.qa_account,u.qa_mfa_exempt,u.qa_status,r.name as role_name,r.is_owner,${effectiveGrants} as permissions from ${S}sessions s join ${S}users u on u.id=s.user_id join ${S}roles r on r.id=u.role_id where s.token_hash=$1 and s.expires_at>now() and u.active and u.qa_account=$2 and (not u.qa_account or u.qa_status='active')`,[sha(sessionLookupInput(t)),qa]);
  if(!rows[0])fail(401,'Session expired.');
  if(ownerOnlyStaffRequests.has(r)&&(!rows[0].is_owner||qa||rows[0].must_change_password))fail(403,'Owner access required.');
  await c.query("select set_config('welmity.register_session',$1,true)",[sha(sessionLookupInput(t))]);
+ if(fence&&!qa&&!rows[0].is_owner)await employeeProjection(c,fence==='write');
  if(!qa&&!rows[0].is_owner&&!rows[0].must_change_password)await resolveAdministrator(c,rows[0]);
 
  if(!qaAccessAllowed(rows[0],operation)||(rows[0].qa_account&&await mfaActive(c,rows[0].id)))fail(403,'Workspace unavailable.');
