@@ -26,5 +26,5 @@ export function createMailMemory(maxBytes=48*1024*1024){
 }
 // Survives component remounts during in-app navigation. Full reload/tab close discards it.
 export const mailMemory=createMailMemory();
-export const clearMailSession=()=>mailMemory.clear();
+export const clearMailSession=()=>{mailMemory.clear();if(typeof window!=='undefined')window.dispatchEvent(new Event('mail-clear'));};
 export const staleList=(v:MailList|undefined,now=Date.now())=>!v||now-v.checkedAt>=REFRESH_MS;

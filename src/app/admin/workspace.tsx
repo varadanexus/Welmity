@@ -235,9 +235,21 @@ function AccessForm({actor,onDone,onLogout}:{actor:Actor|null;onDone:()=>void;on
  </form></main></div>;
 }
 
-export default function AdminConsole({workspaceId="command",initialPage="",passwordRequested=false,securityRoute=false,securityContent}:{workspaceId?:string;initialPage?:string;passwordRequested?:boolean;securityRoute?:boolean;securityContent?:ReactNode}={}){
+export default function AdminConsole({workspaceId="command",initialPage:requestedPage="",passwordRequested=false,securityRoute=false,securityContent}:{workspaceId?:string;initialPage?:string;passwordRequested?:boolean;securityRoute?:boolean;securityContent?:ReactNode}={}){
  const pathname=usePathname();
  const [actor,setActor]=useState<Actor|null>(null),[loading,setLoading]=useState(true),[notice,setNotice]=useState(''),[changePassword,setChangePassword]=useState(false);
+ const [mailRoute,showMail]=useState(requestedPage);
+ const initialPage=workspaceId==='email'?mailRoute:requestedPage;
+ useEffect(()=>{if(workspaceId!=='email')return;
+  const sync=()=>showMail(new URL(location.href).searchParams.get('page')||'');sync();
+  function click(e:MouseEvent){if(e.defaultPrevented||e.button||e.ctrlKey||e.shiftKey||e.altKey||e.metaKey)return;
+   const link=(e.target as Element)?.closest('a');if(!link||link.target)return;const url=new URL(link.href);
+   if(url.origin!==location.origin||url.pathname!==location.pathname||url.hash)return;
+   e.preventDefault();history.pushState(null,'',url);sync();if(url.searchParams.get('page')==='email-compose')window.dispatchEvent(new Event('mail-compose'));
+  }
+  window.addEventListener('popstate',sync);document.addEventListener('click',click,true);
+  return()=>{window.removeEventListener('popstate',sync);document.removeEventListener('click',click,true)};
+ },[workspaceId,requestedPage]);
  const sessionRequest=useRef<AbortController|null>(null),routeRef=useRef(workspaceId);routeRef.current=workspaceId;
  async function session(initial=true){
   sessionRequest.current?.abort();const ac=new AbortController();sessionRequest.current=ac;if(initial)setLoading(true);
@@ -259,7 +271,7 @@ export default function AdminConsole({workspaceId="command",initialPage="",passw
     if(JSON.stringify(v.actor)!==JSON.stringify(actor)){
      clearWorkspaceCache();clearLeadSession();clearMailSession();setActor(v.actor);
     }
-    bindLeadSession(v.actor.leadScope);
+    bindLeadSession(v.actor.leadScope);if(routeRef.current==='email')window.dispatchEvent(new Event('mail-verify'));
    }
    catch(e){if(ac.signal.aborted)return;const status=(e as {status?:number}).status;if(status===401)expire();else if(status===403){clearWorkspaceCache();clearLeadSession();clearMailSession();setActor(null);setNotice('Access unavailable. Refresh to check your current permissions.')}}finally{pending=false}}
   const channel=typeof BroadcastChannel==='undefined'?null:new BroadcastChannel('welmity-session');
@@ -300,6 +312,7 @@ export default function AdminConsole({workspaceId="command",initialPage="",passw
  const view=organization?.sections.map(t=>t.replace(/^org_/,'')).find(t=>orgAllows(actor,t));
  // Key only the content by route and authorization, never the console/shell. Old private rows and drafts are never shown on a different register.
  const contentKey=JSON.stringify([actor.leadScope,actor.emsRevision,actor.id,actor.is_owner,actor.document_read,actor.whatsapp_staff_read,[...actor.permissions].sort(),workspaceId,module]);
+ if(workspaceId==='email'&&!actor.qa_account&&!actor.must_change_password&&(module?canRead(actor,module):actor.is_owner||mailSummary))return <CommandShell actor={actor} workspace="email" page={module} onLogout={logout} onPassword={()=>setChangePassword(true)}><EmailWorkspace key={JSON.stringify([actor.id,actor.leadScope,actor.permissions,actor.emsRevision,actor.is_owner])} page={module} staff={actor.is_owner?undefined:actor}/></CommandShell>;
  if((view==='chart'||orgRegister(view))&&workspaceId==='administration'&&canRead(actor,module)&&!actor.qa_account)return <CommandShell actor={actor} workspace={workspaceId} page={module} onLogout={logout} onPassword={()=>setChangePassword(true)}><OrganizationWorkspace actor={actor} key={contentKey} initialView={view}/></CommandShell>;
   if(module==='roles'&&workspaceId==='administration')return <CommandShell actor={actor} workspace={workspaceId} page={module} onLogout={logout} onPassword={()=>setChangePassword(true)}><RoleEditor key={contentKey} owner={actor.is_owner} manage={actor.is_owner||actor.permissions.includes('roles.edit')}/></CommandShell>;
   if(orgPage)return <CommandShell actor={actor} workspace={workspaceId} page="org" onLogout={logout} onPassword={()=>setChangePassword(true)}><OrganizationWorkspace actor={actor} key={contentKey}/></CommandShell>;

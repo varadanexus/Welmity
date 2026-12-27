@@ -1,5 +1,6 @@
 // SERVER ONLY: imported exclusively by the authenticated admin route. Never expose credentials.
 import {createHash,createCipheriv,createDecipheriv,randomBytes,hkdfSync} from 'node:crypto';
+import {cleanRich} from './mail-rich';
 import {formattedMail} from './mail-composer-format.mjs';
 type Region='in'|'com'|'eu';
 type Credential={region:Region;clientId:string;clientSecret:string;refreshToken:string;delegation?:{parent:string;alias:boolean}};
@@ -129,11 +130,11 @@ async function discover(host:string,token:string,request:typeof fetch,address:st
  return list;
 }
 type Cached={token:string;until:number};const cache=new Map<string,Cached>();const pending=new Map<string,Promise<string>>();
-async function jsonResponse(r:Response,includeFailure=false):Promise<unknown>{if((!includeFailure&&!r.ok)||!r.body)throw Error('provider');const reader=r.body.getReader();let size=0;const chunks:Uint8Array[]=[];try{for(;;){const next=await reader.read();if(next.done)break;size+=next.value.byteLength;if(size>1048576)throw Error('response');chunks.push(next.value);}return JSON.parse(Buffer.concat(chunks).toString('utf8'),(key:string,value:unknown,context?:{source?:string})=>{
- if(key==='accountId'&&typeof value==='number'&&context?.source&&/^\d{1,32}$/.test(context.source))return context.source;
+async function jsonResponse(r:Response,includeFailure=false):Promise<unknown>{if((!includeFailure&&!r.ok)||!r.body)throw Error('provider');const reader=r.body.getReader();let size=0;const chunks:Uint8Array[]=[];try{for(;;){const next=await reader.read();if(next.done)break;size+=next.value.byteLength;if(size>2097152)throw Error('response');chunks.push(next.value);}return JSON.parse(Buffer.concat(chunks).toString('utf8'),(key:string,value:unknown,context?:{source?:string})=>{
+ if((/^(accountId|messageId|attachmentId|threadId|folderId)$/.test(key))&&typeof value==='number'&&context?.source&&/^\d{1,32}$/.test(context.source))return context.source;
  return value;
 });}finally{await reader.cancel().catch(()=>{});}}
-async function accessToken(c:Credential,request:typeof fetch){const key=createHash('sha256').update(JSON.stringify(c)).digest('hex');const cached=cache.get(key);if(cached&&cached.until>Date.now())return cached.token;const existing=pending.get(key);if(existing)return existing;
+async function accessToken(c:Credential,request:typeof fetch){const key=createHash('sha256').update(JSON.stringify([c.region,c.clientId,c.clientSecret,c.refreshToken])).digest('hex');const cached=cache.get(key);if(cached&&cached.until>Date.now())return cached.token;const existing=pending.get(key);if(existing)return existing;
  const task=(async()=>{const r=await request(hosts[c.region][0]+'/oauth/v2/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({client_id:c.clientId,client_secret:c.clientSecret,refresh_token:c.refreshToken,grant_type:'refresh_token'}),signal:AbortSignal.timeout(5000),cache:'no-store',redirect:'error'});const v=await provider('OAuth refresh',Promise.resolve(r));if(!object(v)||!secret(v.access_token)||typeof v.expires_in!=='number'||v.expires_in<60)throw Error('oauth');if(cache.size>=30)cache.clear();cache.set(key,{token:v.access_token,until:Date.now()+Math.min(2700,v.expires_in-30)*1000});return v.access_token;})();pending.set(key,task);try{return await task;}finally{pending.delete(key);}}
 export async function probeZoho(address:string,c:Credential,request:typeof fetch=fetch):Promise<'verified_primary'|'verified_alias'|'identity_mismatch'|'provider_unavailable'>{try{const token=await accessToken(c,request);const r=await request(hosts[c.region][1]+'/api/accounts',{method:'GET',headers:{Accept:'application/json',Authorization:'Zoho-oauthtoken '+token},signal:AbortSignal.timeout(5000),cache:'no-store',redirect:'error'});const v=await jsonResponse(r);const matched=verifyAccount(v,address);return matched?(matched.alias?'verified_alias':'verified_primary'):'identity_mismatch';}catch{return 'provider_unavailable';}}
 // Separate opt-in read grant; preserve the original account verification credentials.
@@ -219,7 +220,7 @@ function scopedIdentity(data:unknown,address:string,c:Credential){
 // An alias has no separate folder. Match structured address fields only,
 // never display names, summaries, quoted bodies or a thread-level match.
 function visibleMail(row:unknown,c:Credential,address:string,folder:'inbox'|'sent',trash=false){
- if(!c.delegation?.alias)return true;
+
  if(!object(row))return false;
  const matches=(v:unknown)=>{
   if(typeof v!=='string'||v.length>32000)return false;
@@ -289,7 +290,7 @@ export async function mailboxOperation(address:string,c:Credential,request:typeo
  if(!object(v)||!object(v.status)||v.status.code!==200)throw Error('Change unconfirmed');
  return {ok:true};
 }
-export type ZohoSendInput={id:string;mailboxId:string;replyId:string|null;to:string;cc:string;bcc:string;subject:string;content:string;confirmed:true;format?:'formatted';schedule?:string};
+export type ZohoSendInput={id:string;mailboxId:string;replyId:string|null;to:string;cc:string;bcc:string;subject:string;content:string;confirmed:true;format?:'formatted'|'html';schedule?:string};
 export function validateZohoSend(v:unknown):ZohoSendInput|null{
  if(!object(v))return null;const keys=Object.keys(v).filter(k=>k!=='schedule').sort().join(',');if(keys!=='bcc,cc,confirmed,content,id,mailboxId,replyId,subject,to'&&(keys!=='bcc,cc,confirmed,content,format,id,mailboxId,replyId,subject,to'||v.format!=='formatted'))return null;
  const schedule=v.schedule;
@@ -306,7 +307,7 @@ export const zohoOutgoingAttachmentsEnabled=()=>zohoSendEnabled()&&process.env.W
 export const zohoLocalAttachmentsEnabled=()=>zohoOutgoingAttachmentsEnabled()&&process.env.WELMITY_ZOHO_LOCAL_ATTACHMENTS_ENABLED==='true';
 export type OutgoingZohoFile={name:string;mime:string;bytes:Buffer};
 async function stageOutgoingFile(host:string,accountId:string,headers:Record<string,string>,file:OutgoingZohoFile,request:typeof fetch){
- if(!/^[A-Za-z0-9][A-Za-z0-9 ._()-]{0,119}$/.test(file.name)||file.name.includes('..')||file.bytes.length<1||file.bytes.length>2097152||attachmentMime(file.name)!==file.mime||!attachmentMatches(file.name,file.bytes))throw Error('Invalid attachment.');
+ if(!/^[A-Za-z0-9][A-Za-z0-9 ._()-]{0,119}$/.test(file.name)||file.name.includes('..')||file.bytes.length<1||file.bytes.length>4194304||attachmentMime(file.name)!==file.mime||!attachmentMatches(file.name,file.bytes))throw Error('Invalid attachment.');
  const url=host+'/api/accounts/'+accountId+'/messages/attachments?'+new URLSearchParams({fileName:file.name,isInline:'false'});
  const value=await jsonResponse(await request(url,{method:'POST',headers:{...headers,'Content-Type':'application/octet-stream'},body:new Uint8Array(file.bytes),signal:AbortSignal.timeout(10000),redirect:'error',cache:'no-store'}));
  if(!object(value)||!object(value.status)||value.status.code!==200||!object(value.data))throw Error('Attachment upload not verified.');
@@ -315,14 +316,14 @@ async function stageOutgoingFile(host:string,accountId:string,headers:Record<str
  return {storeName,attachmentName,attachmentPath};
 }
 
-export async function sendZohoMail(address:string,c:Credential,d:ZohoSendInput,request:typeof fetch=fetch,files:OutgoingZohoFile[]=[],primaryOnly=false):Promise<'accepted'|'not_submitted'|'unknown'>{
+export async function sendZohoMail(address:string,c:Credential,d:ZohoSendInput,request:typeof fetch=fetch,files:OutgoingZohoFile[]=[],primaryOnly=false):Promise<'accepted'|'not_submitted'|'unknown'|'rejected'>{
  let submitted=false;
  try{const token=await accessToken(c,request),host=hosts[c.region][1];const headers={Accept:'application/json',Authorization:'Zoho-oauthtoken '+token};
  const identity=scopedIdentity(await discover(host,token,request,address),address,c);
  if(!identity||primaryOnly&&identity.alias)return 'not_submitted';
  const attachments:Awaited<ReturnType<typeof stageOutgoingFile>>[]=[];
- if(files.length){if(!zohoOutgoingAttachmentsEnabled()||d.replyId||files.length>3||files.reduce((n,f)=>n+f.bytes.length,0)>6*1024*1024||new Set(files.map(f=>f.name.toLowerCase())).size!==files.length)return 'not_submitted';for(const file of files)attachments.push(await stageOutgoingFile(host,identity.accountId,headers,file,request));}
- const params={fromAddress:address,toAddress:d.to,...(d.cc?{ccAddress:d.cc}:{}),...(d.bcc?{bccAddress:d.bcc}:{}),subject:d.subject,content:d.format==='formatted'?formattedMail(d.content):d.content,mailFormat:d.format==='formatted'?'html':'plaintext',encoding:'UTF-8',askReceipt:'no',...(d.replyId?{action:'reply'}:{}),...(attachments.length?{attachments}:{})};
+ if(files.length){if(!zohoOutgoingAttachmentsEnabled()||files.length>3||files.reduce((n,f)=>n+f.bytes.length,0)>6*1024*1024||new Set(files.map(f=>f.name.toLowerCase())).size!==files.length)return 'not_submitted';attachments.push(...await Promise.all(files.map(file=>stageOutgoingFile(host,identity.accountId,headers,file,request))));}
+ const params={fromAddress:address,toAddress:d.to,...(d.cc?{ccAddress:d.cc}:{}),...(d.bcc?{bccAddress:d.bcc}:{}),subject:d.subject,content:d.format==='formatted'?formattedMail(d.content):d.format==='html'?cleanRich(d.content):d.content,mailFormat:d.format?'html':'plaintext',encoding:'UTF-8',askReceipt:'no',...(d.replyId?{action:'reply'}:{}),...(attachments.length?{attachments}:{})};
   if(d.schedule){
    if(d.replyId||Date.parse(d.schedule)<=Date.now()+30000)return 'not_submitted';
    const ist=new Date(Date.parse(d.schedule)+19800000).toISOString();
@@ -331,7 +332,9 @@ export async function sendZohoMail(address:string,c:Credential,d:ZohoSendInput,r
   // Once submission starts, failures are ambiguous. Never retry a send automatically.
  submitted=true;
  const r=await request(host+'/api/accounts/'+identity.accountId+'/messages'+(d.replyId?'/'+d.replyId:''),{method:'POST',headers:{...headers,'Content-Type':'application/json'},body:JSON.stringify(params),signal:AbortSignal.timeout(10000),redirect:'error',cache:'no-store'});
- const v=await jsonResponse(r);return object(v)&&object(v.status)&&v.status.code===200?'accepted':'unknown';
+ if([400,401,403,404,413,422,429].includes(r.status))return 'rejected';
+ const v=await jsonResponse(r);if(!object(v)||!object(v.status))return 'unknown';
+ const status=Number(v.status.code);return status===200||status===201?'accepted':status>=400&&status<500?'rejected':'unknown';
  }catch{return submitted?'unknown':'not_submitted';}
 }
 
@@ -374,14 +377,14 @@ async function inlineRasterImages(html:string,path:string,get:(path:string)=>Pro
  // Use the message-scoped metadata endpoint even for a non-CID image reference;
  // metadata identifies genuine inline attachments, not arbitrary external URLs.
  try{const data=payload(await get(path+'/attachmentinfo?includeInline=true'));if(!object(data)||!Array.isArray(data.inline))return result;
- let remaining=768000,attempts=0;const deadline=Date.now()+6500;
+ let remaining=1800000,attempts=0;const deadline=Date.now()+6500;
  for(const x of data.inline.slice(0,100)){
   if(attempts>=6||remaining<1024||Date.now()>=deadline)break;
-  if(!object(x)||typeof x.cid!=='string'||x.cid.length>300||typeof x.attachmentName!=='string'||x.attachmentName.length>240||typeof x.attachmentSize!=='number'||!Number.isFinite(x.attachmentSize)||x.attachmentSize<=0||x.attachmentSize>Math.min(400000,remaining))continue;
+  if(!object(x)||typeof x.cid!=='string'||x.cid.length>300||typeof x.attachmentName!=='string'||x.attachmentName.length>240||!Number.isFinite(Number(x.attachmentSize))||Number(x.attachmentSize)<=0||Number(x.attachmentSize)>Math.min(900000,remaining))continue;
   const keys=imageReferenceKeys(x.cid);const matched=keys.filter(k=>references.has(k));if(!matched.length||keys.some(k=>Object.hasOwn(result,k)))continue;
   attempts++;
   try{const params=new URLSearchParams({contentId:x.cid,fileName:x.attachmentName});const r=await request(host+path+'/inline?'+params,{method:'GET',headers:{Accept:'application/octet-stream',Authorization:'Zoho-oauthtoken '+token},signal:AbortSignal.timeout(Math.max(1,Math.min(3000,deadline-Date.now()))),cache:'no-store',redirect:'error'});if(!r.ok||!r.body)continue;
-   const reader=r.body.getReader();let bytes=0;const chunks:Uint8Array[]=[];try{for(;;){const n=await reader.read();if(n.done)break;bytes+=n.value.byteLength;if(bytes>Math.min(400000,remaining))throw Error('image size');chunks.push(n.value);}}finally{await reader.cancel().catch(()=>{});}
+   const reader=r.body.getReader();let bytes=0;const chunks:Uint8Array[]=[];try{for(;;){const n=await reader.read();if(n.done)break;bytes+=n.value.byteLength;if(bytes>Math.min(900000,remaining))throw Error('image size');chunks.push(n.value);}}finally{await reader.cancel().catch(()=>{});}
    const b=Buffer.concat(chunks);const mime=b.length>=8&&b.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10]))?'png':b.length>=3&&b[0]===255&&b[1]===216&&b[2]===255?'jpeg':b.length>=6&&['GIF87a','GIF89a'].includes(b.subarray(0,6).toString('ascii'))?'gif':b.length>=12&&b.subarray(0,4).toString('ascii')==='RIFF'&&b.subarray(8,12).toString('ascii')==='WEBP'?'webp':null;
    if(mime){remaining-=b.length;const value='data:image/'+mime+';base64,'+b.toString('base64');const canonical=keys[0];if(canonical&&!Object.hasOwn(result,canonical))result[canonical]=value;}
   }catch{/* missing, oversized, unsupported or rejected inline image */}
@@ -400,7 +403,7 @@ export function validateAttachmentQuery(v:unknown):AttachmentQuery|null{
  if(typeof mailboxId!=='string'||! /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(mailboxId)||!(folder==='inbox'||folder==='sent')||!providerId(messageId)||!(attachmentId===null||providerId(attachmentId)))return null;
  return {mailboxId,folder,messageId,attachmentId};
 }
-const attachmentMax=2*1024*1024;
+const attachmentMax=18*1024*1024;
 export function attachmentMime(name:string):string|null{return /\.pdf$/i.test(name)?'application/pdf':/\.png$/i.test(name)?'image/png':/\.jpe?g$/i.test(name)?'image/jpeg':null;}
 export function attachmentName(name:string){return name.replace(/[\u0000-\u001f\u007f/\\]/g,'_').slice(0,240)||'attachment';}
 export function attachmentMatches(name:string,bytes:Buffer){const mime=attachmentMime(name);return mime==='application/pdf'&&bytes.subarray(0,5).toString()==='%PDF-'||mime==='image/png'&&bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10]))||mime==='image/jpeg'&&bytes[0]===255&&bytes[1]===216&&bytes[2]===255;}
@@ -415,13 +418,13 @@ export async function readZohoAttachment(address:string,c:Credential,q:Attachmen
  if(!Array.isArray(folders))throw Error('Folder unavailable.');const folderName=q.folder==='inbox'?'Inbox':'Sent';
  const matched=folders.filter((f):f is Record<string,unknown>=>object(f)&&f.folderType===folderName&&f.path==='/'+folderName&&providerId(f.folderId));if(matched.length!==1)throw Error('Folder unavailable.');
  const path=base+'/folders/'+String(matched[0].folderId)+'/messages/'+q.messageId;
- if(c.delegation)checkDetails(payload(await get(path+'/details')),q.messageId,String(matched[0].folderId),c,address,q.folder);
+ checkDetails(payload(await get(path+'/details')),q.messageId,String(matched[0].folderId),c,address,q.folder);
  const info=payload(await get(path+'/attachmentinfo?includeInline=false'));
- if(!object(info)||info.messageId!==q.messageId||!Array.isArray(info.attachments)||info.attachments.length>100)throw Error('Attachment metadata unavailable.');
- const rows=info.attachments.map(x=>{if(!object(x)||!providerId(x.attachmentId)||typeof x.attachmentName!=='string'||!x.attachmentName||x.attachmentName.length>240||typeof x.attachmentSize!=='number'||!Number.isSafeInteger(x.attachmentSize)||x.attachmentSize<0)throw Error('Invalid attachment metadata.');const name=attachmentName(x.attachmentName);return {id:x.attachmentId,name,size:x.attachmentSize,mime:attachmentMime(name)};});
+ if(!object(info)||info.messageId!=null&&String(info.messageId)!==q.messageId||!Array.isArray(info.attachments)||info.attachments.length>100)throw Error('Attachment metadata unavailable.');
+ const rows=info.attachments.map(x=>{if(!object(x)||!providerId(x.attachmentId)||typeof x.attachmentName!=='string'||!x.attachmentName||x.attachmentName.length>240||!Number.isSafeInteger(Number(x.attachmentSize))||Number(x.attachmentSize)<0)throw Error('Invalid attachment metadata.');const name=attachmentName(x.attachmentName);return {id:x.attachmentId,name,size:Number(x.attachmentSize),mime:attachmentMime(name)};});
  if(new Set(rows.map(x=>x.id)).size!==rows.length)throw Error('Ambiguous attachment metadata.');
  if(q.attachmentId===null)return {kind:'list' as const,rows};
- const row=rows.find(x=>x.id===q.attachmentId);if(!row||row.size<1||row.size>attachmentMax)throw Error('Attachment is missing, empty or exceeds 2 MiB.');
+ const row=rows.find(x=>x.id===q.attachmentId);if(!row||row.size<1||row.size>attachmentMax)throw Error('Attachment is missing, empty or exceeds 18 MiB.');
  const r=await request(host+path+'/attachments/'+row.id,{method:'GET',headers:{...headers,Accept:'application/octet-stream'},signal:AbortSignal.timeout(10000),cache:'no-store',redirect:'error'});
  if(!r.ok||!r.body||Number(r.headers.get('content-length')||0)>attachmentMax)throw Error('Attachment unavailable.');
  const reader=r.body.getReader(),chunks:Uint8Array[]=[];let size=0;try{for(;;){const next=await reader.read();if(next.done)break;size+=next.value.byteLength;if(size>attachmentMax||size>row.size)throw Error('Attachment size mismatch.');chunks.push(next.value);}}finally{await reader.cancel().catch(()=>{});}
@@ -449,7 +452,7 @@ export async function readZohoMailbox(address:string,c:Credential,q:ZohoReadRequ
  if(matching.length!==1)return {ok:false as const,reason:'folder_unavailable' as const};
  const folderId=String(matching[0].folderId);
  if(q.messageId){
-  if(c.delegation)checkDetails(payload(await get(base+'/folders/'+folderId+'/messages/'+q.messageId+'/details')),q.messageId,folderId,c,address,q.folder);
+  checkDetails(payload(await get(base+'/folders/'+folderId+'/messages/'+q.messageId+'/details')),q.messageId,folderId,c,address,q.folder);
   const v=payload(await get(base+'/folders/'+folderId+'/messages/'+q.messageId+'/content'));
   if(!object(v)||typeof v.content!=='string')throw Error('content');
   // HTML is untrusted transport data. It is never rendered directly into the admin document.
@@ -463,4 +466,113 @@ export async function readZohoMailbox(address:string,c:Credential,q:ZohoReadRequ
  const rows=v.map(m=>{if(!object(m)||!providerId(m.messageId)||m.folderId!==folderId)throw Error('message');return {id:m.messageId,subject:plainMail(m.subject,300)||'(No subject)',from:plainMail(m.fromAddress,254),sender:plainMail(m.sender,150),to:plainMail(m.toAddress,500),summary:plainMail(m.summary,400),date:typeof m.receivedTime==='string'&&/^\d{10,14}$/.test(m.receivedTime)?m.receivedTime:null,threadId:providerId(m.threadId)?m.threadId:null,attachment:m.hasAttachment==='1'||m.hasAttachment===true};});
  return {ok:true as const,kind:'list' as const,rows:rows.filter((_,i)=>visibleMail(v[i],c,address,q.folder)),hasMore:rows.length===zohoReadPageSize&&q.start<1001};
  }catch{return {ok:false as const,reason:'provider_unavailable' as const};}
+}
+
+// The verified binding is checked by the caller before and after provider access.
+// Cache only the folder catalogue. No message or attachment bytes in this map.
+const resolving=new Map<string,Promise<{accountId:string;folders:unknown[];until:number}>>();
+async function liveBox(address:string,c:Credential,request:typeof fetch){
+ const token=await accessToken(c,request),host=hosts[c.region][1];
+ const headers={Authorization:'Zoho-oauthtoken '+token,'Content-Type':'application/json'};
+ const get=async(path:string)=>payload(await jsonResponse(await request(host+path,{headers,signal:AbortSignal.timeout(8500),cache:'no-store',redirect:'error'})));
+ const k=createHash('sha256').update(JSON.stringify(['live',address,c,token])).digest('hex');
+ let meta=folderCache.get(k);
+ if(!meta||meta.until<=Date.now()){
+  let task=resolving.get(k);
+  if(!task){task=(async()=>{
+   const identity=scopedIdentity(await discover(host,token,request,address),address,c);
+   if(!identity||identity.alias&&!c.delegation)throw Error('Identity');
+   const folders=await get('/api/accounts/'+identity.accountId+'/folders');if(!Array.isArray(folders))throw Error('Folders');
+   return {accountId:identity.accountId,folders,until:Date.now()+120000};
+  })();resolving.set(k,task)}
+  try{meta=await task;if(folderCache.size>=60)folderCache.clear();folderCache.set(k,meta)}finally{resolving.delete(k)}
+ }
+ const folders=meta!.folders.filter(object);
+ function folder(name:string){const matches=folders.filter(f=>String(f.folderType).toLowerCase()===name&&providerId(f.folderId));return matches.length===1?String(matches[0].folderId):''}
+ return {get,folder,base:'/api/accounts/'+meta!.accountId,host,headers,token};
+}
+export type LiveFolder='inbox'|'sent'|'trash'|'archive';
+function messageRow(x:Record<string,unknown>,folder:LiveFolder){
+ const decode=(v:unknown)=>String(v==='Not Provided'?'':v??'').replace(/&lt;/gi,'<').replace(/&gt;/gi,'>').replace(/&quot;/gi,'"').replace(/&amp;/gi,'&').slice(0,4000);
+ return {id:String(x.messageId),folder,subject:plainMail(x.subject,300)||'(No subject)',sender:plainMail(x.sender,150),from:decode(x.fromAddress),to:decode(x.toAddress),cc:decode(x.ccAddress),summary:plainMail(x.summary,400),date:Number(x.receivedTime||x.receivedtime||x.sentDateInGMT)||null,threadId:providerId(x.threadId)&&x.threadId!=='0'?x.threadId:null,count:Number(x.threadCount)||0,attachment:['true','1'].includes(String(x.hasAttachment)),unread:['0','unread'].includes(String(x.status)),star:['important','2'].includes(String(x.flagid))};
+}
+function belongs(x:unknown,f:LiveFolder,c:Credential,address:string){return visibleMail(x,c,address,f==='sent'?'sent':'inbox',f==='archive'||f==='trash')}
+export async function liveList(address:string,c:Credential,request:typeof fetch,folders:LiveFolder[],view:string,start:number,filter:string,term:string,field:string,thread:string){
+ const box=await liveBox(address,c,request),limit=100;
+ const parts=await Promise.all(folders.map(async folder=>{
+  const folderId=box.folder(folder);if(!folderId){if(folder==='archive')return {rows:[],more:false};throw Error('Folder')}
+  const args=new URLSearchParams({folderId,start:String(start),limit:String(limit),includeto:'true',includesent:String(folder!=='inbox'),status:filter});
+  if(thread)args.set('threadId',thread);
+  if(view==='starred')args.set('flagid','2');
+  const archive=view==='archive'&&folder!=='archive';
+  if(archive||view==='starred'||thread)args.set('includearchive','true');
+  if(archive)args.set('sortBy','messageId');
+  const search=!!term&&view!=='archive';
+  const url=box.base+'/messages/';
+  const read=async(params:URLSearchParams)=>{const rows=await box.get(url+'view?'+params);if(!Array.isArray(rows))throw Error('Messages');return rows};
+  const active=new Set<string>();
+  // Seek to the matching window of the non-archived subsequence instead of
+  // repeatedly downloading every earlier page. Do not classify malformed results.
+  async function compareActive(combined:unknown[]){
+   if(!combined.length)return;
+   const a=new URLSearchParams(args);a.set('includearchive','false');a.set('limit','200');
+   const ids=(page:unknown[])=>page.map(x=>{if(!object(x)||!providerId(x.messageId)||String(x.folderId)!==folderId)throw Error('Archive');return x.messageId.padStart(32,'0')});
+   const target=ids(combined);if(target.some((x,i)=>i&&x>target[i-1]))throw Error('Order');
+   let lo=0,hi=Math.floor((start-1)/200);
+   while(lo<=hi){const mid=Math.floor((lo+hi)/2);a.set('start',String(1+mid*200));const page=await read(a),keys=ids(page);
+    if(!keys.length||keys[0]<target[target.length-1]){hi=mid-1;continue}
+    if(keys[keys.length-1]>target[0]&&keys.length===200){lo=mid+1;continue}
+    for(const x of page)active.add(String(x.messageId));
+    if(mid>0&&keys[0]<target[0]){a.set('start',String(1+(mid-1)*200));for(const x of await read(a))active.add(String(x.messageId))}
+    if(keys.length===200&&keys[keys.length-1]>target[target.length-1]){a.set('start',String(1+(mid+1)*200));for(const x of await read(a))active.add(String(x.messageId))}break;
+   }
+  }
+  const key=new URLSearchParams({includeto:'true',searchKey:field+':'+term+'::in:'+folder+(folder==='trash'?'::inclspamtrash:true':''),start:String(start),limit:String(limit),receivedTime:String(Date.now())});
+  const data=search?await box.get(url+'search?'+key):await read(args);if(archive&&Array.isArray(data))await compareActive(data);
+  if(!Array.isArray(data))throw Error('List');
+  const rows=data.filter(x=>object(x)&&providerId(x.messageId)&&String(x.folderId)===folderId&&belongs(x,folder,c,address)&&(!thread||x.threadId===thread)&&(!archive||!active.has(x.messageId))).map(x=>messageRow(x,folder)).filter(m=>(view!=='starred'||m.star)&&(filter==='all'||m.unread===(filter==='unread'))&&(!archive||!term||[m.from,m.to,m.subject,m.summary].join(' ').toLowerCase().includes(term.toLowerCase())));
+  return {rows,more:data.length===limit};
+ }));
+ return {rows:parts.flatMap(p=>p.rows).sort((a,b)=>((b.date??0)-(a.date??0))*(thread?-1:1)),more:parts.some(p=>p.more)};
+}
+// Share only concurrent metadata reads; each caller separately checks current
+// authorization, message attribution and folder. Never retain resolved details.
+const liveDetails=new Map<string,Promise<unknown>>();
+export async function liveMessage(address:string,c:Credential,request:typeof fetch,folder:LiveFolder,message:string,op:string,attachment:string,destination:string){
+ if(!providerId(message))throw Error('Message');
+ const {get,folder:resolve,base,host,headers,token}=await liveBox(address,c,request),folderId=resolve(folder);
+ if(!folderId)throw Error('Folder');
+ const path=base+'/folders/'+folderId+'/messages/'+message;
+ const key=createHash('sha256').update(JSON.stringify([address,token,path])).digest('hex');
+ let job=liveDetails.get(key);if(!job){job=get(path+'/details').finally(()=>liveDetails.delete(key));liveDetails.set(key,job)}
+ const detail=await job;
+ if(!object(detail)||String(detail.messageId)!==message||String(detail.folderId)!==folderId||!belongs(detail,folder,c,address))throw Error('Identity');
+ const row=messageRow(detail,folder);
+ if(op==='body'){
+  const data=await get(path+'/content');if(!object(data)||typeof data.content!=='string'||data.messageId!=null&&String(data.messageId)!==message)throw Error('Content');
+  const html=data.content.length<=300000&&/<[a-z]+[\s>]/i.test(data.content)?data.content:null;
+  return {kind:'body' as const,row,html,body:plainMail(data.content,48000),inlineImages:html?await inlineRasterImages(html,path,async p=>({status:{code:200},data:await get(p)}),request,host,token):{}};
+ }
+ if(op==='files'||op==='download'||op==='drive'){
+  const info=await get(path+'/attachmentinfo?includeInline=false');
+  if(!object(info)||String(info.messageId)!==message||!Array.isArray(info.attachments)||info.attachments.length>100)throw Error('Metadata');
+  const rows=info.attachments.map(x=>{if(!object(x)||!providerId(x.attachmentId)||typeof x.attachmentName!=='string'||!Number.isSafeInteger(Number(x.attachmentSize)))throw Error('Attachment');const name=attachmentName(x.attachmentName);return {id:x.attachmentId,name,size:Number(x.attachmentSize),mime:attachmentMime(name)}});
+  if(new Set(rows.map(f=>f.id)).size!==rows.length)throw Error('Ambiguous file metadata');
+  if(op==='files')return {kind:'files' as const,rows};
+  const file=rows.find(x=>x.id===attachment);if(!file||file.size<=0||file.size>attachmentMax||op==='drive'&&file.size>2097152)throw Error('Size');
+  const response=await request(host+path+'/attachments/'+file.id,{headers:{Authorization:headers.Authorization,Accept:'application/octet-stream'},cache:'no-store',redirect:'error',signal:AbortSignal.timeout(28000)});
+  if(!response.ok||!response.body)throw Error('Download');
+  const reader=response.body.getReader(),chunks:Uint8Array[]=[];let size=0;
+  try{for(;;){const n=await reader.read();if(n.done)break;size+=n.value.length;if(size>file.size)throw Error('Size');chunks.push(n.value)}}finally{await reader.cancel().catch(()=>{})}
+  if(size!==file.size)throw Error('Size');const bytes=Buffer.concat(chunks);
+  return {kind:'binary' as const,bytes,row:file,verifiedMime:attachmentMatches(file.name,bytes)?file.mime:null};
+ }
+ const modes:Record<string,string>={star:'setFlag',unstar:'setFlag',read:'markAsRead',unread:'markAsUnread',archive:'archiveMails',unarchive:'unArchiveMails',trash:'moveMessage',restoreTrash:'moveMessage'};
+ if(!Object.hasOwn(modes,op))throw Error('Operation');
+ const move=op==='trash'||op==='restoreTrash'||op==='unarchive'&&folder==='archive';
+ const dest=move?resolve(op==='trash'?'trash':destination):'';if(move&&!dest)throw Error('Destination');
+ const body={messageId:[message],mode:move?'moveMessage':modes[op],...(op==='star'||op==='unstar'?{flagid:op==='star'?'important':'flag_not_set'}:{}),...(move?{folderId,isFolderSpecific:true,destfolderId:dest}:{})};
+ const v=await jsonResponse(await request(host+base+'/updatemessage',{method:'PUT',headers,body:JSON.stringify(body),signal:AbortSignal.timeout(7500),cache:'no-store',redirect:'error'}));
+ if(!object(v)||!object(v.status)||Number(v.status.code)!==200)throw Error('Change');
+ return {kind:'changed' as const};
 }

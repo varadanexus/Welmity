@@ -62,7 +62,7 @@ function driveMailRevision(row:{id:string;drive_id:string;name:string;mime:strin
 
 // Count actual Mail REST requests, not user clicks or estimated image calls.
 // Shared DB lock covers local and deployed instances. No per-day operation quotas.
-function zohoProviderGateway(r:NextRequest,reservation:{actorId:string;id:string;address:string},reading:boolean,sending=false,delegatedAuthorize?:(c:PoolClient)=>Promise<void>,delegatedMode:'send'|'read'='send'){
+function zohoProviderGateway(r:NextRequest,reservation:{actorId:string;id:string;address:string},reading:boolean,sending=false,delegatedAuthorize?:(c:PoolClient,a?:Actor)=>Promise<void>,delegatedMode:'send'|'read'='send',live=false){
  const state={message:''};
  const request:typeof fetch=async(input,init)=>{
   const url=new URL(typeof input==='string'?input:input instanceof URL?input.href:input.url);
@@ -70,10 +70,10 @@ function zohoProviderGateway(r:NextRequest,reservation:{actorId:string;id:string
   const oauth=['accounts.zoho.in','accounts.zoho.com','accounts.zoho.eu'].includes(url.hostname)&&url.pathname==='/oauth/v2/token';
   if(url.protocol!=='https:'||url.username||url.password||url.port||(!mail&&!oauth))throw Error('Invalid provider endpoint.');
   const allowed=await transaction(async c=>{
-   const a=await actor(c,r);if(a.id!==reservation.actorId||!(sending?zohoSendEnabled():reading?zohoReadEnabled():zohoEnabled()))fail(403,'Access changed.');if(delegatedAuthorize){if(a.is_owner||a.must_change_password||(delegatedMode==='read'?(!reading||sending):(!sending||reading)))fail(403,'Access changed.');}else if(!canAccessEmail(a))fail(403,'Access changed.');
+   const a=await actor(c,r);if(a.id!==reservation.actorId||!(sending?zohoSendEnabled():reading?zohoReadEnabled():zohoEnabled()))fail(403,'Access changed.');if(delegatedAuthorize){if(!live&&a.is_owner||a.must_change_password||(delegatedMode==='read'?(!reading||sending):(!sending||reading)))fail(403,'Access changed.');}else if(!canAccessEmail(a))fail(403,'Access changed.');
    if(!(await c.query('select 1 from welmity_admin.email_mailboxes where id=$1 and address=$2 and (active or $3)',['mailbox' in reservation?reservation.mailbox:reservation.id,'parent' in reservation?reservation.parent:reservation.address,!reading&&!sending&&!delegatedAuthorize&&a.is_owner])).rowCount)fail(403,'Mailbox disabled.');
    await c.query('select pg_advisory_xact_lock(784392637)');
-   if(delegatedAuthorize)await delegatedAuthorize(c);
+   if(delegatedAuthorize)await delegatedAuthorize(c,a);
    const cooldown=(await c.query(`select target from welmity_admin.audit where module='email' and action='zoho_provider_backoff' order by created_at desc limit 1`)).rows[0];
    if(cooldown&&Date.parse(cooldown.target)>Date.now())return 'Zoho requested a rate-limit pause. Retry after '+new Date(cooldown.target).toLocaleTimeString('en-IN',{timeZone:'Asia/Kolkata'})+' IST.';
    if(mail){const n=(await c.query(`select count(*)::int as n from welmity_admin.audit where module='email' and action='zoho_api_attempt' and created_at>=now()-interval '60 seconds'`)).rows[0].n;
@@ -87,7 +87,7 @@ function zohoProviderGateway(r:NextRequest,reservation:{actorId:string;id:string
    const until=new Date(Date.now()+(Number.isFinite(seconds)&&seconds>0?Math.min(seconds,86400000):60000)).toISOString();
    state.message='Zoho returned HTTP 429. Retry after '+new Date(until).toLocaleTimeString('en-IN',{timeZone:'Asia/Kolkata'})+' IST.';
    await response.body?.cancel().catch(()=>{});
-   await transaction(async c=>{const a=await actor(c,r);if(a.id!==reservation.actorId)fail(403,'Access changed.');if(delegatedAuthorize){if(a.is_owner||a.must_change_password||(delegatedMode==='read'?(!reading||sending):(!sending||reading)))fail(403,'Access changed.');await delegatedAuthorize(c);}else if(!canAccessEmail(a))fail(403,'Access changed.');await c.query('select pg_advisory_xact_lock(784392637)');const previous=(await c.query(`select target from welmity_admin.audit where module='email' and action='zoho_provider_backoff' order by created_at desc limit 1`)).rows[0];if(!previous||!(Date.parse(previous.target)>Date.parse(until)))await log(c,a.id,'zoho_provider_backoff','email',until);});throw Error('provider rate limit');
+   await transaction(async c=>{const a=await actor(c,r);if(a.id!==reservation.actorId)fail(403,'Access changed.');if(delegatedAuthorize){if(!live&&a.is_owner||a.must_change_password||(delegatedMode==='read'?(!reading||sending):(!sending||reading)))fail(403,'Access changed.');await delegatedAuthorize(c,a);}else if(!canAccessEmail(a))fail(403,'Access changed.');await c.query('select pg_advisory_xact_lock(784392637)');const previous=(await c.query(`select target from welmity_admin.audit where module='email' and action='zoho_provider_backoff' order by created_at desc limit 1`)).rows[0];if(!previous||!(Date.parse(previous.target)>Date.parse(until)))await log(c,a.id,'zoho_provider_backoff','email',until);});throw Error('provider rate limit');
   }
   return response;
  };return {request,state};
@@ -571,6 +571,169 @@ async function persistPilotUpload(r:NextRequest,owner:string,file:ReturnType<typ
 
 type MailAction=Extract<CommunicationAction,`email-${string}`>;
 
+import {liveList,liveMessage,type LiveFolder} from '../../../lib/admin/zoho-connectivity';
+type LiveIdentity={id:string;address:string;mailbox:string;parent:string;alias:boolean;binding:string;revision:string;signature:string};
+const personal='welmity_admin.mail_personal_167';
+async function mailContext(c:PoolClient,r:NextRequest,b:Record<string,unknown>,existing?:Actor){
+ const a=existing??await actor(c,r);
+ if(a.must_change_password||a.qa_account||!a.is_owner&&!communicationKeys.some(k=>k.startsWith('email-')&&permitsCommunication(a,k))&&!a.permissions.includes('workspace_summary.mail_counts'))fail(403,'Mail unavailable.');
+ const allowed=(key:MailAction)=>permitsCommunication(a,key);
+ const boxes=(await c.query<LiveIdentity>('select * from welmity_admin.mail_book_167()')).rows;
+ const scope=sha(JSON.stringify([r.cookies.get(cookieName)?.value,a.id,a.is_owner,[...a.permissions].sort(),boxes,zohoReadEnabled(),zohoSendEnabled(),zohoAttachmentsEnabled(),zohoLocalAttachmentsEnabled()]));
+ if(b.op!=='init'&&scope!==b.scope)fail(403,'Mail access changed. Reopen Mail.');
+ const box=boxes.find(x=>x.id===b.mailbox);
+ return {a,allowed,scope,boxes,box};
+}
+async function personalMail(c:PoolClient,r:NextRequest,b:Record<string,unknown>){
+ const {a,allowed,scope,boxes,box}=await mailContext(c,r,b);
+ const need=(k:MailAction)=>{if(!allowed(k))fail(403,'Mail permission required.')};
+ const op=b.op;
+ if(op==='init'){
+  const access=a.is_owner||communicationKeys.some(k=>k.startsWith('email-')&&permitsCommunication(a,k));
+  const settings=(await c.query(`select value from ${personal} where employee=$1 and kind='settings'`,[a.id])).rows[0]?.value??{};
+  return {owner:a.is_owner,scope,boxes:access?boxes.map(({address,id,signature})=>({address,id,signature:allowed('email-compose.send')||allowed('email-accounts.view')?signature:''})):[],settings,upload:zohoLocalAttachmentsEnabled()&&allowed('email-compose.attach'),drive:a.is_owner&&pilotEnabled()&&zohoOutgoingAttachmentsEnabled(),registered:a.is_owner?new Set(boxes.map(x=>x.mailbox)).size:null};
+ }
+ if(op==='verify')return {scope};
+ if(op==='settings'){
+  need('email-settings.view');const value=b.value as Record<string,unknown>;
+  if(!value||typeof value!=='object'||Object.entries(value).some(([k,v])=>['compact','plain','autoRead','notify','autoFiles','signatureOn'].includes(k)?typeof v!=='boolean':k==='signature'?typeof v!=='string'||v.length>2000:k==='preferred'?v!==''&&!boxes.some(x=>x.id===v):true))fail(400,'Invalid settings.');
+  await c.query(`insert into ${personal}(employee,id,kind,value) values($1,$1,'settings',$2) on conflict(employee,kind,id) do update set value=excluded.value,updated_at=now()`,[a.id,value]);return {ok:true};
+ }
+ if(op==='templates'){
+  if(!allowed('email-compose.send')&&!allowed('email-inbox.reply')&&!allowed('email-compose.forward'))fail(403,'Compose unavailable.');
+  return {rows:(await c.query(`select id,subject,body from welmity_admin.email_preparations where kind='template' and state='draft' and not trashed and expires_at>now() order by subject limit 500`)).rows};
+ }
+ if(op==='history'||op==='scheduled'){
+  need(op==='history'?'email-delivery.reports':'email-scheduled.view');
+  if(op==='scheduled'&&!box)fail(403,'Choose an address.');
+  const offset=Number(b.offset??0);if(!Number.isSafeInteger(offset)||offset<0)fail(400,'Invalid page.');
+  const fields=['search','from','employee','status','after','before'].map(k=>String(b[k]??'').slice(0,200));
+  const rows=(await c.query(`select id,employee,stamp,details-'fingerprint'-'draft' as details,outcome from welmity_admin.mail_history_167() where
+   ($1::text is null or (details->>'from'=$1 and details->>'schedule' is not null and outcome in ('zoho_send_accepted','zoho_send_unknown')))
+   and ($2='' or strpos(lower(concat_ws(' ',details->>'subject',details->>'to',details->>'from')),lower($2))>0)
+   and ($3='' or strpos(lower(details->>'from'),lower($3))>0) and ($4='' or strpos(lower(employee),lower($4))>0)
+   and ($5='' or outcome=$5) and ($6='' or (stamp at time zone 'Asia/Kolkata')::date>=nullif($6,'')::date)
+   and ($7='' or (stamp at time zone 'Asia/Kolkata')::date<=nullif($7,'')::date) order by stamp desc,id limit 26 offset $8`,[op==='scheduled'?box?.address:null,...fields,offset])).rows;
+  return {rows:rows.slice(0,25),more:rows.length>25};
+ }
+ if(!box)fail(403,'Address unavailable.');
+ if(op==='drafts'){
+  need('email-drafts.view');const rows=(await c.query(`select id,revision,value,updated_at from ${personal} where employee=$1 and identity_id=$2 and kind='draft' order by updated_at desc`,[a.id,box.id])).rows;
+  const legacy=(await c.query(`select id,revision,jsonb_build_object('to',recipient,'subject',subject,'content',body,'plain',true) value,updated_at,true legacy from welmity_admin.email_preparations where kind='draft' and state='draft' and not trashed and expires_at>now() and (delegated_address=$1 or ($2 and mailbox_id=$3 and delegated_address is null))`,[box.id,a.is_owner&&!box.alias,box.mailbox])).rows;
+  return {rows:[...rows,...legacy]};
+ }
+ const id=uuid(b.id),rev=Number(b.revision);
+ if(!Number.isSafeInteger(rev)||rev<0)fail(400,'Draft version required.');
+ if(op==='discard'){
+  if(b.legacy===true||!allowed('email-compose.send'))need('email-drafts.trash');const removed=b.legacy===true?await c.query(`update welmity_admin.email_preparations set trashed=true,state='archived',revision=revision+1,expires_at=least(expires_at,now()+interval '7 days') where id=$1 and revision=$2 and kind='draft' and state='draft' and (delegated_address=$3 or ($4 and mailbox_id=$5 and delegated_address is null))`,[id,rev,box.id,a.is_owner&&!box.alias,box.mailbox]):await c.query(`delete from ${personal} where employee=$1 and id=$2 and identity_id=$3 and kind='draft' and revision=$4`,[a.id,id,box.id,rev]);
+  if(!removed.rowCount)fail(409,'Draft changed.');await log(c,a.id,'email_draft_discard','email',id);return {ok:true};
+ }
+ if(op!=='save')fail(400,'Unknown operation.');
+ const v=b.value as Record<string,unknown>;
+ if(!v||typeof v!=='object'||Array.isArray(v)||Object.entries(v).some(([k,x])=>['plain','missing','includeFiles'].includes(k)?typeof x!=='boolean':!['subject','to','cc','bcc','content','when','template','intent','original','folder','quote'].includes(k)||typeof x!=='string'||x.length>24000)||JSON.stringify(v).length>48000)fail(400,'Invalid or oversized draft.');
+ if(!allowed('email-compose.send')&&!(v.intent==='reply'&&allowed('email-inbox.reply'))&&!(v.intent==='forward'&&allowed('email-compose.forward')))need(rev?'email-drafts.edit':'email-drafts.create');
+ if(b.legacy===true)fail(409,'Open as a copy before saving this legacy draft.');
+ if(!rev)await c.query('select welmity_admin.mail_expire_167()');
+ const saved=rev?await c.query(`update ${personal} set value=$4,revision=revision+1,updated_at=now() where employee=$1 and id=$2 and identity_id=$3 and revision=$5 and kind='draft' returning revision`,[a.id,id,box.id,v,rev]):await c.query(`insert into ${personal}(employee,id,identity_id,value,kind) select $1,$2,$3,$4,'draft' where (select count(*) from ${personal} where kind='draft' and employee=$1)<500 on conflict do nothing returning revision`,[a.id,id,box.id,v]);
+ if(!saved.rowCount)fail(409,'Draft changed elsewhere or draft limit reached.');await log(c,a.id,'email_draft_saved','email',id);return saved.rows[0];
+}
+async function liveReservation(c:PoolClient,r:NextRequest,b:Record<string,unknown>,send=false){
+ const {a,allowed,box}=await mailContext(c,r,b);if(!box)fail(403,'Address unavailable.');
+ const channels=a.is_owner?await credentialsFor(c,{id:box.mailbox,address:box.parent}):await resolveAddress(c,box.id);
+ const ch=channels?.[send?'send':'read'];if(!ch||a.is_owner&&sha(JSON.stringify(channels))!==box.binding)fail(409,'Connection unavailable. Check the account in Email Accounts.');
+ const credential={...ch,delegation:{alias:box.alias,parent:box.parent}};
+ return {...box,actorId:a.id,credential,owner:a.is_owner,allowed,a};
+}
+type Reservation=Awaited<ReturnType<typeof liveReservation>>;
+function liveGateway(r:NextRequest,b:Record<string,unknown>,m:Reservation,send=false,extra?:(c:PoolClient)=>Promise<void>){
+ const authorize=async(c:PoolClient,a?:Actor)=>{await mailContext(c,r,b,a);if(extra)await extra(c)};
+ return {...zohoProviderGateway(r,m,!send,send,authorize,send?'send':'read',true),authorize};
+}
+async function liveRead(r:NextRequest,b:Record<string,unknown>){
+ const op=choice(b.op,['list','body','files','drive','download','read','unread','star','unstar','archive','unarchive','trash','restoreTrash']);
+ const folder=choice(b.folder,['inbox','sent','trash','archive']) as LiveFolder;
+ const view=choice(b.view,['inbox','sent','archive','trash','starred']);
+ const m=await transaction(c=>liveReservation(c,r,b)),can=m.allowed;
+ const destination=choice(b.destinationFolder??'inbox',['inbox','sent']);
+ if(!zohoReadEnabled()||!can(`email-${view}.view` as MailAction)||!can(`email-${folder}.view` as MailAction)||folder!==view&&!((view==='inbox'||view==='sent')&&(folder==='inbox'||folder==='sent'))&&(!['archive','starred'].includes(view)||folder==='trash')||folder==='trash'&&(!can('email-inbox.view')||!can('email-sent.view')))fail(403,'Folder unavailable.');
+ if(['files','download','drive'].includes(op)){
+  const access=(f:'inbox'|'sent')=>can(`email-${f}.${op==='files'?'attachments':'download'}` as MailAction);
+  if(!zohoAttachmentsEnabled()||!m.owner&&!(folder==='inbox'||folder==='sent'?access(folder):access('inbox')&&access('sent'))||op==='drive'&&(!m.owner||!canAccessDocuments(m.a)||!pilotEnabled()||!departmentEnabled()||folder!=='inbox'&&folder!=='sent'))fail(403,'Attachment access denied.');
+ }else if(op==='restoreTrash'||op==='unarchive'){
+  if(op==='restoreTrash'?(folder!=='trash'||!can('email-trash.restore')):(!can('email-archive.restore')||view!=='archive'))fail(403,'Restore unavailable.');
+ }else if(!['list','body'].includes(op)&&(!m.owner&&(folder!=='inbox'&&folder!=='sent'||!can(`email-${folder}.manage` as MailAction))||folder==='trash'&&['trash','archive'].includes(op)))fail(403,'Message action unavailable.');
+ const start=Number(b.start??1),filter=choice(b.filter??'all',['all','read','unread']),term=String(b.search??'').trim(),field=choice(b.field??'entire',['entire','sender','to','subject','content']),thread=String(b.thread??'');
+ if(!Number.isSafeInteger(start)||start<1||start>10001||term.length>120||/[:\r\n]/.test(term)||thread&&!/^\d{1,32}$/.test(thread))fail(400,'Invalid search or page.');
+ const folders:LiveFolder[]=view==='starred'||view==='archive'||thread&&['inbox','sent'].includes(view)?(['inbox','sent',...(view==='archive'?['archive']:[])] as LiveFolder[]).filter(f=>can(`email-${f}.view` as MailAction)):[folder];
+ const gateway=liveGateway(r,b,m),message=String(b.message??'');
+ const result=await (op==='list'?liveList(m.address,m.credential,gateway.request,folders,view,start,filter,term,field,thread).then(data=>({kind:'list' as const,...data})):liveMessage(m.address,m.credential,gateway.request,folder,message,op,String(b.attachment??''),destination)).catch(()=>null);
+ await transaction(async c=>{await gateway.authorize(c);await log(c,m.actorId,'mail_'+op+(result?'':'_unconfirmed'),'email',m.id)});
+ if(!result)fail(gateway.state.message?429:502,gateway.state.message||'Zoho did not confirm this request. Check the address, file size and folder.');
+ if(result.kind!=='binary')return out(result);
+ if(op==='drive'){
+  const d=b.destination as Record<string,unknown>;
+  if(!d||typeof d.name!=='string'||typeof d.folderId!=='string'||d.nonConfidential!==true||!result.verifiedMime||attachmentMime(d.name)!==result.verifiedMime||d.name.slice(d.name.lastIndexOf('.')).toLowerCase()!==result.row.name.slice(result.row.name.lastIndexOf('.')).toLowerCase())fail(400,'Confirm a non-confidential file and preserve its extension.');
+  const file=validatePilotFile({name:d.name,mime:result.verifiedMime,data:result.bytes.toString('base64'),folderId:d.folderId,nonConfidential:true,...('organization' in d?{organization:d.organization}:{})});
+  return persistPilotUpload(r,m.actorId,file,{mailboxId:m.mailbox,address:m.parent,folder:folder as 'inbox'|'sent',messageId:message,attachmentId:result.row.id});
+ }
+ let at=0;const stream=new ReadableStream<Uint8Array>({pull(controller){if(at>=result.bytes.length)return controller.close();controller.enqueue(new Uint8Array(result.bytes.subarray(at,at+65536)));at+=65536}});
+ return new NextResponse(stream,{headers:{'Content-Type':'application/octet-stream','Content-Disposition':'attachment','Cache-Control':'private, no-store','Vary':'Cookie','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; sandbox",'X-Welmity-Attachment-Mime':result.verifiedMime??'application/octet-stream'}});
+}
+import {cleanRich,escaped} from '../../../lib/admin/mail-rich';
+import {attachmentMatches} from '../../../lib/admin/zoho-connectivity';
+async function liveSend(r:NextRequest,b:Record<string,unknown>,uploads:File[]){
+ const d=validateZohoSend(b.message),intent=choice(b.intent,['new','reply','forward']);
+ if(!d||!!d.replyId!==(intent==='reply')||d.mailboxId!==b.mailbox||/\{\{[^}]+\}\}/.test(d.subject+d.content))fail(400,'Check addresses, subject, placeholders and schedule (2 minutes to 30 days ahead).');
+ d.id=d.id.toLowerCase();
+ const drive=b.drive?validateDriveMailSelection(b.drive):[];
+ if(!drive||uploads.length+drive.length>3||uploads.reduce((n,f)=>n+f.size,0)>4194304)fail(413,'Use up to three files and 4 MiB total local uploads.');
+ const m=await transaction(c=>liveReservation(c,r,b,true));
+ if(!zohoSendEnabled()||!m.allowed(intent==='reply'?'email-inbox.reply':intent==='forward'?'email-compose.forward':'email-compose.send')||d.schedule&&!m.allowed('email-scheduled.send'))fail(403,'Sending unavailable.');
+ if(uploads.length&&(!m.allowed('email-compose.attach')||!zohoLocalAttachmentsEnabled())||drive.length&&(!canAccessDocuments(m.a)||!pilotEnabled()||!zohoOutgoingAttachmentsEnabled()))fail(403,'Attachment upload unavailable.');
+ if(b.rich===true){d.format='html';d.content=cleanRich(d.content);if(!d.content.trim()||/<img /i.test(d.content)&&(!zohoLocalAttachmentsEnabled()||!m.allowed('email-compose.attach')))fail(400,'Empty message or inline image unavailable.');}
+ const files:OutgoingZohoFile[]=[];
+ for(const f of uploads){const bytes=Buffer.from(await f.arrayBuffer()),mime=attachmentMime(f.name);if(!mime||!attachmentMatches(f.name,bytes)||!/^[a-z0-9][a-z0-9 ._()-]{0,119}$/i.test(f.name)||f.name.includes('..'))fail(400,'Use PDF, JPEG or PNG with a simple filename.');files.push({name:f.name,mime,bytes})}
+ const docs=async(c:PoolClient)=>{
+  const allowed=publicFolders().filter(f=>departmentEnabled()||f.name==='16 Templates').map(f=>f.id),rows=[];
+  for(const x of drive){const row=(await c.query(`select id,drive_id,name,mime,size_bytes,sha256,status,folder_id,subfolder_id,subfolder_name,version_no from welmity_admin.drive_document_registry where id=$1 and status='ready' and folder_id=any($2::text[])`,[x.id,allowed])).rows[0];if(!row||driveMailRevision(row)!==x.revision)fail(409,'Drive selection changed.');rows.push(row)}return rows;
+ };
+ if(drive.length){const rows=await transaction(docs);if(!outgoingSizeAllowed(rows.map(x=>Number(x.size_bytes))))fail(413,'Drive attachment limit exceeded.');const token=await pilotToken();for(const row of rows){const bytes=await downloadPilot(token,row);if(bytes.length!==Number(row.size_bytes))fail(409,'Drive selection changed.');files.push({name:row.name,mime:row.mime,bytes})}}
+ const gateway=liveGateway(r,b,m,true,drive.length?async c=>{await docs(c)}:undefined);
+ if(intent!=='new'){
+  const folder=choice(b.folder,['inbox','sent']) as 'inbox'|'sent';
+  if(!m.allowed(`email-${folder}.view`)||!zohoReadEnabled()||intent==='reply'&&folder!=='inbox')fail(403,'Original message unavailable.');
+  const read=await transaction(c=>liveReservation(c,r,b)),g=liveGateway(r,b,read);
+  const source=await liveMessage(m.address,read.credential,g.request,folder,String(d.replyId??b.original),'body','','').catch(()=>null);
+  if(source?.kind!=='body')fail(409,g.state.message||'Cannot verify the original message.');
+  if(intent==='forward'&&b.includeFiles===true){
+   if(!zohoAttachmentsEnabled()||!zohoOutgoingAttachmentsEnabled()||!m.allowed('email-compose.attach')||!m.allowed(`email-${folder}.download`))fail(403,'Forward attachments unavailable.');
+   const fetchFile=(id:string)=>liveMessage(m.address,read.credential,g.request,folder,String(b.original),id?'download':'files',id,'inbox');
+   const info=await fetchFile('');if(info.kind!=='files'||!info.rows.length||files.length+info.rows.length>3||info.rows.some(x=>!x.mime||x.size>4194304)||files.reduce((n,x)=>n+x.bytes.length,0)+info.rows.reduce((n,x)=>n+x.size,0)>6291456)fail(400,'Original files exceed the supported count, type or size. Review before forwarding without them.');
+   for(const x of info.rows){const f=await fetchFile(x.id);if(f.kind!=='binary'||!f.verifiedMime)fail(400,'Cannot verify original files.');files.push({bytes:f.bytes,name:f.row.name,mime:f.verifiedMime})}
+  }
+  if(intent==='reply'){
+   const sender=source.row.from.trim().toLowerCase();
+   const recipients=new Set([sender,...(source.row.to+','+source.row.cc).split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/).map(t=>t.trim().replace(/^[^<>]*<([^<>]+)>$/,'$1').toLowerCase())]);
+   if(d.to.toLowerCase()!==sender||d.bcc||d.cc.split(',').some(x=>x&&!recipients.has(x.toLowerCase())))fail(400,'Only verified original participants can receive replies.');
+  }else if(!source.body.trim()||!d.content.includes(b.rich===true?escaped(source.body.trim().slice(0,500)):source.body.trim().slice(0,500)))fail(400,'Include the verified original in your forward.');
+ }
+ const fingerprint=sha(JSON.stringify([m.address,d.to,d.cc,d.bcc,d.subject,d.content,d.schedule,files.map(f=>f.name)]));
+ if(files.reduce((n,x)=>n+x.bytes.length,0)>6291456||new Set(files.map(x=>x.name.toLowerCase())).size!==files.length)fail(400,'Use unique filenames and no more than 6 MiB combined.');
+ const draft=b.draft?uuid(b.draft):null;
+ await transaction(async c=>{
+  await gateway.authorize(c);await c.query('select pg_advisory_xact_lock(784392638)');
+  if((await c.query(`select 1 from welmity_admin.audit where module='email' and lower(target)=$1 and action='zoho_send_reserved' limit 1`,[d.id])).rowCount)fail(409,'Already submitted. Review Delivery History before retrying.');
+  if(draft&&!(await c.query(`select 1 from ${personal} where employee=$1 and kind='draft' and id=$2 and identity_id=$3 and revision=$4 for update`,[m.actorId,draft,m.id,b.revision])).rowCount)fail(409,'Draft changed. Reopen Drafts.');
+  if((await c.query(`select 1 from ${personal} p where employee=$1 and kind='submission' and ((value->>'fingerprint'=$2 and ($3 or created_at>now()-interval '90 seconds')) or value->>'draft'=$4) and not exists(select from welmity_admin.audit where actor_id=$1 and target=p.id::text and module='email' and action in ('zoho_send_rejected','zoho_send_not_submitted'))`,[m.actorId,fingerprint,!!d.schedule,draft])).rowCount)fail(409,'Possible duplicate. Check Zoho and Delivery History.');
+  await c.query(`insert into ${personal}(employee,id,identity_id,kind,value) values($1,$2,$3,'submission',$4)`,[m.actorId,d.id,m.id,{from:m.address,to:d.to,subject:d.subject,intent,schedule:d.schedule,fingerprint,draft}]);
+  await log(c,m.actorId,'zoho_send_reserved','email',d.id);
+ });
+ const result=await sendZohoMail(m.address,m.credential,d,gateway.request,files);
+ await transaction(async c=>{await log(c,m.actorId,'zoho_send_'+result,'email',d.id);if(result==='accepted'&&d.schedule)await log(c,m.actorId,'zoho_scheduled','email',d.schedule)});
+ await transaction(async c=>{await gateway.authorize(c);if(result==='accepted'&&draft)await c.query(`delete from ${personal} where employee=$1 and kind='draft' and id=$2 and identity_id=$3 and revision=$4`,[m.actorId,draft,m.id,b.revision])});
+ return out({result,rateNotice:gateway.state.message});
+}
+
 type MailBoxRef={id:string;address:string};
 async function control(c:PoolClient,op:string,values:object={}){
  return (await c.query('select welmity_admin.mail_control_v1($1::jsonb) v',[JSON.stringify({...values,op})])).rows[0].v;
@@ -962,8 +1125,12 @@ export async function POST(r:NextRequest){
 try{
  const profile=runtimeProfile();if(profile==='request')fail(403,'Scoped administration is not released.');
  if(profile==='worker'||profile==='auth'&&r.nextUrl.search)fail(403,'Operation unavailable in this service.');
- if(r.headers.get('origin')!==adminOrigin().origin)fail(403,'Invalid request origin.');const selectors=[...r.nextUrl.searchParams];if(selectors.length&&(selectors.length!==1||selectors[0][1]!=='1'||!['document-upload','document-version-upload','document-delegated-upload','document-delegated-version-upload','document-delegated-subfolder-upload'].includes(selectors[0][0])))fail(400,'Invalid upload selector.');if(selectors.length)bindDocumentOperation(r,selectors[0][0]);if(r.nextUrl.searchParams.get('document-delegated-version-upload')==='1')return await delegatedVersionUpload(r);if(r.nextUrl.searchParams.get('document-delegated-upload')==='1')return await delegatedPilotUpload(r);if(r.nextUrl.searchParams.get('document-version-upload')==='1')return await versionUpload(r);if(r.nextUrl.searchParams.get('document-delegated-subfolder-upload')==='1')return await delegatedSubfolderUpload(r);if(r.nextUrl.searchParams.get('document-upload')==='1')return await pilotUpload(r);if(!r.headers.get('content-type')?.startsWith('application/json'))fail(415,'JSON required.');const raw=await r.text();if(raw.length>4300000)fail(413,'Request too large.');let b:Record<string,unknown>;try{const v:unknown=JSON.parse(raw);if(!v||typeof v!=='object'||Array.isArray(v))throw Error();b=v as Record<string,unknown>}catch{fail(400,'Invalid request.')}
- if(raw.length>20000&&(b.action!=='zoho-send-mail'||!zohoLocalAttachmentsEnabled()||!Array.isArray(b.localAttachments)||JSON.stringify({...b,localAttachments:null}).length>20000))fail(413,'Request too large.');
+ if(r.headers.get('origin')!==adminOrigin().origin)fail(403,'Invalid request origin.');const selectors=[...r.nextUrl.searchParams];if(selectors.length&&(selectors.length!==1||selectors[0][1]!=='1'||!['document-upload','document-version-upload','document-delegated-upload','document-delegated-version-upload','document-delegated-subfolder-upload'].includes(selectors[0][0])))fail(400,'Invalid upload selector.');if(selectors.length)bindDocumentOperation(r,selectors[0][0]);if(r.nextUrl.searchParams.get('document-delegated-version-upload')==='1')return await delegatedVersionUpload(r);if(r.nextUrl.searchParams.get('document-delegated-upload')==='1')return await delegatedPilotUpload(r);if(r.nextUrl.searchParams.get('document-version-upload')==='1')return await versionUpload(r);if(r.nextUrl.searchParams.get('document-delegated-subfolder-upload')==='1')return await delegatedSubfolderUpload(r);if(r.nextUrl.searchParams.get('document-upload')==='1')return await pilotUpload(r);const multipart=r.headers.get('content-type')?.startsWith('multipart/form-data');
+ if(!multipart&&!r.headers.get('content-type')?.startsWith('application/json'))fail(415,'JSON required.');
+ if(multipart&&Number(r.headers.get('content-length'))>4450000)fail(413,'Upload limit exceeded.');
+ const form=multipart?await r.formData():null;const raw=form?String(form.get('payload')):await r.text();if(raw.length>4300000)fail(413,'Request too large.');let b:Record<string,unknown>;try{const v:unknown=JSON.parse(raw);if(!v||typeof v!=='object'||Array.isArray(v))throw Error();b=v as Record<string,unknown>}catch{fail(400,'Invalid request.')}
+ if(form&&(b.action!=='mail-live'||b.op!=='send'))fail(400,'Invalid upload.');
+ if(b.action==='mail-live'?raw.length>60000:raw.length>20000&&(b.action!=='zoho-send-mail'||!zohoLocalAttachmentsEnabled()||!Array.isArray(b.localAttachments)||JSON.stringify({...b,localAttachments:null}).length>20000))fail(413,'Request too large.');
  if(b.action==='zoho-attachment-download'||b.action==='zoho-send-mail'&&b.localAttachments)sensitiveTransfers.add(r);
  const authAction=['login','password','logout'].includes(String(b.action));
  if(b.action==='leads'&&(b.op==='export'||b.export===true))sensitiveTransfers.add(r);
@@ -1104,6 +1271,12 @@ try{
    const response=await finishOAuth(r).catch(error);
    for(const name of [flowCookie,returnCookie])response.cookies.set(name,'',{...oauthCookie,maxAge:0});
    return response;
+  }
+  if(b.action==='mail-live'){
+   if(['download','drive','send'].includes(String(b.op)))sensitiveTransfers.add(r);
+   if(b.op==='send')return await liveSend(r,b,(form?.getAll('file')??[]).filter((v):v is File=>typeof v!=='string'));
+   if(['init','verify','drafts','save','discard','settings','templates','scheduled','history'].includes(String(b.op)))return out(await transaction(c=>personalMail(c,r,b)));
+   return await liveRead(r,b);
   }
   if(b.action==='mail-account')return await manageAccount(r,b);
   if(b.action==='mail-operation')return await mailOperation(r,b);

@@ -25,8 +25,9 @@ function adaptDesk(v:DeskData,mode:string,offset:number):MailData{
  const rows=v.rows??[];
  return {mailbox:v.mailbox,counts:null,available:true,total:rows.length,accounts:v.account?[v.account]:[],rows:rows.slice(offset,offset+50).map(r=>({...r,kind:'draft',mailbox_id:v.mailbox,state:mode==='drafts'?'draft':'archived',starred:false,planned_at:null,updated_at:''}))};
 }
+import MailDesk from './mail-desk';
 export default function EmailWorkspace({page,staff}:{page:string;staff?:CommandActor}){
- return <>{staff&&page&&<MailboxPicker/>}<MailPage key={page} page={page} staff={staff}/></>;
+ return <MailDesk page={page} staff={staff} management={<MailPage key={page} page={page} staff={staff}/>}/>;
 }
 function MailPage({page,staff}:{page:string;staff?:CommandActor}){
  const allowed=(key:CommunicationAction)=>!staff||permitsCommunication(staff,key);
