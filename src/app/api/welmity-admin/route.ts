@@ -129,7 +129,8 @@ import {validateEngagement} from '../../../lib/amity-engagement';
 import {beginMfa,pendingResponse,clearPending,mfaActive} from '../../../lib/admin/mfa-enforcement';
 import {prepareSecurityNotice,dispatchSecurityNotice} from '../../../lib/admin/security-notifications';
 
-import {createHmac} from 'node:crypto';
+import {createHmac,randomBytes as oauthRandom,timingSafeEqual as oauthEqual} from 'node:crypto';
+import {zohoServerClient,zohoRedirect} from '../../../lib/admin/zoho-connectivity';
 import {sha,token,hashPassword,verifyPassword,dummyHash} from '../../../lib/admin/security';
 import {driveStatus,driveEnabled,driveCredential,checkDrive,checkDriveCached,getDriveToken} from '../../../lib/admin/drive-connectivity';
 import {scanLimit,scanLocation,inventory,reconciliation,type ScanObject} from '../../../lib/admin/document-reconciliation';
@@ -587,8 +588,30 @@ async function released(c:PoolClient,m:MailBoxRef,folder:string,message?:string|
  const ids:string[]=await control(c,'released',{mailbox:m.id,folder});
  if(message&&!ids.includes(message))fail(403,'This message is private.');return ids;
 }
-async function manageAccount(r:NextRequest,b:Record<string,unknown>){
- const op=choice(b.op,['status','probe','link','approve','revoke','disconnect','release','withdraw']);
+const flowCookie='__Host-welmity-zoho-flow',returnCookie='__Host-welmity-zoho-return';
+const oauthCookie={httpOnly:true,secure:true,sameSite:'strict' as const,path:'/'};
+function oauthProof(r:NextRequest,data:string){
+ const client=zohoServerClient(),session=r.cookies.get(cookieName)?.value;
+ if(!session)fail(401,'Sign in again before connecting Zoho.');
+ if(!client||adminOrigin().origin!==new URL(zohoRedirect).origin)fail(503,'Configure the Zoho India server application and its WELMITY callback first.');
+ const mac=(purpose:string)=>createHmac('sha256',client.clientSecret).update(JSON.stringify([purpose,session,client.clientId,data])).digest('base64url');
+ return {state:mac('state'),verifier:mac('pkce'),clientId:client.clientId};
+}
+async function finishOAuth(r:NextRequest){
+ const data=r.cookies.get(flowCookie)?.value??'',proof=oauthProof(r,data);
+ let result:Record<string,string>,flow:Record<string,unknown>;
+ try{
+  result=JSON.parse(Buffer.from(r.cookies.get(returnCookie)?.value??'','base64url').toString());
+  flow=JSON.parse(Buffer.from(data,'base64url').toString());
+ }catch{throw new HttpError(400,'Authorization expired. Start again from Email accounts.')}
+ if(!flow||!result||typeof flow.until!=='number'||flow.until<Date.now()||typeof result.state!=='string'||!/^[\w-]{43}$/.test(result.state)||!oauthEqual(Buffer.from(result.state),Buffer.from(proof.state)))fail(403,'Invalid or expired Zoho request. Restart in this browser, one mailbox at a time.');
+ if(result.issue==='denied')fail(409,'Zoho consent was declined. Your mailbox was not changed.');
+ if(result.issue==='region')fail(409,'Choose a mailbox hosted in Zoho India.');
+ if(result.issue||!result.code)fail(409,'Zoho did not authorize access. Check the India client, redirect URI and Mail scopes.');
+ return manageAccount(r,{...flow,confirm:true},{...proof,code:result.code});
+}
+async function manageAccount(r:NextRequest,b:Record<string,unknown>,grant?:{code:string;verifier:string;state:string}){
+ const op=grant?'link':choice(b.op,['status','probe','connect','approve','revoke','disconnect','release','withdraw']);
  const load=async(c:PoolClient)=>{
   const a=await actor(c,r);if(!canAccessEmail(a)||a.qa_account)fail(403,'Owner access required.');
   const info:{id:string;approved:boolean;version:string|null;eligible:boolean;binding:string|null;checked:string|null;probe?:Awaited<ReturnType<typeof inspectZoho>>}[]=await control(c,'status');
@@ -613,28 +636,45 @@ async function manageAccount(r:NextRequest,b:Record<string,unknown>){
   if(!['release','withdraw'].includes(op)&&(b.revision!==m.revision||b.version!==x.version))fail(409,'Mailbox changed. Refresh accounts.');
   if(op!=='probe'&&!(await c.query(`select 1 from welmity_admin.sessions where token_hash=current_setting('welmity.register_session',true) and created_at>now()-interval '10 minutes'`)).rowCount)fail(403,'Sign in again to change mailbox security.');
   const channels=await credentialsFor(c,m);
-  if(op!=='probe'&&op!=='link'){
+  if(op!=='probe'&&op!=='link'&&op!=='connect'){
    if(op==='approve'&&(!zohoEnabled()||!x.eligible||x.approved||!x.checked||Date.parse(x.checked)<Date.now()-600000||x.probe?.identity!=='primary'||b.address!==m.address))fail(409,'Verify the primary mailbox before approving it.');
    if(op==='release'||op==='withdraw'){
     if(!x.approved||m.address!==privateAddress||!['inbox','sent'].includes(String(b.folder))||typeof b.message!=='string'||!/^\d{1,32}$/.test(b.message))fail(403,'Approve business sharing in Email accounts first.');
    }
    await control(c,op,{mailbox,version:x.version,revision:m.revision,confirm:true,binding:sha(JSON.stringify(channels)),folder:b.folder,message:b.message});return null;
   }
-  if(!zohoEnabled()||op==='link'&&x.approved)fail(409,'Check provider availability and revoke sharing before replacing authorization.');
+  if(!zohoEnabled())fail(409,'Zoho connectivity is disabled.');
+  if(grant||op==='connect'){
+   if(!a.is_owner||a.must_change_password||m.address!==b.address)fail(403,'Owner access and an unchanged mailbox are required.');
+   if(grant){
+    const key=sha(grant.state);
+    await c.query('select pg_advisory_xact_lock(784392636)');
+    if((await c.query(`select 1 from welmity_admin.audit where module='email' and action='zoho_oauth_used' and target=$1 and created_at>now()-interval '10 minutes'`,[key])).rowCount)fail(409,'Authorization already processed. Refresh Email accounts.');
+    await log(c,a.id,'zoho_oauth_used','email',key);
+   }
+  }
   await c.query('select pg_advisory_xact_lock(784392636)');await log(c,a.id,'zoho_probe_reserved','email',mailbox);
   return {id:mailbox,address:String(m.address),revision:m.revision,actorId:a.id,channels};
  });
  if(!reservation)return out({ok:true});
+ if(op==='connect'){
+  const data=Buffer.from(JSON.stringify({mailbox,address:reservation.address,revision:reservation.revision,version:b.version,until:Date.now()+300000,nonce:oauthRandom(32).toString('base64url')})).toString('base64url');
+  const {state,clientId,verifier}=oauthProof(r,data);
+  const params=new URLSearchParams({client_id:clientId,redirect_uri:zohoRedirect,response_type:'code',access_type:'offline',prompt:'consent',state,code_challenge_method:'S256',code_challenge:Buffer.from(sha(verifier),'hex').toString('base64url'),scope:'ZohoMail.accounts.READ,ZohoMail.folders.READ,ZohoMail.messages.READ,ZohoMail.messages.CREATE,ZohoMail.messages.UPDATE'});
+  const response=out({authorization:'https://accounts.zoho.in/oauth/v2/auth?'+params});
+  response.cookies.set(flowCookie,data,{...oauthCookie,maxAge:300});return response;
+ }
  const gateway=zohoProviderGateway(r,reservation,false);
  let sealed:string|undefined;
- if(op==='link')try{sealed=await linkZoho(mailbox,str(b.code,2048),gateway.request)}catch{fail(409,'Zoho authorization failed. Check the client, region and one-time grant code.')}
+ if(grant)try{sealed=await linkZoho(mailbox,grant.code,grant.verifier,gateway.request)}catch{fail(409,gateway.state.message||'Zoho did not issue usable tokens. Retry consent promptly or check the server client secret and callback URI.')}
  const channels=sealed?unsealMail(mailbox,sealed):reservation.channels;
  const probe=await inspectZoho(reservation.address,channels,gateway.request);
  if(gateway.state.message)fail(429,gateway.state.message);
  if(sealed&&probe.identity==='unverified')fail(409,'Zoho did not confirm this address. The existing authorization was not replaced.');
  await transaction(async c=>{
   const {a}=await load(c);if(a.id!==reservation.actorId)fail(403,'Owner session changed.');
-  await control(c,op,{mailbox,revision:reservation.revision,confirm:true,sealed,probe,binding:sha(JSON.stringify(channels))});
+  if(grant&&b.version&&probe.identity!=='primary'&&(await control(c,'status')).some((x:{id:string;approved:boolean})=>x.id===mailbox&&x.approved))fail(409,'Reconnect shared mailboxes using the primary Zoho address.');
+  await control(c,op,{mailbox,address:reservation.address,version:b.version,revision:reservation.revision,confirm:true,sealed,probe,binding:sha(JSON.stringify(channels))});
  });
  return out({ok:true,probe});
 }
@@ -1023,6 +1063,11 @@ try{
    const settled=await transaction(async c=>(await c.query('select welmity_admin.staff_invitation_delivery($1,$2,$3) ok',[id,sha(secret),accepted])).rows[0]?.ok);
    if(!settled)fail(409,'Invitation changed. Refresh before reissuing.');
    return out({ok:true,invited:true,id,expires_at:expires,delivery:accepted?'accepted':'failed'},accepted?200:202);
+  }
+  if(b.action==='mail-oauth-finish'){
+   const response=await finishOAuth(r).catch(error);
+   for(const name of [flowCookie,returnCookie])response.cookies.set(name,'',{...oauthCookie,maxAge:0});
+   return response;
   }
   if(b.action==='mail-account')return await manageAccount(r,b);
   if(b.action==='mail-operation')return await mailOperation(r,b);

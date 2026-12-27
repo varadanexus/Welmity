@@ -9,18 +9,18 @@ export async function mailPost(body:object,signal?:AbortSignal){
  const v=await r.json();if(!r.ok)throw Error(v.error||'Refresh and try again.');return v;
 }
 export default function ZohoConnectionPanel(){
- const [rows,list]=useState<Row[]>([]),[busy,lock]=useState(true),[error,warn]=useState(''),[notice,note]=useState(''),[draft,edit]=useState<AccountDraft|null>(null),[reload,refresh]=useState(0),[link,connect]=useState('');
+ const [rows,list]=useState<Row[]>([]),[busy,lock]=useState(true),[error,warn]=useState(''),[notice,note]=useState(''),[draft,edit]=useState<AccountDraft|null>(null),[reload,refresh]=useState(0);
  useEffect(()=>{const ac=new AbortController();lock(true);warn('');
   mailPost({action:'mail-account',op:'status'},ac.signal).then(v=>{if(!ac.signal.aborted)list(v.rows)}).catch(e=>{if(!ac.signal.aborted)warn(e.message)}).finally(()=>{if(!ac.signal.aborted)lock(false)});return()=>ac.abort();
  },[reload]);
- async function change(op:string,m?:Row,code?:string){
+ async function change(op:string,m?:Row){
   if(busy)return;
   if(op==='approve'&&m&&!confirm(`Approve ${m.address} for employee use? Employees with Entire Inbox will gain access within their permissions. ${m.address==='admin@varadanexus.com'?'Only messages you mark for business sharing will be visible. Employees with sending rights can send as this address.':'This includes existing business correspondence.'}`))return;
   if((op==='revoke'||op==='disconnect')&&!confirm(`${op==='disconnect'?'Disconnect from WELMITY and remove stored authorization':'Revoke sharing'} for ${m?.address}? This clears employee assignments for this mailbox.`))return;
   lock(true);warn('');note('');
   try{
-   const v=await mailPost(op==='save'?{action:'email-account-save',account:draft}:{action:'mail-account',op,mailbox:m?.id,revision:m?.revision,address:m?.address,version:m?.version,confirm:true,code});
-   clearMailSession();edit(null);connect('');refresh(n=>n+1);
+   const v=await mailPost(op==='save'?{action:'email-account-save',account:draft}:{action:'mail-account',op,mailbox:m?.id,revision:m?.revision,address:m?.address,version:m?.version,confirm:true});
+   clearMailSession();if(op==='connect'){window.location.assign(v.authorization);return;}edit(null);refresh(n=>n+1);
    if(v.probe?.identity==='unverified')warn('Zoho could not verify this address. Check the account and authorization.');else note(v.probe?'Zoho identity checked. Review the capabilities below.':'Mailbox updated.');
   }catch(e){warn((e as Error).message);lock(false)}
  }
@@ -37,9 +37,9 @@ export default function ZohoConnectionPanel(){
  {m.address==='admin@varadanexus.com'&&<p>Private by default. After approval, mark individual Inbox or Sent messages for business sharing. Sending permission allows employees to send as this address.</p>}
  <fieldset className="wem-actions" disabled={busy||!!draft}><button className="wa-secondary" onClick={()=>edit({id:m.id,revision:m.revision,address:m.address,label:m.label,signature:m.signature,active:m.active})}>Edit details</button>
  {m.configured&&<button className="wa-primary" onClick={()=>change('probe',m)}>{m.active?'Verify connection':'Connect using existing credentials'}</button>}
- {!m.approved&&<button className="wa-secondary" onClick={()=>connect(link===m.id?'':m.id)}>{m.configured||m.revision?'Reconnect Zoho':'Authorize Zoho'}</button>}
+ <button className="wa-secondary" onClick={()=>change('connect',m)}>{m.configured||m.revision?'Reconnect with Zoho':'Connect with Zoho'}</button>
  {m.approved?<button className="wa-secondary" onClick={()=>change('revoke',m)}>Revoke sharing</button>:m.eligible&&<button className="wa-secondary" disabled={m.probe?.identity!=='primary'||!(m.read==='verified'||m.send==='connected')} onClick={()=>change('approve',m)}>Approve employee sharing</button>}
  {m.active&&<button className="wa-secondary" onClick={()=>change('disconnect',m)}>Disconnect</button>}</fieldset>
- {link===m.id&&!m.approved&&<form className="wem-form" onSubmit={e=>{e.preventDefault();const code=String(new FormData(e.currentTarget).get('code'));e.currentTarget.reset();void change('link',m,code)}}><p>In the existing Zoho API Console Self Client, generate a short-lived code as the mailbox owner in the same region. For an alias use the primary account. Request ZohoMail.accounts.READ,ZohoMail.folders.READ,ZohoMail.messages.READ,ZohoMail.messages.CREATE,ZohoMail.messages.UPDATE. Never enter your password, client secret or refresh token.</p><label>One-time grant code<input type="password" name="code" autoComplete="off" required maxLength={2048}/></label><button disabled={busy} className="wa-primary">Authorize and verify</button></form>}
+
  </article>})}</section>;
 }

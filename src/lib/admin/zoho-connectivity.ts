@@ -39,7 +39,11 @@ export type MailCredentials={account?:Credential;read?:Credential;send?:Credenti
 export function configuredMail(address:string):MailCredentials{
  return {account:zohoConfig().get(address),read:zohoReadConfig().get(address),send:zohoSendConfig().get(address)};
 }
-function clients(){return [...zohoConfig().values(),...zohoReadConfig().values(),...zohoSendConfig().values()];}
+export function zohoServerClient(){
+ const clientId=process.env.WELMITY_ZOHO_OAUTH_CLIENT_ID,clientSecret=process.env.WELMITY_ZOHO_OAUTH_CLIENT_SECRET;
+ return secret(clientId)&&secret(clientSecret)?{region:'in' as const,clientId,clientSecret}:null;
+}
+function clients(){const c=zohoServerClient();return [...(c?[{...c,refreshToken:''}]:[]),...zohoConfig().values(),...zohoReadConfig().values(),...zohoSendConfig().values()];}
 const keyFor=(c:Credential,id:string)=>Buffer.from(hkdfSync('sha256',c.clientSecret,id,'welmity/mail/refresh/v1',32));
 export function unsealMail(id:string,sealed:string):MailCredentials{
  const data=Buffer.from(sealed,'base64');
@@ -51,10 +55,12 @@ export function unsealMail(id:string,sealed:string):MailCredentials{
  }catch{/* Different configured client. */}
  return {};
 }
-export async function linkZoho(id:string,code:string,request:typeof fetch){
- const c=clients()[0];if(!c||!secret(code))throw Error('Grant unavailable');
- const v=await jsonResponse(await request(hosts[c.region][0]+'/oauth/v2/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({client_id:c.clientId,client_secret:c.clientSecret,code,grant_type:'authorization_code'}),signal:AbortSignal.timeout(6000),redirect:'error',cache:'no-store'}));
- if(!object(v)||!secret(v.refresh_token))throw Error('Grant unavailable');
+export const zohoRedirect='https://www.welmity.com/api/zoho/callback';
+export async function linkZoho(id:string,code:string,verifier:string,request:typeof fetch){
+ const client=zohoServerClient();if(!client||!secret(code))throw Error('Grant unavailable');
+ const c={...client,refreshToken:''};
+ const v=await jsonResponse(await request(hosts.in[0]+'/oauth/v2/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({client_id:c.clientId,client_secret:c.clientSecret,code,code_verifier:verifier,redirect_uri:zohoRedirect,grant_type:'authorization_code'}),signal:AbortSignal.timeout(6000),redirect:'error',cache:'no-store'}));
+ if(!object(v)||!secret(v.refresh_token)||!secret(v.access_token))throw Error('Grant unavailable');
  const iv=randomBytes(12),cipher=createCipheriv('aes-256-gcm',keyFor(c,id),iv);
  const bytes=Buffer.concat([cipher.update(v.refresh_token),cipher.final()]);
  return Buffer.concat([iv,cipher.getAuthTag(),bytes]).toString('base64');
