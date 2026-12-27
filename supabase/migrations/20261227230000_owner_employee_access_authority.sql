@@ -6,8 +6,8 @@ BEGIN
  IF current_user<>'postgres' OR session_user NOT IN ('postgres','cli_login_postgres') OR NOT pg_has_role(session_user,'postgres','SET')
  OR current_database()<>'postgres' OR pg_is_in_recovery() OR current_setting('server_version_num')::int NOT BETWEEN 170000 AND 179999
  OR (SELECT system_identifier::text FROM pg_control_system()) IS DISTINCT FROM '7709920285411005668'
- OR (SELECT count(*) FROM supabase_migrations.schema_migrations)<>162
- OR (SELECT max(version) FROM supabase_migrations.schema_migrations) IS DISTINCT FROM '20261227210000'
+ OR (SELECT count(*) FROM supabase_migrations.schema_migrations)<>163
+ OR (SELECT max(version) FROM supabase_migrations.schema_migrations) IS DISTINCT FROM '20261227220000'
  OR NOT EXISTS(SELECT FROM pg_roles WHERE rolname='welmity_admin_runtime' AND NOT rolsuper AND NOT rolbypassrls)
  THEN RAISE EXCEPTION 'Expected WELMITY migration 163'; END IF;
  PERFORM pg_advisory_xact_lock(784392613);
