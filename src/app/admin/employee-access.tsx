@@ -1,5 +1,5 @@
 'use client';
-import {useEffect,useMemo,useState} from 'react';
+import {Component,useEffect,useMemo,useState,type ErrorInfo,type ReactNode} from 'react';
 import PermissionMatrix from './permission-matrix';
 import {assignable,selection} from '../../lib/admin/staff-access';
 const emailKey=(k:string)=>(k.startsWith('email-')||k.startsWith('page:email/'))&&!k.startsWith('email-accounts.assign');
@@ -11,10 +11,31 @@ import {permissionName} from '../../lib/admin/staff-access';
 
 type Person={id:string;name:string;preset:string};
 type Thread={id:string;label:string;suffix:string|null;assigned:boolean;revision:number};
-type Review={version:string;mailVersion?:string;permissions:string[];owner:boolean;allowed?:string[];mail?:Mail;threads:boolean;documents:boolean};
+type Review={version:string;mailVersion?:string|null;permissions:string[];owner:boolean;allowed?:string[];mail?:Mail|null;threads:boolean;documents:boolean};
 type Request=(path:string,body:Record<string,unknown>,signal?:AbortSignal)=>Promise<unknown>;
 
-export default function EmployeeAccess({request}:{request:Request}){
+type ReviewPayload={version?:unknown;mailVersion?:unknown;permissions?:unknown;owner?:unknown;allowed?:unknown;mail?:unknown;threads?:unknown;documents?:unknown};
+function reviewPayload(value:unknown):Review{
+ const v=value as ReviewPayload|null;
+ if(!v||typeof v!=='object'||typeof v.version!=='string'||!v.version||!Array.isArray(v.permissions)||!v.permissions.every(k=>typeof k==='string')||typeof v.owner!=='boolean'||typeof v.threads!=='boolean'||typeof v.documents!=='boolean')throw Error('Incomplete Employee Access review. Refresh to retry.');
+ if(v.allowed!==undefined&&v.allowed!==null&&(!Array.isArray(v.allowed)||!v.allowed.every(k=>typeof k==='string')))throw Error('Incomplete Employee Access authority. Refresh to retry.');
+ if(v.owner===false&&(!Array.isArray(v.allowed)||!v.allowed.every(k=>typeof k==='string')))throw Error('Incomplete Employee Access authority. Refresh to retry.');
+ if(v.mail!==undefined&&v.mail!==null){
+  const mail=v.mail as Partial<Mail>|null;
+  if(!mail||!Array.isArray(mail.items)||typeof mail.wide!=='boolean'||mail.version!==null&&typeof mail.version!=='string'||!mail.items.every(item=>item&&typeof item.id==='string'&&typeof item.name==='string'&&typeof item.alias==='boolean'&&typeof item.business==='boolean'&&typeof item.assigned==='boolean'))throw Error('Incomplete mailbox scope. Refresh to retry.');
+  return {version:v.version,mail:{items:mail.items,wide:mail.wide===true,version:typeof mail.version==='string'?mail.version:null},mailVersion:typeof v.mailVersion==='string'?v.mailVersion:null,permissions:v.permissions as string[],owner:v.owner,allowed:v.allowed as string[]|undefined,threads:v.threads,documents:v.documents};
+ }
+ return {version:v.version,mail:null,mailVersion:typeof v.mailVersion==='string'?v.mailVersion:null,permissions:v.permissions as string[],owner:v.owner,allowed:v.allowed as string[]|undefined,threads:v.threads,documents:v.documents};
+}
+
+class EmployeeAccessBoundary extends Component<{children:ReactNode},{error:string|null}>{
+ state={error:null as string|null};
+ static getDerivedStateFromError(error:unknown){return {error:error instanceof Error?error.message:'Employee Access is unavailable. Refresh to retry.'};}
+ componentDidCatch(_error:Error,_info:ErrorInfo){/* Keep a presentation failure local to this card. */}
+ render(){return this.state.error?<section className="wr-card" role="alert"><h2>Employee access unavailable</h2><p>{this.state.error}</p><p>Refresh the page to retry. Other Administration tools remain available.</p></section>:this.props.children;}
+}
+
+function EmployeeAccessPanel({request}:{request:Request}){
  const [people,setPeople]=useState<Person[]>([]),[employee,pick]=useState('');
   const [employeeQuery,setEmployeeQuery]=useState('');
  const [review,setReview]=useState<Review>(),[draft,edit]=useState<string[]>([]);
@@ -26,7 +47,7 @@ export default function EmployeeAccess({request}:{request:Request}){
   void request('',{action:'employee-access',op,employee},ac.signal).then(v=>{
    if(ac.signal.aborted)return;
    if(!employee)setPeople((v as {people:Person[]}).people);
-   else{const data=v as Review;setReview(data);edit(data.permissions)}
+    else{const data=reviewPayload(v);setReview(data);edit(data.permissions)}
   }).catch(e=>{if(!ac.signal.aborted)warn(e instanceof Error?e.message:'Employee access unavailable. Refresh to retry.')});
   return()=>ac.abort();
  },[employee,request]);
@@ -37,8 +58,8 @@ export default function EmployeeAccess({request}:{request:Request}){
   const [openMailboxes,setOpenMailboxes]=useState<Record<string,boolean>>({});
  async function include(id:string){
   if(others[id]){setOthers(old=>{const next={...old};delete next[id];return next});return;}
-  lock(true);warn('');try{const v=await request('',{action:'employee-access',op:'inspect',employee:id}) as Review;
-   if(!v.mail)throw Error('Cannot manage this employee.');setOthers(old=>({...old,[id]:v}));
+   lock(true);warn('');try{const v=reviewPayload(await request('',{action:'employee-access',op:'inspect',employee:id}));
+    if(!v.mail)throw Error('Mailbox settings are not configured for this employee.');setOthers(old=>({...old,[id]:v}));
   }catch(e){warn((e as Error).message)}finally{lock(false)}
  }
  const [drive,stage]=useState<DriveChange[]>([]);
@@ -118,7 +139,7 @@ export default function EmployeeAccess({request}:{request:Request}){
      {!items.length&&<p>Connect and verify a mailbox in Email Accounts first.</p>}
       <div className="wr-access-toolbar"><input className="wr-access-search" type="search" placeholder="Search mailbox, address or alias" value={mailQuery} onChange={e=>setMailQuery(e.target.value)}/><button type="button" disabled={!enabled||!items.length} onClick={()=>setSelected(items.map(x=>x.id))}>Select All</button><button type="button" disabled={!enabled||!items.length} onClick={()=>setSelected([])}>Clear Selection</button></div>
       <p className="wr-access-hint">Select a mailbox for all verified addresses, or expand it to choose individual aliases.</p>
-      <div className="wr-mailbox-list">{visibleMailboxes.map(group=>{const count=mailboxCount(group),all=count===group.items.length;return <details key={group.key} open={openMailboxes[group.key]??true} onToggle={e=>setOpenMailboxes(old=>({...old,[group.key]:(e.currentTarget as HTMLDetailsElement).open}))}>
+      <div className="wr-mailbox-list">{visibleMailboxes.map(group=>{const count=mailboxCount(group),all=count===group.items.length;return <details key={group.key} open={openMailboxes[group.key]??true} onToggle={e=>{const isOpen=(e.currentTarget as HTMLDetailsElement).open;setOpenMailboxes(old=>({...old,[group.key]:isOpen}))}}>
        <summary><span className="wr-mailbox-summary"><span><b>{group.name}</b><small>{group.address} · {group.items.filter(x=>x.alias).length} alias{group.items.filter(x=>x.alias).length===1?'':'es'}</small></span><strong>{count}/{group.items.length} selected</strong></span></summary>
        <label className="wr-mailbox-primary"><input type="checkbox" disabled={!enabled} checked={all} onChange={()=>toggleMailbox(group)}/><span><b>{group.address}</b><small>Primary mailbox · includes all aliases</small></span></label>
        {group.items.filter(x=>x.alias).map(x=><label className="wr-mailbox-alias" key={x.id}><input type="checkbox" disabled={!enabled} checked={selectedIds.has(x.id)} onChange={()=>setSelected([...selectedIds].includes(x.id)?[...selectedIds].filter(id=>id!==x.id):[...selectedIds,x.id])}/><span>{x.name}<small>Verified alias</small></span></label>)}
@@ -141,4 +162,5 @@ export default function EmployeeAccess({request}:{request:Request}){
    <button className="wr-primary" disabled={busy||!dirty} onClick={()=>void submit('save')}>Save employee access</button>
   </>}
  </section>;
-}
+ }
+export default function EmployeeAccess(props:{request:Request}){return <EmployeeAccessBoundary><EmployeeAccessPanel {...props}/></EmployeeAccessBoundary>}
