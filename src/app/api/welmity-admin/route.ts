@@ -583,7 +583,7 @@ async function ownerChannels(c:PoolClient,mode:'read'|'send'){
  }
  return map;
 }
-type AddressChoice={id:string;name:string;alias:boolean;assigned:boolean;business:boolean};
+type AddressChoice={id:string;name:string;alias:boolean;assigned:boolean;business:boolean;parent?:string;mailboxLabel?:string};
 type AddressBook={items:AddressChoice[];wide:boolean;version:string|null;selected:string|null};
 async function delegate(c:PoolClient,op:string,params:object={}){
  return (await c.query('select welmity_admin.mail_delegate($1::jsonb) v',[JSON.stringify({...params,op})])).rows[0].v;
@@ -990,6 +990,14 @@ try{
      for update of u for share of r`,[id])).rows[0];
     if(!row)fail(409,'Employee access changed.');
     const mail:AddressBook|undefined=manageMail?await delegate(c,'inspect',{employee:id}):undefined;
+    if(mail){
+     const ids=mail.items.map(x=>x.id);
+     const parents=ids.length?(await c.query(`select d.id,m.address parent,m.label "mailboxLabel"
+      from welmity_admin.mail_address d join welmity_admin.email_mailboxes m on m.id=d.mailbox
+      where d.id=any($1::uuid[])`,[ids])).rows:[];
+     const byId=new Map(parents.map(x=>[x.id,x]));
+     mail.items=mail.items.map(x=>({...x,...byId.get(x.id)}));
+    }
     const mailVersion=mail?sha(JSON.stringify([id,mail])):undefined;
     return {campaignReady:row.campaign?.central===true,mail,mailVersion,threads,documents,version:sha(JSON.stringify([id,row,a.permissions,manageMail])),permissions:row.permissions as string[],owner:a.is_owner,allowed:a.is_owner?undefined:[...new Set([...a.permissions,...(a.permissions.includes('whatsapp-inbox.all')?['whatsapp-inbox.assigned']:[]),...['cases','leads'].filter(m=>a.permissions.includes(m+'.view_all')).map(m=>m+'.view_assigned')])].filter(k=>!k.startsWith('roles.')&&!k.startsWith('users.'))};
    };
