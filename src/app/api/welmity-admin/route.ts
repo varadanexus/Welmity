@@ -629,6 +629,7 @@ async function finishOAuth(r:NextRequest){
 }
 async function manageAccount(r:NextRequest,b:Record<string,unknown>,grant?:{code:string;verifier:string;state:string}){
  const op=grant?'link':choice(b.op,['status','probe','connect','disconnect']);
+ if(op==='connect'&&b.signOutConfirmed!==true)fail(409,'Open Email Accounts and confirm Zoho browser sign-out before connecting.');
  const load=async(c:PoolClient)=>{
   const a=await actor(c,r);if(!canAccessEmail(a)||a.qa_account)fail(403,'Owner access required.');
   const info:{id:string;approved:boolean;version:string|null;eligible:boolean;binding:string|null;checked:string|null;probe?:Awaited<ReturnType<typeof inspectZoho>>}[]=await control(c,'status');
@@ -675,8 +676,8 @@ async function manageAccount(r:NextRequest,b:Record<string,unknown>,grant?:{code
   const data=Buffer.from(JSON.stringify({mailbox,address:reservation.address,revision:reservation.revision,version:b.version,until:Date.now()+300000,nonce:oauthRandom(32).toString('base64url')})).toString('base64url');
   const {state,clientId,verifier}=oauthProof(r,data);
   const params=new URLSearchParams({client_id:clientId,redirect_uri:zohoRedirect,response_type:'code',access_type:'offline',prompt:'consent',state,code_challenge_method:'S256',code_challenge:Buffer.from(sha(verifier),'hex').toString('base64url'),scope:mailScopes.join(',')});
-  // Consent is mandatory; the hint is advisory and never proof of identity.
-  params.set('login_hint',reservation.address);
+  // Zoho documents consent, not an account-picker prompt. Browser sign-out
+  // precedes this request; the bound mailbox still requires provider proof.
   const response=out({authorization:'https://accounts.zoho.in/oauth/v2/auth?'+params});
   response.cookies.set(flowCookie,data,{...oauthCookie,maxAge:300});return response;
  }
