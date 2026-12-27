@@ -36,31 +36,52 @@ function activeAccount(a:Record<string,unknown>){
  return a.type==='ZOHO_ACCOUNT'&&[a.enabled,a.status].every(v=>v===undefined||yes(v))&&
   (a.mailboxStatus===undefined?yes(a.enabled)&&yes(a.status):String(a.mailboxStatus).toLowerCase()==='enabled');
 }
-function confirmed(a:Record<string,unknown>){
- const primary=new Set<string>(),aliases=new Set<string>();
- const entries=Array.isArray(a.emailAddress)?a.emailAddress:[a.emailAddress];
- for(const e of entries){
-  if(!object(e)||!yes(e.isConfirmed))continue;
-  const id=mailId(e.mailId);if(!id)continue;
-  const main=id===mailId(a.primaryEmailAddress)||!a.primaryEmailAddress&&id===mailId(a.mailboxAddress);
-  if(yes(e.isPrimary)&&yes(e.isAlias))return null;
-  if(yes(e.isPrimary)||main&&e.isPrimary===undefined&&(no(e.isAlias)||e.isAlias===undefined))primary.add(id);
-  else if(yes(e.isAlias)&&corporate(id))aliases.add(id);
+// Login and default sender metadata are not proof of a delivery address.
+// Group only within a native Mail account. Overlapping role flags do not
+// invalidate other addresses or entitle an alias to the entire inbox.
+function confirmed(rows:Record<string,unknown>[]){
+ const mailbox=new Set<string>(),preferred=new Set<string>(),primary=new Set<string>();
+ const verified=new Set<string>(),aliases=new Set<string>(),denied=new Set<string>();
+ for(const a of rows){
+  const box=mailId(a.mailboxAddress),main=mailId(a.primaryEmailAddress);
+  if(box)mailbox.add(box);if(main)preferred.add(main);
+  for(const e of Array.isArray(a.emailAddress)?a.emailAddress:[a.emailAddress]){
+   if(!object(e))continue;
+   const id=mailId(e.mailId);if(!id)continue;
+   if(no(e.isConfirmed))denied.add(id);
+   if(!yes(e.isConfirmed))continue;
+   verified.add(id);
+   if(yes(e.isAlias))aliases.add(id);
+   if(yes(e.isPrimary))primary.add(id);
+  }
  }
- if(primary.size>1||[...primary].some(id=>aliases.has(id)))return null;
- return {primary,aliases};
+ const valid=(id:string)=>verified.has(id)&&!denied.has(id);
+ const unique=(set:Set<string>)=>{const ids=[...set].filter(valid);return ids.length===1?ids[0]:'';};
+ const box=unique(mailbox),main=unique(preferred);
+ const direct=new Set([...primary].filter(id=>!aliases.has(id)));
+ // A default sender alone never promotes an alias to whole-mailbox access.
+ const overlap=unique(primary);
+ const corroborated=overlap&&overlap===main&&(!mailbox.size||box===overlap)?overlap:'';
+ const canonical=[box,main,unique(direct)].find(id=>id&&!aliases.has(id)&&(primary.has(id)||!direct.size))??corroborated;
+ const addresses=[...verified].filter(id=>valid(id)&&corporate(id)&&(id===canonical||aliases.has(id)||primary.has(id)||mailbox.has(id)||preferred.has(id)));
+ return {canonical,addresses,denied};
+}
+function identities(data:unknown){
+ const groups=new Map<string,Record<string,unknown>[]>();
+ for(const a of accountRows(data)){
+  const id=accountNumber(a.accountId);if(!id||!activeAccount(a))continue;
+  const rows=groups.get(id)??[];rows.push(a);groups.set(id,rows);
+ }
+ return [...groups].map(([accountId,rows])=>({accountId,...confirmed(rows)}));
 }
 export function verifyAccount(data:unknown,address:string,onMismatch?:(actual:string)=>void){
- const expected=mailId(address),primaries=new Set<string>(),matches=[];
- if(!expected)return null;
- for(const a of accountRows(data)){
-  const accountId=accountNumber(a.accountId);if(!activeAccount(a)||!accountId)continue;
-  const ids=confirmed(a);if(!ids)return null;
-  for(const id of ids.primary)primaries.add(id);
-  if(ids.primary.has(expected)||ids.aliases.has(expected))matches.push({accountId,alias:!ids.primary.has(expected),aliases:[...ids.aliases]});
- }
- if(!matches.length&&primaries.size===1)onMismatch?.([...primaries][0]);
- return matches.length===1?matches[0]:null;
+ const expected=mailId(address),accounts=identities(data);
+ const matches=accounts.filter(a=>a.addresses.includes(expected));
+ if(!matches.length&&accounts.length===1&&accounts[0].canonical)onMismatch?.(accounts[0].canonical);
+ if(matches.length!==1)return null;
+ const match=matches[0];
+ const aliases=match.addresses.filter(id=>id!==match.canonical&&id!==expected&&!accounts.some(other=>other!==match&&other.addresses.includes(id)));
+ return {accountId:match.accountId,alias:expected!==match.canonical,aliases,addresses:match.addresses};
 }
 // Never pass through provider response text, authorization headers or request URLs.
 async function provider(stage:string,response:Promise<Response>,scope?:string){
@@ -86,6 +107,8 @@ async function discover(host:string,token:string,request:typeof fetch,address:st
  const get=(suffix:string)=>provider(suffix?'Mail account details':'Mail account discovery',request(host+'/api/accounts'+suffix,{headers:{Accept:'application/json',Authorization:'Zoho-oauthtoken '+token},redirect:'error',cache:'no-store',signal:AbortSignal.timeout(5000)}),mailScopes[0]);
  const list=await get(''),rows=accountRows(list);
  if(!rows.length)throw new ZohoFailure(Array.isArray(list.data)?'Zoho returned no Mail accounts. Check mailbox provisioning in Zoho India.':'Mail account discovery: missing account data.');
+ const accounts=identities(list);
+ if(accounts.filter(a=>a.addresses.includes(address)).length>1)throw new ZohoFailure('More than one Zoho Mail account confirms the requested address. No connection was changed.');
  if(verifyAccount(list,address))return list;
  const candidates=rows.filter(a=>(a.type===undefined||a.type==='ZOHO_ACCOUNT')&&accountNumber(a.accountId)&&!no(a.enabled)&&!no(a.status)&&(a.mailboxStatus===undefined||String(a.mailboxStatus).toLowerCase()==='enabled'));
  if(!candidates.length)throw new ZohoFailure(rows.some(a=>a.type==='ZOHO_ACCOUNT')?'Zoho returned a disabled mailbox or an invalid account ID.':'No native Zoho Mail account was returned. External IMAP accounts cannot verify ownership.');
@@ -94,15 +117,14 @@ async function discover(host:string,token:string,request:typeof fetch,address:st
   const a=candidates[0],id=accountNumber(a.accountId);
   const entries=Array.isArray(a.emailAddress)?a.emailAddress:[a.emailAddress];
   if(entries.some(e=>object(e)&&mailId(e.mailId)===address&&no(e.isConfirmed)))throw new ZohoFailure('Zoho marks the requested address as unconfirmed. Verify it in Zoho Mail first.');
-  if(!confirmed(a))throw new ZohoFailure('Zoho returned conflicting primary and alias indicators.');
   const details=accountRows(await get('/'+id));
   if(details.length!==1||accountNumber(details[0].accountId)!==id)throw new ZohoFailure('Mail account details did not match the authenticated account ID.');
   const detail={...a,...details[0]};
   if(!activeAccount(detail))throw new ZohoFailure('Zoho did not return an enabled native mailbox in account details.');
-  const ids=confirmed(detail);
-  if(!ids)throw new ZohoFailure('Mail account details contain conflicting primary or alias flags.');
-  if(!ids.primary.size&&!ids.aliases.size)throw new ZohoFailure('Mail account details contain no confirmed primary address or alias. Check address verification in Zoho Mail.');
-  return {status:list.status,data:[detail]};
+  const ids=confirmed([a,detail]);
+  if(ids.denied.has(address))throw new ZohoFailure('Zoho has not confirmed the requested address. Verify it in Zoho Mail first.');
+  if(!ids.addresses.length&&!ids.canonical)throw new ZohoFailure('Mail account details contain no confirmed primary address or alias. Check address verification in Zoho Mail.');
+  return {status:list.status,data:[a,detail]};
  }
  return list;
 }
@@ -182,7 +204,9 @@ export async function inspectZoho(address:string,credentials:MailCredentials,req
   if(!inbox)read='Zoho did not return an accessible Inbox folder.';
   else read=Array.isArray(await get('/messages/view?limit=1&folderId='+inbox.folderId,'Inbox read check',mailScopes[2]))?'verified':'Zoho returned an invalid Inbox message list.';
  }catch(e){read=e instanceof ZohoFailure?e.message:'Inbox read check failed during token refresh.';}
- return {identity:identity?identity.alias?'alias':'primary':'unverified',aliases:identity?.aliases??[],read:identity?.alias?'primary inbox only':read,send:!zohoSendEnabled()?'disabled':!credentials.send?'not configured':same(sender)?'connected':'unavailable'};
+ if(identity&&[account,reader,sender].some(i=>i&&i.accountId!==identity.accountId))throw new ZohoFailure('Mail credentials resolve to different Zoho accounts. No connection was changed.');
+ const providerKey=identity?createHash('sha256').update('zoho-mail:'+identity.accountId).digest('hex'):undefined;
+ return {providerKey,addresses:identity?.addresses??[],identity:identity?identity.alias?'alias':'primary':'unverified',aliases:identity?.aliases??[],read:identity?.alias?'primary inbox only':read,send:!zohoSendEnabled()?'disabled':!credentials.send?'not configured':same(sender)?'connected':'unavailable'};
 }
 
 function scopedIdentity(data:unknown,address:string,c:Credential){

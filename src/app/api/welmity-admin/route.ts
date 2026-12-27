@@ -639,7 +639,8 @@ async function manageAccount(r:NextRequest,b:Record<string,unknown>,grant?:{code
   const rows=[];
   for(const m of accounts){
    const x=info.find(i=>i.id===m.id),channels=await credentialsFor(c,m);
-   const probe=m.active&&zohoEnabled()&&x?.binding===sha(JSON.stringify(channels))?x?.probe:null;
+   const saved=m.active&&zohoEnabled()&&x?.binding===sha(JSON.stringify(channels))?x?.probe:null;
+   const probe=saved?{identity:saved.identity,aliases:saved.aliases,read:saved.read,send:saved.send}:null;
    rows.push({...m,approved:x?.approved,version:x?.version,eligible:x?.eligible,checked:x?.checked,probe,
     configured:!!(channels.account||channels.read||channels.send),read:!m.active||!zohoReadEnabled()?'disabled':probe?.read??(channels.read?'configured':'not configured'),send:!m.active||!zohoSendEnabled()?'disabled':probe?.send??(channels.send?'configured':'not configured')});
   }
@@ -696,11 +697,24 @@ async function manageAccount(r:NextRequest,b:Record<string,unknown>,grant?:{code
   return out({error:message+' No connection was changed.',expected,verified,retry:grant?{mailbox,address:expected,version:b.version,revision:reservation.revision}:undefined},409);
  }
  await transaction(async c=>{
-  const {a}=await load(c);if(a.id!==reservation.actorId)fail(403,'Owner session changed.');
-  if(grant&&b.version&&probe.identity!=='primary'&&(await control(c,'status')).some((x:{id:string;approved:boolean})=>x.id===mailbox&&x.approved))fail(409,'Reconnect shared mailboxes using the primary Zoho address.');
+  // Serialize the duplicate check with mail_control_v1's credential write.
+  await c.query('select pg_advisory_xact_lock(784392635)');
+  const {a,info}=await load(c);if(a.id!==reservation.actorId)fail(403,'Owner session changed.');
+  const prior=info.find(x=>x.id===mailbox);
+  if(!probe.providerKey||prior?.probe?.providerKey&&prior.probe.providerKey!==probe.providerKey)fail(409,'The verified Zoho account ID changed. The current connection was preserved.');
+  if(prior?.probe?.identity==='alias'&&probe.identity==='primary')fail(409,'This address was previously an alias. Review its mailbox scope before connecting it as a primary account.');
+  if(prior?.probe?.identity==='primary'&&probe.identity==='alias')fail(409,'This connection requires its verified primary mailbox. Zoho returned only an alias. Existing assignments were preserved.');
+  const active=await c.query<{id:string;address:string}>('select id,address from welmity_admin.email_mailboxes where active and id<>$1',[mailbox]);
+  for(const other of active.rows){
+   const existing=info.find(x=>x.id===other.id)?.probe;
+   if(!existing||existing.identity==='unverified')continue;
+   // Pre-fingerprint connections retain the original confirmed address set.
+   if(existing.providerKey===probe.providerKey||probe.addresses.includes(other.address)||existing.aliases?.includes(reservation.address))
+    fail(409,`This Zoho mailbox is already connected as ${other.address}. Verify that connection to refresh its aliases. No duplicate was created.`);
+  }
   await control(c,op,{mailbox,address:reservation.address,version:b.version,revision:reservation.revision,confirm:true,sealed,probe,binding:sha(JSON.stringify(channels))});
  });
- return out({ok:true,probe});
+ return out({ok:true,probe:{identity:probe.identity,aliases:probe.aliases,read:probe.read,send:probe.send}});
 }
 async function mailOperation(r:NextRequest,b:Record<string,unknown>){
  const op=choice(b.op,['starred','archiveList','trashList','body','trashBody','read','unread','star','unstar','archive','unarchive','trash','restoreTrash']);
