@@ -35,6 +35,14 @@ export default function ZohoConnectionPanel(){
   cleanup.current?.();offer(null);warn('');note('');
   let child:Window|null=null,channel:BroadcastChannel|undefined;
   const popup=browser?undefined:crypto.randomUUID();
+  const popupMessage=(title:string,message:string)=>{
+   if(!child||child.closed)return;
+   try{
+    child.document.open();
+    child.document.write(`<!doctype html><title>${title}</title><main style="font:16px system-ui;max-width:520px;margin:12vh auto;padding:28px;color:#15324a"><h1>${title}</h1><p>${message}</p><p>Close this window only when you are finished, or return to WELMITY to retry.</p></main>`);
+    child.document.close();
+   }catch{/* The popup may already be on Zoho's origin. Keep it open. */}
+  };
   if(popup){
    try{
     channel=new BroadcastChannel('welmity.zoho.'+popup);
@@ -53,7 +61,7 @@ export default function ZohoConnectionPanel(){
   cleanup.current=dispose;
   try{
    const v=await mailPost({action:'mail-account',op:'connect',mailbox:m.id,address:m.address,revision:m.revision,version:m.version,confirm:true,popup});
-   if(cleanup.current!==dispose){child?.close();return}
+   if(cleanup.current!==dispose){popupMessage('Zoho connection paused','This authorization attempt was superseded by another attempt.');return}
    const url=new URL(v.authorization);
    if(url.origin!=='https://accounts.zoho.in'||url.pathname!=='/oauth/v2/auth')throw Error('Unexpected Zoho authorization destination.');
    if(!child||!channel){window.location.assign(url.href);return}
@@ -75,7 +83,12 @@ export default function ZohoConnectionPanel(){
    },800);
    expiry=window.setTimeout(()=>{dispose();if(!detached){wait(null);lock(false);warn('Zoho sign-in timed out. Refresh accounts before retrying.')}},600000);
    win.location.replace(url.href);
-  }catch(e){child?.close();if(cleanup.current!==dispose)return;dispose();wait(null);warn((e as Error).message);lock(false)}
+  }catch(e){
+   const message=(e as Error).message||'WELMITY could not start Zoho authorization.';
+   if(child&&!child.closed){popupMessage('Zoho authorization could not start',message);dispose();wait(null);lock(false);warn('Zoho authorization could not start. Review the message in the popup or retry.');return;}
+   if(cleanup.current!==dispose)return;
+   dispose();wait(null);warn(message);lock(false);
+  }
  }
  async function change(op:string,m?:Row){
   if(busy)return;

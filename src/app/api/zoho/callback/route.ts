@@ -51,7 +51,10 @@ export async function GET(r:NextRequest){
     try{
      const channel=new BroadcastChannel('welmity.zoho.'+v.retry.popup);
      channel.postMessage('cancelled');channel.close();
-    }finally{window.close()}
+     }finally{
+      el('status').textContent='Authorization cancelled. You may close this window or retry.';
+      el('cancel').hidden=true;
+     }
    };
   }
   if(!v.retry)return;
