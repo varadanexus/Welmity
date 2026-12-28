@@ -4,7 +4,7 @@ import {transaction} from '../admin/db';
 import {renderLetter,type Letter} from '../admin/outbound';
 import {permitsCommunication,communicationDependencies,type CommunicationAction} from '../admin/communication-access';
 import {digest,status,type Transport} from './outbound-provider';
-import {type CampaignConfig,CampaignError,campaignState,safeIssue,checkRecipients,providerKey,zoho} from './zoho-campaigns';
+import {type CampaignConfig,CampaignError,campaignState,safeIssue,inspectAudience,providerKey,zoho} from './zoho-campaigns';
 import {recordEvent} from './outbound-events';
 
 type Stage={hash:string;list:string;offset:number;campaign?:string;receipt?:string;subject?:string};
@@ -58,6 +58,28 @@ async function prepare(c:PoolClient,cfg:CampaignConfig,p:Transport,usage:Usage,t
  const prior:Stage|undefined=(await c.query(`select evidence::jsonb stage from welmity_admin.om_event where item=$1 and kind='zoho_stage' order by stamp desc limit 1`,[id])).rows[0]?.stage;
  if(prior?.campaign&&prior.hash!==hash)return block('campaign_changed','Existing Zoho draft no longer matches the approved audience or connection. No replacement created.','draft');
  const stage:Stage=prior?.hash===hash?prior:{hash,list:'',offset:0};
+ const defer=async(state:string,note:string)=>{
+  await visible(c,id,state,note);
+  await c.query(`update welmity_admin.om_job set due=now()+interval '4 minutes' where item=$1 and state='waiting'`,[id]);
+ };
+ const audience=async(remote?:any)=>{
+  const phase=stage.campaign?'zoho_draft_check':'zoho_list_check';
+  let note='';
+  try{
+   const result=await inspectAudience(cfg,stage.list,emails,remote);
+   await event(c,id,'zoho_audience',{phase,...result});
+   if(result.ready)return true;
+   if(result.unexpected||result.ineligible||result.unsub||result.bounce||result.spam||!result.topicValid||result.topicMatch===false||Number(result.active)>n){
+    await block('campaign_list_mismatch','Zoho membership, suppression or topic eligibility differs. Check subscriptions. No contacts were resubscribed.');return false;
+   }
+   note=`Zoho: ${result.matched}/${n} active addresses matched. ${remote?`Draft list: ${result.listMatch?'matched':'unconfirmed'}; recipients: ${result.total??result.size??'unconfirmed'}.`:''}`;
+  }catch(e){note=safeIssue(e)}
+  const tries=(await c.query(`select count(*)::int n from welmity_admin.om_event where item=$1 and kind=$2 and stamp>coalesce((select max(stamp) from welmity_admin.om_event where item=$1 and kind in ('resume','zoho_stage')),'-infinity')`,[id,phase])).rows[0].n;
+  await event(c,id,phase);
+  if(tries>=5)await block('campaign_sync_timeout',note+' Check Zoho list processing and topic eligibility before resuming.');
+  else await defer('syncing',note+' Checking again on a later worker run.');
+  return false;
+ };
  if(stage.offset<n){
   const signal=AbortSignal.timeout(5500);
   try{
@@ -72,12 +94,14 @@ async function prepare(c:PoolClient,cfg:CampaignConfig,p:Transport,usage:Usage,t
    }
    }catch(e){await event(c,id,'zoho_stage',stage);return block('campaign_import_check_required',safeIssue(e))}
   await event(c,id,'zoho_stage',stage);
+  if(stage.offset===n)return defer('syncing','Waiting for Zoho to process the private mailing list before creating a campaign.');
   return {step:'continue' as const,id};
  }
  if(!stage.campaign){
   // A committed content reservation means create may already have reached Zoho.
   const intent=(await c.query(`select stamp<now()-interval '1 minute' stale from welmity_admin.om_event where item=$1 and kind='campaign_content' limit 1`,[id])).rows[0];
   if(intent)return intent.stale?block('campaign_creation_check_required','Creation unconfirmed. Reconcile in Zoho; no second campaign will be created.','unknown'):undefined;
+  if(!await audience())return;
   const rendered=renderLetter(v,who.person,address,{name:'$[FNAME|Customer|Guest]$',email:'$[EMAIL]$'},'WM_OPT_OUT');
   const body=rendered.html.replace(/<a [^>]*href="WM_OPT_OUT"[^>]*>Unsubscribe from marketing emails<\/a>/,()=>'$[LI:UNSUBSCRIBE]$');
   const html=/<html\b/i.test(body)?body:`<!doctype html><html><head><meta charset="utf-8"></head><body>${body}</body></html>`;
@@ -86,13 +110,9 @@ async function prepare(c:PoolClient,cfg:CampaignConfig,p:Transport,usage:Usage,t
   await c.query(`insert into welmity_admin.om_event(id,item,kind,evidence) values($1,$2,'campaign_content',$3)`,[digest('html:'+key),id,html]);
   return {step:'create' as const,id,stage,key,subject:rendered.subject,address,person:who.person};
  }
- const defer=async(state:string,note:string)=>{
-  await visible(c,id,state,note);
-  await c.query(`update welmity_admin.om_job set due=now()+interval '4 minutes' where item=$1 and state='waiting'`,[id]);
- };
  let remote;
  try{remote=await details(cfg,stage.campaign)}catch(e){return defer('unknown',safeIssue(e))}
- const state=campaignState(remote),info=remote['campaign-details']?.[0],lists=remote.associated_mailing_lists;
+ const state=campaignState(remote),info=remote['campaign-details']?.[0];
  if(review&&(state==='sent'||state==='submitted')){
   await c.query(`update welmity_admin.om_job set state='accepted',note=null,updated=now() where item=$1 and reference=$2 and state='waiting'`,[id,stage.campaign]);
   await c.query(`update welmity_admin.om_item set state='finished',revision=revision+1,updated=now() where id=$1`,[id]);
@@ -105,14 +125,9 @@ async function prepare(c:PoolClient,cfg:CampaignConfig,p:Transport,usage:Usage,t
  if(!stage.receipt||!stage.subject)return block('campaign_legacy','Existing draft lacks content verification. No automatic submission.','draft');
  const receipt=(await c.query(`select exists(select from welmity_admin.om_event where id=$2 and item=$1 and kind='campaign_content_requested') fetched,stamp<now()-interval '15 minutes' expired from welmity_admin.om_event where item=$1 and kind='campaign_content' limit 1`,[id,stage.receipt])).rows[0];
  if(!receipt?.fetched)return receipt?.expired?block('campaign_content_missing','Zoho did not fetch the protected HTML before expiry.','draft'):defer('draft','Waiting for Zoho to fetch the HTML.');
- if(!Array.isArray(lists)||lists.length!==1||lists[0]?.listkey!==stage.list||String(lists[0]?.liststatus??'active').toLowerCase()!=='active'||Object.keys(remote.segments_info??{}).length)
-  return block('campaign_list_mismatch','Expected one active private list and no additional segments.','draft');
- const topic=info?.topicId??info?.topic_id??remote.topicId??remote.topic_id;
- if((topic!=null&&String(topic)!==cfg.topic)||Number(remote.total_contacts_count??lists[0].contactscount??n)!==n)
-  return block('campaign_topic_mismatch','Check topic eligibility and recipient count in Zoho. No subscriptions changed.','draft');
  if(String(info?.email_from).trim().toLowerCase()!==address.toLowerCase()||info?.email_subject!==stage.subject)
   return block('campaign_sender_mismatch','Check the Zoho sender and subject against the approved draft.','draft');
- try{await checkRecipients(cfg,stage.list,emails,AbortSignal.timeout(6000))}catch(e){return block('campaign_list_mismatch',e instanceof CampaignError?e.message:'Active Zoho list does not match the approved recipients.','draft')}
+ if(!await audience(remote))return;
  // Recheck after provider I/O. A changed audience must never use this list.
  if((await c.query(`select 1 from welmity_admin.om_job j where item=$1 and state='waiting' and
    (exists(select 1 from welmity_admin.om_stop where email=j.email) or not exists(select 1 from welmity_admin.om_member where audience=$2 and email=j.email and consent)) limit 1`,[id,v.list])).rowCount)return block('campaign_consent_changed');
@@ -151,7 +166,8 @@ export async function dispatchCampaign(cfg:CampaignConfig,p:Transport,usage:Usag
    await run(async c=>{
     if(campaign){
      await event(c,id,'zoho_stage',{...stage,campaign,subject,receipt:digest('fetch:'+key)});
-     await visible(c,id,'draft','Zoho draft created. Checking submission requirements.');
+     await c.query(`update welmity_admin.om_job set due=now()+interval '4 minutes' where item=$1 and state='waiting'`,[id]);
+     await visible(c,id,'draft','Zoho draft created. Waiting for audience processing before submission.');
     }
     else{
      await c.query(`update welmity_admin.om_item set state='blocked',revision=revision+1,updated=now() where id=$1 and state='queued'`,[id]);
@@ -159,8 +175,7 @@ export async function dispatchCampaign(cfg:CampaignConfig,p:Transport,usage:Usag
      await visible(c,id,'unknown',issue);
     }
    });
-   if(!campaign)return;
-   continue;
+   return;
   }
   // Only a definite 6611 refusal may continue after an explicit approval.
   let state:string='unknown',note='',review=false;
@@ -196,6 +211,22 @@ export async function dispatchCampaign(cfg:CampaignConfig,p:Transport,usage:Usag
 // Rotate across campaigns, including ambiguous submissions. Never infer an
 // individual delivery from a summary count or a sent-contact record.
 async function reports(cfg:CampaignConfig){
+ // One observation per rejected handoff, independent of the status poll cadence.
+ const rejected=await run(async c=>(await c.query(`select h.item,s.evidence::jsonb stage,
+  array(select email from welmity_admin.om_job where item=h.item and reference=h.evidence::jsonb->>'campaign') emails
+  from welmity_admin.om_event h join welmity_admin.om_item i on i.id=h.item
+  join welmity_admin.om_event s on s.item=h.item and s.kind='zoho_stage'
+  where h.kind='zoho_handoff' and i.channel='campaign' and i.state='finished'
+  and case when h.kind='zoho_handoff' then h.evidence::jsonb->>'account' end=$1
+  and case when s.kind='zoho_stage' then s.evidence::jsonb->>'campaign' end=case when h.kind='zoho_handoff' then h.evidence::jsonb->>'campaign' end
+  and exists(select from welmity_admin.om_event where item=h.item and kind='zoho_status' and evidence like '%sendcampaign (6606)%')
+  and not exists(select from welmity_admin.om_event where item=h.item and kind='zoho_rejected_audience') limit 1`,[cfg.account])).rows[0]);
+ if(rejected){
+  const remote=await details(cfg,providerKey(rejected.stage.campaign));
+  const result=await inspectAudience(cfg,providerKey(rejected.stage.list),rejected.emails,remote);
+  await run(c=>event(c,rejected.item,'zoho_rejected_audience',{state:campaignState(remote),...result}));
+  return;
+ }
  const row=await run(async c=>{
   const r=(await c.query(`select h.item,h.evidence::jsonb->>'campaign' as key from welmity_admin.om_event h
    join welmity_admin.om_item i on i.id=h.item left join lateral (select max(stamp) last_poll from welmity_admin.om_event where item=h.item and kind='zoho_poll') p on true

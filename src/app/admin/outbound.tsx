@@ -13,7 +13,7 @@ type Row=Record<string,any>;
 type Data=Row&{boxes:Row[];options?:Row[];items?:Row[];templates?:Row[];contacts?:Row[];actions:string[];stats?:Row[];events?:Row[]};
 const stamp=(s:string)=>s?new Date(s).toLocaleString():'—';
 const labels:Record<string,string>={accepted:'Submitted',submitted:'Submitted',pending_approval:'Pending approval',draft:'Draft',sent:'Sent',delivered:'Delivered',failed:'Failed',unknown:'Unknown',approved:'Approved',sending:'Submitting',zoho_status:'Provider status updated'};
-const outcomeLabel=(state:string)=>labels[state]||state;
+const outcomeLabel=(state:string)=>state==='syncing'?'Synchronizing Zoho audience':labels[state]||state;
 const pending=new Map<string,Promise<Data>>();
 async function post(body:Row):Promise<Data>{
  const r=await fetch('/api/welmity-admin',{method:'POST',cache:'no-store',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'outbound',...body})});

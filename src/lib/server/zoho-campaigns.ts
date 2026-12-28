@@ -45,7 +45,7 @@ const hints:Record<string,string>={
  '429':'Zoho rate limit. Wait for the next status check.', '1004':'Check the protected HTML import URL.',
  '2206':'Campaign missing. Check the connected organization.', '6301':'Check the campaign key and organization.',
  '6601':'Check Zoho sending privileges.', '6603':'Check coupon setup in Zoho.', '6604':'Check Shopify setup in Zoho.', '6605':'Campaign changed. Check its current status.',
- '6606':'Check the campaign mailing list.', '6607':'Check imported HTML and campaign permissions.',
+ '6606':'Zoho found no selected mailing list at submission. Check list association and topic eligibility. No automatic resend.', '6607':'Check imported HTML and campaign permissions.',
  '6608':'Campaign deleted in Zoho.', '6611':'Content not reviewed. Check approval in Zoho; do not send manually.'
 };
 export class CampaignError extends Error{
@@ -116,16 +116,50 @@ export function providerKey(value:unknown):string{
  if(typeof value!=='string'||!/^[-a-zA-Z0-9_]{1,160}$/.test(value))throw Error('Missing campaign reference');
  return value;
 }
-export async function checkRecipients(cfg:CampaignConfig,listkey:string,emails:string[],signal:AbortSignal){
+function count(value:unknown){return /^\d{1,9}$/.test(String(value))?Number(value):null}
+async function subscriberCount(cfg:CampaignConfig,listkey:string,status:'active'|'unsub'|'bounce'|'spam',signal:AbortSignal){
+ const token=await access(cfg,signal);
+ const query=new URLSearchParams({resfmt:'JSON',listkey,status});
+ const res=await fetch('https://campaigns.zoho.in/api/v1.1/listsubscriberscount?'+query,{headers:{Authorization:'Zoho-oauthtoken '+token},redirect:'error',cache:'no-store',signal});
+ if(res.status===401)cached=undefined;
+ const json=res.ok?await res.json():null,data=json?.response??json;
+ return String(data?.code)==='0'&&data.status!=='error'?count(data.no_of_contacts):null;
+}
+// Only aggregate diagnostics leave this function. A list size is not a campaign audience.
+export async function inspectAudience(cfg:CampaignConfig,listkey:string,emails:string[],remote?:any){
+ const signal=AbortSignal.timeout(10000);
+ const [active,unsub,bounce,spam,topics]=await Promise.all([
+  subscriberCount(cfg,listkey,'active',signal),subscriberCount(cfg,listkey,'unsub',signal),
+  subscriberCount(cfg,listkey,'bounce',signal),subscriberCount(cfg,listkey,'spam',signal),campaignTopics(cfg)
+ ] as const);
+ const topicValid=topics.required?topics.topics.some(t=>t.id===cfg.topic):!cfg.topic;
  const remaining=new Set(emails);
- let start=1;
- while(start<=emails.length+1){
+ let start=1,unexpected=false,ineligible=0,topicConfirmed=0,subscriptionKnown=0;
+ while(active!==null&&start<=active&&start<=emails.length){
   const r=await zoho(cfg,'getlistsubscribers',{listkey,status:'active',sort:'asc',fromindex:String(start),range:'200'},signal);
   const page=r.list_of_details;
-  if(!Array.isArray(page)||Number(r.requestdetails?.fromindex??start)!==start)throw Error('Missing list confirmation');
-  for(const entry of page)if(!remaining.delete(String(entry.contact_email).trim().toLowerCase()))throw Error('Unexpected list member');
-  if(page.length<Number(r.requestdetails?.range??200)||page.length===0)break;
+  if(!Array.isArray(page)||Number(r.requestdetails?.fromindex??start)!==start||String(r.requestdetails?.status??'active').toLowerCase()!=='active')throw Error('Missing list confirmation');
+  for(const entry of page){
+   if(!remaining.delete(String(entry.contact_email).trim().toLowerCase()))unexpected=true;
+   const type=String(entry.subscription_type??entry.subscriptionType??'').toLowerCase().replace(/[\s_-]/g,'');
+   if(type)subscriptionKnown++;
+   if(type&&type!=='marketing'&&type!=='subscribed')ineligible++;
+   const ids=entry.topic_ids??entry.topicIds;
+   if(cfg.topic&&Array.isArray(ids)){
+    if(ids.map(String).includes(cfg.topic))topicConfirmed++;else ineligible++;
+   }
+  }
+  if(!page.length||unexpected)break;
   start+=page.length;
  }
- if(remaining.size)throw Error('Incomplete list');
+ const lists=remote?.associated_mailing_lists,info=remote?.['campaign-details']?.[0];
+ const topic=info?.topicId??info?.topic_id??remote?.topicId??remote?.topic_id;
+ const topicMatch=topic==null?null:String(topic)===cfg.topic;
+ const listMatch=Array.isArray(lists)&&lists.length===1&&lists[0]?.listkey===listkey&&String(lists[0]?.liststatus).toLowerCase()==='active'&&!Object.keys(remote.segments_info??{}).length;
+ const listCount=count(lists?.[0]?.contactscount),total=count(remote?.total_contacts_count),size=count(remote?.campaign_contacts_size);
+ const expected=emails.length,matched=expected-remaining.size;
+ const ready=expected>0&&active===expected&&matched===expected&&!unexpected&&!ineligible&&unsub===0&&bounce===0&&spam===0&&topicValid&&(!remote||
+  (listMatch&&topicMatch!==false&&listCount===expected&&(total??size)===expected&&(size===null||size===expected)));
+ return {expected,active,matched,unexpected,unsub,bounce,spam,ineligible,subscriptionKnown,topicValid,topicConfirmed,topicMatch,listMatch,listCount,total,size,ready,
+  keyMatches:lists?.[0]?.listkey===listkey,statusPresent:lists?.[0]?.liststatus!=null,lists:Array.isArray(lists)?lists.length:null};
 }
