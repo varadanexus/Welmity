@@ -21,13 +21,16 @@ export const productionWeb=()=>!!process.env.WELMITY_OUTBOUND_BUILD&&process.env
 export const released=(channel:Channel,production=productionWeb())=>production&&process.env[`WELMITY_${channel.toUpperCase()}_ENABLED`]==='true';
 export function verification(){
  const config=zeptoConfig();
- return {info:config.info,binding:digest(JSON.stringify(config)),verify:()=>verifyZepto(config)};
+ // Tracking is independent: changing a webhook key must not invalidate sending.
+ const {endpoint,token,from,name,agent,domain,credentials,info}=config;
+ const binding=digest(JSON.stringify([endpoint,token,from,name,agent,domain,credentials,info.cost]));
+ return {info,binding,verify:()=>verifyZepto(config)};
 }
 const recipients=(values:string[])=>values.map(address=>({email_address:{address}}));
 export function provider(channel:Channel):Transport|null{
  if(channel==='campaign')return marketing();
  const {endpoint,token,info,from,name}=zeptoConfig(),unit=info.cost;
- if(!endpoint||!token||!info.sender||!info.webhook||!unit||!info.canVerify)return null;
+ if(!endpoint||!token||!info.sender||!unit||!info.canVerify)return null;
  const {binding,verify}=verification();
  return {channel,unit,attachments:true,inlineImages:true,binding,verify,
   async send(m){

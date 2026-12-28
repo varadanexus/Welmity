@@ -12,6 +12,7 @@ import './outbound.css';
 type Row=Record<string,any>;
 type Data=Row&{boxes:Row[];options?:Row[];items?:Row[];templates?:Row[];contacts?:Row[];actions:string[];stats?:Row[];events?:Row[]};
 const stamp=(s:string)=>s?new Date(s).toLocaleString():'—';
+const outcomeLabel=(state:string)=>state==='accepted'?'Submitted':state;
 const pending=new Map<string,Promise<Data>>();
 async function post(body:Row):Promise<Data>{
  const r=await fetch('/api/welmity-admin',{method:'POST',cache:'no-store',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'outbound',...body})});
@@ -91,7 +92,7 @@ export default function Outbound({page,scope=''}:{page:Section;scope?:string}){
  <h3>Server configuration · {data.zepto.production?'Production':'Production not confirmed'}</h3>
  <p>Send key: {data.zepto.key?'present':'missing or invalid'} · Default sender: {data.zepto.sender?'configured':'incomplete'} · {data.zepto.region||'No approved region'} · {data.zepto.endpoint||'Check API URL'}</p>
  <p>Agent key: {data.zepto.agent?'present':'missing'} · Domain key: {data.zepto.domainKey?'present':'missing or invalid'} · OAuth renewal: {data.zepto.oauth?'configured':'incomplete'}</p>
- <p>Webhook: {data.zepto.webhook?'signing configured; subscription not confirmed':'agent or signing key missing'} · /api/zeptomail-events</p>
+ <p><strong>Delivery tracking: {data.zepto.webhook?'signing configured, subscription unconfirmed':'unavailable'}</strong> · Optional webhook: /api/zeptomail-events. Sending does not require tracking. Submitted means the provider accepted the request, not that the email was delivered.</p>
  <p>Your assigned senders: {data.boxes.length} · On a verified domain: {data.boxes.filter(x=>x.verified).length}</p>
  <p>Reservation per recipient: {data.zepto.cost?`${data.zepto.cost} paise`:'not set'} · Activation: {data.enabled?'on':'off'} · Emergency suspension: {data.suspended?'on':'off'}</p>
  <h3>Provider checks</h3>
@@ -104,7 +105,7 @@ export default function Outbound({page,scope=''}:{page:Section;scope?:string}){
  <div className="om-row">{can('verify')&&data.admin&&<button disabled={campaign?!data.health.configured:!data.zepto?.production||!data.zepto?.canVerify} onClick={()=>act('verify',{revision:data.revision,confirm:true})}>Verify domains</button>}
  {can('activate')&&data.admin&&[true,false].map(enabled=><button key={String(enabled)} disabled={enabled?!data.health.ready||data.health.active:!data.enabled} onClick={()=>{if(confirm(enabled?'Enable sending, including pending jobs?':'Disable this channel?'))void act('activate',{revision:data.revision,enabled,confirm:true})}}>{enabled?'Activate / resume':'Disable'}</button>)}
  {can('suspend')&&<button className="om-stop" onClick={()=>act('suspend',{confirm:true})}>Emergency suspend</button>}</div><p>In-flight messages cannot be recalled. Configuration requires recent administrator sign-in.</p></article>:!box?<article>Ask an administrator to assign a sender in Employee Access.</article>:<>
- {data.stats&&<article><h2>Recorded outcomes</h2><div className="om-row">{[...data.stats,...data.events||[]].map(x=><strong key={x.state||x.kind}>{x.state||x.kind} · {x.n}</strong>)}</div>{!data.stats.length&&<p>No delivery records for this sender.</p>}{campaign&&<p>Open and click counts require permitted provider events. No tracking is enabled.</p>}</article>}
+ {data.stats&&<article><h2>Recorded outcomes</h2><div className="om-row">{[...data.stats,...data.events||[]].map(x=><strong key={x.state||x.kind}>{outcomeLabel(x.state||x.kind)} · {x.n}</strong>)}</div>{!data.stats.length&&<p>No delivery records for this sender.</p>}{campaign&&<p>Open and click counts require permitted provider events. No tracking is enabled.</p>}</article>}
  {editor&&<SplitComposer html={preview}><div className="om-row"><h2>{item.id?'Saved':'New'} {template?'template':'draft'}</h2><button onClick={()=>{if(discard())restore()}}>New</button></div>
  <fieldset disabled={!writable}>
  {!!data.templates?.length&&<select aria-label="Use template" value="" onChange={e=>{if(e.target.value)void act('open',{id:e.target.value},false,r=>{const {html,subject,purpose,designation,branded,plain}=r.value;change({html,subject,purpose,designation,branded,plain})})}}><option value="">Apply template…</option>{data.templates.map(x=><option key={x.id} value={x.id}>{x.title}</option>)}</select>}
@@ -139,15 +140,15 @@ export default function Outbound({page,scope=''}:{page:Section;scope?:string}){
  {can('consent')&&!x.reason&&<button onClick={()=>{const evidence=prompt('Record dated evidence or withdrawal reference (no clinical data)');if(evidence)void act('consent',{id:x.audience,email:x.email,evidence,consent:!x.consent})}}>{x.consent?'Withdraw':'Record opt-in'}</button>}</div>)}</article>}
  {data.items&&<article><h2>{template?'Saved templates':composer?'Saved drafts':'Submission records'}</h2>
  {!data.items.length&&<p>No records for this sender.</p>}
- {data.items.slice(0,50).map(x=><div className="om-record" key={x.id}><div><b>{x.title}</b><p>{x.state} · {stamp(x.updated)} {x.due&&` / Due ${stamp(x.due)} · ${x.total} jobs`}</p></div><div className="om-row">
+ {data.items.slice(0,50).map(x=><div className="om-record" key={x.id}><div><b>{x.title}</b><p>{outcomeLabel(x.outcome||x.state)} · {stamp(x.updated)} {x.due&&` / Due ${stamp(x.due)} · ${x.total} jobs`}</p></div><div className="om-row">
  {editor&&<button onClick={()=>{if(discard())void act('open',{id:x.id},false,d=>restore(d.value,x.id,d.revision))}}>Open</button>}
  {['history','deliveries'].map(op=>can(op)&&<button key={op} onClick={()=>details(x,op)}>{op}</button>)}
  {['duplicate','delete',...(x.state==='queued'?['pause']:[]),...(['paused','blocked'].includes(x.state)?['resume']:[]),...(['queued','paused','blocked'].includes(x.state)?['cancel']:[]),...(x.state==='finished'?['retry']:[])].map(op=>can(op)&&<button key={op} onClick={()=>{if(confirm(`${op} “${x.title}”?`))void act(op,{id:x.id,revision:x.revision,confirm:true},true,()=>{if(op==='delete'&&item.id===x.id)restore()})}}>{op}</button>)}
  </div></div>)}</article>}
  {(offset>0||(data.items?.length||data.contacts?.length||0)>50)&&<div className="om-row"><button disabled={!offset} onClick={()=>move(offset-50)}>Previous</button><button disabled={(data.items?.length||data.contacts?.length||0)<=50} onClick={()=>move(offset+50)}>Next</button></div>}
- {detail&&<article><h2>{detail.x.title} · delivery history</h2><p>Accepted means submitted, not delivered. Reconcile uncertain outcomes before any further sends.</p>
- {detail.jobs.slice(0,50).map((x:Row,i:number)=><div className="om-record" key={i}><b>{x.state} · attempts {x.attempts}</b><span>{x.reference||x.note} · {stamp(x.updated)}</span></div>)}
- {detail.start>0&&<button onClick={()=>details(detail.x,detail.op,detail.start-50)}>Previous</button>}{detail.jobs.length>50&&<button onClick={()=>details(detail.x,detail.op,detail.start+50)}>Next</button>}
+ {detail&&<article><h2>{detail.x.title} · delivery history</h2><p>Submitted means provider acceptance only. Delivery requires provider confirmation. Reconcile uncertain outcomes before any further sends.</p>
+ {detail.jobs.slice(0,50).map((x:Row,i:number)=><div className="om-record" key={i}><b>{outcomeLabel(x.state)} · attempts {x.attempts}</b><span>{x.reference||x.note} · {stamp(x.updated)}</span></div>)}
+ <h3>Recent audit events</h3>{detail.history.map((x:Row,i:number)=><p key={i}>{stamp(x.stamp)} · {outcomeLabel(x.kind)}</p>)}</article>}
  <h3>Recent audit events</h3>{detail.history.map((x:Row,i:number)=><p key={i}>{stamp(x.stamp)} · {x.kind}</p>)}</article>}
  </>}</fieldset>}</section>;
 }
