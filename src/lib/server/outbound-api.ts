@@ -7,6 +7,14 @@ import {attachmentMime,attachmentMatches} from '../admin/zoho-connectivity';
 import {permitsCommunication,type CommunicationAction,communicationDependencies} from '../admin/communication-access';
 import {provider,status,digest,embedded,verification,productionWeb} from './outbound-provider';
 import {usage} from './outbound-worker';
+import {campaignConfig} from './zoho-campaigns';
+
+// One predicate for both the control and the locked mutation. A later webhook
+// cannot turn a previously accepted submission into a retry candidate.
+const retryable=`j.state='rejected' and j.reference is null and j.attempts between 1 and 2
+ and j.attempts=(select count(*) from welmity_admin.om_attempt t where t.job=j.id and t.result='rejected')
+ and not exists(select 1 from welmity_admin.om_attempt t where t.job=j.id and t.result<>'rejected')
+ and not exists(select 1 from welmity_admin.om_event e where e.job=j.id and e.kind in ('accepted','delivered','unknown','bounce','softbounce','complaint'))`;
 
 type Actor={id:string;display_name:string;permissions:string[];must_change_password:boolean;is_owner:boolean;qa_account?:boolean;administratorRevision?:string};
 type Input=Record<string,unknown>;
@@ -63,6 +71,12 @@ export async function outbound(c:PoolClient,a:Actor,b:Input,drive:boolean){
    const n=(v:unknown,max:number,min=0)=>{check(typeof v==='number'&&Number.isSafeInteger(v)&&v>=min&&v<=max,'Check daily, batch and monthly limits.');return v};
    await c.query('update welmity_admin.om_control set daily=$2,batch=$3,budget=$4,credits=$5,revision=revision+1 where channel=$1',[channel,n(b.daily,5000),n(b.batch,10,1),n(b.budget,100000000),n(b.credits,150000)]);
   }else if(op==='verify'){
+   if(campaign){
+    check(productionWeb()&&p&&b.method==='campaign','Campaign authorization and reservation rate required.');
+    const domains=await p.verify().catch(()=>[]);
+    await c.query(`update welmity_admin.om_control set domains=$2,binding=$3,checked=now(),revision=revision+1,suspended=suspended or cardinality($2::text[])=0 where channel=$1`,[channel,domains,p.binding]);
+    await audit();return {notice:domains.length?'Campaigns list access confirmed. Sender approval remains with Zoho.':'Campaigns access not confirmed. Sending suspended.'};
+   }
    const v=verification();
    if(b.method==='owner'||b.method==='revoke'){
     check(channel==='zepto'&&productionWeb()&&a.is_owner===true,'Owner confirmation requires the production Owner session.');
@@ -104,6 +118,7 @@ export async function outbound(c:PoolClient,a:Actor,b:Input,drive:boolean){
  if(op==='load'){
   const data:Record<string,unknown>={actor:a.id,name:a.display_name,admin,boxes,sender:box?.id,health,actions:sections[page][1].split(' ').filter(can),enabled:control.enabled,suspended:control.suspended};
   if(settings||area==='overview'){
+   if(settings&&campaign){const cfg=campaignConfig();data.campaign={oauth:cfg.oauth,topic:!!cfg.topic,production:productionWeb()}}
    const {daily,budget,credits,batch,revision,checked,heartbeat}=control;
    if(settings&&channel==='zepto')data.zepto={...verification().info,production:productionWeb(),owner:a.is_owner===true,manual:!!control.binding?.startsWith('owner:')};
    if(settings)Object.assign(data,{daily,budget,credits,batch,revision,checked,heartbeat,unit:p?.unit,usage:await usage(c,channel),failures:(await first(`select count(*) n from welmity_admin.om_attempt where channel=$1 and stamp>now()-interval '24 hours' and result in ('unknown','rejected')`,[channel])).n});
@@ -118,6 +133,7 @@ export async function outbound(c:PoolClient,a:Actor,b:Input,drive:boolean){
    data.events=await rows(`select e.kind,count(distinct e.job) n from welmity_admin.om_item i join welmity_admin.om_event e on e.item=i.id where ${where} and e.kind in ('open','click','unsubscribe','bounce','complaint') group by e.kind`,scope);
   }
   if(compose||report||template)data.items=await rows(`select id,state,revision,updated,due,value->>'subject' title,
+   i.state='finished' and exists(select 1 from welmity_admin.om_job j where j.item=i.id and ${retryable}) as retryable,
    case when i.channel='zepto' and i.state='finished' then (select min(j.state) from welmity_admin.om_job j where j.item=i.id having count(*)=1) end outcome,
    (select count(*) from welmity_admin.om_job j where j.item=i.id) total from welmity_admin.om_item i where ${where} and kind=$4 ${compose||template?"and state='draft'":''} order by updated desc,id limit 51 offset $5`,[...scope,template?'template':'message',offset]);
   if(compose&&has(`email-${channel}-templates.view`))data.templates=await rows(`select id,value->>'subject' title from welmity_admin.om_item where ${where} and kind='template' and state='draft' order by updated desc limit 200`,scope);
@@ -156,19 +172,22 @@ export async function outbound(c:PoolClient,a:Actor,b:Input,drive:boolean){
   await c.query(`update welmity_admin.om_item set value='{}',state='cancelled',revision=revision+1 where id=$1`,[key]);await audit(key);return {notice:'Draft discarded.'};
  }
  if(report&&row?.kind==='message'&&can(op)){
-  if(op==='history'||op==='deliveries')return {jobs:await rows('select state,attempts,reference,note,updated from welmity_admin.om_job where item=$1 order by updated desc,id limit 51 offset $2',[key,offset]),history:await rows('select kind,stamp from welmity_admin.om_event where item=$1 order by stamp desc limit 60',[key])};
+  if(op==='history'||op==='deliveries')return {
+   report:campaign&&op==='deliveries'?await first(`select stamp,evidence::jsonb as metrics from welmity_admin.om_event where item=$1 and kind='zoho_report' order by stamp desc limit 1`,[key]):undefined,
+   jobs:await rows('select state,attempts,reference,note,updated from welmity_admin.om_job where item=$1 order by updated desc,id limit 51 offset $2',[key,offset]),history:await rows(`select kind,stamp from welmity_admin.om_event where item=$1 and kind not in ('campaign_content','zoho_stage','zoho_poll') order by stamp desc limit 60`,[key])};
   check(row.revision===b.revision,'Changed. Refresh your list.');
   if(op==='duplicate'){
    const copy=randomUUID();await c.query(`insert into welmity_admin.om_item(employee,sender,channel,id,address,kind,value) values($1,$2,$3,$4,$5,'message',$6)`,[...scope,copy,box.address,row.value]);await audit(copy);return {notice:'Copied to Create Campaign drafts.'};
   }
   check(b.confirm===true);
+  if(campaign)check(!await first(`select 1 from welmity_admin.om_job where item=$1 and state='sending'`,[key]),'Provider handoff has started. In-flight campaigns cannot be recalled.');
   let state='queued';
   if(op==='pause'&&row.state==='queued')state='paused';
   else if(op==='cancel'&&['paused','queued','blocked'].includes(row.state)){
    state='cancelled';await c.query(`update welmity_admin.om_job set state='cancelled',updated=now() where item=$1 and state='waiting'`,[key]);
   }else{
    check(health.active&&box.verified&&has(row.authority),'Original submission authority and active provider required.');
-   if(op==='retry'&&row.state==='finished')check((await c.query(`update welmity_admin.om_job set state='waiting',due=now()+interval '2 minutes',updated=now() where item=$1 and state='rejected' and attempts<3 and reference is null`,[key])).rowCount,'No safely retryable submissions.');
+   if(op==='retry'&&row.state==='finished')check((await c.query(`update welmity_admin.om_job j set state='waiting',due=now()+interval '2 minutes',updated=now() where j.item=$1 and ${retryable}`,[key])).rowCount,'No safely retryable submissions.');
    else check(op==='resume'&&['paused','blocked'].includes(row.state));
   }
   await c.query('update welmity_admin.om_item set state=$2,updated=now(),revision=revision+1 where id=$1',[key,state]);await audit(key);return {notice:`${state}. In-flight submissions cannot be recalled.`};
@@ -192,11 +211,13 @@ export async function outbound(c:PoolClient,a:Actor,b:Input,drive:boolean){
   check(compose&&can(op)&&health.active&&box.verified&&b.confirm===true,'Submission requires authorization, verified sender and active provider.');
   const due=op==='send'?new Date():new Date(text(b.due));check(op==='send'||due.getTime()>Date.now(),'Choose a future date.');
   check((!v.files.length||p?.attachments)&&(v.plain||!/<img /i.test(v.html)||p?.inlineImages),'Provider cannot deliver the selected files. Remove them or use approved hosted links.');
+  if(campaign)check(!/\$\[/.test(v.subject+v.html),'Use only the supported name and email placeholders.');
   const plain=(v.plain?v.html:v.html.replace(/<[^>]*>/g,' ')).trim();check(plain,'Enter a message.');
   if(!campaign)check(v.to&&purposes.some(x=>x===v.purpose)&&b.transactional===true&&!/\b(newsletter|discount|promotion|campaign|special offer|sale|coupon|unsubscribe|marketing)\b/i.test(v.subject+' '+plain),'Transactional notifications only.');
   const recipients=campaign?await members(id(v.list),v.segment):[{email:v.to.split(',')[0],name:''}];
   check(recipients.length&&recipients.length<=5000&&(!campaign||b.count===recipients.length),'Preview the eligible recipient count again (1–5,000).');
   const fingerprint=digest(JSON.stringify([box.address,channel,v,recipients.map(x=>x.email)]));
+  await c.query('select pg_advisory_xact_lock(hashtextextended($1,0))',[fingerprint]);
   check(!await first(`select 1 from welmity_admin.om_item where fingerprint=$1 and state<>'cancelled' and (updated>now()-interval '15 minutes' or state in ('queued','paused','blocked'))`,[fingerprint]),'Possible duplicate. Review previous submissions.');
   await c.query(`update welmity_admin.om_item set state='queued',authority=$2,due=$3,fingerprint=$4 where id=$1`,[key,page+'.'+op,due,fingerprint]);
   await c.query(`insert into welmity_admin.om_job(item,email,name,due) select $1,email,name,$2 from jsonb_to_recordset($3::jsonb) as t(email text,name text)`,[key,due,JSON.stringify(recipients)]);await audit(key);return {notice:'Queued. Check submission history for provider outcomes.'};

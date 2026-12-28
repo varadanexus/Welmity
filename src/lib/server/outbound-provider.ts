@@ -1,4 +1,5 @@
 import {createHash} from 'node:crypto';
+import {campaignConfig,checkCampaigns} from './zoho-campaigns';
 import {zeptoConfig,verifyZepto} from './zepto-config';
 import type {Channel,FilePart} from '../admin/outbound';
 export const digest=(s:string)=>createHash('sha256').update(s).digest('hex');
@@ -15,8 +16,13 @@ export interface Transport {
  verify:()=>Promise<string[]>;
  send:(mail:Envelope)=>Promise<Result>;
 }
-// No generic URL or fallback transport. Marketing must have a separately reviewed adapter.
-function marketing():Transport|null{return null}
+// Campaigns use one provider submission per approved list, never the per-job transport.
+function marketing():Transport|null{
+ const {valid,binding,unit}=campaignConfig();
+ if(!valid)return null;
+ return {channel:'campaign',binding,unit,attachments:false,inlineImages:false,verify:checkCampaigns,
+  async send(){throw Error('Campaigns require list dispatch')}};
+}
 export const productionWeb=()=>!!process.env.WELMITY_OUTBOUND_BUILD&&process.env.SITE_ID==='02f41e9e-497c-4e0f-ab58-09821a4368ea'&&process.env.WELMITY_ADMIN_ORIGIN==='https://www.welmity.com';
 export const released=(channel:Channel,production=productionWeb())=>production&&process.env[`WELMITY_${channel.toUpperCase()}_ENABLED`]==='true';
 export function verification(){
@@ -49,6 +55,12 @@ export function provider(channel:Channel):Transport|null{
 }
 export function status(c:any,p:Transport|null,production=productionWeb()){
  const configured=!!p&&p.channel===c.channel,release=released(c.channel,production);
+ if(c.channel==='campaign'){
+  const verified=!!(configured&&c.binding===p?.binding&&c.domains.length===1&&c.domains[0]==='welmity.com'&&Date.parse(c.checked)>Date.now()-3600000);
+  const worker=Date.parse(c.heartbeat)>Date.now()-15*60000;
+  const ready=!!(verified&&worker&&release&&c.daily&&c.budget&&c.credits);
+  return {configured,verified,verificationSource:verified?'campaign':null,worker,release,ready,active:ready&&c.enabled&&!c.suspended};
+ }
  const v=verification();
  const exact=c.channel==='zepto'&&c.domains.length===1&&c.domains[0]==='welmity.com'&&Number.isFinite(Date.parse(c.checked));
  const owner=exact&&v.info.canConfirm&&c.binding===v.ownerBinding;

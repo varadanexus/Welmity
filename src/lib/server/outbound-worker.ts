@@ -1,5 +1,6 @@
 import type {PoolClient} from 'pg';
 import {transaction} from '../admin/db';
+import {dispatchCampaign} from './campaign-worker';
 import {renderLetter,type Channel,type Letter} from '../admin/outbound';
 import {permitsCommunication,type CommunicationAction} from '../admin/communication-access';
 import {provider,status,released,productionWeb,embedded,type Transport,type Envelope} from './outbound-provider';
@@ -56,6 +57,7 @@ export async function dispatch(channel:Channel,target?:string,deploy?:{context:s
   const stale=await c.query(`update welmity_admin.om_job j set state='unknown',note='Reconcile with provider',updated=now() from welmity_admin.om_item i where i.id=j.item and i.channel=$1 and j.state='sending' and j.updated<now()-interval '5 minutes' returning j.id,j.item`,[channel]);
   for(const j of stale.rows){await c.query("update welmity_admin.om_attempt set result='unknown' where job=$1 and result='reserved'",[j.id]);await finish(c,j.item)}
  });
+ if(channel==='campaign')return dispatchCampaign(p,usage,target);
  for(let i=0;i<(target?1:10)&&Date.now()-start<13000;i++){
   const task=await transaction(c=>claim(c,p,i,target));if(task===undefined)break;if(!task)continue;
   // Commit the reservation before any network I/O. Never recycle ambiguous attempts.
