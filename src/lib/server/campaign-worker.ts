@@ -31,7 +31,7 @@ async function prepare(c:PoolClient,cfg:CampaignConfig,p:Transport,usage:Usage,t
  if(!status(ctl,p,true).active)return;
  const item=(await c.query(`select * from welmity_admin.om_item where channel='campaign' and state='queued' and kind='message' and due<=now()
   and ($1::uuid is null or id=$1) and exists(select 1 from welmity_admin.om_job where item=om_item.id and state='waiting' and due<=now())
-  order by due,id limit 1 for update skip locked`,[target??null])).rows[0];
+  order by (select min(j.due) from welmity_admin.om_job j where j.item=om_item.id and j.state='waiting'),due,id limit 1 for update skip locked`,[target??null])).rows[0];
  if(!item)return;
  const {id,address,authority}=item,v:Letter=item.value;
  const block=async(kind:string,note='Check campaign permissions, consent, audience and expenditure limits.',state='failed')=>{
@@ -70,7 +70,7 @@ async function prepare(c:PoolClient,cfg:CampaignConfig,p:Transport,usage:Usage,t
  const stage:Stage=prior?.hash===hash?prior:{hash,list:'',offset:0};
  const defer=async(state:string,note:string)=>{
   await visible(c,id,state,note);
-  await c.query(`update welmity_admin.om_job set due=now()+interval '4 minutes' where item=$1 and state='waiting'`,[id]);
+  await c.query(`update welmity_admin.om_job set due=now()+interval '30 seconds',updated=now() where item=$1 and state='waiting'`,[id]);
  };
  const confirmed=new Set<string>(),missing=new Set<string>();
  const audience=async(remote?:any)=>{
@@ -88,7 +88,7 @@ async function prepare(c:PoolClient,cfg:CampaignConfig,p:Transport,usage:Usage,t
   const tries=(await c.query(`select count(*)::int n from welmity_admin.om_event where item=$1 and kind=$2 and stamp>coalesce((select max(stamp) from welmity_admin.om_event where item=$1 and kind in ('resume','zoho_stage')),'-infinity')`,[id,phase])).rows[0].n;
   await event(c,id,phase);
   if(tries>=5)await block('campaign_sync_timeout',note+' Check Zoho list processing and topic eligibility before resuming.');
-  else await defer('syncing',note+' Checking again on a later worker run.');
+  else await defer('syncing',`${remote?'Draft audience':'List membership'} check ${tries+1}/6. ${note}`);
   return false;
  };
  if(stage.offset<n){
@@ -105,6 +105,7 @@ async function prepare(c:PoolClient,cfg:CampaignConfig,p:Transport,usage:Usage,t
    }
    }catch(e){await event(c,id,'zoho_stage',stage);return block('campaign_import_check_required',safeIssue(e))}
   await event(c,id,'zoho_stage',stage);
+  await visible(c,id,'syncing',`Private list: ${stage.offset}/${n} contacts submitted for import. ${stage.offset===n?'Checking active membership.':'Continuing import.'}`);
   return {step:'continue' as const,id};
  }
  if(!stage.campaign){
@@ -146,7 +147,7 @@ async function prepare(c:PoolClient,cfg:CampaignConfig,p:Transport,usage:Usage,t
    if(pending.length){
     const token=randomBytes(24).toString('hex');
     await c.query(`insert into welmity_admin.om_event(id,item,kind,evidence) values($1,$2,'topic_request',$3)`,[keys[pending[0]],id,token]);
-    await visible(c,id,'syncing','Associating explicitly consented contacts with the Zoho topic.');
+    await visible(c,id,'syncing',`Topic association: ${n-pending.length}/${n} complete. Requesting the next association.`);
     return {step:'topic' as const,id,token};
    }
   }
@@ -156,10 +157,18 @@ async function prepare(c:PoolClient,cfg:CampaignConfig,p:Transport,usage:Usage,t
   if(!html.includes('$[LI:UNSUBSCRIBE]$')||html.length>300000)return block('campaign_content_invalid');
   const key=randomBytes(32).toString('hex');
   await c.query(`insert into welmity_admin.om_event(id,item,kind,evidence) values($1,$2,'campaign_content',$3)`,[digest('html:'+key),id,html]);
+  await visible(c,id,'syncing',`Audience checks passed for ${n} contacts. Creating the Zoho draft.`);
   return {step:'create' as const,id,stage,key,subject:rendered.subject,address,person:who.person};
  }
  let remote;
- try{remote=await details(cfg,stage.campaign)}catch(e){return defer('unknown',safeIssue(e))}
+ try{remote=await details(cfg,stage.campaign)}catch(e){
+  const misses=(await c.query(`select count(*)::int n from welmity_admin.om_event where item=$1 and kind='zoho_detail_error' and stamp>coalesce((select max(stamp) from welmity_admin.om_event where item=$1 and kind in ('resume','zoho_detail_ok')),'-infinity')`,[id])).rows[0].n+1;
+  await event(c,id,'zoho_detail_error');
+  const note=`Draft status check ${misses}/6. ${safeIssue(e)}`;
+  if(misses>=6)return block('campaign_details_timeout',note+' Check the connection and reconcile the existing draft before resuming.','unknown');
+  return defer('unknown',note);
+ }
+ await event(c,id,'zoho_detail_ok');
  const state=campaignState(remote),info=remote['campaign-details']?.[0];
  if(review&&(state==='sent'||state==='submitted')){
   await c.query(`update welmity_admin.om_job set state='accepted',note=null,updated=now() where item=$1 and reference=$2 and state='waiting'`,[id,stage.campaign]);
@@ -201,8 +210,9 @@ async function prepare(c:PoolClient,cfg:CampaignConfig,p:Transport,usage:Usage,t
 }
 
 export async function dispatchCampaign(cfg:CampaignConfig,p:Transport,usage:Usage,target?:string){
- const start=Date.now();
+ // Reconcile suppressions first, without consuming the entire preparation window.
  if(!target)await reports(cfg).catch(()=>undefined);
+ const start=Date.now();
  for(let i=0;i<6&&Date.now()-start<12000;i++){
   let task=await run(c=>prepare(c,cfg,p,usage,target));
   if(task&&task.step==='topic'){
@@ -256,7 +266,7 @@ export async function dispatchCampaign(cfg:CampaignConfig,p:Transport,usage:Usag
    await visible(c,id,state,note);
    if(review){
     await event(c,id,'zoho_review_required');
-    await c.query(`update welmity_admin.om_job set state='waiting',due=now()+interval '4 minutes',note=$2,updated=now() where item=$1 and state='sending'`,[id,note]);
+    await c.query(`update welmity_admin.om_job set state='waiting',due=now()+interval '30 seconds',note=$2,updated=now() where item=$1 and state='sending'`,[id,note]);
     return;
    }
    await c.query(`update welmity_admin.om_job set state=$2,note=$3,updated=now() where item=$1 and state='sending'`,[id,result,note||null]);

@@ -14,6 +14,14 @@ type Data=Row&{boxes:Row[];options?:Row[];items?:Row[];templates?:Row[];contacts
 const stamp=(s:string)=>s?new Date(s).toLocaleString():'—';
 const labels:Record<string,string>={accepted:'Submitted',submitted:'Submitted',pending_approval:'Pending approval',draft:'Draft',sent:'Sent',delivered:'Delivered',failed:'Failed',unknown:'Unknown',approved:'Approved',sending:'Submitting',zoho_status:'Provider status updated'};
 const outcomeLabel=(state:string)=>state==='syncing'?'Synchronizing Zoho audience':labels[state]||state;
+function queueTiming(x:Row,data:Data){
+ if(x.state!=='queued'||!x.next_due)return '';
+ if(!data.health.worker)return 'Worker heartbeat overdue. Check Campaigns settings and the production scheduler.';
+ if(!data.health.active)return 'Processing inactive. Check suspension, authorization and limits in Campaigns settings.';
+ const due=Date.parse(x.next_due),now=Date.now(),tick=300000;
+ const next=Math.ceil(Math.max(now,due)/tick)*tick;
+ return `${due<=now?'Eligible now':`Eligible ${stamp(x.next_due)}`} · Next scheduled check ≈ ${stamp(new Date(next).toISOString())}`;
+}
 const pending=new Map<string,Promise<Data>>();
 async function post(body:Row):Promise<Data>{
  const r=await fetch('/api/welmity-admin',{method:'POST',cache:'no-store',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'outbound',...body})});
@@ -53,6 +61,31 @@ export default function Outbound({page,scope=''}:{page:Section;scope?:string}){
   load({page,op:'load',sender:selected,offset},scope).then(d=>{if(live){set(d);if(d.sender&&!settings&&scope)try{sessionStorage.setItem(storage,d.sender)}catch{}}}).catch(e=>{if(live){err(e.message);set(undefined);try{sessionStorage.removeItem(storage)}catch{}}}).finally(()=>{if(live)wait(false)});
   return()=>{live=false};
  },[page,offset,sender,version,scope,storage,settings]);
+ // Refresh snapshots only; never dispatch from the browser or replace unsaved edits.
+ useEffect(()=>{
+  if(!campaign||busy||!data||!['all','analytics','outbox'].includes(area)||
+   !(data.items?.some(x=>x.state==='queued')||detail?.queueState==='queued'))return;
+  let live=true,running=false;
+  async function poll(snapshot:Data){
+   if(document.hidden||running||lock.current)return;
+   running=true;
+   try{
+    const fresh=await load({page,op:'load',sender:snapshot.sender,offset},scope);
+    if(!live||lock.current||fresh.actor!==snapshot.actor||fresh.sender!==snapshot.sender)return;
+    const current=detail&&await post({page,op:detail.op,sender:fresh.sender,actor:fresh.actor,id:detail.x.id,offset:detail.start}).catch(()=>null);
+    if(!live||lock.current)return;
+    if(current&&detail)show({...current,x:detail.x,op:detail.op,start:detail.start});
+    if(current===null)show(undefined);
+    set(fresh);err(current===null?'History unavailable. Reopen history to refresh it.':'');
+   }catch{if(live)err('Status refresh failed. Showing the last snapshot; refresh to verify before taking action.')}
+   finally{running=false}
+  }
+  const snapshot=data;
+  const update=()=>void poll(snapshot);
+  const timer=window.setInterval(update,20000);
+  document.addEventListener('visibilitychange',update);
+  return()=>{live=false;clearInterval(timer);document.removeEventListener('visibilitychange',update)};
+ },[campaign,busy,data,area,detail,page,offset,scope,sender,version]);
  const box=data?.boxes.find(x=>x.id===data?.sender);
  useEffect(()=>{if(box&&editor&&initialized.current!==box.id){initialized.current=box.id;restore()}},[box?.id,editor]);
  const preview=useMemo(()=>editor&&box?renderLetter(v,data?.name,box.address,campaign?{email:'recipient@example.com',name:'Recipient'}:undefined,campaign?'https://www.welmity.com/api/email-unsubscribe':undefined).html:'',[editor,box,v,data,campaign]);
@@ -84,7 +117,7 @@ export default function Outbound({page,scope=''}:{page:Section;scope?:string}){
  <header><div><small>WELMITY / EMAIL</small><h1>{sections[page][0]}</h1></div><button disabled={busy} onClick={refresh}>Refresh</button></header>
  {busy&&<div role="status" className="om-progress">Working…</div>}{error&&<p role="alert" className="wa-error">{error}</p>}{notice&&<p role="status">{notice}</p>}
  {data&&<fieldset disabled={busy}><div className="om-row"><strong>{data.health.active?'Active':!data.enabled?'Disabled':data.suspended?'Suspended':'Not ready'}</strong>
- {!settings&&<select aria-label="Authorized sender" value={data.sender||''} onChange={e=>{if(!discard())return;restore();move(0);show(undefined);select('');choose(e.target.value);set(undefined);say('')}}>{data.boxes.map(x=><option key={x.id} value={x.id}>{x.address} · {x.verified?(campaign?'Assigned · Zoho approval required':'Verified'):'Draft only'}</option>)}</select>}
+ {!settings&&<select aria-label="Authorized sender" value={data.sender||''} onChange={e=>{if(!discard())return;restore();move(0);show(undefined);select('');choose(e.target.value);set(undefined);say('')}}>{data.boxes.map(x=><option key={x.id} value={x.id}>{x.address} · {campaign?`${x.verified?'Assigned':'Draft only'} · Verification Unavailable`:x.verified?'Verified':'Draft only'}</option>)}</select>}
  <span>{campaign?'Zoho Campaigns India · consented marketing only':'Transactional only · no promotions'}</span></div>
  {settings?<article><h2>Provider readiness</h2>
  <p>{data.health.configured?'Server configuration present':'Server configuration required.'} · {data.health.verified?(campaign?'Mailing list access confirmed':'Domain verified'):'No current verification'} · {data.health.worker?'Worker reporting':'Worker not ready'} · {data.health.release?'Release enabled':'Release locked'}</p>
@@ -178,7 +211,9 @@ export default function Outbound({page,scope=''}:{page:Section;scope?:string}){
  }}>Record {data.consentTopic?.name||'marketing'} opt-in</button>}</>}</div>)}</article>}
  {data.items&&<article><h2>{template?'Saved templates':composer?'Saved drafts':'Submission records'}</h2>
  {!data.items.length&&<p>No records for this sender.</p>}
- {data.items.slice(0,50).map(x=><div className="om-record" key={x.id}><div><b>{x.title}</b><p>{outcomeLabel(x.provider_status?.state||x.outcome||x.state)} {x.state==='blocked'&&x.provider_status&&'· blocked'} · {stamp(x.updated)} {x.due&&` / Due ${stamp(x.due)} · ${x.total} jobs`}</p>{x.provider_status?.note&&<small>{x.provider_status.note}</small>}</div><div className="om-row">
+ {campaign&&data.items.some(x=>x.state==='queued')&&<p>Worker heartbeat: {stamp(data.heartbeat)} · Checks every five minutes. Status refreshes automatically.</p>}
+ {data.items.slice(0,50).map(x=><div className="om-record" key={x.id}><div><b>{x.title}</b><p>{outcomeLabel(x.provider_status?.state||x.outcome||x.state)} {x.state==='blocked'&&x.provider_status&&'· blocked'} · {stamp(x.status_time||x.updated)} {x.due&&` / ${campaign?'Scheduled':'Due'} ${stamp(x.due)} · ${x.total} jobs`}</p>{x.provider_status?.note&&<small>{x.provider_status.note}</small>}
+ {campaign&&x.next_due&&<p>{queueTiming(x,data)}</p>}</div><div className="om-row">
  {editor&&<button onClick={()=>{if(discard())void act('open',{id:x.id},false,d=>restore(d.value,x.id,d.revision))}}>Open</button>}
  {['history','deliveries'].map(op=>can(op)&&<button key={op} onClick={()=>details(x,op)}>{op}</button>)}
  {['duplicate','delete',...(x.state==='queued'?['pause']:[]),...(['paused','blocked'].includes(x.state)?['resume']:[]),...(['queued','paused','blocked'].includes(x.state)?['cancel']:[]),...(x.retryable?['retry']:[])].map(op=>can(op)&&<button key={op} onClick={()=>{if(confirm(`${op} “${x.title}”?`))void act(op,{id:x.id,revision:x.revision,confirm:true},true,()=>{if(op==='delete'&&item.id===x.id)restore()})}}>{op}</button>)}

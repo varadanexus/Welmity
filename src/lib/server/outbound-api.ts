@@ -160,7 +160,10 @@ export async function outbound(c:PoolClient,a:Actor,b:Input,drive:boolean,sealed
    data.stats=await rows(`select j.state,count(*) n from welmity_admin.om_item i join welmity_admin.om_job j on j.item=i.id where ${where} group by j.state`,scope);
    data.events=await rows(`select e.kind,count(distinct e.job) n from welmity_admin.om_item i join welmity_admin.om_event e on e.item=i.id where ${where} and e.kind in ('open','click','unsubscribe','bounce','complaint') group by e.kind`,scope);
   }
+  if(campaign&&report)data.heartbeat=control.heartbeat;
   if(compose||report||template)data.items=await rows(`select id,state,revision,updated,due,value->>'subject' title,
+   case when i.channel='campaign' and i.state='queued' then (select greatest(i.due,min(j.due)) from welmity_admin.om_job j where j.item=i.id and j.state='waiting' having count(*)>0) end next_due,
+   case when i.channel='campaign' then (select max(e.stamp) from welmity_admin.om_event e where e.item=i.id and e.kind='zoho_status') end status_time,
    case when i.channel='campaign' and i.state not in ('paused','cancelled') then (select e.evidence::jsonb from welmity_admin.om_event e where e.item=i.id and e.kind='zoho_status' order by stamp desc limit 1) end as provider_status,
    i.channel='zepto' and i.state='finished' and exists(select 1 from welmity_admin.om_job j where j.item=i.id and ${retryable}) as retryable,
    case when i.channel='zepto' and i.state='finished' then (select min(j.state) from welmity_admin.om_job j where j.item=i.id having count(*)=1) end outcome,
@@ -214,6 +217,7 @@ export async function outbound(c:PoolClient,a:Actor,b:Input,drive:boolean,sealed
  if(report&&row?.kind==='message'&&can(op)){
   if(op==='history'||op==='deliveries')return {
    providerStatus:campaign?await first(`select stamp,evidence::jsonb as detail from welmity_admin.om_event where item=$1 and kind='zoho_status' order by stamp desc limit 1`,[key]):undefined,
+   queueState:row.state,
    report:campaign&&op==='deliveries'?await first(`select stamp,evidence::jsonb as metrics from welmity_admin.om_event where item=$1 and kind='zoho_report' order by stamp desc limit 1`,[key]):undefined,
    jobs:await rows(`select case when j.state='accepted' and exists(select 1 from welmity_admin.om_event e where e.item=j.item and e.job=j.id and e.kind='sent') then 'sent' else j.state end state,attempts,reference,note,updated from welmity_admin.om_job j where item=$1 order by updated desc,id limit 51 offset $2`,[key,offset]),history:await rows(`select kind,stamp,case when kind='zoho_status' then evidence::jsonb end as status from welmity_admin.om_event where item=$1 and kind not in ('campaign_content','zoho_stage','zoho_poll') order by stamp desc limit 60`,[key])};
   check(row.revision===b.revision,'Changed. Refresh your list.');
