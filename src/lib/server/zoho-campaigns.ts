@@ -192,8 +192,8 @@ export async function inspectAudience(cfg:CampaignConfig,listkey:string,emails:s
   start+=page.length;
  }
  const lists=remote?.associated_mailing_lists,info=remote?.['campaign-details']?.[0];
- const topic=info?.topicId??info?.topic_id??remote?.topicId??remote?.topic_id;
- const topicMatch=topic==null?null:String(topic)===cfg.topic;
+ const selected=[info?.topicId,info?.topic_id,remote?.topicId,remote?.topic_id].filter(t=>t!=null);
+ const topicMatch=selected.length?selected.every(t=>String(t)===cfg.topic):null;
  const listMatch=Array.isArray(lists)&&lists.length===1&&lists[0]?.listkey===listkey&&String(lists[0]?.liststatus).toLowerCase()==='active'&&!Object.keys(remote.segments_info??{}).length;
  const listCount=count(lists?.[0]?.contactscount),total=count(remote?.total_contacts_count),size=count(remote?.campaign_contacts_size);
  const expected=emails.length,matched=expected-remaining.size;

@@ -73,13 +73,22 @@ async function prepare(c:PoolClient,cfg:CampaignConfig,p:Transport,usage:Usage,t
   await c.query(`update welmity_admin.om_job set due=now()+interval '30 seconds',updated=now() where item=$1 and state='waiting'`,[id]);
  };
  const confirmed=new Set<string>(),missing=new Set<string>();
+ const filterable=new Set<string>();
  const keys=emails.map(email=>digest(JSON.stringify(['topic',cfg.topic,email])));
  // Only trust receipts for this connection and consent generation. Live negatives win.
  const topicEvidence=async()=>{
   const rows=await c.query(`select m.email,r.evidence result,
     exists(select from welmity_admin.om_event o where o.item=m.audience and o.email=m.email and o.kind='topic_verified'
      and o.actor is not null and o.evidence=$4 and o.stamp>=m.changed and o.stamp>r.stamp and o.stamp>now()-interval '24 hours') observed,
-    r.stamp>=m.changed and r.evidence=$4 valid,r.item=$5 current_request
+    r.stamp>=m.changed and r.evidence=$4 valid,r.item=$5 current_request,
+    exists(select from welmity_admin.om_event o where o.item=m.audience and o.email=m.email and o.kind='topic_verified'
+     and o.actor is not null and o.evidence=$4 and o.stamp>=m.changed and o.stamp>r.stamp) prior_observation,
+    r.stamp>=m.changed and exists(select from welmity_admin.om_event q where q.item=r.item and q.kind='topic_queue' and q.evidence=$4)
+     and exists(select from welmity_admin.om_event e join welmity_admin.om_job j on j.id=e.job and j.item=e.item
+      where e.item=r.item and e.kind='zoho_topic_response' and j.email=m.email and e.stamp=r.stamp
+       and (case when e.kind='zoho_topic_response' then e.evidence::jsonb end) @>
+        jsonb_build_object('http',200,'code','0','status','success','outcome',r.evidence)) successful,
+    exists(select from welmity_admin.om_event e where e.item=$5 and e.kind='topic_absent' and e.email=m.email) absent
     from unnest($1::text[],$2::text[]) as k(addr,receipt)
     join welmity_admin.om_member m on m.email=k.addr and m.audience=$3
     join welmity_admin.om_event r on r.id=k.receipt and r.kind='topic_result'`,[emails,keys.map(k=>k+':result'),v.list,consentKey,id]);
@@ -92,7 +101,10 @@ async function prepare(c:PoolClient,cfg:CampaignConfig,p:Transport,usage:Usage,t
     if(r.current_request)confirmed.delete(r.email);
     continue;
    }
-   if(!missing.has(r.email)&&(r.valid||r.observed))confirmed.add(r.email);
+   if(missing.has(r.email)||r.absent&&!confirmed.has(r.email))continue;
+   if(r.valid||r.observed)confirmed.add(r.email);
+   // Eligibility is decided by Zoho's topicId intersection, never by list membership.
+   else if(!confirmed.has(r.email)&&(r.prior_observation||r.successful&&['existing','unverified'].includes(r.result)))filterable.add(r.email);
   }
   return results;
  };
@@ -183,23 +195,38 @@ async function prepare(c:PoolClient,cfg:CampaignConfig,p:Transport,usage:Usage,t
    }
    // Finish all one-time requests first. Never draft against the original mixed list.
    if(excluded.length){
-    const omitted=excluded.map(i=>emails[i]);
+    const retry=excluded.filter(i=>filterable.has(emails[i])||['existing','unverified','pending'].includes(results.get(emails[i])||''));
+    if(retry.length){
+     const checks=(await c.query(`select count(*)::int n from welmity_admin.om_event where item=$1 and kind='topic_recheck'`,[id])).rows[0].n;
+     if(missing.size)await c.query(`insert into welmity_admin.om_event(item,kind,email) select $1,'topic_absent',addr from unnest($2::text[]) a(addr)`,[id,[...missing]]);
+     if(checks<2){
+      await event(c,id,'topic_recheck',{check:checks+1,contacts:retry.length});
+      return defer('syncing',`Topic verification pending for ${retry.length}. Read-only recheck ${checks+1}/2 at the next eligible worker run. No repeated subscription.`);
+     }
+    }
+    const unresolved=excluded.filter(i=>!filterable.has(emails[i]));
+    if(unresolved.length){
+    const omitted=unresolved.map(i=>emails[i]);
     const notes=omitted.map(addr=>{
      const result=results.get(addr);
      return result==='pending'?'Await Zoho confirmation.':result==='suppressed'?'Zoho suppression.':result==='error'?'Zoho request failed.':
       missing.has(addr)?'Selected topic absent in Zoho.':'Verify topic membership in Audience. No repeat request.';
     });
-    const changed=await c.query(`update welmity_admin.om_job j set state=case when x.failed then 'failed' else 'suppressed' end,
-     note='Topic excluded · '||coalesce(j.note,x.reason),updated=now() from unnest($2::text[],$3::text[],$4::boolean[]) x(addr,reason,failed)
-     where j.item=$1 and j.email=x.addr and j.state='waiting' and j.attempts=0 and j.reference is null`,[id,omitted,notes,omitted.map(addr=>results.get(addr)==='error')]);
+    const changed=await c.query(`update welmity_admin.om_job j set state=x.outcome,
+     note=case when x.outcome='cancelled' then 'Topic unresolved · ' else 'Topic excluded · ' end||x.reason||coalesce(' '||j.note,''),updated=now() from unnest($2::text[],$3::text[],$4::text[]) x(addr,reason,outcome)
+     where j.item=$1 and j.email=x.addr and j.state='waiting' and j.attempts=0 and j.reference is null`,[id,omitted,notes,omitted.map(addr=>results.get(addr)==='error'?'failed':results.get(addr)==='suppressed'?'suppressed':'cancelled')]);
     if(changed.rowCount!==omitted.length)throw Error('Topic snapshot changed');
     await event(c,id,'topic_excluded',{excluded:omitted.length,eligible:n-omitted.length});
     if(omitted.length===n){
      await c.query(`update welmity_admin.om_item set state='finished',revision=revision+1,updated=now() where id=$1`,[id]);
      await visible(c,id,'blocked','No verified topic recipients. Nothing submitted. See individual exclusions.');return;
     }
-    await visible(c,id,'syncing',`${omitted.length} excluded. Preparing a separate list for ${n-omitted.length} verified recipients.`);
+    await visible(c,id,'syncing',`${omitted.length} excluded. Preparing a separate list for ${n-omitted.length} remaining contacts.`);
     return {step:'continue' as const,id};
+    }
+    await c.query(`insert into welmity_admin.om_event(item,job,kind,evidence) select item,id,'topic_filter',$3 from welmity_admin.om_job
+     where item=$1 and email=any($2::text[]) and state='waiting'`,[id,[...filterable],hash]);
+    await c.query(`update welmity_admin.om_job set note='Zoho will filter by selected topic. Membership not independently verified.',updated=now() where item=$1 and email=any($2::text[]) and state='waiting'`,[id,[...filterable]]);
    }
   }
   const rendered=renderLetter(v,who.person,address,{name:'$[FNAME|Customer|Guest]$',email:'$[EMAIL]$'},'WM_OPT_OUT');
@@ -208,7 +235,7 @@ async function prepare(c:PoolClient,cfg:CampaignConfig,p:Transport,usage:Usage,t
   if(!html.includes('$[LI:UNSUBSCRIBE]$')||html.length>300000)return block('campaign_content_invalid');
   const key=randomBytes(32).toString('hex');
   await c.query(`insert into welmity_admin.om_event(id,item,kind,evidence) values($1,$2,'campaign_content',$3)`,[digest('html:'+key),id,html]);
-  await visible(c,id,'syncing',`Audience checks passed for ${n} contacts. Creating the Zoho draft.`);
+  await visible(c,id,'syncing',`Creating the Zoho draft for ${n} contacts. ${filterable.size} require Zoho topic filtering.`);
   return {step:'create' as const,id,stage,key,subject:rendered.subject,address,person:who.person};
  }
  let remote;
@@ -238,7 +265,9 @@ async function prepare(c:PoolClient,cfg:CampaignConfig,p:Transport,usage:Usage,t
  if(!await audience(remote))return;
  if(consentKey){
   await topicEvidence();
-  if(!emails.every(email=>confirmed.has(email)))
+  const filtered=filterable.size>0&&(await c.query(`select distinct j.email from welmity_admin.om_event e join welmity_admin.om_job j on j.id=e.job and j.item=e.item
+   where e.item=$1 and e.kind='topic_filter' and e.evidence=$2 and j.email=any($3::text[]) and j.state='waiting'`,[id,hash,[...filterable]])).rowCount===filterable.size;
+  if(!emails.every(email=>confirmed.has(email)||filtered&&filterable.has(email)))
    return block('campaign_topic_unconfirmed','Contact topic association is not confirmed. No submission.');
   if(!await topicConsent())return block('campaign_consent_changed');
  }

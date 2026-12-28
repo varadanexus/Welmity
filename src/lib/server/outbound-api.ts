@@ -15,6 +15,11 @@ const retryable=`j.state='rejected' and j.reference is null and j.attempts betwe
  and j.attempts=(select count(*) from welmity_admin.om_attempt t where t.job=j.id and t.result='rejected')
  and not exists(select 1 from welmity_admin.om_attempt t where t.job=j.id and t.result<>'rejected')
  and not exists(select 1 from welmity_admin.om_event e where e.job=j.id and e.kind in ('accepted','delivered','unknown','bounce','softbounce','complaint'))`;
+// Preserve historical rows; a skipped ambiguous topic response was not an unsubscribe.
+const jobState=`case when j.attempts=0 and (
+ (j.state='cancelled' and j.note like 'Topic unresolved · %') or
+ (j.state='suppressed' and j.note like 'Topic excluded · Zoho listsubscribe: HTTP 200, code 0, success. Existing subscription reported.%'))
+ then 'topic_unresolved' else j.state end`;
 
 type Actor={id:string;display_name:string;permissions:string[];must_change_password:boolean;is_owner:boolean;qa_account?:boolean;administratorRevision?:string};
 type Input=Record<string,unknown>;
@@ -157,7 +162,7 @@ export async function outbound(c:PoolClient,a:Actor,b:Input,drive:boolean,sealed
    Object.assign(data,{signature:prefs?.signature||'',designation:prefs?.designation||'',drive:attach&&drive,binary:p?.attachments,inline:p?.inlineImages});
   }
   if(area==='overview'||area==='analytics'){
-   data.stats=await rows(`select j.state,count(*) n from welmity_admin.om_item i join welmity_admin.om_job j on j.item=i.id where ${where} group by j.state`,scope);
+   data.stats=await rows(`select ${jobState} state,count(*) n from welmity_admin.om_item i join welmity_admin.om_job j on j.item=i.id where ${where} group by 1`,scope);
    data.events=await rows(`select e.kind,count(distinct e.job) n from welmity_admin.om_item i join welmity_admin.om_event e on e.item=i.id where ${where} and e.kind in ('open','click','unsubscribe','bounce','complaint') group by e.kind`,scope);
   }
   if(campaign&&report)data.heartbeat=control.heartbeat;
@@ -240,7 +245,7 @@ export async function outbound(c:PoolClient,a:Actor,b:Input,drive:boolean,sealed
    providerStatus:campaign?await first(`select stamp,evidence::jsonb as detail from welmity_admin.om_event where item=$1 and kind='zoho_status' order by stamp desc limit 1`,[key]):undefined,
    queueState:row.state,
    report:campaign&&op==='deliveries'?await first(`select stamp,evidence::jsonb as metrics from welmity_admin.om_event where item=$1 and kind='zoho_report' order by stamp desc limit 1`,[key]):undefined,
-   jobs:await rows(`select case when j.state='accepted' and exists(select 1 from welmity_admin.om_event e where e.item=j.item and e.job=j.id and e.kind='sent') then 'sent' else j.state end state,attempts,reference,note,updated from welmity_admin.om_job j where item=$1 order by updated desc,id limit 51 offset $2`,[key,offset]),history:await rows(`select kind,stamp,case when kind='zoho_status' then evidence::jsonb end as status from welmity_admin.om_event where item=$1 and kind not in ('campaign_content','zoho_stage','zoho_poll') order by stamp desc limit 60`,[key])};
+   jobs:await rows(`select case when j.state='accepted' and exists(select 1 from welmity_admin.om_event e where e.item=j.item and e.job=j.id and e.kind='sent') then 'sent' else ${jobState} end state,attempts,reference,note,updated from welmity_admin.om_job j where item=$1 order by updated desc,id limit 51 offset $2`,[key,offset]),history:await rows(`select kind,stamp,case when kind='zoho_status' then evidence::jsonb end as status from welmity_admin.om_event where item=$1 and kind not in ('campaign_content','zoho_stage','zoho_poll') order by stamp desc limit 60`,[key])};
   check(row.revision===b.revision,'Changed. Refresh your list.');
   if(op==='duplicate'){
    const copy=randomUUID();await c.query(`insert into welmity_admin.om_item(employee,sender,channel,id,address,kind,value) values($1,$2,$3,$4,$5,'message',$6)`,[...scope,copy,box.address,row.value]);await audit(copy);return {notice:'Copied to Create Campaign drafts.'};

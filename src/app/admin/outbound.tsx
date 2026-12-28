@@ -13,7 +13,7 @@ type Row=Record<string,any>;
 type Data=Row&{boxes:Row[];options?:Row[];items?:Row[];templates?:Row[];contacts?:Row[];actions:string[];stats?:Row[];events?:Row[]};
 const stamp=(s:string)=>s?new Date(s).toLocaleString():'—';
 const labels:Record<string,string>={accepted:'Submitted',submitted:'Submitted',pending_approval:'Pending approval',draft:'Draft',sent:'Sent',delivered:'Delivered',failed:'Failed',unknown:'Unknown',approved:'Approved',sending:'Submitting',zoho_status:'Provider status updated'};
-const outcomeLabel=(state:string)=>state==='blocked'?'Blocked':state==='syncing'?'Synchronizing Zoho audience':labels[state]||state;
+const outcomeLabel=(state:string)=>state==='topic_unresolved'?'Topic unresolved · not submitted':state==='blocked'?'Blocked':state==='syncing'?'Synchronizing Zoho audience':labels[state]||state;
 function providerNote(note:string){
  return note==='Zoho did not confirm the topic update. No automatic re-subscription.'?'Zoho returned code 0 but topic membership was not verified. Check the contact’s selected topic in Zoho. No request repeated.':note;
 }
