@@ -1,4 +1,5 @@
 'use client';
+import {liveStatus} from '../lib/amity-status';
 import {useEffect,useRef,useState} from 'react';
 import type {FormEvent} from 'react';
 import Link from 'next/link';
@@ -61,7 +62,7 @@ export default function WelmityConcierge({sandbox,onSandboxBusy,publicLive=false
  },[]);
  useEffect(()=>{if(open)close.current?.focus({preventScroll:true});},[open]);
  useEffect(()=>{if(!open||(!publicLive&&process.env.NODE_ENV!=='development'))return;const ac=new AbortController();void fetch('/api/amity-engagement',{cache:'no-store',signal:ac.signal}).then(r=>r.ok?r.json():null).then(v=>{if(!ac.signal.aborted)setEngagement(validateEngagement(v?.settings)??defaultEngagement)}).catch(()=>{if(!ac.signal.aborted)setEngagement(defaultEngagement)});return()=>ac.abort();},[open]);
- useEffect(()=>{if(!publicLive||!open)return;const ac=new AbortController();fetch('/api/amity-live',{cache:'no-store',credentials:'omit',signal:ac.signal}).then(r=>r.ok?r.json():null).then(v=>{if(!ac.signal.aborted)liveActivity.current=v?.activity===true;}).catch(()=>{liveActivity.current=false});return()=>ac.abort();},[publicLive,open]);
+ useEffect(()=>{if(!publicLive||!open)return;const ac=new AbortController();liveStatus().then(v=>{if(!ac.signal.aborted)liveActivity.current=v?.activity===true;}).catch(()=>{liveActivity.current=false});return()=>ac.abort();},[publicLive,open]);
  useEffect(()=>{if(open&&entries.length>1)bottom.current?.scrollIntoView({block:'nearest'});},[entries,open,busy,info]);
  function commit(next:ChatSession<Topic>){if(!mounted.current)return;session.current=next;writeChat(storage(),next);}
  function setPanelOpen(value:boolean){if(!mounted.current)return;setOpen(value);commit({...session.current,open:value});}

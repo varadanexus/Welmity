@@ -218,7 +218,20 @@ Total indicative effort: 61–100 working days. Re-estimate as scope evolves.
 Executive overview, organization/branches/departments/designations, users, granular roles and permissions, approvals, security, master data, workflows, tasks, notifications, portal administration, integrations, configuration, audit, governance, infrastructure monitoring, budgets, system health, SOPs and authorized import/export. Audit existing features before extending.
 
 ### M02 — Website & SEO
-Competitor audit, technical and on-page SEO, structured data, Search Console, Bing Webmaster, Core Web Vitals, international SEO, medical authorship and references, content strategy, conversion, accessibility, trust and patient rights, CMS, SEO dashboard and marketing attribution. Preserve approved L14 design unless changes justified. Publish verified hospital and pricing data after M03/M04.
+**Owner-directed revision · 28 December 2026.** Email Campaigns and M02.1 assessment accepted. M02.8B–C consolidated production release authorized with indexing suspended. Owner confirms Google Search Console and Bing Webmaster Tools connected. Manual acceptance pending; no sitemap submission, indexing activation or database changes authorized. IndexNow deferred. Preserve the premium identity, accepted EMS and worldwide enquiries for care in India.
+
+1. M02.1 — Assessment and defect register (accepted).
+2. M02.2 — Technical SEO, controlled indexing, canonical URLs, redirects, sitemap and private-route exclusions.
+3. M02.3 — Automatic dynamic SEO engine. Follow `SEO.md` for all public modules.
+4. M02.4 — Competitor, keyword and legitimate free backlink research.
+5. M02.5 — Global content and medical credibility.
+6. M02.6 — International SEO, AI discovery and performance.
+7. M02.7 — Search Console, Bing and indexing activation preparation only.
+8. M02.8 — Consolidated production release and manual Owner acceptance.
+
+Keep `WELMITY_SEARCH_INDEXING` unset/off until separate explicit Owner authorization. Only `enabled` on a Netlify production build permits indexing; activation and suspension require a new authorized build/deployment. Verify canonical host, headers, metadata, sitemap, private paths and publication lists manually before opening search. Provider onboarding remains M03; procedures, packages and pricing remain M04.
+
+Defer the Advanced SEO Intelligence Workspace and dashboards until after the core business modules. Preserve approved L14 design, accessibility, patient rights, privacy and consent. Publish verified hospital and pricing data only after M03/M04 readiness.
 
 ### M03 — Hospitals & doctors
 Internal workspace: lead conversion, directory, onboarding, empanelment, verification, accreditation, doctors, specialties, facilities, relationship managers, agreements, availability, quality, publishing, communication and analytics.

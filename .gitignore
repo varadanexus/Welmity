@@ -15,7 +15,11 @@ supabase/.branches/
 !.env.example
 /resources/
 /.claude/
-/docs/
+/docs/*
+!/docs/WELMITY_SEO_GROWTH_STRATEGY.md
+!/docs/WELMITY_CLINICAL_REVIEW.md
+!/docs/WELMITY_SEARCH_RELEASE.md
+!/docs/WELMITY_INDEXNOW_PROPOSAL.sql
 .mcp.json
 .netlify/
 node_modules/

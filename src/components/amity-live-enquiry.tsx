@@ -1,16 +1,17 @@
 'use client';
+import {liveStatus} from '../lib/amity-status';
 import {useEffect,useId,useRef,useState,type FormEvent} from 'react';
 import Link from 'next/link';
 import {liveCountries,liveLanguages,trackLive,type LiveSource} from '../lib/amity-live';
 import {Choice,Zone} from './choice';
 import CountryPhoneInput from './country-phone-input';
-import {countryDialCodes} from './country-dial-codes';
+
 import {Icon} from './public-home';
 import styles from './amity-lead-form.module.css';
 
 import {actions,categories,relations,compatibleCallback,serviceTransport,type Service,type WebsiteRequest} from '../lib/website-request';
 import {Preferences} from './preferences';
-const countries=[...new Set([...countryDialCodes.map(c=>c[1]),...liveCountries])];
+
 import {codes} from './converter';
 import {attribution,contextError} from '../lib/enquiry-context';
 import {validMobile} from '../lib/patient-number';
@@ -36,8 +37,8 @@ export default function AmityLiveEnquiry({source,label='Request a callback',serv
 
  useEffect(()=>{requestId.current='';setConsent(false);setError('');setReference('')},[scope]);
  const list=useId();
- const residence=countries.find(c=>c.toLowerCase()===country.trim().toLowerCase());
- useEffect(()=>{const ac=new AbortController();fetch('/api/amity-live',{cache:'no-store',signal:ac.signal,credentials:'omit'}).then(r=>r.ok?r.json():null).then(v=>{if(!ac.signal.aborted){const enabled=source==='contact'&&v?.website===true&&v?.enquiries===true;enable(enabled);setAvailable(enabled?true:!legacy||custom?false:source==='chat'?v?.chatEnquiries===true:v?.enquiries===true);setTelemetry(v?.activity===true);}}).catch(()=>{if(!ac.signal.aborted)setAvailable(false)});return()=>ac.abort();},[source,legacy,custom]);
+ const residence=liveCountries.find(c=>c.toLowerCase()===country.trim().toLowerCase());
+ useEffect(()=>{const ac=new AbortController();liveStatus().then(v=>{if(!ac.signal.aborted){const enabled=source==='contact'&&v?.website===true&&v?.enquiries===true;enable(enabled);setAvailable(enabled?true:!legacy||custom?false:source==='chat'?v?.chatEnquiries===true:v?.enquiries===true);setTelemetry(v?.activity===true);}}).catch(()=>{if(!ac.signal.aborted)setAvailable(false)});return()=>ac.abort();},[source,legacy,custom]);
  useEffect(()=>{if(open)name.current?.focus()},[open]);
  function begin(event:React.FocusEvent<HTMLFormElement>){
   const field=event.target;
@@ -80,7 +81,7 @@ export default function AmityLiveEnquiry({source,label='Request a callback',serv
   const method=preferences['Preferred contact method']?.[0];
   if((method==='Email'&&!email)||((method==='Telephone'||method==='WhatsApp')&&!phone))return setError('Enter details for your preferred contact method.');
   const payload=compatibleCallback(request,source);
-  if(!transport&&!payload)return setError('This country or relationship is not supported for online requests yet. Nothing was sent.');
+  if(!transport&&!payload)return setError('Check your callback details or contact our team directly. Nothing was sent.');
   inFlight.current=true;setBusy(true);setError('');
   try{
    const response=transport?await transport(request):await fetch('/api/amity-live',{method:'POST',credentials:'omit',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify({kind:'enquiry',...payload}),signal:AbortSignal.timeout(12000)});
@@ -95,7 +96,7 @@ export default function AmityLiveEnquiry({source,label='Request a callback',serv
  if(available===null&&(!inline||process.env.NODE_ENV!=='development'))return <p role="status">Checking callback availability…</p>;
  if(!available&&(!inline||process.env.NODE_ENV!=='development'))return source==='chat'?<Link className={styles.action} href="/contact">Contact and assistance →</Link>:<aside className="assist-options">
   <p className="eyebrow">Private planning</p><h2>Start with a checklist</h2>
-  <p>Callbacks are unavailable. Prepare your questions without sharing contact details.</p>
+  <Email box={box}/><p>Callbacks are unavailable. Prepare your questions without sharing contact details.</p>
   <Link className="btn btn-primary" href="/plan">Create a checklist →</Link>
   <Link className="entry" href="/compare">Compare two estimates <span aria-hidden="true">→</span></Link>
   <Link className="entry" href="/faq">Questions families ask <span aria-hidden="true">→</span></Link>
@@ -106,23 +107,23 @@ export default function AmityLiveEnquiry({source,label='Request a callback',serv
  return <section className={`${styles.card} callback-card ${inline?styles.wideCard:''}`} aria-label={title}>
   <strong>{title}</strong>
   <p role="status">{available===null?'Checking availability…':available?'For non-urgent enquiries only.':<>To request assistance, please email our team.</>}</p>
-  <form aria-describedby={error?list+"-error":undefined} method="post" autoComplete="off" className={styles.form} onSubmit={submit} onFocus={begin} onChange={()=>{requestId.current='';setError('')}}>
+  <form aria-busy={busy} aria-describedby={error?list+"-error":undefined} method="post" autoComplete="off" className={styles.form} onSubmit={submit} onFocus={begin} onChange={()=>{requestId.current='';setError('')}}>
    <fieldset disabled={busy}><p className="wide">Please leave out medical records, passport details and payment information. Contact permission is not marketing consent.</p>
     {children}
     {!custom&&!legacy&&service!=='plan'&&<Preferences country={country} service={service} initial={initial}/>}
     {!legacy&&service!=='plan'&&<strong className="wide contact-divider">Contact details</strong>}
     <label>{t("Full name")}<input ref={name} autoComplete="name" minLength={2} maxLength={100} required/></label>
-    <label>{t("Country of residence")}<Choice label={t("Country of residence")} value={country} required options={inline?countries:liveCountries} onChange={v=>{setCountry(v);onResidence?.(v)}}/></label>
-    {!business&&<><label>Enquiring for<select key={context["Enquiring for"]?.[0]} ref={relationship} defaultValue={Object.entries(relations).find(([,v])=>v===context["Enquiring for"]?.[0])?.[0]||""} required><option value="" disabled>{t("Select")}</option>{Object.entries(relations).filter(([v])=>inline||['self','family','other'].includes(v)).map(([v,t])=><option key={v} value={v}>{!inline&&v==='family'?'Family member':t}</option>)}</select></label>
+    <label>{t("Country of residence")}<Choice label={t("Country of residence")} value={country} required options={liveCountries} onChange={v=>{setCountry(v);onResidence?.(v)}}/></label>
+    {!business&&<><label>Enquiring for<select key={context["Enquiring for"]?.[0]} ref={relationship} defaultValue={Object.entries(relations).find(([,v])=>v===context["Enquiring for"]?.[0])?.[0]||""} required><option value="" disabled>{t("Select")}</option>{Object.entries(relations).map(([v,t])=><option key={v} value={v}>{v==='other'?'Another person or relationship':t}</option>)}</select></label>
     <label>{t("Preferred language")}<select ref={language} defaultValue="" required><option value="" disabled>{t("Select")}</option>{(transport?[...liveLanguages.slice(0,-1),'Bengali','Russian','Swahili','Other']:liveLanguages).map(v=><option key={v}>{v}</option>)}</select></label>
 
     </>}
     {!legacy&&<Pick label="Preferred contact method" values={['Email','Telephone','WhatsApp','No preference']}/>}
     {!legacy&&<><label>Preferred contact time<input name="Contact time" type="time"/></label><label>Time zone<Zone/></label></>}
-    <CountryPhoneInput patient label="Mobile number (WhatsApp)" required={service!=='callback'} value={phone} onChange={v=>{setPhone(v);setError('')}} disabled={busy}/>
-    <label>{business?'Official email address':t('Email address')}<input required={service!=='callback'} type="email" autoComplete="email" maxLength={254} value={email} onChange={e=>setEmail(e.target.value)}/></label>
+    <CountryPhoneInput patient residence={residence} label="International phone number" required={!!transport&&service!=='callback'} value={phone} onChange={v=>{setPhone(v);setError('')}} disabled={busy}/>
+    <label>{business?'Official email address':t('Email address')}<input required={!!transport&&service!=='callback'} type="email" autoComplete="email" maxLength={254} value={email} onChange={e=>setEmail(e.target.value)}/></label>
     <label lang="en" dir="ltr" className={styles.check}><input type="checkbox" checked={consent} onChange={e=>setConsent(e.target.checked)} required/>I agree to be contacted by WELMITY regarding my enquiry. I’m 18 or older, authorised to share these details and agree to their storage.</label>
-    <p className="policy"><Link href="/patient-consent">Patient consent</Link> · <Link href="/privacy" target="_blank" rel="noopener">Privacy Policy</Link> · {legacy?'Use mobile or email.':'No medical records.'}</p>
+    <p className="policy"><Link href="/patient-consent">Patient consent</Link> · <Link href="/privacy" target="_blank" rel="noopener">Privacy Policy</Link> · {!transport||service==='callback'?'Use phone or email.':'Phone and email required.'}</p>
    </fieldset>
    {error&&<p id={list+"-error"} role="alert">{error}</p>}
    <button type="submit" disabled={!available||busy||!consent} className={inline?'btn btn-primary':styles.action}>{busy?'Submitting…':title} <Icon name="arrow" size={18}/></button>

@@ -1,0 +1,27 @@
+.patient-sheet .sheet-row{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:1rem;align-items:center;padding:1rem 0;border-top:1px solid #acbdb9;break-inside:avoid}
+.sheet-row label:only-child,.sheet-row strong{grid-column:1/-1}
+.sheet-row label{display:block;cursor:pointer;line-height:1.55}
+.sheet-row input{width:1.2rem;height:1.2rem;vertical-align:middle;margin-right:.8rem;accent-color:#165652}
+.sheet-row textarea{display:block;width:100%;box-sizing:border-box;resize:vertical;background:white;color:#123c39;border:1px solid #77918e;padding:.6rem;font:inherit;font-size:1rem;border-radius:.4rem}
+.sheet-paper{display:none}
+.sheet-row label{min-inline-size:0;overflow-wrap:anywhere}
+.sheet-row label:only-child{min-block-size:44px;display:flex;align-items:center;gap:.6rem}
+.sheet-row input{flex-shrink:0;margin:0}
+@media screen and (max-width:420px){.patient-sheet .sheet-row{grid-template-columns:minmax(0,1fr)}.patient-sheet .btn{white-space:normal;width:100%}}
+.patient-sheet .btn{min-height:44px;margin:.6rem .5rem 0 0}
+@media screen and (min-width:800px),print{
+ .patient-sheet .sheet-row{grid-template-columns:1.2fr 1fr 1fr}
+ .sheet-row strong{grid-column:auto}
+}
+@media print{
+ body:has(.patient-sheet) :not(.patient-sheet,.patient-sheet *,:has(.patient-sheet)){display:none!important}
+ body:has(.patient-sheet),body :has(.patient-sheet),.patient-sheet{display:block!important;overflow:visible!important;height:auto!important;transform:none!important;margin:0!important;padding:0!important;width:100%!important}
+ .patient-sheet,.patient-sheet *{opacity:1!important;animation:none!important;color:black!important;font-size:10pt!important;line-height:1.25!important}
+ .patient-sheet h2{font-size:15pt!important}
+ .patient-sheet .sheet-screen,.patient-sheet textarea{display:none!important}
+ .patient-sheet .sheet-row{padding:4pt 0}
+ .sheet-paper{display:block;white-space:pre-wrap;overflow-wrap:anywhere;min-height:20pt}
+ .sheet-row label:only-child{padding-bottom:18pt;min-height:0}
+ .sheet-row input{appearance:auto;print-color-adjust:exact}
+ .patient-sheet h2{break-after:avoid}
+}

@@ -1,3 +1,10 @@
+.signature .mast :is(.drawer-trigger,dialog button,dialog summary,dialog a),.signature .amity-dock nav a{min-block-size:44px}
+.signature .mast dialog{max-block-size:100dvh;overflow-y:auto;overscroll-behavior:contain}
+.signature :is(a,button,summary,input,select,textarea):focus-visible{outline:3px solid #966220;outline-offset:3px;box-shadow:0 0 0 3px white}
+.signature :is(input,select,textarea,summary,[id]){scroll-margin-block-start:8rem}
+.signature[dir=rtl] :is(p,li,label,h1,h2,h3),.signature article[dir=rtl] :is(p,li,label,h1,h2,h3){text-align:start;letter-spacing:normal}
+.signature[dir=rtl] :is(input[type=email],input[type=tel]){direction:ltr}
+@media(prefers-reduced-motion:reduce){.signature,.signature *,.signature *::before,.signature *::after{animation:none!important;transition:none!important;scroll-behavior:auto!important}}
 @font-face {
  font-family:'Welmity Newsreader';src:url('/fonts/welmity/newsreader-latin-standard-normal.woff2') format('woff2');font-weight:200 800;font-display:swap;
 }

@@ -1,46 +1,29 @@
 import type {MetadataRoute} from 'next';
-import {specialities} from '../lib/specialities';
-import {specialties} from '../lib/public-catalog';
-import {articles} from '../lib/knowledge';
+import {headers} from 'next/headers';
+import {publicEntities,type PublicEntity} from '../lib/server/search-entities';
+import {origin} from '../lib/server/search-config.mjs';
+import {indexingActive,resolveSearch,alternates} from '../lib/server/search-policy';
 
-// Explicit public English pages only. No portals, admin, test or API paths.
-const pages = [
- '/about',
- '/acceptable-use',
- '/accessibility',
- '/compare',
- '/contact',
- '/cookie-policy',
- '/cost-planner',
- '/data-protection',
- '/destinations',
- '/doctors',
- '/faq',
- '/grievance',
- '/hospitals',
- '/how-it-works',
- '/knowledge',
- '/medical-disclaimer',
- '/our-approach',
- '/packages',
- '/',
- '/partner-planner',
- '/partners',
- '/patient-consent',
- '/plan',
- '/privacy',
- '/refund-policy',
- '/second-opinion',
- '/services',
- '/terms',
- '/travel-support',
- '/treatments',
- '/why-india',
- '/destinations/india',
- ...specialities.map(x=>'/specialities/'+x.slug),
- ...specialties.map(x=>'/treatments/'+x.slug),
- ...articles.map(x=>'/knowledge/'+x.slug),
-];
-export default function sitemap():MetadataRoute.Sitemap {
- return pages.map(path=>({url:new URL(path,'https://www.welmity.com').href}));
+export const dynamic = 'force-dynamic';
+
+export default async function sitemap():Promise<MetadataRoute.Sitemap> {
+  if (!indexingActive || (await headers()).get('host') !== new URL(origin).host) return [];
+  const entries: MetadataRoute.Sitemap = [];
+  const seen = new Set<string>();
+  const records=await publicEntities();
+  const families=new Map<string,PublicEntity[]>();
+  for(const entity of records){
+    const key=entity.translationGroup??entity.path;
+    const family=families.get(key)??[];
+    family.push(entity);families.set(key,family);
+  }
+  for (const entity of records) {
+    const page=await resolveSearch(entity);
+    if (!page?.primary || !page.sitemap || seen.has(page.url)) continue;
+    seen.add(page.url);
+    const family=families.get(entity.translationGroup??entity.path);
+    const languages=family&&family.length>1?await alternates(entity,family):undefined;
+    entries.push({url:page.url,...(languages?{alternates:{languages}}:{}), ...(page.lastModified ? {lastModified:page.lastModified} : {})});
+  }
+  return entries;
 }

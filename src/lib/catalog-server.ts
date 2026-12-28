@@ -1,26 +1,53 @@
+import {cache} from 'react';
+import {publicDatabase} from './server/search-config.mjs';
 import { specialties as editorialGuides } from './public-catalog';
 export type CareGuide = (typeof editorialGuides)[number];
 export type Provider = {slug:string;name:string;kind:'hospital'|'doctor';city:string;description:string;specialty_slugs:string[];website:string|null};
 // Public content only. The publishable key is not a privileged service-role key.
-async function readPublic<T>(table:string, query:string):Promise<T[]|null>{
+async function readPublic<T>(table:string, query:string,range?:{total?:number}):Promise<T[]|null>{
   const url=process.env.NEXT_PUBLIC_SUPABASE_URL;
   const key=process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
-  if (!url || !key || !url.startsWith('https://') || !(key.startsWith('sb_publishable_')||key.split('.').length===3)) return null;
+  if(url?.replace(/\/$/,'')!==publicDatabase||!key?.startsWith('sb_publishable_'))return null;
   try {
     const headers:Record<string,string>={apikey:key};
-    if (!key.startsWith('sb_publishable_')) headers.Authorization=`Bearer ${key}`;
-    const response=await fetch(`${url.replace(/\/$/,'')}/rest/v1/${table}?${query}`,{headers,cache:'no-store',signal:AbortSignal.timeout(5000)});
+    if(range)headers.Prefer='count=exact';
+    const response=await fetch(`${publicDatabase}/rest/v1/${table}?${query}`,{headers,redirect:'error',cache:'no-store',signal:AbortSignal.timeout(5000)});
     if(!response.ok)return null;
     const data:unknown=await response.json();
-    return Array.isArray(data)?data as T[]:null;
+    if(!Array.isArray(data))return null;
+    if(range){
+      const offset=Number(new URLSearchParams(query).get('offset'));
+      const header=response.headers.get('content-range');
+      const count=header?.split('/')[1];
+      if(!count||!/^\d+$/.test(count)||header!==(data.length?`${offset}-${offset+data.length-1}/${count}`:'*/0'))return null;
+      range.total=Number(count);
+    }
+    return data as T[];
   } catch {return null;}
 }
-export async function getCareCatalog():Promise<{source:'local-preview'|'supabase'|'unavailable';rows:CareGuide[]}>{
+export const getCareCatalog=cache(async ():Promise<{source:'local-preview'|'supabase'|'unavailable';rows:CareGuide[]}>=>{
   // Explicit activation prevents unpublished guides from reappearing during a remote outage.
-  if(process.env.WELMITY_USE_REMOTE_CATALOG!=='true')return {source:'local-preview',rows:editorialGuides};
-  const rows=await readPublic<CareGuide>('welmity_care_guides','select=slug,name,category,icon,description,questions&published=eq.true&order=sort_order.asc');
-  return rows===null?{source:'unavailable',rows:[]}:{source:'supabase',rows};
-}
+  if(process.env.WELMITY_USE_REMOTE_CATALOG!=='true')return ['active','suspended'].includes(process.env.WELMITY_SEARCH_BUILD||'')
+    ?{source:'unavailable',rows:[]}:{source:'local-preview',rows:editorialGuides};
+  const rows:CareGuide[]=[];
+  const seen=new Set<string>();
+  let total:number|undefined;
+  for(let page=0;page<100;page++){
+    const range:{total?:number}={};
+    const batch=await readPublic<CareGuide>('welmity_care_guides',`select=slug,name,category,icon,description,questions&published=eq.true&order=sort_order.asc,slug.asc&limit=250&offset=${rows.length}`,range);
+    if(!batch||range.total===undefined||total!==undefined&&total!==range.total)break;
+    total=range.total;
+    if(!batch.length&&total!==0)break;
+    for(const row of batch){
+      if(!row||![row.slug,row.name,row.description,row.category,row.questions,row.icon].every(v=>typeof v==='string'&&v.trim())||
+        !/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(row.slug)||seen.has(row.slug))return {source:'unavailable',rows:[]};
+      seen.add(row.slug);rows.push(row);
+    }
+    if(rows.length===total)return {source:'supabase',rows};
+    if(rows.length>total)break;
+  }
+  return {source:'unavailable',rows:[]};
+});
 export async function getCareGuides():Promise<CareGuide[]>{return (await getCareCatalog()).rows;}
 export async function getProviders(kind:'hospital'|'doctor'){
   const rows=await readPublic<Provider>('welmity_providers',`select=slug,name,kind,city,description,specialty_slugs,website&kind=eq.${kind}&country=eq.India&published=eq.true&order=name.asc`);

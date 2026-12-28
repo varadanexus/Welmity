@@ -18,8 +18,7 @@
  & :is(a,button,summary):focus-visible {outline:3px solid #b68b43;outline-offset:4px;box-shadow:0 0 0 3px white}
  @media(max-width:760px){& .atrium .scene {mask-image:linear-gradient(transparent,#0009 6%,black 15%)}}
  @media(prefers-reduced-motion:no-preference){
-  & .atrium .scene img {animation:welmity-photo 1.65s var(--glide)}
-  & .opening :is(.eyebrow,h1 span,.deck,.btn,.boundary),& .shortcuts a,& .arrived,& #topic-guide p {
+  & .opening :is(.eyebrow,.btn,.boundary),& .shortcuts a,& .arrived,& #topic-guide p {
    animation:welmity-rise .61s var(--glide) var(--stagger,0ms) backwards
   }
   & .opening h1 .first-line {--stagger:70ms}
@@ -54,7 +53,6 @@
   @media(min-width:1000px){
    @supports (animation-timeline:view()) {
     & .atrium {view-timeline-name:--reception}
-    & .atrium picture {animation:welmity-depth linear both;animation-timeline:--reception;animation-range:exit 0% exit 100%}
    }
   }
  }

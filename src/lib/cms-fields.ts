@@ -2,7 +2,7 @@
 export const cmsFields = [
  {key:'home.hero.line1',group:'Homepage',label:'Hero heading — first line',value:'Beyond Borders.',max:55},
  {key:'home.hero.line2',group:'Homepage',label:'Hero heading — second line',value:'Closer to Care.',max:55},
- {key:'home.hero.deck',group:'Homepage',label:'Hero introduction',value:'Planning treatment in India? WELMITY helps you explore care options, compare estimates and prepare for your journey home.',max:150},
+ {key:'home.hero.deck',group:'Homepage',label:'Hero introduction',value:'Planning treatment abroad? WELMITY helps international patients compare hospital estimates, request a second opinion and plan medical travel to India.',max:150},
  {key:'home.hero.description',group:'Homepage',label:'Hero supporting paragraph',value:'Wherever you call home, explore specialist care, understand your options and prepare for the practical steps ahead.',max:350},
  {key:'home.hero.primary',group:'Homepage',label:'Primary button text',value:'Plan your journey',max:35},
  {key:'home.hero.secondary',group:'Homepage',label:'Secondary button text',value:'Explore treatments',max:35},

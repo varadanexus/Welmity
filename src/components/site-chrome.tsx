@@ -1,5 +1,7 @@
 'use client';
-import WelmityConcierge from './welmity-concierge';
+import dynamic from 'next/dynamic';
+import {preload} from 'react-dom';
+const WelmityConcierge=dynamic(()=>import('./welmity-concierge'));
 import AmityPublicLauncher from './amity-public-launcher';
 import './signature.css';
 import {LanguageMenu,useLanguage} from './public-language';
@@ -22,7 +24,7 @@ const groups=[
    ['Specialities','/treatments','Explore all care areas'],
    ['Treatment guides','/treatments#guides','Prepare for a consultation'],
    ['Second opinion','/second-opinion','Request a specialist review'],
-   ['Compare hospital estimates','/compare','Check what each proposal covers'],
+   ['Compare hospital estimates','/knowledge/understand-written-estimates','Check what each proposal covers'],
    ['Check provider credentials','/knowledge/verify-provider-credentials','Know what to verify before you decide'],
   ]
  },
@@ -67,9 +69,11 @@ export function Brand(){return <Link href="/" className="brand" aria-label="Welm
 const utilities=[['For partners','/partners'],['Contact us','/contact']];
 function Utilities(){const {t}=useLanguage();return <>{utilities.map(([label,url])=><Link key={url} href={url}>{t(label)}</Link>)}</>}
 export function SiteHeader(){
+  preload('/fonts/welmity/manrope-latin-wght-normal.woff2',{as:'font',type:'font/woff2',crossOrigin:'anonymous'});
  const {t}=useLanguage();
  const path=usePathname() ?? '';
- const [open,setOpen]=useState(-1);
+  const [open,setOpen]=useState(-1);
+  const [expanded,expand]=useState(false),trigger=useRef<HTMLButtonElement>(null);
  const [hash,setHash]=useState('');
  useEffect(()=>{const sync=()=>setHash(location.hash);sync();window.addEventListener('hashchange',sync);return()=>window.removeEventListener('hashchange',sync)},[path,open]);
  const home=<Link href="/" aria-current={path==='/'?'page':undefined}>{t("Home")}</Link>;
@@ -126,10 +130,10 @@ export function SiteHeader(){
  </div>
  </div>)}</nav>
  <Link className="btn btn-primary" href="/plan"><span className="long-plan">{label('nav.cta')}</span><span className="short-plan">Plan</span> <Icon name="arrow" size={18}/></Link>
- <button className="drawer-trigger" aria-label={t("Open navigation")} aria-haspopup="dialog" onClick={()=>drawer.current?.showModal()}><Icon name="menu" size={26}/></button></div>
-  <dialog ref={drawer} aria-label="Site navigation">
+  <button ref={trigger} className="drawer-trigger" aria-label={t("Open navigation")} aria-controls="mobile-nav" aria-expanded={expanded} aria-haspopup="dialog" onClick={()=>{drawer.current?.showModal();expand(true)}}><Icon name="menu" size={26}/></button></div>
+  <dialog id="mobile-nav" ref={drawer} aria-label="Site navigation" onClose={()=>{expand(false);if(document.activeElement===document.body)trigger.current?.focus({preventScroll:true})}}>
     <button onClick={()=>drawer.current?.close()}>Close ×</button>
-    <nav>{home}{groups.map((g,i)=><details key={g.label}>
+    <nav aria-label="Mobile navigation">{home}{groups.map((g,i)=><details key={g.label}>
       <summary data-active={active===i}>{label(groupKeys[g.label])}</summary>
       {g.links.map(([title,url])=><Link href={url} key={url} aria-current={path+hash===url?'page':undefined}>{t(title)}</Link>)}
     </details>)}
@@ -140,7 +144,7 @@ export function SiteHeader(){
 }
 export function SiteFooter(){return <footer className="colophon"><div className="wrap"><div className="folio">
  <div><Brand/><p>Helping international patients and families prepare for care in India.</p><Link href="/contact">Contact & assistance →</Link></div>
- {[...groups.slice(0,3),{label:'Company',links:[['About WELMITY','/about'],['India destination guide','/destinations/india'],['Partner planner','/partner-planner'],...utilities]}].map(g=><div key={g.label}><h3>{g.label}</h3>{g.links.map(([name,url])=><Link key={url} href={url}>{name}</Link>)}</div>)} </div>
+ {[...groups.slice(0,3),{label:'Company',links:[['About WELMITY','/about'],['India destination guide','/destinations/india'],['Partner planner','/partner-planner'],...utilities]}].map(g=><div key={g.label}><h3>{g.label}</h3>{g.links.map(([name,url])=><Link prefetch={false} key={url} href={url}>{name}</Link>)}</div>)} </div>
  <p>WELMITY is a brand of Varada Nexus Private Limited. Your treating doctors make all clinical decisions. We facilitate healthcare journeys, not medical treatment or emergency care. This site does not accept medical records, bookings or payments.</p>
  <p className="image-note">The reception is an AI-generated architectural concept, not an actual office.</p>
  <details className="fold"><summary>Legal &amp; Policy Centre</summary>{Object.entries(policies).map(([k,v])=><Link key={k} href={"/"+k}>{v}</Link>)}</details><div className="fine"><span>© 2026 Varada Nexus Private Limited</span><Link href="/privacy">Privacy</Link><Link href="/terms">Terms</Link><Link href="/accessibility">Accessibility</Link></div></div></footer>}
@@ -157,4 +161,4 @@ function ChapterMotion(){
   return ()=>observer.disconnect();
  },[path]);return null;
 }
-export default function SiteShell({children}:{children:ReactNode}){const {locale}=useLanguage();return <div className="signature" lang={locale} dir={locale==='ar'?'rtl':'ltr'}><SiteHeader/><ChapterMotion/><main id="main">{locale!=="en"&&<p className="wrap" lang="en" dir="ltr">Some sections, including medical information and consent, are in English.</p>}{children}</main><div className="amity-dock"><nav aria-label="Quick access"><Link href="/"><Icon name="home" size={19}/>Home</Link><Link href="/contact#callback"><Icon name="message" size={19}/>Contact us</Link></nav>{process.env.NODE_ENV==='development'?<WelmityConcierge/>:<AmityPublicLauncher/>}</div><SiteFooter/></div>}
+export default function SiteShell({children}:{children:ReactNode}){const {locale}=useLanguage();return <div className="signature" lang={locale} dir={locale==='ar'?'rtl':'ltr'}><SiteHeader/><ChapterMotion/><main id="main" tabIndex={-1}>{locale!=="en"&&<p className="wrap" lang="en" dir="ltr">Some sections, including medical information and consent, are in English.</p>}{children}</main><div className="amity-dock"><nav aria-label="Quick access"><Link href="/"><Icon name="home" size={19}/>Home</Link><Link href="/contact#callback"><Icon name="message" size={19}/>Contact us</Link></nav>{process.env.NODE_ENV==='development'?<WelmityConcierge/>:<AmityPublicLauncher/>}</div><SiteFooter/></div>}

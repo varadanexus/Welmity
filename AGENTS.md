@@ -18,6 +18,8 @@ Upgrade reminders emitted by this project's installed Next.js CLI during `next d
 
 ## WELMITY safeguards
 
+- Read and follow `SEO.md` before implementing or changing public content, routes or business-module publication.
+
 - Never modify Varada Nexus `new-ems`, its containers, networks, ports, databases, volumes or images, or `D:\Varada EMS 2.0`. No global Docker cleanup.
 - Before every write verify environment, project, schema, migration, host/port and applicable container labels, volume and database system ID. Stop on ambiguity.
 - Isolate disposable synthetic tests and credentials from production. Never ship test adapters or weaken authentication, MFA, RBAC, RLS, session or database guards.

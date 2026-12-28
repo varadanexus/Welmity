@@ -8,7 +8,9 @@ export const consentVersion='welmity-callback-v1';
 export const liveStages=['new','contacted','qualified','closed'] as const;
 export type LiveStage=typeof liveStages[number];
 export const transitions:Record<LiveStage,readonly LiveStage[]>={new:['new','contacted','closed'],contacted:['contacted','qualified','closed'],qualified:['qualified','contacted','closed'],closed:['closed']};
-export const liveCountries=['India','United Arab Emirates','Oman','Saudi Arabia','Bangladesh','Nigeria','Kenya','United Kingdom','United States','Other'] as const;
+import {countryDialCodes} from '../components/country-dial-codes';
+import {validMobile} from './patient-number';
+export const liveCountries:readonly string[]=[...new Set([...countryDialCodes.map(c=>c[1]),'Other'])];
 export const liveLanguages=['English','Hindi','Telugu','Arabic','French','Other'] as const;
 export const uuid=(x:unknown):x is string=>typeof x==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(x);
 const object=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v);
@@ -24,7 +26,7 @@ export function validateLiveEnquiry(v:unknown):LiveEnquiry|null{
  if(!object(v)||!exact(v,['requestId','name','country','method','contact','language','relationship','source','consent','consentVersion'])||!uuid(v.requestId)||typeof v.name!=='string'||v.name.length>100||!oneOf(v.country,liveCountries)||!oneOf(v.language,liveLanguages)||!oneOf(v.method,['email','phone','whatsapp'] as const)||!oneOf(v.relationship,['self','family','other'] as const)||!oneOf(v.source,['chat','contact'] as const)||v.consent!==true||v.consentVersion!==consentVersion||typeof v.contact!=='string'||v.contact.length>254)return null;
  const name=v.name.trim().normalize('NFC'),contact=v.contact.trim();
  if(name.length<2||name.length>100||!/^[\p{L}\p{M}][\p{L}\p{M} .’'-]*$/u.test(name))return null;
- if(v.method==='email'?!/^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/.test(contact):!/^\+[1-9]\d{7,14}$/.test(contact))return null;
+ if(v.method==='email'?!/^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/.test(contact):!validMobile(contact))return null;
  return {requestId:v.requestId,name,country:v.country,method:v.method,contact:v.method==='email'?contact.toLowerCase():contact,language:v.language,relationship:v.relationship,source:v.source,consent:true,consentVersion};
 }
 export function validateLiveFlag(v:unknown):{flag:LiveFlag;enabled:boolean;revision:number;attested:boolean}|null{

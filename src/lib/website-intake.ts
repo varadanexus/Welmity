@@ -2,7 +2,7 @@ import {specialties} from './public-catalog';
 import {liveCountries,liveLanguages,uuid} from './amity-live';
 import {categories,relations,type Service,type WebsiteRequest} from './website-request';
 import {departments,directory,mailbox,partners} from './contacts';
-import {countryDialCodes} from '../components/country-dial-codes';
+
 import {specialities,choices} from './specialities';
 
 const pages:Record<Service,string[]>={
@@ -41,7 +41,7 @@ export function validateWebsite(input:Record<string,unknown>):WebsiteRequest|nul
  const r=input as WebsiteRequest;
  if(!uuid(r.requestId)||r.source!=='Website'||r.consent!==true||r.consentVersion!=='website-service-v1'||!text(r.service)||!Object.hasOwn(pages,r.service)||!text(r.page)||!text(r.relationship)||!Object.hasOwn(relations,r.relationship))return null;
  const {service,page,preferences:p}=r;
- if(!text(r.name,100)||!/^\p{L}[\p{L}\p{M} .’'-]+$/u.test(r.name.trim())||!text(r.country,80)||![...liveCountries,...countryDialCodes.map(c=>c[1])].some(v=>v===r.country))return null;
+ if(!text(r.name,100)||!/^\p{L}[\p{L}\p{M} .’'-]+$/u.test(r.name.trim())||!text(r.country,80)||!liveCountries.includes(r.country))return null;
  if(!text(r.language)||!(service==='partner'?r.language==='':[...liveLanguages,'Bengali','Russian','Swahili'].includes(r.language)))return null;
  if(!text(r.email,254)||!text(r.phone,16)||(!r.email&&!r.phone)||service!=='callback'&&(!r.phone||!r.email))return null;
  if(r.phone&&!validMobile(r.phone)||r.email&&(!/^[\w.!#$%&'*+/=?^`{|}~-]+@[a-z\d-]+(?:\.[a-z\d-]+)+$/i.test(r.email)||r.email.includes('..')))return null;

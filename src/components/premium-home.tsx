@@ -3,7 +3,6 @@ import {useEffect,useRef} from 'react';
 import './home-motion.css';
 import {useLanguage} from './public-language';
 import Link from 'next/link';
-import type {CareGuide} from '../lib/catalog-server';
 import {Icon} from './public-home';
 import SiteShell from './site-chrome';
 import {copyText,type CmsMap} from '../lib/cms-fields';
@@ -19,7 +18,7 @@ function ResourceLink({href,label}:{href:string;label:string}){
 }
 
 const founderPreview=process.env.NODE_ENV==='development';
-export default function PremiumHome({guides,cms={}}:{guides:CareGuide[];cms?:CmsMap}){
+export default function PremiumHome({cms={}}:{cms?:CmsMap}){
  const hero=useRef<HTMLElement>(null);
  useEffect(()=>{
   const root=hero.current?.closest('main');
@@ -55,7 +54,7 @@ export default function PremiumHome({guides,cms={}}:{guides:CareGuide[];cms?:Cms
          <Link className="btn btn-primary" href="/plan">{text('home.hero.primary')} <Icon name="arrow" size={20}/></Link>
          <Link className="btn secondary" href="/treatments">{text('home.hero.secondary')}</Link>
        </div>
-       <div className="boundary"><Icon name="shield" size={18}/> Personalised support at every step of your healthcare journey.</div>
+       <div className="boundary"><Icon name="shield" size={18}/> Doctor-founded coordination for care in India. Enquiries welcome worldwide.</div>
      </div>
    </div>
    <Photograph id="HERO-01"/>
