@@ -1,7 +1,10 @@
 'use client';
 import {useState,useEffect,useRef,useMemo} from 'react';
 import {emptyLetter,purposes,renderLetter,sections,type Section,type Letter,type FilePart} from '../../lib/admin/outbound';
-import {cleanRich} from '../../lib/admin/mail-rich';
+import {hostedDocument} from '../../lib/admin/outbound';
+import {Attachment,driveCopy,Editor,SplitComposer} from './composer-kit';
+import ZohoDrivePicker from './zoho-drive-picker';
+import {Chips} from './mail-compose';
 import {permitsCommunication,type CommunicationAction} from '../../lib/admin/communication-access';
 import type {CommandActor} from './command-navigation';
 import './outbound.css';
@@ -40,7 +43,7 @@ export default function Outbound({page,scope=''}:{page:Section;scope?:string}){
  const campaign=page.startsWith('email-campaign-'),area=page.split('-')[2],settings=area==='settings',template=area==='templates',composer=['compose','create'].includes(area),editor=template||composer;
  const [data,set]=useState<Data>(),[error,err]=useState(''),[notice,say]=useState(''),[busy,wait]=useState(false),[offset,move]=useState(0),[version,reload]=useState(0);
  const [sender,choose]=useState(''),[v,write]=useState<Letter>(emptyLetter),[item,edit]=useState({id:'',revision:0}),[due,time]=useState(''),[count,tally]=useState<number>(),[detail,show]=useState<Row>(),[list,select]=useState('');
- const body=useRef<HTMLDivElement>(null),lock=useRef(false),dirty=useRef(false),newKey=useRef('');
+ const lock=useRef(false),dirty=useRef(false),newKey=useRef(''),initialized=useRef('');
  const storage=`welmity:outbound:${scope}:${campaign?'campaign':'zepto'}`;
  useEffect(()=>{
   let live=true;wait(true);err('');
@@ -49,13 +52,14 @@ export default function Outbound({page,scope=''}:{page:Section;scope?:string}){
   return()=>{live=false};
  },[page,offset,sender,version,scope,storage,settings]);
  const box=data?.boxes.find(x=>x.id===data?.sender);
- useEffect(()=>{if(data&&body.current&&!body.current.innerHTML&&v.html)body.current.innerHTML=cleanRich(v.html)},[data]);
+ useEffect(()=>{if(box&&editor&&initialized.current!==box.id){initialized.current=box.id;restore()}},[box?.id,editor]);
  const preview=useMemo(()=>editor&&box?renderLetter(v,data?.name,box.address,campaign?{email:'recipient@example.com',name:'Recipient'}:undefined,campaign?'https://www.welmity.com/api/email-unsubscribe':undefined).html:'',[editor,box,v,data,campaign]);
  const can=(op:string)=>data?.actions.includes(op);
  const change=(value:Partial<Letter>)=>{dirty.current=true;write(old=>({...old,...value}));if('list' in value||'segment' in value)tally(undefined)};
- function restore(value:Letter=emptyLetter,id='',revision=0){dirty.current=false;newKey.current='';write(value);edit({id,revision});time('');tally(undefined);if(body.current)body.current.innerHTML=cleanRich(value.html)}
+ function restore(value?:Letter,id='',revision=0){dirty.current=false;newKey.current='';write(value||{...emptyLetter,designation:data?.designation||''});edit({id,revision});time(value?.when||'');tally(undefined)}
  const discard=()=>!dirty.current||confirm('Discard unsaved changes?');
- useEffect(()=>{function warn(e:BeforeUnloadEvent){if(dirty.current){e.preventDefault();e.returnValue=''}}window.addEventListener('beforeunload',warn);return()=>window.removeEventListener('beforeunload',warn)},[]);
+ useEffect(()=>{function warn(e:BeforeUnloadEvent){if(dirty.current){e.preventDefault();e.returnValue=''}}window.addEventListener('beforeunload',warn);return()=>window.removeEventListener('beforeunload',warn)},[]); useEffect(()=>{function guard(e:Event){if(dirty.current&&!discard())e.preventDefault()}window.addEventListener('mail-leave',guard);return()=>window.removeEventListener('mail-leave',guard)},[]);
+ async function add(files:Promise<File[]>){wait(true);try{const next=await files;if(next.length+v.files.length>10||next.reduce((n,x)=>n+x.size,0)+v.files.reduce((n,x)=>n+Math.floor(x.content.length*.75)-Number(x.content.endsWith('='))-Number(x.content.endsWith('==')),0)>2097152)throw Error('Up to 10 attachments and 2 MiB combined.');change({files:[...v.files,...await Promise.all(next.map(read))]})}catch(e){err((e as Error).message)}finally{wait(false)}}
  async function act(op:string,params:Row={},refresh=true,after?:(d:Data)=>void){
   if(busy||lock.current||!data)return;lock.current=true;wait(true);err('');say('');
   try{const res=await post({page,op,sender:data.sender,actor:data.actor,...params});say(res.notice||'');after?.(res);if(refresh){show(undefined);reload(n=>n+1)}}catch(e){err(e instanceof Error?e.message:'Request unavailable.')}finally{lock.current=false;wait(false)}
@@ -63,13 +67,15 @@ export default function Outbound({page,scope=''}:{page:Section;scope?:string}){
  function submit(op:string){
   if(op!=='save'&&!confirm(`${op==='send'?'Submit now':'Schedule'} from ${box?.address}? ${campaign?`${count??'Check'} recipients.`:'I confirm this is a permitted transactional notification, not a promotion.'}`))return;
   newKey.current||=crypto.randomUUID();
-  void act(op,{id:item.id||newKey.current,revision:item.revision,value:v,due:due?new Date(due).toISOString():'',count,confirm:true,transactional:!campaign},true,res=>{
+  void act(op,{id:item.id||newKey.current,revision:item.revision,value:{...v,when:due},due:due?new Date(due+':00+05:30').toISOString():'',count,confirm:true,transactional:!campaign},true,res=>{
    if(op==='save'){edit({id:item.id||newKey.current,revision:res.revision});dirty.current=false}else restore();
   });
  }
  const refresh=()=>{show(undefined);reload(n=>n+1)};
  const writable=item.id?can('edit'):can(template?'create':'compose');
- const available=!!(data?.health.active&&box?.verified&&(!campaign||count));
+ const attach=composer&&(campaign||can('attach'));
+ const unsupported=!!data?.health.configured&&((v.files.length&&!data.binary)||(!v.plain&&/<img /i.test(v.html)&&!data.inline));
+ const available=!!(data?.health.active&&box?.verified&&(!campaign||count)&&!unsupported);
  const selector=(kind:string,value:string,fn:(x:string)=>void)=><select aria-label={kind} value={value} onChange={e=>fn(e.target.value)}><option value="">{kind==='list'?'Choose audience':'All eligible contacts'}</option>{data?.options?.filter(x=>x.kind===kind).map(x=><option key={x.id} value={x.id}>{x.title} {x.tag&&`· ${x.tag}`}</option>)}</select>;
  const details=(x:Row,op:string,start=0)=>act(op,{id:x.id,offset:start},false,r=>show({...r,x,op,start}));
  return <section className="om" aria-busy={busy}>
@@ -89,24 +95,28 @@ export default function Outbound({page,scope=''}:{page:Section;scope?:string}){
  {can('activate')&&data.admin&&[true,false].map(enabled=><button key={String(enabled)} disabled={enabled?!data.health.ready||data.health.active:!data.enabled} onClick={()=>{if(confirm(enabled?'Enable sending, including pending jobs?':'Disable this channel?'))void act('activate',{revision:data.revision,enabled,confirm:true})}}>{enabled?'Activate / resume':'Disable'}</button>)}
  {can('suspend')&&<button className="om-stop" onClick={()=>act('suspend',{confirm:true})}>Emergency suspend</button>}</div><p>In-flight messages cannot be recalled. Configuration requires recent administrator sign-in.</p></article>:!box?<article>Ask an administrator to assign a sender in Employee Access.</article>:<>
  {data.stats&&<article><h2>Recorded outcomes</h2><div className="om-row">{[...data.stats,...data.events||[]].map(x=><strong key={x.state||x.kind}>{x.state||x.kind} · {x.n}</strong>)}</div>{!data.stats.length&&<p>No delivery records for this sender.</p>}{campaign&&<p>Open and click counts require permitted provider events. No tracking is enabled.</p>}</article>}
- {editor&&<div className="om-columns"><article><div className="om-row"><h2>{item.id?'Saved':'New'} {template?'template':'draft'}</h2><button onClick={()=>{if(discard())restore()}}>New</button></div>
+ {editor&&<SplitComposer html={preview}><div className="om-row"><h2>{item.id?'Saved':'New'} {template?'template':'draft'}</h2><button onClick={()=>{if(discard())restore()}}>New</button></div>
  <fieldset disabled={!writable}>
- {!!data.templates?.length&&<select aria-label="Use template" value="" onChange={e=>{if(e.target.value)void act('open',{id:e.target.value},false,r=>{const {html,subject,purpose,designation,branded}=r.value;change({html,subject,purpose,designation,branded});if(body.current)body.current.innerHTML=cleanRich(html)})}}><option value="">Apply template…</option>{data.templates.map(x=><option key={x.id} value={x.id}>{x.title}</option>)}</select>}
- {!campaign&&<><select aria-label="Transactional purpose" value={v.purpose} onChange={e=>change({purpose:e.target.value})}><option value="">Select purpose</option>{purposes.map(x=><option key={x}>{x}</option>)}</select>{!template&&(['to','cc','bcc'] as const).map(k=><label key={k}>{k.toUpperCase()}<input value={v[k]} onChange={e=>change({[k]:e.target.value})} placeholder={k==='to'?'One recipient':'Comma-separated'}/></label>)}</>}
+ {!!data.templates?.length&&<select aria-label="Use template" value="" onChange={e=>{if(e.target.value)void act('open',{id:e.target.value},false,r=>{const {html,subject,purpose,designation,branded,plain}=r.value;change({html,subject,purpose,designation,branded,plain})})}}><option value="">Apply template…</option>{data.templates.map(x=><option key={x.id} value={x.id}>{x.title}</option>)}</select>}
+ {!campaign&&<><select aria-label="Transactional purpose" value={v.purpose} onChange={e=>change({purpose:e.target.value})}><option value="">Select purpose</option>{purposes.map(x=><option key={x}>{x}</option>)}</select>{!template&&(['to','cc','bcc'] as const).map(k=><Chips key={k} label={k.toUpperCase()} value={v[k]} change={x=>change({[k]:x})}/>)}</>}
  {campaign&&composer&&<>{selector('list',v.list,list=>change({list}))}{selector('segment',v.segment,segment=>change({segment}))}</>}
  <label>Subject<input maxLength={200} value={v.subject} onChange={e=>change({subject:e.target.value})}/></label>
- <div className="om-row"><select aria-label="Layout" value={v.branded?'branded':'plain'} onChange={e=>change({branded:e.target.value==='branded'})}><option value="branded">Branded Email</option><option value="plain">Plain Email</option></select>{v.branded&&<input aria-label="Designation" placeholder="Team Member" maxLength={100} value={v.designation} onChange={e=>change({designation:e.target.value})}/>}</div>
+ <div className="om-row"><button aria-pressed={v.branded} onClick={()=>change({branded:true})}>Branded Email</button><button aria-pressed={!v.branded} onClick={()=>change({branded:false})}>Plain Email</button></div>
+ {v.branded&&<label>{data.name} · Designation<input placeholder="Team Member" maxLength={100} value={v.designation} onChange={e=>change({designation:e.target.value})}/></label>}
  {campaign&&<p>Personalize text with {'{{name}}'} and {'{{email}}'}. Preview uses a sample recipient.</p>}
- <div className="om-row">{[['bold','B'],['italic','I'],['underline','U'],['insertUnorderedList','• List'],['createLink','Link'],['removeFormat','Clear style']].map(([cmd,label])=><button key={cmd} onMouseDown={e=>e.preventDefault()} onClick={()=>{const url=cmd==='createLink'?prompt('HTTPS URL'):undefined;if(cmd==='createLink'&&!url?.startsWith('https://'))return;body.current?.focus();document.execCommand(cmd,false,url||undefined);change({html:body.current?.innerHTML||''})}}>{label}</button>)}</div>
- <div className="om-body" role="textbox" aria-label="Message" contentEditable={!!writable&&!busy} ref={body} onDrop={e=>e.preventDefault()} onPaste={e=>{e.preventDefault();document.execCommand('insertText',false,e.clipboardData.getData('text/plain'))}} onInput={e=>change({html:e.currentTarget.innerHTML})}/>
- {can('attach')&&<label>PDF, JPEG, PNG · 3 files / 2 MiB total<input type="file" accept=".pdf,.png,.jpg,.jpeg" multiple onChange={async e=>{const files=Array.from(e.target.files||[]);e.target.value='';if(files.length+v.files.length>3||files.reduce((n,x)=>n+x.size,0)+v.files.reduce((n,x)=>n+x.content.length*.75,0)>2097152)return err('Attachment limit exceeded.');wait(true);try{change({files:[...v.files,...await Promise.all(files.map(read))]})}catch{err('Could not read attachment.')}finally{wait(false)}}}/></label>}
- {v.files.map((f,i)=><button key={i} onClick={()=>change({files:v.files.filter((_,n)=>n!==i)})}>{f.name} ×</button>)}</fieldset>
- <div className="om-row">{writable&&<button onClick={()=>submit('save')}>Save {template?'template':'draft'}</button>}
+ <Editor content={v.html} plain={!!v.plain} change={(html,plain)=>change({html,plain})} disabled={!writable||busy} limit={attach?250000:0} signature={data.signature||`${data.name}\n${v.designation||'Team Member'}\n${box.address}`} warn={err}/>
+ {attach&&<><label>Binary attachments · PDF, JPEG, PNG · 10 files / 2 MiB total<input type="file" accept=".pdf,.png,.jpg,.jpeg" multiple onChange={e=>{const files=Array.from(e.target.files||[]);e.target.value='';void add(Promise.resolve(files))}}/></label>
+ {data.drive&&<><p>Drive selection attaches a private copy to this draft, not a public link.</p><ZohoDrivePicker disabled={busy} selected={[]} onChange={rows=>void add(Promise.all(rows.map(driveCopy)))}/></>}
+ {campaign&&<><button onClick={()=>{const url=prompt('Existing HTTPS document URL on www.welmity.com. Only use materials approved for marketing.');if(!url)return;if(!hostedDocument(url)||(v.links?.length||0)>=10)return err('Use up to ten WELMITY PDF, PNG or JPEG links. No private Drive links.');change({links:[...new Set([...(v.links||[]),url])]})}}>Add hosted document link</button>
+ {v.links?.map(url=><button key={url} onClick={()=>change({links:v.links?.filter(x=>x!==url)})}>Hosted link · {url} ×</button>)}<p>Binary files and inline images require adapter support. Hosted links are not attachments.</p></>}
+ {unsupported&&<p role="alert">The configured provider cannot deliver these files or inline images. Remove them or use an approved hosted link.</p>}</>}
+ </fieldset>
+ {v.files.map((f,i)=><Attachment key={f.name+i+item.id+f.content.slice(-32)} name={f.name} file={async()=>new Blob([Uint8Array.from(atob(f.content),c=>c.charCodeAt(0))],{type:f.mime_type})} warn={err} remove={writable?()=>change({files:v.files.filter((_,n)=>n!==i)}):undefined}/>)}
+ <div className="om-row">{writable&&<button onClick={()=>submit('save')}>Save {template?'template':'draft'}</button>} {composer&&writable&&<button onClick={()=>{if(!confirm('Discard this composition and its saved draft?'))return;if(!item.id)restore();else void act('discard',{...item,confirm:true},true,()=>restore())}}>Discard</button>}
  {campaign&&composer&&<button disabled={!v.list} onClick={()=>act('count',{list:v.list,segment:v.segment},false,r=>tally(r.count))}>Preview count {count!==undefined&&`· ${count}`}</button>}
  {can('send')&&<button className="om-primary" disabled={!available} onClick={()=>submit('send')}>Send now</button>}
- {can('schedule')&&<><input type="datetime-local" aria-label="Local date and time" value={due} onChange={e=>time(e.target.value)}/><button disabled={!available||!due} onClick={()=>submit('schedule')}>Schedule</button></>}</div>
- <p>No patient records, identity documents or clinical details. Save before navigating away.</p></article>
- <article><h2>Live preview</h2><iframe title="Email preview" sandbox="" referrerPolicy="no-referrer" srcDoc={preview}/></article></div>}
+ {can('schedule')&&<><label>Schedule · IST (UTC+05:30)<input type="datetime-local" value={due} onChange={e=>{dirty.current=true;time(e.target.value)}}/></label><button disabled={!available||!due} onClick={()=>submit('schedule')}>Schedule</button></>}</div>
+ <p>No patient records, identity documents or clinical details. Save before navigating away.</p></SplitComposer>}
  {area==='audience'&&<article><h2>Audience lists & reusable segments</h2>
  <div className="om-row">{selector('list',list,select)}{['lists','segments'].map(op=>can(op)&&<button key={op} onClick={()=>{const title=prompt('Name');if(!title)return;const tag=op==='segments'?prompt('Exact contact tag to match across lists'):'';if(tag!==null)void act(op,{title,tag})}}>New {op==='lists'?'list':'segment'}</button>)}</div>
  <p>{data.options?.filter(x=>x.kind==='segment').map(x=>`${x.title} · ${x.tag}`).join(' / ')}</p>

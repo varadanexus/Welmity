@@ -1,5 +1,10 @@
-// Only literal editor tokens survive. Shared by draft restoration and provider submission.
+// Literal editor values only: no CSS functions other than numeric rgb, URLs or custom attributes.
+function formatting(tag:string){
+ if(/^<font(?: (?:face="(?:Arial|Georgia|monospace)"|size="[1-7]"|color="#[a-f\d]{6}")){1,3}>$/i.test(tag))return true;
+ const match=tag.match(/^<(?:span|div|p|b|i|u|li|ol|ul|font)(?: (?:face="(?:Arial|Georgia|monospace)"|size="[1-7]"|color="#[a-f\d]{6}")){0,3} style="([^"<>]{1,240})">$/i);
+ return !!match&&match[1].split(';').every(s=>!s.trim()||/^(?:(?:background-color|color):\s*(?:#[a-f\d]{6}|rgb\(\d{1,3},\s*\d{1,3},\s*\d{1,3}\))|text-align:\s*(?:left|center|right)|font-family:\s*(?:Arial|Georgia|monospace)|font-size:\s*(?:xx-small|x-small|small|medium|large|x-large|xx-large))$/i.test(s.trim()));
+}
 export function cleanRich(v:string){
- return v.replace(/<[^<>]*>|</g,t=>/^<\/?(?:strong|em|b|i|u|p|br|div|ul|ol|li|blockquote|span|font|a)>$/i.test(t)||/^<font face="(Arial|Georgia|monospace)">$/i.test(t)||/^<(div|p|span) style="text-align: (center|left|right);">$/i.test(t)||/^<a href="https:\/\/[^<>"'\s\\]+">$/i.test(t)||/^<img src="data:image\/(png|jpeg);base64,[a-z0-9+/]+={0,2}">$/i.test(t)?t:t==='<'?'&lt;':'');
+ return v.replace(/<[^<>]*>|</g,t=>/^<\/?(?:strong|em|b|i|u|p|br|div|ul|ol|li|blockquote|span|font|a)>$/i.test(t)||formatting(t)||/^<a href="https:\/\/[^<>"'\s\\]+">$/i.test(t)||/^<img src="data:image\/(png|jpeg);base64,[a-z0-9+/]+={0,2}">$/i.test(t)?t:t==='<'?'&lt;':'');
 }
 export function escaped(v:string){return v.replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replace(/\r?\n/g,'<br>')}

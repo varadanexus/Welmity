@@ -10,7 +10,7 @@ export function messageContent(content:string,quote:string,plain:boolean){
 }
 
 // The editor allowlist never needs to accept branded tables, styles or remote images.
-export function brandedMail(subject:string,content:string,rich:boolean,address:string,brand:MailBrand){
+export function brandedMail(subject:string,content:string,rich:boolean,address:string,brand:MailBrand,unsubscribe?:string){
  const body=rich?cleanRich(content).replace(/<img src=/gi,'<img style="max-width:100%;height:auto" src='):escaped(content);
  const email=escaped(address).replaceAll('"','&quot;');
  const quoted=brand.quote?`<tr><td style="padding:0 6% 28px"><blockquote style="margin:0;padding:0 0 0 14px;border-left:2px solid #DCE6E9;color:#526777;font:14px/22px Arial,sans-serif">${escaped(brand.quote.trimStart())}</blockquote></td></tr>`:'';
@@ -22,7 +22,7 @@ export function brandedMail(subject:string,content:string,rich:boolean,address:s
 <tr><td style="padding:32px 6% 26px;color:#213B50;font:16px/26px Arial,Helvetica,sans-serif">${body}</td></tr>
 <tr><td style="padding:0 6% 30px"><div style="border-left:3px solid ${teal};padding-left:15px;font:14px/22px Arial,sans-serif;color:#526777"><strong style="font-size:16px;color:${navy}">${escaped(brand.name)}</strong><br>${escaped(brand.designation.trim()||'Team Member')}<br><a href="mailto:${email}" style="color:#006F70;text-decoration:none">${email}</a></div></td></tr>
 ${quoted}
-<tr><td data-wm="footer" bgcolor="${navy}" style="background:${navy};padding:22px 6%;border-top:4px solid ${teal};font:13px/20px Arial,sans-serif;color:#FFFFFF"><a href="https://www.welmity.com" style="color:#FFFFFF;text-decoration:none;font-size:15px;font-weight:bold">www.welmity.com</a><br><span style="color:#E5D3AE">A brand of Varada Nexus Private Limited</span><div style="margin-top:14px;font-size:12px;line-height:18px;color:#DCE6E9">This email and its attachments are confidential and intended only for the recipient. If received in error, please notify the sender and delete them.</div></td></tr>
+<tr><td data-wm="footer" bgcolor="${navy}" style="background:${navy};padding:22px 6%;border-top:4px solid ${teal};font:13px/20px Arial,sans-serif;color:#FFFFFF"><a href="https://www.welmity.com" style="color:#FFFFFF;text-decoration:none;font-size:15px;font-weight:bold">www.welmity.com</a><br><span style="color:#E5D3AE">A brand of Varada Nexus Private Limited</span><div style="margin-top:14px;font-size:12px;line-height:18px;color:#DCE6E9">${unsubscribe?`Sent by ${email} · <a style="color:white" href="${escaped(unsubscribe).replaceAll('"','&quot;')}">Unsubscribe from marketing emails</a>`:'This email and its attachments are confidential and intended only for the recipient. If received in error, please notify the sender and delete them.'}</div></td></tr>
 </table><!--[if mso]></td></tr></table><![endif]--></td></tr></table>`;
 }
 

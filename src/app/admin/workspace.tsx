@@ -241,10 +241,14 @@ export default function AdminConsole({workspaceId="command",initialPage:requeste
  const [mailRoute,showMail]=useState(requestedPage);
  const initialPage=workspaceId==='email'?mailRoute:requestedPage;
  useEffect(()=>{if(workspaceId!=='email')return;
-  const sync=()=>showMail(new URL(location.href).searchParams.get('page')||'');sync();
+  let prior=location.href;
+  const sync=()=>{const next=new URL(location.href).searchParams.get('page')||'';
+   if(prior!==location.href&&!window.dispatchEvent(new CustomEvent('mail-leave',{cancelable:true,detail:'internal'}))){history.pushState(null,'',prior);return}
+   if(prior!==location.href&&next!=='email-compose')window.dispatchEvent(new Event('mail-minimize'));
+   prior=location.href;showMail(next)};sync();
   function click(e:MouseEvent){if(e.defaultPrevented||e.button||e.ctrlKey||e.shiftKey||e.altKey||e.metaKey)return;
    const link=(e.target as Element)?.closest('a');if(!link||link.target)return;const url=new URL(link.href);
-   if(url.origin!==location.origin||url.pathname!==location.pathname||url.hash)return;
+   if(url.origin!==location.origin||url.pathname!==location.pathname||url.hash){if(!window.dispatchEvent(new Event('mail-leave',{cancelable:true}))){e.preventDefault();e.stopPropagation()}return}
    e.preventDefault();history.pushState(null,'',url);sync();if(url.searchParams.get('page')==='email-compose')window.dispatchEvent(new Event('mail-compose'));
   }
   window.addEventListener('popstate',sync);document.addEventListener('click',click,true);

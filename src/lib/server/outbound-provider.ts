@@ -1,10 +1,16 @@
 import {createHash} from 'node:crypto';
 import type {Channel,FilePart} from '../admin/outbound';
 export const digest=(s:string)=>createHash('sha256').update(s).digest('hex');
-export type Envelope={id:string;channel:Channel;from:string;to:string[];cc:string[];bcc:string[];subject:string;html:string;files:FilePart[];unsubscribe?:string};
+export type Envelope={id:string;channel:Channel;from:string;to:string[];cc:string[];bcc:string[];subject:string;html:string;files:FilePart[];inline:(FilePart&{cid:string})[];unsubscribe?:string};
+export function embedded(html:string){
+ const inline:Envelope['inline']=[];
+ const body=html.replace(/<img( style="max-width:100%;height:auto")? src="data:image\/(png|jpeg);base64,([a-z0-9+/]+=*)">/gi,(_,style:string,type:string,content:string)=>{
+  const cid=`wm-image-${inline.length+1}`;inline.push({cid,name:`${cid}.${type}`,mime_type:`image/${type}`,content});return `<img${style||''} src="cid:${cid}">`;
+ });return {html:body,inline};
+}
 type Result={state:'accepted'|'unknown'|'rejected';reference?:string;note?:string};
 export interface Transport {
- channel:Channel; binding:string; unit:number;
+ channel:Channel; binding:string; unit:number;attachments:boolean;inlineImages:boolean;
  verify:()=>Promise<string[]>;
  send:(mail:Envelope)=>Promise<Result>;
 }
@@ -20,7 +26,7 @@ export function provider(channel:Channel):Transport|null{
  const domains=keys.split(',').map(k=>k.trim());
  if(domains.length>5||domains.some(k=>!/^[-\w]{1,150}$/.test(k)))return null;
  const base=`https://api.zeptomail.${region}/v1.1/`;
- return {channel,unit,binding:digest(JSON.stringify([token,keys,agent,secret,region,unit])),
+ return {channel,unit,attachments:true,inlineImages:true,binding:digest(JSON.stringify([token,keys,agent,secret,region,unit])),
   async verify(){
    const names=await Promise.all(domains.map(async key=>{
     const res=await fetch(base+'domains/'+key,{headers:{Authorization:'Zoho-oauthtoken '+oauth},cache:'no-store',redirect:'error',signal:AbortSignal.timeout(4500)});
@@ -30,8 +36,8 @@ export function provider(channel:Channel):Transport|null{
    }));return names.filter(Boolean);
   },
   async send(m){
-   if(m.channel!=='zepto'||m.unsubscribe||m.to.length!==1)return {state:'rejected',note:'Transactional mail only'};
-   const body={from:{address:m.from},to:recipients(m.to),...(m.cc.length?{cc:recipients(m.cc)}:{}),...(m.bcc.length?{bcc:recipients(m.bcc)}:{}),subject:m.subject,htmlbody:m.html,client_reference:m.id,track_opens:false,track_clicks:false,...(m.files.length?{attachments:m.files}:{})};
+   if(m.channel!=='zepto'||m.unsubscribe||!m.to.length)return {state:'rejected',note:'Transactional mail only'};
+   const body={from:{address:m.from},to:recipients(m.to),...(m.cc.length?{cc:recipients(m.cc)}:{}),...(m.bcc.length?{bcc:recipients(m.bcc)}:{}),subject:m.subject,htmlbody:m.html,client_reference:m.id,track_opens:false,track_clicks:false,...(m.files.length?{attachments:m.files}:{}),...(m.inline.length?{inline_images:m.inline.map(({cid,mime_type,content})=>({cid,mime_type,content}))}:{})};
    const res=await fetch(base+'email',{method:'POST',headers:{Authorization:'Zoho-enczapikey '+token,'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify(body),redirect:'error',cache:'no-store',signal:AbortSignal.timeout(7000)});
    const v=await res.json().catch(()=>null);
    if(res.ok&&v?.data?.[0]?.code==='EM_104'&&typeof v.request_id==='string'&&v.request_id)return {state:'accepted',reference:v.request_id};

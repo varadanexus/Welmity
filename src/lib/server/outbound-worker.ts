@@ -2,7 +2,7 @@ import type {PoolClient} from 'pg';
 import {transaction} from '../admin/db';
 import {renderLetter,type Channel,type Letter} from '../admin/outbound';
 import {permitsCommunication,type CommunicationAction} from '../admin/communication-access';
-import {provider,status,released,type Transport,type Envelope} from './outbound-provider';
+import {provider,status,released,embedded,type Transport,type Envelope} from './outbound-provider';
 
 export async function service(c:PoolClient){await c.query("set local welmity.om_service='dispatch'")}
 export async function usage(c:PoolClient,channel:Channel){
@@ -21,15 +21,17 @@ async function claim(c:PoolClient,p:Transport,index:number,target?:string){
  const who=(await c.query('select * from welmity_admin.om_authority($1,$2,$3)',[j.employee,j.sender,j.address])).rows[0];
  const v:Letter=j.value,page=marketing?'email-campaign-create':'email-zepto-compose';
  const allowed=(op:string)=>who&&permitsCommunication({is_owner:who.root,permissions:who.rights,must_change_password:false},(page+'.'+op) as CommunicationAction);
- if(!ctl.domains.includes(j.address.split('@')[1])||!allowed('view')||!allowed('compose')||!['send','schedule'].some(op=>page+'.'+op===j.authority&&allowed(op))||v.files.length&&!allowed('attach')){
+ const inline=!v.plain&&/<img /i.test(v.html);
+ if(!ctl.domains.includes(j.address.split('@')[1])||!allowed('view')||!allowed('compose')||!['send','schedule'].some(op=>page+'.'+op===j.authority&&allowed(op))||!marketing&&(v.files.length||inline)&&!allowed('attach')||v.files.length&&!p.attachments||inline&&!p.inlineImages){
   await c.query(`update welmity_admin.om_item set state='blocked',revision=revision+1 where id=$1`,[j.item]);return null;
  }
  if(marketing&&!(await c.query(`select 1 from welmity_admin.om_member where audience=$1 and email=$2 and consent and not exists(select from welmity_admin.om_stop where email=$2)`,[v.list,j.email])).rowCount){
   await c.query(`update welmity_admin.om_job set state='suppressed',updated=now() where id=$1`,[j.id]);await finish(c,j.item);return null;
  }
  const unsubscribe=marketing?`https://www.welmity.com/api/email-unsubscribe?t=${j.unsubscribe}`:undefined;
- const mail:Envelope={channel,id:j.id,from:j.address,to:[j.email],cc:marketing?[]:v.cc.split(',').filter(Boolean),bcc:marketing?[]:v.bcc.split(',').filter(Boolean),files:marketing?[]:v.files,unsubscribe,...renderLetter(v,who.person,j.address,marketing?{name:j.name,email:j.email}:undefined,unsubscribe)};
- const used=await usage(c,channel),units=1+mail.cc.length+mail.bcc.length,cost=units*p.unit;
+ const rendered=renderLetter(v,who.person,j.address,marketing?{name:j.name,email:j.email}:undefined,unsubscribe);
+ const mail:Envelope={channel,id:j.id,from:j.address,to:marketing?[j.email]:v.to.split(',').filter(Boolean),cc:marketing?[]:v.cc.split(',').filter(Boolean),bcc:marketing?[]:v.bcc.split(',').filter(Boolean),files:v.files,unsubscribe,subject:rendered.subject,...embedded(rendered.html)};
+ const used=await usage(c,channel),units=mail.to.length+mail.cc.length+mail.bcc.length,cost=units*p.unit;
  if(used.today+units>ctl.daily||used.total+units>ctl.credits||Number(used.spent)+cost>ctl.budget)return;
  await c.query(`insert into welmity_admin.om_attempt(job,attempt,channel,units,cost) values($1,$2,$3,$4,$5)`,[j.id,j.attempts+1,channel,units,cost]);
  await c.query(`update welmity_admin.om_job set attempts=attempts+1,state='sending',updated=now(),note=null where id=$1`,[j.id]);

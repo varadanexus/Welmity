@@ -1,11 +1,11 @@
 import type {PoolClient} from 'pg';
 import {randomUUID} from 'node:crypto';
-import {sections,emptyLetter,purposes,type Section,type Letter,type Channel} from '../admin/outbound';
+import {sections,emptyLetter,purposes,hostedDocument,type Section,type Letter,type Channel} from '../admin/outbound';
 import {cleanRich} from '../admin/mail-rich';
 import {validDesignation} from '../admin/mail-brand';
 import {attachmentMime,attachmentMatches} from '../admin/zoho-connectivity';
 import {permitsCommunication,type CommunicationAction,communicationDependencies} from '../admin/communication-access';
-import {provider,status,digest} from './outbound-provider';
+import {provider,status,digest,embedded} from './outbound-provider';
 import {usage} from './outbound-worker';
 
 type Actor={id:string;display_name:string;permissions:string[];must_change_password:boolean;is_owner:boolean;qa_account?:boolean;administratorRevision?:string};
@@ -16,23 +16,30 @@ function text(v:unknown,max=120){check(typeof v==='string'&&v.length<=max&&!/[\x
 function email(v:unknown){const s=text(v,254).toLowerCase();check(/^[a-z0-9][a-z0-9._%+'-]*@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(s)&&!s.includes('..'),'Invalid email address.');return s}
 function id(v:unknown){check(typeof v==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(v));return v}
 function letter(input:unknown,campaign:boolean,template:boolean,attach:boolean){
- const v=input as Letter;check(v&&typeof v.html==='string'&&v.html.length<=40000&&typeof v.branded==='boolean'&&validDesignation(v.designation)&&Array.isArray(v.files)&&v.files.length<=3);
- const out:Letter={...emptyLetter,subject:text(v.subject,200),html:cleanRich(v.html),branded:v.branded,designation:v.designation,files:[]};
- check(out.subject&&!/<img /i.test(out.html),'Set a subject. Use attachments rather than inline images.');
+ const v=input as Letter;check(v&&typeof v.html==='string'&&v.html.length<=3000000&&typeof v.branded==='boolean'&&validDesignation(v.designation)&&Array.isArray(v.files)&&v.files.length<=10);
+ const out:Letter={...emptyLetter,subject:text(v.subject,200),html:v.plain===true?v.html:cleanRich(v.html),branded:v.branded,designation:v.designation,files:[]};
+ if(v.plain===true)out.plain=true;
+ if(v.when){check(/^\d{4}-\d\d-\d\dT\d\d:\d\d$/.test(text(v.when,16)));out.when=v.when}
+ if(v.links!==undefined){check(campaign&&!template&&Array.isArray(v.links)&&v.links.length<=10&&v.links.every(x=>typeof x==='string'&&hostedDocument(x)));out.links=v.links}
+ const media=out.plain?{html:out.html,inline:[]}:embedded(out.html);
+ check(out.subject&&media.html.length<=40000&&media.inline.length<=10,'Set a subject. Use up to 40,000 characters and ten inline images.');
+ for(const image of media.inline){const bytes=Buffer.from(image.content,'base64');check(attach&&!template&&bytes.length<=250000&&bytes.toString('base64')===image.content&&attachmentMatches(image.name,bytes),'Use authorized PNG or JPEG inline images up to 250 KB.');}
  if(!campaign){
   out.purpose=text(v.purpose);
-  if(!template){for(const k of ['to','cc','bcc'] as const)out[k]=text(v[k],800).split(/[,;]/).filter(x=>x.trim()).map(email).join(',');
+  if(!template){for(const k of ['to','cc','bcc'] as const)out[k]=text(v[k],5100).split(/[,;]/).filter(x=>x.trim()).map(email).join(',');
    const all=[out.to,out.cc,out.bcc].join(',').split(',').filter(Boolean);
-   check(!out.to.includes(',')&&all.length<=5&&new Set(all).size===all.length,'Use one To address and at most five unique recipients.');
+   check(all.length<=20&&new Set(all).size===all.length,'Use up to 20 unique transactional recipients across To, Cc and Bcc.');
+  }
+ }else if(!template){out.list=v.list?id(v.list):'';out.segment=v.segment?id(v.segment):''}
+ check(!template||!v.files.length);
    let size=0;
    for(const f of v.files){check(attach&&typeof f?.content==='string'&&/^[a-zA-Z0-9+/]+={0,2}$/.test(f.content));const name=text(f.name),bytes=Buffer.from(f.content,'base64'),mime=attachmentMime(name);size+=bytes.length;
     check(mime&&/^[a-z0-9][a-z0-9 ._()-]+$/i.test(name)&&!name.includes('..')&&attachmentMatches(name,bytes)&&size<=2097152,'Use PDF, JPEG or PNG up to 2 MiB combined.');out.files.push({name,mime_type:mime,content:bytes.toString('base64')});
    }
-  }
- }else if(!template){out.list=v.list?id(v.list):'';out.segment=v.segment?id(v.segment):''}
+ check(Buffer.byteLength(JSON.stringify(out))<3090000,'Combined draft and encoded media exceed the storage limit.');
  return out;
 }
-export async function outbound(c:PoolClient,a:Actor,b:Input){
+export async function outbound(c:PoolClient,a:Actor,b:Input,drive:boolean){
  const page=String(b.page) as Section;check(Object.hasOwn(sections,page));
  const op=String(b.op),campaign=page.startsWith('email-campaign-'),channel:Channel=campaign?'campaign':'zepto',area=page.split('-')[2];
  const has=(key:string)=>permitsCommunication(a,key as CommunicationAction)&&communicationDependencies(key).every(k=>permitsCommunication(a,k));
@@ -42,6 +49,7 @@ export async function outbound(c:PoolClient,a:Actor,b:Input){
  const rows=async(sql:string,args:unknown[]=[])=>(await c.query<Record<string,any>>(sql,args)).rows;
  const first=async(sql:string,args:unknown[]=[])=>(await rows(sql,args))[0];
  const settings=area==='settings',template=area==='templates',compose=['compose','create'].includes(area),report=['all','outbox','analytics'].includes(area);
+ const attach=compose&&(campaign||can('attach'));
  const control=await first(`select * from welmity_admin.om_control where channel=$1 ${op==='load'?'':'for update'}`,[channel]);
  const p=provider(channel),health=status(control,p);
  const audit=async(item?:string)=>{await c.query(`insert into welmity_admin.audit(actor_id,module,action,target) values($1,'email',$2,$3)`,[a.id,'om_'+op,item||channel]);if(item)await c.query('insert into welmity_admin.om_event(item,actor,kind) values($1,$2,$3)',[item,a.id,op])};
@@ -82,6 +90,10 @@ export async function outbound(c:PoolClient,a:Actor,b:Input){
    if(settings)Object.assign(data,{daily,budget,credits,batch,revision,checked,heartbeat,unit:p?.unit,usage:await usage(c,channel),failures:(await first(`select count(*) n from welmity_admin.om_attempt where channel=$1 and stamp>now()-interval '24 hours' and result in ('unknown','rejected')`,[channel])).n});
   }
   if(!box||settings)return data;
+  if(compose||template){
+   const prefs=(await first(`select value from welmity_admin.mail_personal_167 where employee=$1 and kind='settings' and id=$1`,[a.id]))?.value;
+   Object.assign(data,{signature:prefs?.signature||'',designation:prefs?.designation||'',drive:attach&&drive,binary:p?.attachments,inline:p?.inlineImages});
+  }
   if(area==='overview'||area==='analytics'){
    data.stats=await rows(`select j.state,count(*) n from welmity_admin.om_item i join welmity_admin.om_job j on j.item=i.id where ${where} group by j.state`,scope);
    data.events=await rows(`select e.kind,count(distinct e.job) n from welmity_admin.om_item i join welmity_admin.om_event e on e.item=i.id where ${where} and e.kind in ('open','click','unsubscribe','bounce','complaint') group by e.kind`,scope);
@@ -117,7 +129,10 @@ export async function outbound(c:PoolClient,a:Actor,b:Input){
  }
  if(op==='open'&&row){
   check(row.state==='draft'&&(row.kind==='template'&&(template||compose&&has(`email-${channel}-templates.view`))||row.kind==='message'&&compose));
-  check(!row.value.files.length||can('attach'),'Attachment access required.');return {value:row.value,revision:row.revision};
+  check(attach||!row.value.files.length&&(row.value.plain||!/<img /i.test(row.value.html)),'Attachment access required.');return {value:row.value,revision:row.revision};
+ }
+ if(compose&&op==='discard'&&can('edit')&&row?.kind==='message'&&row.state==='draft'&&b.confirm===true&&row.revision===b.revision){
+  await c.query(`update welmity_admin.om_item set value='{}',state='cancelled',revision=revision+1 where id=$1`,[key]);await audit(key);return {notice:'Draft discarded.'};
  }
  if(report&&row?.kind==='message'&&can(op)){
   if(op==='history'||op==='deliveries')return {jobs:await rows('select state,attempts,reference,note,updated from welmity_admin.om_job where item=$1 order by updated desc,id limit 51 offset $2',[key,offset]),history:await rows('select kind,stamp from welmity_admin.om_event where item=$1 order by stamp desc limit 60',[key])};
@@ -143,11 +158,11 @@ export async function outbound(c:PoolClient,a:Actor,b:Input){
  if((compose||template)&&['save','send','schedule'].includes(op)){
   const kind=template?'template':'message',submit=op!=='save';
   check((row?.revision??0)===b.revision&&(!row||row.state==='draft'&&row.kind===kind),'Draft changed. Reopen before continuing.');
-  const v=letter(b.value,campaign,template,can('attach'));
-  check(!row?.value.files.length||can('attach'));
+  const v=letter(b.value,campaign,template,attach);
+  check(!row||attach||!row.value.files.length&&(row.value.plain||!/<img /i.test(row.value.html)));
   if(!row)check(can(template?'create':'compose'));
   else {
-   const same=Object.keys(v).every(k=>k==='files'?JSON.stringify(row.value.files.map((f:Letter['files'][number])=>[f.name,f.content]))===JSON.stringify(v.files.map(f=>[f.name,f.content])):row.value[k]===v[k as keyof Letter]);
+   const same=Object.keys({...row.value,...v}).every(k=>k==='when'||(k==='files'?JSON.stringify(row.value.files.map((f:Letter['files'][number])=>[f.name,f.content]))===JSON.stringify(v.files.map(f=>[f.name,f.content])):JSON.stringify(row.value[k])===JSON.stringify(v[k as keyof Letter])));
    check(can('edit')||submit&&same,'Edit permission required.');
   }
   if(!row)await c.query('insert into welmity_admin.om_item(employee,sender,channel,id,address,kind,value) values($1,$2,$3,$4,$5,$6,$7)',[...scope,key,box.address,kind,v]);
@@ -155,9 +170,10 @@ export async function outbound(c:PoolClient,a:Actor,b:Input){
   if(!submit){await audit(key);return {notice:'Saved.',revision:(row?.revision??0)+1}}
   check(compose&&can(op)&&health.active&&box.verified&&b.confirm===true,'Submission requires authorization, verified sender and active provider.');
   const due=op==='send'?new Date():new Date(text(b.due));check(op==='send'||due.getTime()>Date.now(),'Choose a future date.');
-  const plain=v.html.replace(/<[^>]*>/g,' ').trim();check(plain,'Enter a message.');
+  check((!v.files.length||p?.attachments)&&(v.plain||!/<img /i.test(v.html)||p?.inlineImages),'Provider cannot deliver the selected files. Remove them or use approved hosted links.');
+  const plain=(v.plain?v.html:v.html.replace(/<[^>]*>/g,' ')).trim();check(plain,'Enter a message.');
   if(!campaign)check(v.to&&purposes.some(x=>x===v.purpose)&&b.transactional===true&&!/\b(newsletter|discount|promotion|campaign|special offer|sale|coupon|unsubscribe|marketing)\b/i.test(v.subject+' '+plain),'Transactional notifications only.');
-  const recipients=campaign?await members(id(v.list),v.segment):[{email:v.to,name:''}];
+  const recipients=campaign?await members(id(v.list),v.segment):[{email:v.to.split(',')[0],name:''}];
   check(recipients.length&&recipients.length<=5000&&(!campaign||b.count===recipients.length),'Preview the eligible recipient count again (1–5,000).');
   const fingerprint=digest(JSON.stringify([box.address,channel,v,recipients.map(x=>x.email)]));
   check(!await first(`select 1 from welmity_admin.om_item where fingerprint=$1 and state<>'cancelled' and (updated>now()-interval '15 minutes' or state in ('queued','paused','blocked'))`,[fingerprint]),'Possible duplicate. Review previous submissions.');
