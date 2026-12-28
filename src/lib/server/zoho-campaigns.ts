@@ -3,7 +3,7 @@ import type {PoolClient} from 'pg';
 import {linkZoho,unsealMail,zohoServerClient} from '../admin/zoho-connectivity';
 
 // Campaigns India v1.1. The OAuth application is shared, never the mail grant.
-export const campaignScopes=['ZohoCampaigns.contact.READ','ZohoCampaigns.contact.CREATE','ZohoCampaigns.campaign.CREATE','ZohoCampaigns.campaign.UPDATE','ZohoCampaigns.campaign.READ'] as const;
+export const campaignScopes=['ZohoCampaigns.contact.READ','ZohoCampaigns.contact.CREATE','ZohoCampaigns.contact.UPDATE','ZohoCampaigns.campaign.CREATE','ZohoCampaigns.campaign.UPDATE','ZohoCampaigns.campaign.READ'] as const;
 // A distinct, non-mailbox key context prevents swapping sealed grants.
 const context='welmity/campaigns/in/v1';
 export async function loadCampaign(c:PoolClient){
@@ -38,14 +38,14 @@ async function access({grant,account,oauth}:CampaignConfig,signal:AbortSignal){
  cached={account,token:data.access_token,until:Date.now()+Math.max(0,Math.min(3600,Number(data.expires_in)||0)-120)*1000};
  return cached.token;
 }
-type Operation='getmailinglists'|'addlistandcontacts'|'addlistsubscribersinbulk'|'getlistsubscribers'|'createCampaign'|'sendcampaign'|'getcampaigndetails'|'campaignreports'|'getcampaignrecipientsdata';
+type Operation='json/listsubscribe'|'getmailinglists'|'addlistandcontacts'|'addlistsubscribersinbulk'|'getlistsubscribers'|'createCampaign'|'sendcampaign'|'getcampaigndetails'|'campaignreports'|'getcampaignrecipientsdata';
 // Never store raw provider text: responses may echo addresses or content URLs.
 const hints:Record<string,string>={
  '401':'Reconnect Campaigns in Settings.', '403':'Check Zoho permissions and the authorized organization.',
  '429':'Zoho rate limit. Wait for the next status check.', '1004':'Check the protected HTML import URL.',
  '2206':'Campaign missing. Check the connected organization.', '6301':'Check the campaign key and organization.',
  '6601':'Check Zoho sending privileges.', '6603':'Check coupon setup in Zoho.', '6604':'Check Shopify setup in Zoho.', '6605':'Campaign changed. Check its current status.',
- '6606':'Zoho found no selected mailing list at submission. Check list association and topic eligibility. No automatic resend.', '6607':'Check imported HTML and campaign permissions.',
+ '6606':'Zoho rejected the audience. Check contact-level topic eligibility and the campaign list. No automatic resend.', '6607':'Check imported HTML and campaign permissions.',
  '6608':'Campaign deleted in Zoho.', '6611':'Content not reviewed. Check approval in Zoho; do not send manually.'
 };
 export class CampaignError extends Error{
@@ -125,8 +125,17 @@ async function subscriberCount(cfg:CampaignConfig,listkey:string,status:'active'
  const json=res.ok?await res.json():null,data=json?.response??json;
  return String(data?.code)==='0'&&data.status!=='error'?count(data.no_of_contacts):null;
 }
-// Only aggregate diagnostics leave this function. A list size is not a campaign audience.
-export async function inspectAudience(cfg:CampaignConfig,listkey:string,emails:string[],remote?:any){
+export async function associateTopic(cfg:CampaignConfig,listkey:string,email:string,signal:AbortSignal){
+ if(!cfg.topic)throw Error('Topic required');
+ const r=await zoho(cfg,'json/listsubscribe',{listkey,topic_id:cfg.topic,contactinfo:JSON.stringify({'Contact Email':email})},signal);
+ // Code 0 can also mean a confirmation message was sent, not a subscription.
+ const message=String(r.message??'');
+ if(/confirm|pending|opt[ -]?in|verification/i.test(message))return 'pending';
+ if(!/^success$/i.test(r.status)||/unsub|opt[ -]?out|suppress|do.not.mail|non.marketing|already|invalid|fail|not |unable|denied|reject/i.test(message))return 'unknown';
+ return /subscribed|associated|updated|added|^success[.!]?$/i.test(message.trim())?'accepted':'unknown';
+}
+// Only persist aggregate diagnostics. Never infer topic membership from list size.
+export async function inspectAudience(cfg:CampaignConfig,listkey:string,emails:string[],remote?:any,confirmed?:Set<string>,missing?:Set<string>){
  const signal=AbortSignal.timeout(10000);
  const [active,unsub,bounce,spam,topics]=await Promise.all([
   subscriberCount(cfg,listkey,'active',signal),subscriberCount(cfg,listkey,'unsub',signal),
@@ -144,9 +153,14 @@ export async function inspectAudience(cfg:CampaignConfig,listkey:string,emails:s
    const type=String(entry.subscription_type??entry.subscriptionType??'').toLowerCase().replace(/[\s_-]/g,'');
    if(type)subscriptionKnown++;
    if(type&&type!=='marketing'&&type!=='subscribed')ineligible++;
+   if(/^(true|1|yes)$/i.test(String(entry.unsubscribed??entry.is_unsubscribed))||/unsub|opt[ -]?out|do.not.mail|suppress/i.test(String(entry.status)))ineligible++;
+   const withdrawn=entry.unsubscribed_topic_ids??entry.unsubscribedTopicIds;
+   if(cfg.topic&&withdrawn!=null&&(!Array.isArray(withdrawn)||withdrawn.map(String).includes(cfg.topic)))ineligible++;
    const ids=entry.topic_ids??entry.topicIds;
+   if(cfg.topic&&ids!=null&&!Array.isArray(ids))ineligible++;
    if(cfg.topic&&Array.isArray(ids)){
-    if(ids.map(String).includes(cfg.topic))topicConfirmed++;else ineligible++;
+    if(ids.map(String).includes(cfg.topic)){topicConfirmed++;confirmed?.add(String(entry.contact_email).trim().toLowerCase())}
+    else {missing?.add(String(entry.contact_email).trim().toLowerCase());if(remote)ineligible++}
    }
   }
   if(!page.length||unexpected)break;

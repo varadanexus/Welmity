@@ -83,6 +83,7 @@ export async function outbound(c:PoolClient,a:Actor,b:Input,drive:boolean,sealed
    }else{
     check(op==='disconnect'?!!cfg.linked:op==='link'&&!!sealedGrant);
     check((await c.query(`update welmity_admin.om_campaign_connection set sealed=$1,topic=null,linked=case when $1::text is null then null else now() end where singleton`,[sealedGrant??null])).rowCount);
+    if(op==='link')await c.query(`insert into welmity_admin.om_event(actor,kind) values($1,'topic_grant')`,[a.id]);
    }
    check((await c.query(`update welmity_admin.om_control set enabled=false,suspended=true,domains='{}',binding=null,checked=null,revision=revision+1 where channel='campaign'`)).rowCount);
    await audit();return {notice:(op==='topic'?'Topic saved.':op==='disconnect'?'Disconnected from WELMITY.':'Connected.')+' Campaign sending remains off.'};
@@ -129,10 +130,13 @@ export async function outbound(c:PoolClient,a:Actor,b:Input,drive:boolean,sealed
  const scope=[a.id,box?.id,channel];
  const where='employee=$1 and sender=$2 and channel=$3';
  const listSQL=`select id,value->>'subject' title,kind,value->>'tag' tag from welmity_admin.om_item where ${where} and kind in ('list','segment') order by updated desc limit 250`;
+ const topic=cfg?.topic||'';
+ const consentKey=topic&&cfg?digest(JSON.stringify([cfg.account,topic])):'';
  const members=async(list:string,segment:string)=>{
   const options=await rows(listSQL,scope),tag=segment?options.find(x=>x.id===segment&&x.kind==='segment')?.tag:'';
   check(options.some(x=>x.id===list&&x.kind==='list')&&(!segment||tag),'Select a valid list and segment.');
-  return rows(`select email,name from welmity_admin.om_member m where audience=$1 and consent and ($2='' or tag=$2) and not exists(select from welmity_admin.om_stop s where s.email=m.email) order by email limit 5001`,[list,tag]);
+  return rows(`select email,name from welmity_admin.om_member m where audience=$1 and consent and ($2='' or tag=$2) and not exists(select from welmity_admin.om_stop s where s.email=m.email)
+   and ($3='' or exists(select from welmity_admin.om_event e where e.item=m.audience and e.email=m.email and e.kind='topic_consent' and e.stamp=m.changed and e.evidence=$3)) order by email limit 5001`,[list,tag,consentKey]);
  };
  const offset=Number(b.offset??0);check(Number.isSafeInteger(offset)&&offset>=0&&offset<1000000);
  if(op==='load'){
@@ -163,7 +167,14 @@ export async function outbound(c:PoolClient,a:Actor,b:Input,drive:boolean,sealed
    (select count(*) from welmity_admin.om_job j where j.item=i.id) total from welmity_admin.om_item i where ${where} and kind=$4 ${compose||template?"and state='draft'":''} order by updated desc,id limit 51 offset $5`,[...scope,template?'template':'message',offset]);
   if(compose&&has(`email-${channel}-templates.view`))data.templates=await rows(`select id,value->>'subject' title from welmity_admin.om_item where ${where} and kind='template' and state='draft' order by updated desc limit 200`,scope);
   if(campaign&&(compose||area==='audience'))data.options=await rows(listSQL,scope);
-  if(area==='audience'||area==='suppression')data.contacts=await rows(`select m.email,m.name,m.tag,m.consent,m.evidence,m.changed,m.audience,s.reason,i.value->>'subject' title from welmity_admin.om_member m join welmity_admin.om_item i on i.id=m.audience left join welmity_admin.om_stop s using(email) where ${where} ${area==='suppression'?'and (s.email is not null or not consent)':''} order by m.changed desc,m.email,m.audience limit 51 offset $4`,[...scope,offset]);
+  if(area==='audience'&&cfg&&topic&&can('consent')){
+   const info=await campaignTopics(cfg).catch(()=>null);
+   data.consentTopic=info?.topics.find(t=>t.id===topic);
+   data.consentKey=consentKey;
+  }
+  if(area==='audience'||area==='suppression')data.contacts=await rows(`select m.email,m.name,m.tag,m.consent,m.evidence,m.changed,m.audience,s.reason,i.value->>'subject' title,
+   exists(select from welmity_admin.om_event e where e.item=m.audience and e.email=m.email and e.kind='topic_consent' and e.stamp=m.changed and e.evidence=$5) topic_consent
+   from welmity_admin.om_member m join welmity_admin.om_item i on i.id=m.audience left join welmity_admin.om_stop s using(email) where ${where} ${area==='suppression'?'and (s.email is not null or not consent)':''} order by m.changed desc,m.email,m.audience limit 51 offset $4`,[...scope,offset,consentKey]);
   return data;
  }
  check(box&&b.sender===box.id&&b.actor===a.id,'Reopen this page after changing identity.');
@@ -185,6 +196,10 @@ export async function outbound(c:PoolClient,a:Actor,b:Input,drive:boolean,sealed
   }
   if(op==='consent'){
    const addr=email(b.email),proof=text(b.evidence,240);check(proof.length>=5&&typeof b.consent==='boolean');
+   if(b.consent&&topic){
+    check(b.consentKey===consentKey&&b.topic===topic&&!await first('select from welmity_admin.om_stop where email=$1',[addr]),'Recheck topic and suppression before recording consent.');
+    await c.query(`insert into welmity_admin.om_event(item,actor,kind,email,evidence) values($1,$2,'topic_consent',$3,$4)`,[key,a.id,addr,consentKey]);
+   }
    check((await c.query(`update welmity_admin.om_member set consent=$3,evidence=$4,changed=now() where audience=$1 and email=$2`,[key,addr,b.consent,proof])).rowCount);
    await c.query(`insert into welmity_admin.om_event(item,actor,kind,email,evidence) values($1,$2,$3,$4,$5)`,[key,a.id,b.consent?'opt-in':'withdrawal',addr,proof]);await audit(key);return {notice:'Consent recorded. Global suppressions still apply.'};
   }
@@ -246,6 +261,7 @@ export async function outbound(c:PoolClient,a:Actor,b:Input,drive:boolean,sealed
   await c.query('select pg_advisory_xact_lock(hashtextextended($1,0))',[fingerprint]);
   check(!await first(`select 1 from welmity_admin.om_item i where fingerprint=$1 and state<>'cancelled' and (updated>now()-interval '15 minutes' or state in ('queued','paused','blocked') or (channel='campaign' and exists(select from welmity_admin.om_job j where j.item=i.id and j.state in ('sending','unknown'))))`,[fingerprint]),'Possible duplicate. Review previous submissions.');
   await c.query(`update welmity_admin.om_item set state='queued',authority=$2,due=$3,fingerprint=$4 where id=$1`,[key,page+'.'+op,due,fingerprint]);
+  if(campaign&&topic)await c.query(`insert into welmity_admin.om_event(item,actor,kind,evidence) values($1,$2,'topic_queue',$3)`,[key,a.id,consentKey]);
   await c.query(`insert into welmity_admin.om_job(item,email,name,due) select $1,email,name,$2 from jsonb_to_recordset($3::jsonb) as t(email text,name text)`,[key,due,JSON.stringify(recipients)]);await audit(key);return {notice:'Queued. Check submission history for provider outcomes.'};
  }
  throw new MailProblem('Operation unavailable.');

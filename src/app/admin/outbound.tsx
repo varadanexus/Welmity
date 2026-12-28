@@ -90,6 +90,7 @@ export default function Outbound({page,scope=''}:{page:Section;scope?:string}){
  <p>{data.health.configured?'Server configuration present':'Server configuration required.'} · {data.health.verified?(campaign?'Mailing list access confirmed':'Domain verified'):'No current verification'} · {data.health.worker?'Worker reporting':'Worker not ready'} · {data.health.release?'Release enabled':'Release locked'}</p>
  {campaign&&data.campaign&&<section aria-label="Zoho Campaigns connection">
   <h3>Zoho Campaigns India · {data.campaign.oauth?(data.campaign.info?'Connected':'Authorization stored · live status unconfirmed'):data.campaign.linked?'Reconnect required':'Not connected'}</h3>
+  <p>Contact topic sync requires ZohoCampaigns.contact.UPDATE. For older grants, reconnect Campaigns, select the topic again, verify and re-enable sending.</p>
   {data.campaign.linked&&<p>Authorized {stamp(data.campaign.linked)}. Confirm the organization and verified senders in Zoho Campaigns.</p>}
   {data.campaign.owner&&data.campaign.production&&<>
    <p>Use the intended Zoho organization. Connecting does not change Mail accounts or enable sending.</p>
@@ -168,8 +169,13 @@ export default function Outbound({page,scope=''}:{page:Section;scope?:string}){
  {data.contacts&&<article><h2>{area==='audience'?'Contacts across lists':'Not eligible for marketing'}</h2>
  {can('suppress')&&<button onClick={()=>{const email=prompt('Existing contact email to suppress across all lists');if(email&&confirm('Block marketing to this address globally?'))void act('suppress',{email})}}>Suppress address</button>}
  {!data.contacts.length&&<p>No matching contacts.</p>}
- {data.contacts.slice(0,50).map(x=><div className="om-record" key={x.audience+x.email}><div><b>{x.name} · {x.email}</b><p>{x.title} / {x.tag} · {x.reason||(x.consent?'Subscribed':'No consent')} · {stamp(x.changed)}</p>{area==='audience'&&<small>{x.evidence}</small>}</div>
- {can('consent')&&!x.reason&&<button onClick={()=>{const evidence=prompt('Record dated evidence or withdrawal reference (no clinical data)');if(evidence)void act('consent',{id:x.audience,email:x.email,evidence,consent:!x.consent})}}>{x.consent?'Withdraw':'Record opt-in'}</button>}</div>)}</article>}
+ {data.contacts.slice(0,50).map(x=><div className="om-record" key={x.audience+x.email}><div><b>{x.name} · {x.email}</b><p>{x.title} / {x.tag} · {x.reason||(!x.consent?'No consent':x.topic_consent?'Topic consent recorded':data.consentKey?'Topic consent required':'Consent recorded')} · {stamp(x.changed)}</p>{area==='audience'&&<small>{x.evidence}</small>}</div>
+ {can('consent')&&!x.reason&&<>
+ {x.consent&&<button onClick={()=>{const evidence=prompt('Withdrawal reference (no clinical data)');if(evidence)void act('consent',{id:x.audience,email:x.email,evidence,consent:false})}}>Withdraw</button>}
+ {((data.consentTopic&&!x.topic_consent)||(!data.consentKey&&!x.consent))&&<button onClick={()=>{
+  const evidence=prompt(`Record dated proof of current explicit opt-in for ${data.consentTopic?.name||'marketing'}. Verify no later withdrawal in Zoho. Zoho may send a confirmation. No clinical data.`);
+  if(evidence)void act('consent',{id:x.audience,email:x.email,evidence,consent:true,topic:data.consentTopic?.id,consentKey:data.consentKey});
+ }}>Record {data.consentTopic?.name||'marketing'} opt-in</button>}</>}</div>)}</article>}
  {data.items&&<article><h2>{template?'Saved templates':composer?'Saved drafts':'Submission records'}</h2>
  {!data.items.length&&<p>No records for this sender.</p>}
  {data.items.slice(0,50).map(x=><div className="om-record" key={x.id}><div><b>{x.title}</b><p>{outcomeLabel(x.provider_status?.state||x.outcome||x.state)} {x.state==='blocked'&&x.provider_status&&'· blocked'} · {stamp(x.updated)} {x.due&&` / Due ${stamp(x.due)} · ${x.total} jobs`}</p>{x.provider_status?.note&&<small>{x.provider_status.note}</small>}</div><div className="om-row">
