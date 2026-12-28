@@ -174,10 +174,18 @@ export async function outbound(c:PoolClient,a:Actor,b:Input,drive:boolean,sealed
    const info=await campaignTopics(cfg).catch(()=>null);
    data.consentTopic=info?.topics.find(t=>t.id===topic);
    data.consentKey=consentKey;
+   data.canObserveTopic=a.is_owner&&productionWeb();
   }
   if(area==='audience'||area==='suppression')data.contacts=await rows(`select m.email,m.name,m.tag,m.consent,m.evidence,m.changed,m.audience,s.reason,i.value->>'subject' title,
    exists(select from welmity_admin.om_event e where e.item=m.audience and e.email=m.email and e.kind='topic_consent' and e.stamp=m.changed and e.evidence=$5) topic_consent
    from welmity_admin.om_member m join welmity_admin.om_item i on i.id=m.audience left join welmity_admin.om_stop s using(email) where ${where} ${area==='suppression'?'and (s.email is not null or not consent)':''} order by m.changed desc,m.email,m.audience limit 51 offset $4`,[...scope,offset,consentKey]);
+  if(data.canObserveTopic&&data.consentTopic&&Array.isArray(data.contacts)){
+   const keys=data.contacts.map(x=>digest(JSON.stringify(['topic',topic,x.email]))+':result');
+   const results=await rows(`select r.id,r.evidence from welmity_admin.om_event r join welmity_admin.om_event q on q.item=r.item and q.kind='topic_queue' and q.evidence=$2
+    where r.id=any($1::text[]) and r.kind='topic_result' and r.evidence in ('unknown','existing','unverified')`,[keys,consentKey]);
+   const states=new Map(results.map(r=>[r.id,r.evidence]));
+   data.contacts.forEach((x,i)=>{x.reconcile=states.get(keys[i])});
+  }
   return data;
  }
  check(box&&b.sender===box.id&&b.actor===a.id,'Reopen this page after changing identity.');
@@ -191,6 +199,19 @@ export async function outbound(c:PoolClient,a:Actor,b:Input,drive:boolean,sealed
   await c.query(`insert into welmity_admin.om_stop(email,reason) values($1,'manual') on conflict do nothing`,[addr]);await audit();return {notice:'Marketing suppressed.'};
  }
  const key=id(b.id),row=await first(`select * from welmity_admin.om_item where ${where} and id=$4 and address=$5 for update`,[...scope,key,box.address]);
+ if(op==='observeTopic'&&campaign&&area==='audience'&&row?.kind==='list'){
+  check(a.is_owner&&productionWeb()&&can('consent')&&cfg&&topic&&topic===b.topic&&b.consentKey===consentKey&&b.confirm===true);
+  const addr=email(b.email),result=digest(JSON.stringify(['topic',topic,addr]))+':result';
+  check(await first(`select 1 from welmity_admin.om_member m join welmity_admin.om_event r on r.id=$4 and r.kind='topic_result'
+    join welmity_admin.om_event q on q.item=r.item and q.kind='topic_queue' and q.evidence=$3
+    where m.audience=$1 and m.email=$2 and m.consent and r.evidence in ('unknown','existing','unverified')
+    and exists(select from welmity_admin.om_event where item=$1 and email=$2 and kind='topic_consent' and stamp=m.changed and evidence=$3)
+    and not exists(select from welmity_admin.om_stop where email=$2)
+    and not exists(select from welmity_admin.om_event where email=$2 and kind='withdrawal' and stamp>=m.changed)`,[key,addr,consentKey,result]),'Check current consent, suppression and the unresolved request.');
+  check((await campaignTopics(cfg)).topics.some(t=>t.id===topic),'Recheck the current Zoho topic.');
+  await c.query(`insert into welmity_admin.om_event(item,actor,kind,email,evidence) values($1,$2,'topic_verified',$3,$4)`,[key,a.id,addr,consentKey]);
+  await audit(key);return {notice:'Zoho membership observation recorded for 24 hours. No consent change, subscription or resend.'};
+ }
  if(area==='audience'&&can(op)&&row?.kind==='list'){
   if(op==='import'){
    check(Array.isArray(b.contacts)&&b.contacts.length&&b.contacts.length<=500,'Import 1–500 contacts.');

@@ -207,6 +207,9 @@ export default function Outbound({page,scope=''}:{page:Section;scope?:string}){
  {!data.contacts.length&&<p>No matching contacts.</p>}
  {data.contacts.slice(0,50).map(x=><div className="om-record" key={x.audience+x.email}><div><b>{x.name} · {x.email}</b><p>{x.title} / {x.tag} · {x.reason||(!x.consent?'No consent':x.topic_consent?'Topic consent recorded':data.consentKey?'Topic consent required':'Consent recorded')} · {stamp(x.changed)}</p>{area==='audience'&&<small>{x.evidence}</small>}</div>
  {can('consent')&&!x.reason&&<>
+ {x.reconcile&&x.consent&&x.topic_consent&&data.consentTopic&&<button onClick={()=>{
+  if(confirm(`Verify in Zoho Contact Details that ${x.email} is Marketing, has ${data.consentTopic.name} associated now, has completed any required confirmation and has not withdrawn. Do not click Assign. Record this observation for 24 hours? This does not retry or send.`))void act('observeTopic',{id:x.audience,email:x.email,topic:data.consentTopic.id,consentKey:data.consentKey,confirm:true});
+ }}>Record verified Zoho membership ({x.reconcile})</button>}
  {x.consent&&<button onClick={()=>{const evidence=prompt('Withdrawal reference (no clinical data)');if(evidence)void act('consent',{id:x.audience,email:x.email,evidence,consent:false})}}>Withdraw</button>}
  {((data.consentTopic&&!x.topic_consent)||(!data.consentKey&&!x.consent))&&<button onClick={()=>{
   const evidence=prompt(`Record dated proof of current explicit opt-in for ${data.consentTopic?.name||'marketing'}. Verify no later withdrawal in Zoho. Zoho may send a confirmation. No clinical data.`);

@@ -83,17 +83,26 @@ async function request(token:string,op:Operation,params:Record<string,string>,si
   const status=String(data?.status??'').trim().toLowerCase();
   const diagnostic={http:response.status,code:raw==='INVALID_SCOPE'?raw:/^\d{1,6}$/.test(raw)?raw:'unavailable',
    status:['success','error','failed','failure','pending'].includes(status)?status:'unrecognized',fields,wrapped:!!json?.response};
-  const message=String(data?.message??data?.error??'').slice(0,500);
+  const message=String(data?.message??'').trim();
+  const detail=[message,data?.error,json?.error,json?.response?json.message:''].join(' ');
   const topic=data?.topic_id??data?.topicId;
   const outcome=(()=>{
-   if(!response.ok||raw!=='0'||data?.error||json?.error)return 'error';
-   if(/unsub|opt[ -]?out|suppress|do.not.mail|non.marketing|withdraw/i.test(message))return 'suppressed';
-   if(status==='pending'||/confirm|pending|opt[ -]?in|verification/i.test(message))return 'pending';
-   if(status!=='success'||/invalid|fail|\bnot\b|unable|denied|reject/i.test(message))return 'unknown';
-   if(topic!=null&&topic!==params.topic_id)return 'mismatch';
+   if(/unsub|opt[ -]?out|suppress|do.not.mail|non.marketing|withdraw|bounce|complaint/i.test(detail))return 'suppressed';
+   if([data?.topic_id,data?.topicId,json?.topic_id,json?.topicId].some(t=>t!=null&&t!==params.topic_id))return 'mismatch';
+   if(status==='pending'||/confirm|pending|opt[ -]?in|verif|activation/i.test(detail))return 'pending';
+   if(raw==='2003')return 'existing';
+   if(!response.ok||data?.error||json?.error||/^(error|failure|failed)$/.test(status))return 'error';
+   if(!['0','200'].includes(raw))return raw?'error':'unknown';
+   if(status!=='success'||/invalid|fail|\bnot\b|unable|denied|reject/i.test(detail))return 'unknown';
+   if(json.response&&(json.status&&json.status!=='success'||json.code!=null&&String(json.code)!==raw))return 'mismatch';
+   // A completed topic operation is distinct from adding/updating a list contact.
+   // Do not interpret an echoed ID, bare success or an existing list entry as proof.
+   const completed=/^(?:(?:the )?(?:contact|user|subscriber) )?(?:(?:has been|is|was) )?(already |successfully )?(?:associated with|subscribed to|added to) (?:the )?(?:selected |requested )?topic(?:[: ]+([0-9]+))?(?: successfully)?[.!]?$/i.exec(message);
+   if(completed?.[2]&&completed[2]!==params.topic_id)return 'mismatch';
+   if(completed&&(topic===params.topic_id||completed[2]===params.topic_id))return completed[1]?.trim().toLowerCase()==='already'?'member':'associated';
    return /already/i.test(message)?'existing':'unverified';
   })();
-  return {...diagnostic,outcome};
+  return {...diagnostic,outcome,topicEcho:topic==null?null:topic===params.topic_id};
  }
  if(!response.ok)throw problem();
  if(op==='getmailinglists'&&code==='2401'||op==='getcampaignrecipientsdata'&&code==='6303')return {list_of_details:[]};
