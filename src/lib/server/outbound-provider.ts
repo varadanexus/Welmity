@@ -24,17 +24,21 @@ export function verification(){
  // Tracking is independent: changing a webhook key must not invalidate sending.
  const {endpoint,token,from,name,agent,domain,credentials,info}=config;
  const binding=digest(JSON.stringify([endpoint,token,from,name,agent,domain,credentials,info.cost]));
- return {info,binding,verify:()=>verifyZepto(config)};
+ // Only the API binding is eligible for scheduled OAuth refresh. Never fall
+ // back to an earlier attestation if the API later rejects the domain.
+ const ownerBinding='owner:'+digest(JSON.stringify(['welmity.com','WELMITY_Administrator',endpoint,token,from,name,agent,domain,info.cost]));
+ const canConfirm=!!(endpoint&&token&&info.sender&&agent);
+ return {info:{...info,canConfirm},binding,ownerBinding,verify:()=>verifyZepto(config)};
 }
 const recipients=(values:string[])=>values.map(address=>({email_address:{address}}));
 export function provider(channel:Channel):Transport|null{
  if(channel==='campaign')return marketing();
  const {endpoint,token,info,from,name}=zeptoConfig(),unit=info.cost;
- if(!endpoint||!token||!info.sender||!unit||!info.canVerify)return null;
+ if(!endpoint||!token||!info.sender||!unit||!info.agent)return null;
  const {binding,verify}=verification();
  return {channel,unit,attachments:true,inlineImages:true,binding,verify,
   async send(m){
-   if(m.channel!=='zepto'||m.unsubscribe||!m.to.length)return {state:'rejected',note:'Transactional mail only'};
+   if(m.channel!=='zepto'||m.unsubscribe||!m.to.length||!/^[^@\s]+@welmity\.com$/i.test(m.from))return {state:'rejected',note:'Transactional mail only'};
    const body={from:{address:m.from},to:recipients(m.to),...(m.cc.length?{cc:recipients(m.cc)}:{}),...(m.bcc.length?{bcc:recipients(m.bcc)}:{}),subject:m.subject,htmlbody:m.html,client_reference:m.id,track_opens:false,track_clicks:false,...(m.files.length?{attachments:m.files}:{}),...(m.inline.length?{inline_images:m.inline.map(({cid,mime_type,content})=>({cid,mime_type,content}))}:{})};
    if(m.from.toLowerCase()===from.toLowerCase())Object.assign(body.from,{name});
    const res=await fetch(endpoint,{method:'POST',headers:{Authorization:'Zoho-enczapikey '+token,'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify(body),redirect:'error',cache:'no-store',signal:AbortSignal.timeout(7000)});
@@ -45,8 +49,12 @@ export function provider(channel:Channel):Transport|null{
 }
 export function status(c:any,p:Transport|null,production=productionWeb()){
  const configured=!!p&&p.channel===c.channel,release=released(c.channel,production);
- const verified=c.channel==='zepto'&&c.binding===(p??verification()).binding&&Date.parse(c.checked)>Date.now()-3600000&&c.domains.includes('welmity.com');
+ const v=verification();
+ const exact=c.channel==='zepto'&&c.domains.length===1&&c.domains[0]==='welmity.com'&&Number.isFinite(Date.parse(c.checked));
+ const owner=exact&&v.info.canConfirm&&c.binding===v.ownerBinding;
+ const api=exact&&v.info.canVerify&&c.binding===v.binding&&Date.parse(c.checked)>Date.now()-3600000;
+ const verified=owner||api;
  const worker=Date.parse(c.heartbeat)>Date.now()-15*60000;
  const ready=!!(configured&&verified&&worker&&release&&c.daily&&c.budget&&c.credits);
- return {configured,verified,worker,release,ready,active:ready&&c.enabled&&!c.suspended};
+ return {configured,verified,verificationSource:owner?'owner':api?'api':null,worker,release,ready,active:ready&&c.enabled&&!c.suspended};
 }

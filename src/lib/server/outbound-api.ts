@@ -64,6 +64,21 @@ export async function outbound(c:PoolClient,a:Actor,b:Input,drive:boolean){
    await c.query('update welmity_admin.om_control set daily=$2,batch=$3,budget=$4,credits=$5,revision=revision+1 where channel=$1',[channel,n(b.daily,5000),n(b.batch,10,1),n(b.budget,100000000),n(b.credits,150000)]);
   }else if(op==='verify'){
    const v=verification();
+   if(b.method==='owner'||b.method==='revoke'){
+    check(channel==='zepto'&&productionWeb()&&a.is_owner===true,'Owner confirmation requires the production Owner session.');
+    const revoke=b.method==='revoke';
+    if(revoke)check(control.binding?.startsWith('owner:'),'No Owner confirmation to revoke.');
+    else{
+     check(v.info.canConfirm&&b.domain==='welmity.com'&&b.agent==='WELMITY_Administrator','Check the configured Agent and sending credentials.');
+     check(!control.enabled||control.suspended,'Suspend sending before confirming the domain.');
+    }
+    await c.query(`update welmity_admin.om_control set domains=$2,binding=$3,checked=case when $4 then null else now() end,
+     suspended=true,revision=revision+1 where channel=$1`,[channel,revoke?[]:['welmity.com'],revoke?null:v.ownerBinding,revoke]);
+    await c.query(`insert into welmity_admin.audit(actor_id,module,action,target) values($1,'email',$2,$3)`,
+     [a.id,revoke?'om_owner_revoke':'om_owner_confirm','zepto:welmity.com:WELMITY_Administrator']);
+    return {notice:revoke?'Owner confirmation revoked. Sending suspended.':'Owner confirmation recorded. Sending remains suspended.'};
+   }
+   check(b.method===undefined||b.method==='api');
    check(channel==='zepto'&&productionWeb()&&v.info.canVerify,'Check production, OAuth and provider identifiers.');
    check(control.binding!==v.binding||!(Date.parse(control.checked)>Date.now()-60000),'Please wait one minute before checking again.');
    const domains=await v.verify().catch(()=>[]);
@@ -90,7 +105,7 @@ export async function outbound(c:PoolClient,a:Actor,b:Input,drive:boolean){
   const data:Record<string,unknown>={actor:a.id,name:a.display_name,admin,boxes,sender:box?.id,health,actions:sections[page][1].split(' ').filter(can),enabled:control.enabled,suspended:control.suspended};
   if(settings||area==='overview'){
    const {daily,budget,credits,batch,revision,checked,heartbeat}=control;
-   if(settings&&channel==='zepto')data.zepto={...verification().info,production:productionWeb()};
+   if(settings&&channel==='zepto')data.zepto={...verification().info,production:productionWeb(),owner:a.is_owner===true,manual:!!control.binding?.startsWith('owner:')};
    if(settings)Object.assign(data,{daily,budget,credits,batch,revision,checked,heartbeat,unit:p?.unit,usage:await usage(c,channel),failures:(await first(`select count(*) n from welmity_admin.om_attempt where channel=$1 and stamp>now()-interval '24 hours' and result in ('unknown','rejected')`,[channel])).n});
   }
   if(!box||settings)return data;
