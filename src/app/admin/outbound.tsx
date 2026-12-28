@@ -148,7 +148,7 @@ export default function Outbound({page,scope=''}:{page:Section;scope?:string}){
  {(offset>0||(data.items?.length||data.contacts?.length||0)>50)&&<div className="om-row"><button disabled={!offset} onClick={()=>move(offset-50)}>Previous</button><button disabled={(data.items?.length||data.contacts?.length||0)<=50} onClick={()=>move(offset+50)}>Next</button></div>}
  {detail&&<article><h2>{detail.x.title} · delivery history</h2><p>Submitted means provider acceptance only. Delivery requires provider confirmation. Reconcile uncertain outcomes before any further sends.</p>
  {detail.jobs.slice(0,50).map((x:Row,i:number)=><div className="om-record" key={i}><b>{outcomeLabel(x.state)} · attempts {x.attempts}</b><span>{x.reference||x.note} · {stamp(x.updated)}</span></div>)}
+ {detail.start>0&&<button onClick={()=>details(detail.x,detail.op,detail.start-50)}>Previous</button>}{detail.jobs.length>50&&<button onClick={()=>details(detail.x,detail.op,detail.start+50)}>Next</button>}
  <h3>Recent audit events</h3>{detail.history.map((x:Row,i:number)=><p key={i}>{stamp(x.stamp)} · {outcomeLabel(x.kind)}</p>)}</article>}
- <h3>Recent audit events</h3>{detail.history.map((x:Row,i:number)=><p key={i}>{stamp(x.stamp)} · {x.kind}</p>)}</article>}
  </>}</fieldset>}</section>;
 }
