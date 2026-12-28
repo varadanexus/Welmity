@@ -1,6 +1,7 @@
 // SERVER ONLY: imported exclusively by the authenticated admin route. Never expose credentials.
 import {createHash,createCipheriv,createDecipheriv,randomBytes,hkdfSync} from 'node:crypto';
 import {cleanRich} from './mail-rich';
+import {brandedMail,quoteSource,type MailBrand} from './mail-brand';
 import {formattedMail} from './mail-composer-format.mjs';
 type Region='in'|'com'|'eu';
 type Credential={region:Region;clientId:string;clientSecret:string;refreshToken:string;delegation?:{parent:string;alias:boolean}};
@@ -319,14 +320,15 @@ async function stageOutgoingFile(host:string,accountId:string,headers:Record<str
  return {storeName,attachmentName,attachmentPath};
 }
 
-export async function sendZohoMail(address:string,c:Credential,d:ZohoSendInput,request:typeof fetch=fetch,files:OutgoingZohoFile[]=[],primaryOnly=false):Promise<'accepted'|'not_submitted'|'unknown'|'rejected'>{
+export async function sendZohoMail(address:string,c:Credential,d:ZohoSendInput,request:typeof fetch=fetch,files:OutgoingZohoFile[]=[],primaryOnly=false,brand?:MailBrand):Promise<'accepted'|'not_submitted'|'unknown'|'rejected'>{
  let submitted=false;
  try{const token=await accessToken(c,request),host=hosts[c.region][1];const headers={Accept:'application/json',Authorization:'Zoho-oauthtoken '+token};
  const identity=scopedIdentity(await discover(host,token,request,address),address,c);
  if(!identity||primaryOnly&&identity.alias)return 'not_submitted';
  const attachments:Awaited<ReturnType<typeof stageOutgoingFile>>[]=[];
  if(files.length){if(!zohoOutgoingAttachmentsEnabled()||files.length>3||files.reduce((n,f)=>n+f.bytes.length,0)>6*1024*1024||new Set(files.map(f=>f.name.toLowerCase())).size!==files.length)return 'not_submitted';attachments.push(...await Promise.all(files.map(file=>stageOutgoingFile(host,identity.accountId,headers,file,request))));}
- const params={fromAddress:address,toAddress:d.to,...(d.cc?{ccAddress:d.cc}:{}),...(d.bcc?{bccAddress:d.bcc}:{}),subject:d.subject,content:d.format==='formatted'?formattedMail(d.content):d.format==='html'?cleanRich(d.content):d.content,mailFormat:d.format?'html':'plaintext',encoding:'UTF-8',askReceipt:'no',...(d.replyId?{action:'reply'}:{}),...(attachments.length?{attachments}:{})};
+ const content=brand?brandedMail(d.subject,d.content,d.format==='html',address,brand):d.format==='formatted'?formattedMail(d.content):d.format==='html'?cleanRich(d.content):d.content;
+ const params={fromAddress:address,toAddress:d.to,...(d.cc?{ccAddress:d.cc}:{}),...(d.bcc?{bccAddress:d.bcc}:{}),subject:d.subject,content,mailFormat:brand||d.format?'html':'plaintext',encoding:'UTF-8',askReceipt:'no',...(d.replyId?{action:'reply'}:{}),...(attachments.length?{attachments}:{})};
   if(d.schedule){
    if(d.replyId||Date.parse(d.schedule)<=Date.now()+30000)return 'not_submitted';
    const ist=new Date(Date.parse(d.schedule)+19800000).toISOString();
@@ -583,7 +585,8 @@ export async function liveMessage(address:string,c:Credential,request:typeof fet
  if(op==='body'){
   const data=await get(path+'/content');if(!object(data)||typeof data.content!=='string'||data.messageId!=null&&String(data.messageId)!==message)throw Error('Content');
   const html=data.content.length<=300000&&/<[a-z]+[\s>]/i.test(data.content)?data.content:null;
-  return {kind:'body' as const,row,html,body:plainMail(data.content,48000),inlineImages:html?await inlineRasterImages(html,path,async p=>({status:{code:200},data:await get(p)}),request,host,token):{}};
+  const original=quoteSource(data.content);
+  return {kind:'body' as const,row,html,body:plainMail(data.content,48000),quoteText:original===data.content?undefined:plainMail(original,48000),inlineImages:html?await inlineRasterImages(html,path,async p=>({status:{code:200},data:await get(p)}),request,host,token):{}};
  }
  if(op==='files'||op==='download'||op==='drive'){
   const info=await get(path+'/attachmentinfo?includeInline=false');

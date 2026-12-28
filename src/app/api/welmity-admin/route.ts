@@ -593,7 +593,7 @@ async function personalMail(c:PoolClient,r:NextRequest,b:Record<string,unknown>)
   const {lastMailbox,...settings}=(await c.query(`select value from ${personal} where employee=$1 and kind='settings' and id=$1`,[a.id])).rows[0]?.value??{};
   if(settings.preferred&&!boxes.some(x=>x.id===settings.preferred))delete settings.preferred;
   const selected=access?(boxes.find(x=>x.id===lastMailbox)??boxes.find(x=>x.id===settings.preferred)??boxes[0])?.id:null;
-  return {owner:a.is_owner,scope,selected,boxes:access?boxes.map(({address,id,signature})=>({address,id,signature:allowed('email-compose.send')||allowed('email-accounts.view')?signature:''})):[],settings,upload:zohoLocalAttachmentsEnabled()&&allowed('email-compose.attach'),drive:a.is_owner&&pilotEnabled()&&zohoOutgoingAttachmentsEnabled(),registered:a.is_owner?new Set(boxes.map(x=>x.mailbox)).size:null};
+  return {owner:a.is_owner,displayName:a.display_name,scope,selected,boxes:access?boxes.map(({address,id,signature})=>({address,id,signature:allowed('email-compose.send')||allowed('email-accounts.view')?signature:''})):[],settings,upload:zohoLocalAttachmentsEnabled()&&allowed('email-compose.attach'),drive:a.is_owner&&pilotEnabled()&&zohoOutgoingAttachmentsEnabled(),registered:a.is_owner?new Set(boxes.map(x=>x.mailbox)).size:null};
  }
  if(op==='verify')return {scope};
  if(op==='selectMailbox'){
@@ -603,7 +603,7 @@ async function personalMail(c:PoolClient,r:NextRequest,b:Record<string,unknown>)
  }
  if(op==='settings'){
   need('email-settings.view');const value=b.value as Record<string,unknown>;
-  if(!value||typeof value!=='object'||Object.entries(value).some(([k,v])=>['compact','plain','autoRead','notify','autoFiles','signatureOn'].includes(k)?typeof v!=='boolean':k==='signature'?typeof v!=='string'||v.length>2000:k==='preferred'?v!==''&&!boxes.some(x=>x.id===v):true))fail(400,'Invalid settings.');
+  if(!value||typeof value!=='object'||Object.entries(value).some(([k,v])=>['compact','plain','autoRead','notify','autoFiles','signatureOn'].includes(k)?typeof v!=='boolean':k==='designation'?!validDesignation(v):k==='signature'?typeof v!=='string'||v.length>2000:k==='preferred'?v!==''&&!boxes.some(x=>x.id===v):true))fail(400,'Invalid settings.');
   await c.query(`insert into ${personal} as current_settings(employee,id,kind,value) values($1,$1,'settings',$2) on conflict(employee,kind,id) do update set value=excluded.value||jsonb_strip_nulls(jsonb_build_object('lastMailbox',current_settings.value->'lastMailbox')),updated_at=now()`,[a.id,value]);return {ok:true};
  }
  if(op==='templates'){
@@ -637,7 +637,7 @@ async function personalMail(c:PoolClient,r:NextRequest,b:Record<string,unknown>)
  }
  if(op!=='save')fail(400,'Unknown operation.');
  const v=b.value as Record<string,unknown>;
- if(!v||typeof v!=='object'||Array.isArray(v)||Object.entries(v).some(([k,x])=>['plain','missing','includeFiles'].includes(k)?typeof x!=='boolean':!['subject','to','cc','bcc','content','when','template','intent','original','folder','quote'].includes(k)||typeof x!=='string'||x.length>24000)||JSON.stringify(v).length>48000)fail(400,'Invalid or oversized draft.');
+ if(!v||typeof v!=='object'||Array.isArray(v)||Object.entries(v).some(([k,x])=>['branded','plain','missing','includeFiles'].includes(k)?typeof x!=='boolean':k==='designation'?!validDesignation(x):!['subject','to','cc','bcc','content','when','template','intent','original','folder','quote'].includes(k)||typeof x!=='string'||x.length>24000)||JSON.stringify(v).length>48000)fail(400,'Invalid or oversized draft.');
  if(!allowed('email-compose.send')&&!(v.intent==='reply'&&allowed('email-inbox.reply'))&&!(v.intent==='forward'&&allowed('email-compose.forward')))need(rev?'email-drafts.edit':'email-drafts.create');
  if(b.legacy===true)fail(409,'Open as a copy before saving this legacy draft.');
  if(!rev)await c.query('select welmity_admin.mail_expire_167()');
@@ -689,6 +689,7 @@ async function liveRead(r:NextRequest,b:Record<string,unknown>){
  return new NextResponse(stream,{headers:{'Content-Type':'application/octet-stream','Content-Disposition':'attachment','Cache-Control':'private, no-store','Vary':'Cookie','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; sandbox",'X-Welmity-Attachment-Mime':result.verifiedMime??'application/octet-stream'}});
 }
 import {cleanRich,escaped} from '../../../lib/admin/mail-rich';
+import {validDesignation,type MailBrand} from '../../../lib/admin/mail-brand';
 import {attachmentMatches} from '../../../lib/admin/zoho-connectivity';
 async function liveSend(r:NextRequest,b:Record<string,unknown>,uploads:File[]){
  const d=validateZohoSend(b.message),intent=choice(b.intent,['new','reply','forward']);
@@ -724,9 +725,20 @@ async function liveSend(r:NextRequest,b:Record<string,unknown>,uploads:File[]){
    const sender=source.row.from.trim().toLowerCase();
    const recipients=new Set([sender,...(source.row.to+','+source.row.cc).split(/,(?=(?:[^"]*"[^"]*")*[^"]*$)/).map(t=>t.trim().replace(/^[^<>]*<([^<>]+)>$/,'$1').toLowerCase())]);
    if(d.to.toLowerCase()!==sender||d.bcc||d.cc.split(',').some(x=>x&&!recipients.has(x.toLowerCase())))fail(400,'Only verified original participants can receive replies.');
-  }else if(!source.body.trim()||!d.content.includes(b.rich===true?escaped(source.body.trim().slice(0,500)):source.body.trim().slice(0,500)))fail(400,'Include the verified original in your forward.');
+  }else if(![source.quoteText,source.body].some(text=>{
+   const prefix=text?.trim().slice(0,500);
+   return prefix&&d.content.includes(b.rich===true?escaped(prefix):prefix);
+  }))fail(400,'Include the verified original in your forward.');
  }
  const fingerprint=sha(JSON.stringify([m.address,d.to,d.cc,d.bcc,d.subject,d.content,d.schedule,files.map(f=>f.name)]));
+ let brand:MailBrand|undefined;
+ if(b.branded===true){
+  if(!validDesignation(b.designation)||typeof b.quote!=='string'||b.quote.length>12000||d.format==='formatted')fail(400,'Invalid branded email.');
+  const suffix=b.rich===true?escaped(b.quote):b.quote;
+  if(!d.content.endsWith(suffix)||intent==='new'&&suffix)fail(400,'Invalid quoted message.');
+  d.content=d.content.slice(0,d.content.length-suffix.length);
+  brand={name:m.a.display_name,designation:b.designation,quote:b.quote};
+ }
  if(files.reduce((n,x)=>n+x.bytes.length,0)>6291456||new Set(files.map(x=>x.name.toLowerCase())).size!==files.length)fail(400,'Use unique filenames and no more than 6 MiB combined.');
  const draft=b.draft?uuid(b.draft):null;
  await transaction(async c=>{
@@ -737,7 +749,7 @@ async function liveSend(r:NextRequest,b:Record<string,unknown>,uploads:File[]){
   await c.query(`insert into ${personal}(employee,id,identity_id,kind,value) values($1,$2,$3,'submission',$4)`,[m.actorId,d.id,m.id,{from:m.address,to:d.to,subject:d.subject,intent,schedule:d.schedule,fingerprint,draft}]);
   await log(c,m.actorId,'zoho_send_reserved','email',d.id);
  });
- const result=await sendZohoMail(m.address,m.credential,d,gateway.request,files);
+ const result=await sendZohoMail(m.address,m.credential,d,gateway.request,files,false,brand);
  await transaction(async c=>{await log(c,m.actorId,'zoho_send_'+result,'email',d.id);if(result==='accepted'&&d.schedule)await log(c,m.actorId,'zoho_scheduled','email',d.schedule)});
  await transaction(async c=>{await gateway.authorize(c);if(result==='accepted'&&draft)await c.query(`delete from ${personal} where employee=$1 and kind='draft' and id=$2 and identity_id=$3 and revision=$4`,[m.actorId,draft,m.id,b.revision])});
  return out({result,rateNotice:gateway.state.message});

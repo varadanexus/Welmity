@@ -8,10 +8,10 @@ import ZohoAttachmentPanel from './zoho-attachment-panel';
 import Composer,{type Composition} from './mail-compose';
 import './mail-desk.css';
 export type Box={address:string;id:string;signature:string};
-export type Settings={compact?:boolean;plain?:boolean;autoRead?:boolean;notify?:boolean;autoFiles?:boolean;signature?:string;signatureOn?:boolean;preferred?:string};
-export type Session={owner:boolean;registered:number|null;boxes:Box[];selected?:string|null;scope:string;settings:Settings;drive:boolean;upload:boolean};
+export type Settings={designation?:string;compact?:boolean;plain?:boolean;autoRead?:boolean;notify?:boolean;autoFiles?:boolean;signature?:string;signatureOn?:boolean;preferred?:string};
+export type Session={displayName:string;owner:boolean;registered:number|null;boxes:Box[];selected?:string|null;scope:string;settings:Settings;drive:boolean;upload:boolean};
 export type Row={id:string;folder:'inbox'|'sent'|'trash'|'archive';subject:string;to:string;cc:string;from:string;sender:string;summary:string;date:number;threadId:string|null;count:number;attachment:boolean;unread:boolean;star:boolean};
-type Body={body:string;html:string|null;inlineImages:Record<string,string>;row:Row};
+type Body={body:string;quoteText?:string;html:string|null;inlineImages:Record<string,string>;row:Row};
 type Page={rows:Row[];more:boolean};
 type Entry={data:any;at:number;args:Record<string,any>};
 const stamp=(t:string|number)=>t?new Date(t).toLocaleString('en-IN',{timeZone:'Asia/Kolkata',day:'numeric',month:'short',year:'2-digit',hour:'numeric',minute:'2-digit'}):'—';
@@ -204,7 +204,7 @@ function Reader({desk:d,mode}:{desk:Desk;mode:string}){
  const star=(x:Row)=><Icon name={x.star?'Unstar':'Star'} disabled={!manage(x)||busy===x.id} click={()=>act(x,x.star?'unstar':'star')}><span className={x.star?'gold':''}>{x.star?'★':'☆'}</span></Icon>;
  function reply(all=false,forward=false){if(!m||!body)return;
   const others=(body.row.to+','+body.row.cc).split(',').map(x=>x.trim().replace(/^[^<>]*<([^<>]+)>$/,'$1')).filter(x=>x.includes('@')&&![box.address,m.from].includes(x));
-  d.open({intent:forward?'forward':'reply',original:m.id,folder:m.folder,to:forward?'':m.from,cc:all?[...new Set(others)].join(','):'',subject:(forward?'Fwd: ':'Re: ')+m.subject,quote:`\n\nOn ${stamp(m.date)} IST, ${m.from} wrote:\n${body.body.slice(0,8500)}`,includeFiles:forward&&m.attachment&&can('email-compose.attach')&&can(`email-${m.folder}.download` as CommunicationAction),missing:forward&&m.attachment});
+  d.open({intent:forward?'forward':'reply',original:m.id,folder:m.folder,to:forward?'':m.from,cc:all?[...new Set(others)].join(','):'',subject:(forward?'Fwd: ':'Re: ')+m.subject,quote:`\n\nOn ${stamp(m.date)} IST, ${m.from} wrote:\n${(body.quoteText??body.body).slice(0,8500)}`,includeFiles:forward&&m.attachment&&can('email-compose.attach')&&can(`email-${m.folder}.download` as CommunicationAction),missing:forward&&m.attachment});
  }
  const fileAccess=m&&(m.folder==='inbox'||m.folder==='sent'?can(`email-${m.folder}.download`)?'download':can(`email-${m.folder}.attachments`)?'list':null:d.session.owner||can('email-inbox.download')&&can('email-sent.download')?'download':can('email-inbox.attachments')&&can('email-sent.attachments')?'list':null);
  return <><div className="md-tools"><input type="search" aria-label="Search" placeholder={mode==='archive'?'Search archive page':'Search folder in Zoho'} maxLength={120} value={text} onChange={e=>type(e.target.value)}/>
@@ -234,6 +234,7 @@ function Accounts({desk:d}:{desk:Desk}){return <div className="md-grid">{d.sessi
 function Preferences({desk:d,update}:{desk:Desk;update:(s:Settings)=>void}){
  const [v,set]=useState(d.session.settings);
  return <><div className="md-grid">{([['Appearance','compact','Compact message rows'],['Composer','plain','Start in plain text'],['Reading','autoRead','Mark as read on open'],['Notifications','notify','Show draft save notices'],['Attachments','autoFiles','Load file details on open'],['Signatures','signatureOn','Insert automatically']] as const).map(([title,key,label])=><section key={key}><h3>{title}</h3><label><input type="checkbox" checked={v[key]??['autoRead','autoFiles'].includes(key)} onChange={e=>set({...v,[key]:e.target.checked})}/>{label}</label>{key==='signatureOn'&&<textarea placeholder="Personal signature" value={v.signature??''} maxLength={2000} onChange={e=>set({...v,signature:e.target.value})}/>}</section>)}<section><h3>General · Default account</h3><select aria-label="Default address" value={v.preferred??''} onChange={e=>set({...v,preferred:e.target.value})}><option value="">First authorized address</option>{d.session.boxes.map(x=><option key={x.id} value={x.id}>{x.address}</option>)}</select></section></div>
+ <label>Branded email designation <input value={v.designation??''} maxLength={100} placeholder="Team Member" onChange={e=>set({...v,designation:e.target.value})}/></label>
  <button className="primary" onClick={()=>d.call('settings',{value:v}).then(()=>{update(v);d.warn('Preferences saved.')}).catch(e=>d.warn(fail(e)))}>Save preferences</button></>;
 }
 type Draft={id:string;revision:number;value:Partial<Composition>;updated_at:string;legacy?:boolean};
