@@ -5,6 +5,9 @@ import Link from 'next/link';
 import {emailPage,emailMetrics,validateEmailDraft,validateEmailAccount,type EmailItem,type EmailDraft,type EmailAccount,type AccountDraft,type EmailCounts} from '../../lib/admin/email-workspace';
 import './email-workspace.css';
 import {permitsCommunication,type CommunicationAction} from '../../lib/admin/communication-access';
+import {sections,type Section} from '../../lib/admin/outbound';
+import dynamic from 'next/dynamic';
+const Outbound=dynamic(()=>import('./outbound'),{loading:()=><p role="status">Loading email tools…</p>});
 import type {CommandActor} from './command-navigation';
 import {MailboxPicker,MailFolders,MailHistory,MailSettings} from './mail-tools';
 import ZohoConnectionPanel from './zoho-connection-panel';
@@ -27,6 +30,7 @@ function adaptDesk(v:DeskData,mode:string,offset:number):MailData{
 }
 import MailDesk from './mail-desk';
 export default function EmailWorkspace({page,staff}:{page:string;staff?:CommandActor}){
+ if(Object.hasOwn(sections,page))return <Outbound scope={staff?.id||'owner'} key={page} page={page as Section}/>;
  return <MailDesk page={page} staff={staff} management={<MailPage key={page} page={page} staff={staff}/>}/>;
 }
 function MailPage({page,staff}:{page:string;staff?:CommandActor}){

@@ -50,6 +50,8 @@ import {emailSnapshot,saveEmailItem,saveEmailAccount,eraseEmailItem,purgeEmailIt
 import {zohoConfig,zohoEnabled,probeZoho,zohoReadConfig,zohoReadEnabled,validateZohoRead,readZohoMailbox,zohoSendConfig,zohoSendEnabled,validateZohoSend,sendZohoMail,validateAttachmentQuery,readZohoAttachment,zohoAttachmentsEnabled,attachmentMime,zohoOutgoingAttachmentsEnabled,type OutgoingZohoFile} from '../../../lib/admin/zoho-connectivity';
 import {eraseActiveTemplate} from '../../../lib/admin/email-workspace-db';
 import {communicationKeys,permitsCommunication,type CommunicationAction} from '../../../lib/admin/communication-access';
+import {outboundActions} from '../../../lib/admin/outbound';
+const zohoKeys=communicationKeys.filter(k=>k.startsWith('email-')&&!Object.hasOwn(outboundActions,k));
 import {validateDriveMailSelection,outgoingSizeAllowed} from '../../../lib/admin/document-mail-selection';
 import {validateLocalMailFiles} from '../../../lib/admin/zoho-local-mail-files';
 import {composerRequest,draftValue} from '../../../lib/admin/mail-composer-library';
@@ -104,6 +106,8 @@ import {listHospitals,changeHospital} from '../../../lib/admin/hospitals';
 import {isHospitalModule} from '../../../lib/admin/hospital-fields';
 import {listCms,changeCms} from '../../../lib/admin/cms';
 import {adminOrigin,authTransaction,transaction} from '../../../lib/admin/db';
+import {outbound,MailProblem} from '../../../lib/server/outbound-api';
+import {dispatch as dispatchEmail} from '../../../lib/server/outbound-worker';
 import {runtimeProfile} from '../../../lib/admin/runtime-profile';
 import {deferredAction} from '../../../lib/admin/initial-release';
 import {meetsPasswordPolicy,passwordHelp} from '../../../lib/admin/password-policy.mjs';
@@ -576,7 +580,7 @@ type LiveIdentity={id:string;address:string;mailbox:string;parent:string;alias:b
 const personal='welmity_admin.mail_personal_167';
 async function mailContext(c:PoolClient,r:NextRequest,b:Record<string,unknown>,existing?:Actor){
  const a=existing??await actor(c,r);
- if(a.must_change_password||a.qa_account||!a.is_owner&&!communicationKeys.some(k=>k.startsWith('email-')&&permitsCommunication(a,k))&&!a.permissions.includes('workspace_summary.mail_counts'))fail(403,'Mail unavailable.');
+ if(a.must_change_password||a.qa_account||!a.is_owner&&!zohoKeys.some(k=>permitsCommunication(a,k))&&!a.permissions.includes('workspace_summary.mail_counts'))fail(403,'Mail unavailable.');
  const allowed=(key:MailAction)=>permitsCommunication(a,key);
  const boxes=(await c.query<LiveIdentity>('select * from welmity_admin.mail_book_167()')).rows;
  const scope=sha(JSON.stringify([r.cookies.get(cookieName)?.value,a.id,a.is_owner,[...a.permissions].sort(),boxes,zohoReadEnabled(),zohoSendEnabled(),zohoAttachmentsEnabled(),zohoLocalAttachmentsEnabled()]));
@@ -589,7 +593,7 @@ async function personalMail(c:PoolClient,r:NextRequest,b:Record<string,unknown>)
  const need=(k:MailAction)=>{if(!allowed(k))fail(403,'Mail permission required.')};
  const op=b.op;
  if(op==='init'){
-  const access=a.is_owner||communicationKeys.some(k=>k.startsWith('email-')&&permitsCommunication(a,k));
+  const access=a.is_owner||zohoKeys.some(k=>permitsCommunication(a,k));
   const {lastMailbox,...settings}=(await c.query(`select value from ${personal} where employee=$1 and kind='settings' and id=$1`,[a.id])).rows[0]?.value??{};
   if(settings.preferred&&!boxes.some(x=>x.id===settings.preferred))delete settings.preferred;
   const selected=access?(boxes.find(x=>x.id===lastMailbox)??boxes.find(x=>x.id===settings.preferred)??boxes[0])?.id:null;
@@ -597,7 +601,7 @@ async function personalMail(c:PoolClient,r:NextRequest,b:Record<string,unknown>)
  }
  if(op==='verify')return {scope};
  if(op==='selectMailbox'){
-  if(!box||!a.is_owner&&!communicationKeys.some(k=>k.startsWith('email-')&&permitsCommunication(a,k)))fail(403,'Mailbox no longer authorized. Reopen Mail.');
+  if(!box||!a.is_owner&&!zohoKeys.some(k=>permitsCommunication(a,k)))fail(403,'Mailbox no longer authorized. Reopen Mail.');
   await c.query(`insert into ${personal} as current_settings(employee,id,kind,value) values($1,$1,'settings',$2) on conflict(employee,kind,id) do update set value=current_settings.value||excluded.value,updated_at=now()`,[a.id,{lastMailbox:box.id}]);
   return {ok:true};
  }
@@ -967,7 +971,7 @@ async function mailDesk(c:PoolClient,r:NextRequest,b:Record<string,unknown>){
  if(a.qa_account||a.must_change_password)fail(403,'Access denied.');
  const op=b.op;
  if(op==='choices'||op==='choose'){
-  if(a.is_owner||!communicationKeys.some(k=>k.startsWith('email-')&&permitsCommunication(a,k)))fail(403,'Mailbox permission required.');
+  if(a.is_owner||!zohoKeys.some(k=>permitsCommunication(a,k)))fail(403,'Mailbox permission required.');
   if(op==='choose'&&b.confirm!==true)fail(400,'Confirm selection.');
   if(op==='choose')return out(await delegate(c,'choose',{id:uuid(b.mailbox),version:uuid(b.version)}));
   const book:AddressBook=await delegate(c,'choices');
@@ -1153,7 +1157,7 @@ try{
  if(multipart&&Number(r.headers.get('content-length'))>4450000)fail(413,'Upload limit exceeded.');
  const form=multipart?await r.formData():null;const raw=form?String(form.get('payload')):await r.text();if(raw.length>4300000)fail(413,'Request too large.');let b:Record<string,unknown>;try{const v:unknown=JSON.parse(raw);if(!v||typeof v!=='object'||Array.isArray(v))throw Error();b=v as Record<string,unknown>}catch{fail(400,'Invalid request.')}
  if(form&&(b.action!=='mail-live'||b.op!=='send'))fail(400,'Invalid upload.');
- if(b.action==='mail-live'?raw.length>60000:raw.length>20000&&(b.action!=='zoho-send-mail'||!zohoLocalAttachmentsEnabled()||!Array.isArray(b.localAttachments)||JSON.stringify({...b,localAttachments:null}).length>20000))fail(413,'Request too large.');
+ if(b.action==='outbound'?raw.length>3100000:b.action==='mail-live'?raw.length>60000:raw.length>20000&&(b.action!=='zoho-send-mail'||!zohoLocalAttachmentsEnabled()||!Array.isArray(b.localAttachments)||JSON.stringify({...b,localAttachments:null}).length>20000))fail(413,'Request too large.');
  if(b.action==='zoho-attachment-download'||b.action==='zoho-send-mail'&&b.localAttachments)sensitiveTransfers.add(r);
  const authAction=['login','password','logout'].includes(String(b.action));
  if(b.action==='leads'&&(b.op==='export'||b.export===true))sensitiveTransfers.add(r);
@@ -1161,6 +1165,16 @@ try{
  if(['staff-profile','staff-rename','staff-revoke-sessions'].includes(String(b.action)))ownerOnlyStaffRequests.add(r);
  if(profile==='auth'&&!authAction||profile==='operations'&&authAction)fail(403,'Operation unavailable in this service.');
   bindDocumentOperation(r,b.action,b.operation);
+  if(b.action==='outbound'){
+   if(['open','import','save','send','schedule'].includes(String(b.op)))sensitiveTransfers.add(r);
+   try{const response=await transaction(async c=>{
+    await c.query('set transaction isolation level read committed');
+    const a=await actor(c,r,'other',b.op==='load'?'read':'write');
+    return outbound(c,a,b);
+   });
+   if(b.op==='send')await dispatchEmail(b.page==='email-zepto-compose'?'zepto':'campaign',String(b.id)).catch(()=>undefined);
+   return out(response)}catch(e){if(e instanceof MailProblem)fail(400,e.message);throw e}
+  }
   if(b.action==='employee-access'){
    const op=choice(b.op,['people','inspect','save','threads','mail-review']);
    let step=op;

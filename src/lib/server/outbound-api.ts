@@ -1,0 +1,168 @@
+import type {PoolClient} from 'pg';
+import {randomUUID} from 'node:crypto';
+import {sections,emptyLetter,purposes,type Section,type Letter,type Channel} from '../admin/outbound';
+import {cleanRich} from '../admin/mail-rich';
+import {validDesignation} from '../admin/mail-brand';
+import {attachmentMime,attachmentMatches} from '../admin/zoho-connectivity';
+import {permitsCommunication,type CommunicationAction,communicationDependencies} from '../admin/communication-access';
+import {provider,status,digest} from './outbound-provider';
+import {usage} from './outbound-worker';
+
+type Actor={id:string;display_name:string;permissions:string[];must_change_password:boolean;is_owner:boolean;qa_account?:boolean;administratorRevision?:string};
+type Input=Record<string,unknown>;
+export class MailProblem extends Error{}
+function check(ok:unknown,message='Invalid or unavailable operation.'):asserts ok{if(!ok)throw new MailProblem(message)}
+function text(v:unknown,max=120){check(typeof v==='string'&&v.length<=max&&!/[\x00-\x1f\x7f]/.test(v),'Invalid field or length.');return v.trim()}
+function email(v:unknown){const s=text(v,254).toLowerCase();check(/^[a-z0-9][a-z0-9._%+'-]*@[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(s)&&!s.includes('..'),'Invalid email address.');return s}
+function id(v:unknown){check(typeof v==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(v));return v}
+function letter(input:unknown,campaign:boolean,template:boolean,attach:boolean){
+ const v=input as Letter;check(v&&typeof v.html==='string'&&v.html.length<=40000&&typeof v.branded==='boolean'&&validDesignation(v.designation)&&Array.isArray(v.files)&&v.files.length<=3);
+ const out:Letter={...emptyLetter,subject:text(v.subject,200),html:cleanRich(v.html),branded:v.branded,designation:v.designation,files:[]};
+ check(out.subject&&!/<img /i.test(out.html),'Set a subject. Use attachments rather than inline images.');
+ if(!campaign){
+  out.purpose=text(v.purpose);
+  if(!template){for(const k of ['to','cc','bcc'] as const)out[k]=text(v[k],800).split(/[,;]/).filter(x=>x.trim()).map(email).join(',');
+   const all=[out.to,out.cc,out.bcc].join(',').split(',').filter(Boolean);
+   check(!out.to.includes(',')&&all.length<=5&&new Set(all).size===all.length,'Use one To address and at most five unique recipients.');
+   let size=0;
+   for(const f of v.files){check(attach&&typeof f?.content==='string'&&/^[a-zA-Z0-9+/]+={0,2}$/.test(f.content));const name=text(f.name),bytes=Buffer.from(f.content,'base64'),mime=attachmentMime(name);size+=bytes.length;
+    check(mime&&/^[a-z0-9][a-z0-9 ._()-]+$/i.test(name)&&!name.includes('..')&&attachmentMatches(name,bytes)&&size<=2097152,'Use PDF, JPEG or PNG up to 2 MiB combined.');out.files.push({name,mime_type:mime,content:bytes.toString('base64')});
+   }
+  }
+ }else if(!template){out.list=v.list?id(v.list):'';out.segment=v.segment?id(v.segment):''}
+ return out;
+}
+export async function outbound(c:PoolClient,a:Actor,b:Input){
+ const page=String(b.page) as Section;check(Object.hasOwn(sections,page));
+ const op=String(b.op),campaign=page.startsWith('email-campaign-'),channel:Channel=campaign?'campaign':'zepto',area=page.split('-')[2];
+ const has=(key:string)=>permitsCommunication(a,key as CommunicationAction)&&communicationDependencies(key).every(k=>permitsCommunication(a,k));
+ const can=(action:string)=>sections[page][1].split(' ').includes(action)&&has(page+'.'+action);
+ const admin=a.is_owner||!!a.administratorRevision;
+ check(can('view')&&!a.qa_account&&!a.must_change_password,'Page access required.');
+ const rows=async(sql:string,args:unknown[]=[])=>(await c.query<Record<string,any>>(sql,args)).rows;
+ const first=async(sql:string,args:unknown[]=[])=>(await rows(sql,args))[0];
+ const settings=area==='settings',template=area==='templates',compose=['compose','create'].includes(area),report=['all','outbox','analytics'].includes(area);
+ const control=await first(`select * from welmity_admin.om_control where channel=$1 ${op==='load'?'':'for update'}`,[channel]);
+ const p=provider(channel),health=status(control,p);
+ const audit=async(item?:string)=>{await c.query(`insert into welmity_admin.audit(actor_id,module,action,target) values($1,'email',$2,$3)`,[a.id,'om_'+op,item||channel]);if(item)await c.query('insert into welmity_admin.om_event(item,actor,kind) values($1,$2,$3)',[item,a.id,op])};
+ if(settings&&op!=='load'){
+  check(can(op)&&['limits','suspend','activate','verify'].includes(op)&&b.confirm===true);
+  if(op!=='suspend'){
+   check(admin&&await first(`select 1 from welmity_admin.sessions where token_hash=current_setting('welmity.register_session',true) and user_id=$1 and created_at>now()-interval '10 minutes' and expires_at>now()`,[a.id]),'Sign in again as Administrator to change provider settings.');
+   check(control.revision===b.revision,'Settings changed. Refresh first.');
+  }
+  if(op==='limits'){
+   const n=(v:unknown,max:number,min=0)=>{check(typeof v==='number'&&Number.isSafeInteger(v)&&v>=min&&v<=max,'Check daily, batch and monthly limits.');return v};
+   await c.query('update welmity_admin.om_control set daily=$2,batch=$3,budget=$4,credits=$5,revision=revision+1 where channel=$1',[channel,n(b.daily,5000),n(b.batch,10,1),n(b.budget,100000000),n(b.credits,150000)]);
+  }else if(op==='verify'){
+   check(p,'Provider settings are incomplete.');const domains=await p.verify().catch(()=>[]);
+   await c.query(`update welmity_admin.om_control set domains=$2,binding=$3,checked=now(),revision=revision+1,suspended=suspended or cardinality($2::text[])=0 where channel=$1`,[channel,domains,p.binding]);
+   await audit();return {notice:domains.length?'Verified domains refreshed.':'No verified domains. Dispatch suspended.'};
+  }else{
+   const enable=op==='activate'&&b.enabled===true;check(!enable||health.ready,'Complete provider, worker and budget prerequisites.');
+   await c.query(`update welmity_admin.om_control set suspended=not $2,enabled=case when $3 then enabled else $2 end,revision=revision+1 where channel=$1`,[channel,enable,op==='suspend']);
+  }await audit();return {notice:'Controls updated.'};
+ }
+ const boxes=(await rows('select id,address from welmity_admin.mail_book_167() order by address')).map(x=>({id:String(x.id),address:String(x.address),verified:!!health.verified&&control.domains.includes(x.address.split('@')[1])}));
+ const box=b.sender?boxes.find(x=>x.id===b.sender):boxes[0];
+ check(!b.sender||box,'Address access changed.');
+ const scope=[a.id,box?.id,channel];
+ const where='employee=$1 and sender=$2 and channel=$3';
+ const listSQL=`select id,value->>'subject' title,kind,value->>'tag' tag from welmity_admin.om_item where ${where} and kind in ('list','segment') order by updated desc limit 250`;
+ const members=async(list:string,segment:string)=>{
+  const options=await rows(listSQL,scope),tag=segment?options.find(x=>x.id===segment&&x.kind==='segment')?.tag:'';
+  check(options.some(x=>x.id===list&&x.kind==='list')&&(!segment||tag),'Select a valid list and segment.');
+  return rows(`select email,name from welmity_admin.om_member m where audience=$1 and consent and ($2='' or tag=$2) and not exists(select from welmity_admin.om_stop s where s.email=m.email) order by email limit 5001`,[list,tag]);
+ };
+ const offset=Number(b.offset??0);check(Number.isSafeInteger(offset)&&offset>=0&&offset<1000000);
+ if(op==='load'){
+  const data:Record<string,unknown>={actor:a.id,name:a.display_name,admin,boxes,sender:box?.id,health,actions:sections[page][1].split(' ').filter(can),enabled:control.enabled,suspended:control.suspended};
+  if(settings||area==='overview'){
+   const {daily,budget,credits,batch,revision,checked,heartbeat}=control;
+   if(settings)Object.assign(data,{daily,budget,credits,batch,revision,checked,heartbeat,unit:p?.unit,usage:await usage(c,channel),failures:(await first(`select count(*) n from welmity_admin.om_attempt where channel=$1 and stamp>now()-interval '24 hours' and result in ('unknown','rejected')`,[channel])).n});
+  }
+  if(!box||settings)return data;
+  if(area==='overview'||area==='analytics'){
+   data.stats=await rows(`select j.state,count(*) n from welmity_admin.om_item i join welmity_admin.om_job j on j.item=i.id where ${where} group by j.state`,scope);
+   data.events=await rows(`select e.kind,count(distinct e.job) n from welmity_admin.om_item i join welmity_admin.om_event e on e.item=i.id where ${where} and e.kind in ('open','click','unsubscribe','bounce','complaint') group by e.kind`,scope);
+  }
+  if(compose||report||template)data.items=await rows(`select id,state,revision,updated,due,value->>'subject' title,(select count(*) from welmity_admin.om_job j where j.item=i.id) total from welmity_admin.om_item i where ${where} and kind=$4 ${compose||template?"and state='draft'":''} order by updated desc,id limit 51 offset $5`,[...scope,template?'template':'message',offset]);
+  if(compose&&has(`email-${channel}-templates.view`))data.templates=await rows(`select id,value->>'subject' title from welmity_admin.om_item where ${where} and kind='template' and state='draft' order by updated desc limit 200`,scope);
+  if(campaign&&(compose||area==='audience'))data.options=await rows(listSQL,scope);
+  if(area==='audience'||area==='suppression')data.contacts=await rows(`select m.email,m.name,m.tag,m.consent,m.evidence,m.changed,m.audience,s.reason,i.value->>'subject' title from welmity_admin.om_member m join welmity_admin.om_item i on i.id=m.audience left join welmity_admin.om_stop s using(email) where ${where} ${area==='suppression'?'and (s.email is not null or not consent)':''} order by m.changed desc,m.email,m.audience limit 51 offset $4`,[...scope,offset]);
+  return data;
+ }
+ check(box&&b.sender===box.id&&b.actor===a.id,'Reopen this page after changing identity.');
+ if(op==='count'&&compose&&campaign){const n=(await members(id(b.list),b.segment?id(b.segment):'')).length;return {notice:n>5000?'Over 5,000. Narrow the segment.':`${n} eligible recipients`,count:n}}
+ if(['lists','segments'].includes(op)&&can(op)){
+  const title=text(b.title),tag=op==='segments'?text(b.tag,60):'';check(title&&(op==='lists'||tag));
+  const key=randomUUID();await c.query(`insert into welmity_admin.om_item(employee,sender,channel,id,address,kind,value) values($1,$2,$3,$4,$5,$6,$7)`,[...scope,key,box.address,op==='lists'?'list':'segment',{subject:title,tag}]);await audit(key);return {notice:'Saved.'};
+ }
+ if(op==='suppress'&&can(op)){
+  const addr=email(b.email);check(await first(`select 1 from welmity_admin.om_member m join welmity_admin.om_item i on i.id=m.audience where ${where} and m.email=$4`,[...scope,addr]));
+  await c.query(`insert into welmity_admin.om_stop(email,reason) values($1,'manual') on conflict do nothing`,[addr]);await audit();return {notice:'Marketing suppressed.'};
+ }
+ const key=id(b.id),row=await first(`select * from welmity_admin.om_item where ${where} and id=$4 and address=$5 for update`,[...scope,key,box.address]);
+ if(area==='audience'&&can(op)&&row?.kind==='list'){
+  if(op==='import'){
+   check(Array.isArray(b.contacts)&&b.contacts.length&&b.contacts.length<=500,'Import 1–500 contacts.');
+   const values=Array.from(new Map(b.contacts.map(x=>{const addr=email(x.email);return [addr,{email:addr,name:text(x.name),tag:text(x.tag,60)}] as const})).values());
+   const inserted=await c.query(`insert into welmity_admin.om_member(audience,email,name,tag) select $1,email,name,tag from jsonb_to_recordset($2::jsonb) as t(email text,name text,tag text) on conflict do nothing`,[key,JSON.stringify(values)]);await audit(key);return {notice:`${inserted.rowCount} new contacts. Consent not inferred.`};
+  }
+  if(op==='consent'){
+   const addr=email(b.email),proof=text(b.evidence,240);check(proof.length>=5&&typeof b.consent==='boolean');
+   check((await c.query(`update welmity_admin.om_member set consent=$3,evidence=$4,changed=now() where audience=$1 and email=$2`,[key,addr,b.consent,proof])).rowCount);
+   await c.query(`insert into welmity_admin.om_event(item,actor,kind,email,evidence) values($1,$2,$3,$4,$5)`,[key,a.id,b.consent?'opt-in':'withdrawal',addr,proof]);await audit(key);return {notice:'Consent recorded. Global suppressions still apply.'};
+  }
+ }
+ if(op==='open'&&row){
+  check(row.state==='draft'&&(row.kind==='template'&&(template||compose&&has(`email-${channel}-templates.view`))||row.kind==='message'&&compose));
+  check(!row.value.files.length||can('attach'),'Attachment access required.');return {value:row.value,revision:row.revision};
+ }
+ if(report&&row?.kind==='message'&&can(op)){
+  if(op==='history'||op==='deliveries')return {jobs:await rows('select state,attempts,reference,note,updated from welmity_admin.om_job where item=$1 order by updated desc,id limit 51 offset $2',[key,offset]),history:await rows('select kind,stamp from welmity_admin.om_event where item=$1 order by stamp desc limit 60',[key])};
+  check(row.revision===b.revision,'Changed. Refresh your list.');
+  if(op==='duplicate'){
+   const copy=randomUUID();await c.query(`insert into welmity_admin.om_item(employee,sender,channel,id,address,kind,value) values($1,$2,$3,$4,$5,'message',$6)`,[...scope,copy,box.address,row.value]);await audit(copy);return {notice:'Copied to Create Campaign drafts.'};
+  }
+  check(b.confirm===true);
+  let state='queued';
+  if(op==='pause'&&row.state==='queued')state='paused';
+  else if(op==='cancel'&&['paused','queued','blocked'].includes(row.state)){
+   state='cancelled';await c.query(`update welmity_admin.om_job set state='cancelled',updated=now() where item=$1 and state='waiting'`,[key]);
+  }else{
+   check(health.active&&box.verified&&has(row.authority),'Original submission authority and active provider required.');
+   if(op==='retry'&&row.state==='finished')check((await c.query(`update welmity_admin.om_job set state='waiting',due=now()+interval '2 minutes',updated=now() where item=$1 and state='rejected' and attempts<3 and reference is null`,[key])).rowCount,'No safely retryable submissions.');
+   else check(op==='resume'&&['paused','blocked'].includes(row.state));
+  }
+  await c.query('update welmity_admin.om_item set state=$2,updated=now(),revision=revision+1 where id=$1',[key,state]);await audit(key);return {notice:`${state}. In-flight submissions cannot be recalled.`};
+ }
+ if(template&&op==='delete'&&can(op)&&row?.kind==='template'&&b.confirm===true&&row.revision===b.revision){
+  await c.query(`update welmity_admin.om_item set value='{}',state='cancelled',revision=revision+1 where id=$1`,[key]);await audit(key);return {notice:'Template removed.'};
+ }
+ if((compose||template)&&['save','send','schedule'].includes(op)){
+  const kind=template?'template':'message',submit=op!=='save';
+  check((row?.revision??0)===b.revision&&(!row||row.state==='draft'&&row.kind===kind),'Draft changed. Reopen before continuing.');
+  const v=letter(b.value,campaign,template,can('attach'));
+  check(!row?.value.files.length||can('attach'));
+  if(!row)check(can(template?'create':'compose'));
+  else {
+   const same=Object.keys(v).every(k=>k==='files'?JSON.stringify(row.value.files.map((f:Letter['files'][number])=>[f.name,f.content]))===JSON.stringify(v.files.map(f=>[f.name,f.content])):row.value[k]===v[k as keyof Letter]);
+   check(can('edit')||submit&&same,'Edit permission required.');
+  }
+  if(!row)await c.query('insert into welmity_admin.om_item(employee,sender,channel,id,address,kind,value) values($1,$2,$3,$4,$5,$6,$7)',[...scope,key,box.address,kind,v]);
+  else await c.query('update welmity_admin.om_item set value=$2,revision=revision+1,updated=now() where id=$1',[key,v]);
+  if(!submit){await audit(key);return {notice:'Saved.',revision:(row?.revision??0)+1}}
+  check(compose&&can(op)&&health.active&&box.verified&&b.confirm===true,'Submission requires authorization, verified sender and active provider.');
+  const due=op==='send'?new Date():new Date(text(b.due));check(op==='send'||due.getTime()>Date.now(),'Choose a future date.');
+  const plain=v.html.replace(/<[^>]*>/g,' ').trim();check(plain,'Enter a message.');
+  if(!campaign)check(v.to&&purposes.some(x=>x===v.purpose)&&b.transactional===true&&!/\b(newsletter|discount|promotion|campaign|special offer|sale|coupon|unsubscribe|marketing)\b/i.test(v.subject+' '+plain),'Transactional notifications only.');
+  const recipients=campaign?await members(id(v.list),v.segment):[{email:v.to,name:''}];
+  check(recipients.length&&recipients.length<=5000&&(!campaign||b.count===recipients.length),'Preview the eligible recipient count again (1–5,000).');
+  const fingerprint=digest(JSON.stringify([box.address,channel,v,recipients.map(x=>x.email)]));
+  check(!await first(`select 1 from welmity_admin.om_item where fingerprint=$1 and state<>'cancelled' and (updated>now()-interval '15 minutes' or state in ('queued','paused','blocked'))`,[fingerprint]),'Possible duplicate. Review previous submissions.');
+  await c.query(`update welmity_admin.om_item set state='queued',authority=$2,due=$3,fingerprint=$4 where id=$1`,[key,page+'.'+op,due,fingerprint]);
+  await c.query(`insert into welmity_admin.om_job(item,email,name,due) select $1,email,name,$2 from jsonb_to_recordset($3::jsonb) as t(email text,name text)`,[key,due,JSON.stringify(recipients)]);await audit(key);return {notice:'Queued. Check submission history for provider outcomes.'};
+ }
+ throw new MailProblem('Operation unavailable.');
+}

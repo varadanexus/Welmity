@@ -1,4 +1,5 @@
 import {communicationActions,permitsCommunication,type CommunicationAction} from './communication-access';
+import {outboundPages} from './outbound';
 
 export const emailPages=[
  {id:'email-inbox',title:'Inbox',icon:'email',group:'Mailbox',mode:'inbox'},
@@ -13,10 +14,11 @@ export const emailPages=[
  {id:'email-delivery',title:'Delivery history',icon:'audit',group:'Monitoring',mode:'delivery'},
  {id:'email-accounts',title:'Email accounts',icon:'users',group:'Configuration',mode:'accounts'},
  {id:'email-settings',title:'Settings',icon:'settings',group:'Configuration',mode:'settings'},
+ ...outboundPages,
 ] as const;
 export type EmailMode=typeof emailPages[number]['mode']|'overview';
 export const emailPage=(id:string)=>emailPages.find(p=>p.id===id);
-export const emailModule=(id:string):EmailMode|null=>id==='email-overview'?'overview':emailPage(id)?.mode??null;
+export const emailModule=(id:string):EmailMode|null=>id==='email-overview'?'overview':emailPage(id)?.mode==='outbound'?null:emailPage(id)?.mode??null;
 // Owner-only mailbox administration/provider operations use this guard.
 // Delegated page visibility is resolved by the shared communication registry.
 export const canAccessEmail=(a:{is_owner:boolean;must_change_password:boolean})=>a.is_owner&&!a.must_change_password;

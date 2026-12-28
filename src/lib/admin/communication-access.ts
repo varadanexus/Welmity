@@ -1,6 +1,8 @@
 import {allowedPage,pageGrant} from './page-policy';
+import {outboundActions} from './outbound';
 
 export const communicationActions={
+ ...outboundActions,
  'email-inbox.manage':['email-inbox','Change read status, flags and folders in the business inbox.'],
  'email-sent.manage':['email-sent','Change flags and folders in sent mail.'],
  'email-starred.view':['email-starred','View important messages from permitted folders.'],
@@ -140,6 +142,13 @@ export const communicationKeys=Object.keys(communicationActions) as Communicatio
 export const communicationPage=(id:string)=>id.split('-')[0]+'/'+id;
 export const communicationGrants=[...new Set([...communicationKeys,...communicationKeys.map(k=>pageGrant(communicationPage(communicationActions[k][0])))])];
 export function communicationDependencies(k:string):CommunicationAction[]{
+ if(Object.hasOwn(outboundActions,k)){
+  const [page,op]=k.split('.');
+  const needs=op==='view'?[]:[page+'.view'];
+  if(['send','schedule','attach'].includes(op))needs.push(page+'.compose');
+  if(op==='duplicate')needs.push('email-campaign-create.compose');
+  return needs as CommunicationAction[];
+ }
  if(k==='whatsapp-inbox.unsaved_history')return ['whatsapp-inbox.unsaved'];
  if(k==='whatsapp-inbox.restore')return ['whatsapp-inbox.bin'];
  if(k==='whatsapp-inbox.notifications')return ['whatsapp-inbox.read_status'];
