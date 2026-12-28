@@ -13,7 +13,10 @@ type Row=Record<string,any>;
 type Data=Row&{boxes:Row[];options?:Row[];items?:Row[];templates?:Row[];contacts?:Row[];actions:string[];stats?:Row[];events?:Row[]};
 const stamp=(s:string)=>s?new Date(s).toLocaleString():'—';
 const labels:Record<string,string>={accepted:'Submitted',submitted:'Submitted',pending_approval:'Pending approval',draft:'Draft',sent:'Sent',delivered:'Delivered',failed:'Failed',unknown:'Unknown',approved:'Approved',sending:'Submitting',zoho_status:'Provider status updated'};
-const outcomeLabel=(state:string)=>state==='syncing'?'Synchronizing Zoho audience':labels[state]||state;
+const outcomeLabel=(state:string)=>state==='blocked'?'Blocked':state==='syncing'?'Synchronizing Zoho audience':labels[state]||state;
+function providerNote(note:string){
+ return note==='Zoho did not confirm the topic update. No automatic re-subscription.'?'Zoho returned code 0 but topic membership was not verified. Check the contact’s selected topic in Zoho. No request repeated.':note;
+}
 function queueTiming(x:Row,data:Data){
  if(x.state!=='queued'||!x.next_due)return '';
  if(!data.health.worker)return 'Worker heartbeat overdue. Check Campaigns settings and the production scheduler.';
@@ -212,7 +215,7 @@ export default function Outbound({page,scope=''}:{page:Section;scope?:string}){
  {data.items&&<article><h2>{template?'Saved templates':composer?'Saved drafts':'Submission records'}</h2>
  {!data.items.length&&<p>No records for this sender.</p>}
  {campaign&&data.items.some(x=>x.state==='queued')&&<p>Worker heartbeat: {stamp(data.heartbeat)} · Checks every five minutes. Status refreshes automatically.</p>}
- {data.items.slice(0,50).map(x=><div className="om-record" key={x.id}><div><b>{x.title}</b><p>{outcomeLabel(x.provider_status?.state||x.outcome||x.state)} {x.state==='blocked'&&x.provider_status&&'· blocked'} · {stamp(x.status_time||x.updated)} {x.due&&` / ${campaign?'Scheduled':'Due'} ${stamp(x.due)} · ${x.total} jobs`}</p>{x.provider_status?.note&&<small>{x.provider_status.note}</small>}
+ {data.items.slice(0,50).map(x=><div className="om-record" key={x.id}><div><b>{x.title}</b><p>{outcomeLabel(x.state==='blocked'?'blocked':x.provider_status?.state||x.outcome||x.state)} · {stamp(x.status_time||x.updated)} {x.due&&` / ${campaign?'Scheduled':'Due'} ${stamp(x.due)} · ${x.total} jobs`}</p>{x.provider_status?.note&&<small>{providerNote(x.provider_status.note)}</small>}
  {campaign&&x.next_due&&<p>{queueTiming(x,data)}</p>}</div><div className="om-row">
  {editor&&<button onClick={()=>{if(discard())void act('open',{id:x.id},false,d=>restore(d.value,x.id,d.revision))}}>Open</button>}
  {['history','deliveries'].map(op=>can(op)&&<button key={op} onClick={()=>details(x,op)}>{op}</button>)}
@@ -221,8 +224,8 @@ export default function Outbound({page,scope=''}:{page:Section;scope?:string}){
  {(offset>0||(data.items?.length||data.contacts?.length||0)>50)&&<div className="om-row"><button disabled={!offset} onClick={()=>move(offset-50)}>Previous</button><button disabled={(data.items?.length||data.contacts?.length||0)<=50} onClick={()=>move(offset+50)}>Next</button></div>}
  {campaign&&detail?.report&&<article><h3>Zoho Campaigns · {stamp(detail.report.stamp)}</h3><div className="om-row">{Object.entries(detail.report.metrics).map(([key,count])=><span key={key}>{key}: {String(count)}</span>)}</div></article>}
  {detail&&<article><h2>{detail.x.title} · delivery history</h2><p>Submitted means provider acceptance only. Delivery requires provider confirmation. Reconcile uncertain outcomes before any further sends.</p>
- {detail.providerStatus&&<p>Zoho: {outcomeLabel(detail.providerStatus.detail.state)} · {stamp(detail.providerStatus.stamp)} {detail.providerStatus.detail.note}</p>}
- {detail.jobs.slice(0,50).map((x:Row,i:number)=><div className="om-record" key={i}><b>{outcomeLabel(['waiting','unknown'].includes(x.state)&&['draft','pending_approval','approved'].includes(detail.providerStatus?.detail.state)?detail.providerStatus.detail.state:x.state)} · attempts {x.attempts}</b><span>{x.reference} {x.note} · {stamp(x.updated)}</span></div>)}
+ {detail.providerStatus&&<p>Zoho: {outcomeLabel(detail.queueState==='blocked'?'blocked':detail.providerStatus.detail.state)} · {stamp(detail.providerStatus.stamp)} {providerNote(detail.providerStatus.detail.note)}</p>}
+ {detail.jobs.slice(0,50).map((x:Row,i:number)=><div className="om-record" key={i}><b>{detail.queueState==='blocked'&&x.state==='waiting'?(x.attempts?'Blocked':'Blocked · not submitted'):outcomeLabel(['waiting','unknown'].includes(x.state)&&['draft','pending_approval','approved'].includes(detail.providerStatus?.detail.state)?detail.providerStatus.detail.state:x.state)} · attempts {x.attempts}</b><span>{x.reference} {x.note} · {stamp(x.updated)}</span></div>)}
  {detail.start>0&&<button onClick={()=>details(detail.x,detail.op,detail.start-50)}>Previous</button>}{detail.jobs.length>50&&<button onClick={()=>details(detail.x,detail.op,detail.start+50)}>Next</button>}
  <h3>Recent audit events</h3>{detail.history.map((x:Row,i:number)=><p key={i}>{stamp(x.stamp)} · {outcomeLabel(x.status?.state||x.kind)} {x.status?.note}</p>)}</article>}
  </>}</fieldset>}</section>;

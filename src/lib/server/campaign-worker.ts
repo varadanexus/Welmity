@@ -130,16 +130,27 @@ async function prepare(c:PoolClient,cfg:CampaignConfig,p:Transport,usage:Usage,t
     if(!saved.has(key)){pending.push(i);continue}
     if(saved.get(key+':result')===consentKey&&!missing.has(emails[i]))continue;
     if(claim&&saved.get(key)===claim&&!saved.has(key+':result')){owned.push(i);continue}
-    return block('campaign_topic_unconfirmed','Zoho topic confirmation or reconciliation required. No automatic re-subscription.');
+    return block('campaign_topic_unconfirmed','Previous topic request unresolved. Check the contact’s topic subscription in Zoho. No repeated request.','blocked');
    }
    if(owned.length){
     const signal=AbortSignal.timeout(6500);
     if(!await topicConsent())return block('campaign_consent_changed');
     for(const i of owned){
-     let outcome:string;
-     try{outcome=await associateTopic(cfg,stage.list,emails[i],signal)}catch(e){return block('campaign_topic_error',safeIssue(e))}
-     await c.query(`insert into welmity_admin.om_event(id,item,kind,evidence) values($1,$2,'topic_result',$3)`,[keys[i]+':result',id,outcome==='accepted'?consentKey:outcome]);
-     if(outcome!=='accepted')return block('campaign_topic_unconfirmed',outcome==='pending'?'Zoho requires recipient confirmation. No automatic re-subscription.':'Zoho did not confirm the topic update. No automatic re-subscription.');
+     const reply=await associateTopic(cfg,stage.list,emails[i],signal).catch(()=>({http:null,code:'unavailable',status:'no response',outcome:'unknown'}));
+     await event(c,id,'zoho_topic_response',reply);
+     const outcome=reply.outcome;
+     await c.query(`insert into welmity_admin.om_event(id,item,kind,evidence) values($1,$2,'topic_result',$3)`,[keys[i]+':result',id,outcome]);
+      const hint=outcome==='pending'?'Await recipient confirmation.':outcome==='existing'?'Existing subscription reported. Check the selected topic, not only the list.':
+       outcome==='suppressed'?'Contact opted out or suppressed. Do not resubscribe.':reply.code==='INVALID_SCOPE'||[401,403].includes(reply.http)?'Check Campaigns contact.UPDATE authorization.':
+       reply.code==='2501'?'Check the Zoho list key.':['2004','2005'].includes(reply.code)?'Check the recipient address.':'Check the contact’s topic association in Zoho.';
+      const note=`Zoho listsubscribe: HTTP ${reply.http??'unavailable'}, code ${reply.code}, ${reply.status}. ${hint} No automatic re-subscription.`;
+      if(reply.code==='0'&&['existing','unverified','unknown'].includes(outcome)){
+       const verified=new Set<string>();
+       const probe=await inspectAudience(cfg,stage.list,emails,undefined,verified).catch(()=>null);
+       if(probe)await event(c,id,'zoho_topic_readback',probe);
+       if(probe?.ready&&verified.has(emails[i]))return {step:'continue' as const,id};
+      }
+      return block('campaign_topic_unconfirmed',note,'blocked');
     }
     return {step:'continue' as const,id};
    }
@@ -298,7 +309,22 @@ async function inspectRejection(cfg:CampaignConfig){
   }catch(e){await run(c=>event(c,rejected.item,'zoho_rejected_audience',{issue:safeIssue(e)}))}
  }
 }
+async function inspectBlockedTopic(cfg:CampaignConfig){
+ if(!cfg.topic)return;
+ const row=await run(async c=>(await c.query(`select i.id,s.evidence::jsonb stage,
+  array(select email from welmity_admin.om_job where item=i.id and state='waiting' order by email) emails
+  from welmity_admin.om_item i join welmity_admin.om_event s on s.item=i.id and s.kind='zoho_stage'
+  where i.channel='campaign' and i.state='blocked'
+  and exists(select from welmity_admin.om_event where item=i.id and kind='topic_queue' and evidence=$1)
+  and exists(select from welmity_admin.om_event where item=i.id and kind='campaign_topic_unconfirmed')
+  and not exists(select from welmity_admin.om_event where item=i.id and kind in ('zoho_topic_inspection','zoho_handoff','campaign_content'))
+  order by s.stamp desc limit 1`,[digest(JSON.stringify([cfg.account,cfg.topic]))])).rows[0]);
+ if(!row)return;
+ const result=await inspectAudience(cfg,providerKey(row.stage.list),row.emails).catch(e=>({issue:safeIssue(e)}));
+ await run(c=>event(c,row.id,'zoho_topic_inspection',result));
+}
 async function reports(cfg:CampaignConfig){
+ await inspectBlockedTopic(cfg).catch(()=>undefined);
  await inspectRejection(cfg).catch(()=>undefined);
  const row=await run(async c=>{
   const r=(await c.query(`select h.item,h.evidence::jsonb->>'campaign' as key from welmity_admin.om_event h

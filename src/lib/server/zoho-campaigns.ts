@@ -28,14 +28,15 @@ export async function authorizeCampaign(code:string,verifier:string){
  if(!cfg.oauth||!(await mailingLists(issued.access,AbortSignal.timeout(6000))).length)throw Error('Campaigns access unavailable');
  return issued.sealed;
 }
-let cached:{account:string;until:number;token:string}|undefined;
+let cached:{account:string;until:number;token:string;update:boolean|null}|undefined;
 async function access({grant,account,oauth}:CampaignConfig,signal:AbortSignal){
  if(!oauth)throw Error('Campaign authorization required');
  if(cached?.account===account&&cached.until>Date.now())return cached.token;
  const r=await fetch('https://accounts.zoho.in/oauth/v2/token',{method:'POST',body:new URLSearchParams({...grant,grant_type:'refresh_token'}),signal,cache:'no-store',redirect:'error'});
  const data=r.ok?await r.json():null;
  if(typeof data?.access_token!=='string'||!data.access_token||/\s/.test(data.access_token))throw Error('Campaign grant rejected');
- cached={account,token:data.access_token,until:Date.now()+Math.max(0,Math.min(3600,Number(data.expires_in)||0)-120)*1000};
+ const update=data.scope==null?null:String(data.scope).split(/[\s,]+/).some(s=>/^ZohoCampaigns\.contact\.(UPDATE|ALL|WRITE|CREATE-UPDATE)$/.test(s));
+ cached={account,token:data.access_token,update,until:Date.now()+Math.max(0,Math.min(3600,Number(data.expires_in)||0)-120)*1000};
  return cached.token;
 }
 type Operation='json/listsubscribe'|'getmailinglists'|'addlistandcontacts'|'addlistsubscribersinbulk'|'getlistsubscribers'|'createCampaign'|'sendcampaign'|'getcampaigndetails'|'campaignreports'|'getcampaignrecipientsdata';
@@ -77,6 +78,23 @@ async function request(token:string,op:Operation,params:Record<string,string>,si
  const raw=String(data?.code??data?.Code??json?.code??'');
  const code=/^\d{1,6}$/.test(raw)?raw:response.ok?'invalid':String(response.status);
  const problem=()=>new CampaignError(code,op,String(data?.message??data?.error??'').slice(0,500));
+ if(op==='json/listsubscribe'){
+  const fields=['status','code','Code','message','error','uri','version','topic_id','topicId'].filter(k=>Object.hasOwn(data??{},k));
+  const status=String(data?.status??'').trim().toLowerCase();
+  const diagnostic={http:response.status,code:raw==='INVALID_SCOPE'?raw:/^\d{1,6}$/.test(raw)?raw:'unavailable',
+   status:['success','error','failed','failure','pending'].includes(status)?status:'unrecognized',fields,wrapped:!!json?.response};
+  const message=String(data?.message??data?.error??'').slice(0,500);
+  const topic=data?.topic_id??data?.topicId;
+  const outcome=(()=>{
+   if(!response.ok||raw!=='0'||data?.error||json?.error)return 'error';
+   if(/unsub|opt[ -]?out|suppress|do.not.mail|non.marketing|withdraw/i.test(message))return 'suppressed';
+   if(status==='pending'||/confirm|pending|opt[ -]?in|verification/i.test(message))return 'pending';
+   if(status!=='success'||/invalid|fail|\bnot\b|unable|denied|reject/i.test(message))return 'unknown';
+   if(topic!=null&&topic!==params.topic_id)return 'mismatch';
+   return /already/i.test(message)?'existing':'unverified';
+  })();
+  return {...diagnostic,outcome};
+ }
  if(!response.ok)throw problem();
  if(op==='getmailinglists'&&code==='2401'||op==='getcampaignrecipientsdata'&&code==='6303')return {list_of_details:[]};
  if(op==='sendcampaign'&&code==='6600')return {campaign_status:'Sent'};
@@ -127,12 +145,7 @@ async function subscriberCount(cfg:CampaignConfig,listkey:string,status:'active'
 }
 export async function associateTopic(cfg:CampaignConfig,listkey:string,email:string,signal:AbortSignal){
  if(!cfg.topic)throw Error('Topic required');
- const r=await zoho(cfg,'json/listsubscribe',{listkey,topic_id:cfg.topic,contactinfo:JSON.stringify({'Contact Email':email})},signal);
- // Code 0 can also mean a confirmation message was sent, not a subscription.
- const message=String(r.message??'');
- if(/confirm|pending|opt[ -]?in|verification/i.test(message))return 'pending';
- if(!/^success$/i.test(r.status)||/unsub|opt[ -]?out|suppress|do.not.mail|non.marketing|already|invalid|fail|not |unable|denied|reject/i.test(message))return 'unknown';
- return /subscribed|associated|updated|added|^success[.!]?$/i.test(message.trim())?'accepted':'unknown';
+ return zoho(cfg,'json/listsubscribe',{listkey,topic_id:cfg.topic,contactinfo:JSON.stringify({'Contact Email':email})},signal);
 }
 // Only persist aggregate diagnostics. Never infer topic membership from list size.
 export async function inspectAudience(cfg:CampaignConfig,listkey:string,emails:string[],remote?:any,confirmed?:Set<string>,missing?:Set<string>){
@@ -143,7 +156,8 @@ export async function inspectAudience(cfg:CampaignConfig,listkey:string,emails:s
  ] as const);
  const topicValid=topics.required?topics.topics.some(t=>t.id===cfg.topic):!cfg.topic;
  const remaining=new Set(emails);
- let start=1,unexpected=false,ineligible=0,topicConfirmed=0,subscriptionKnown=0;
+ let start=1,unexpected=false,ineligible=0,topicConfirmed=0,subscriptionKnown=0,topicKnown=0;
+ const topicFields=new Set<string>();
  while(active!==null&&start<=active&&start<=emails.length){
   const r=await zoho(cfg,'getlistsubscribers',{listkey,status:'active',sort:'asc',fromindex:String(start),range:'200'},signal);
   const page=r.list_of_details;
@@ -156,9 +170,11 @@ export async function inspectAudience(cfg:CampaignConfig,listkey:string,emails:s
    if(/^(true|1|yes)$/i.test(String(entry.unsubscribed??entry.is_unsubscribed))||/unsub|opt[ -]?out|do.not.mail|suppress/i.test(String(entry.status)))ineligible++;
    const withdrawn=entry.unsubscribed_topic_ids??entry.unsubscribedTopicIds;
    if(cfg.topic&&withdrawn!=null&&(!Array.isArray(withdrawn)||withdrawn.map(String).includes(cfg.topic)))ineligible++;
+   for(const k of ['topic_ids','topicIds','topics','topicDetails','topic_id','topicId','topic_status'])if(Object.hasOwn(entry,k))topicFields.add(k);
    const ids=entry.topic_ids??entry.topicIds;
    if(cfg.topic&&ids!=null&&!Array.isArray(ids))ineligible++;
    if(cfg.topic&&Array.isArray(ids)){
+    topicKnown++;
     if(ids.map(String).includes(cfg.topic)){topicConfirmed++;confirmed?.add(String(entry.contact_email).trim().toLowerCase())}
     else {missing?.add(String(entry.contact_email).trim().toLowerCase());if(remote)ineligible++}
    }
@@ -177,6 +193,6 @@ export async function inspectAudience(cfg:CampaignConfig,listkey:string,emails:s
  const draftMatches=listMatch&&listCount===expected&&(cfg.topic?topicMatch===true:topicMatch!==false)&&
   (remote?.total_contacts_count==null||total===expected)&&(remote?.campaign_contacts_size==null||size===expected);
  const ready=expected>0&&active===expected&&matched===expected&&!unexpected&&!ineligible&&unsub===0&&bounce===0&&spam===0&&topicValid&&(!remote||draftMatches);
- return {expected,active,matched,unexpected,unsub,bounce,spam,ineligible,subscriptionKnown,topicValid,topicConfirmed,topicMatch,listMatch,listCount,total,size,ready,
+ return {expected,active,matched,unexpected,unsub,bounce,spam,ineligible,subscriptionKnown,topicValid,topicConfirmed,topicKnown,topicFields:[...topicFields],updateScope:cached?.account===cfg.account?cached.update:null,marketing:topics.topics.some(t=>t.id===cfg.topic&&t.name.trim().toLowerCase()==='marketing'),topicMatch,listMatch,listCount,total,size,ready,
   keyMatches:lists?.[0]?.listkey===listkey,statusPresent:lists?.[0]?.liststatus!=null,lists:Array.isArray(lists)?lists.length:null};
 }
