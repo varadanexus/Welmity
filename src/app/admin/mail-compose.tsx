@@ -4,7 +4,7 @@ import {Editor,SplitComposer,Attachment,driveCopy} from './composer-kit';
 import type {Desk} from './mail-desk';
 import ZohoDrivePicker,{type DriveMailRow} from './zoho-drive-picker';
 import {fillTemplate} from '../../lib/admin/mail-composer-library';
-import {cleanRich,escaped} from '../../lib/admin/mail-rich';
+import {cleanRich,escaped,mailLink} from '../../lib/admin/mail-rich';
 import {formattedMail} from '../../lib/admin/mail-composer-format.mjs';
 import {brandedMail,messageContent} from '../../lib/admin/mail-brand';
 export type Composition={branded:boolean;designation:string;id:string;revision:number;mailbox:string;to:string;cc:string;bcc:string;subject:string;content:string;plain:boolean;when:string;template:string;intent:string;original:string;folder:string;quote:string;missing:boolean;includeFiles?:boolean;legacy?:boolean};
@@ -14,6 +14,18 @@ export function Chips({label,value,change}:{label:string;value:string;change:(v:
 }
 const emails=(v:string)=>v.split(',').map(x=>x.trim()).filter(Boolean).join(',');
 type Template={id:string;subject:string;body:string};
+// Keep the text template formatter; preserve only explicit, validated anchors.
+function linkedTemplate(text:string){
+ const links:string[]=[];
+ const prefix=crypto.randomUUID()+':';
+ const source=text.replace(/<a href="([^"<>]+)">([^<>]*)<\/a>/gi,(whole,url:string,label:string)=>{
+  const href=mailLink(url.replaceAll('&amp;','&'));if(!href)return whole;
+  const node=document.createElement('a');node.setAttribute('href',href);
+  node.innerHTML=label||escaped(href);
+  return prefix+links.push(node.outerHTML)+':';
+ });
+ return formattedMail(source).replace(new RegExp(prefix+'(\\d+):','g'),(_:string,i:string)=>links[Number(i)-1]);
+}
 export default function Composer({desk:d,seed,close,page}:{desk:Desk;seed:Partial<Composition>;close:()=>void;page:string}){
  const prefs=d.session.settings;
  const [v,set]=useState<Composition>(()=>({branded:true,designation:prefs.designation??'',id:crypto.randomUUID(),revision:0,mailbox:d.box.id,to:'',cc:'',bcc:'',subject:'',content:'',plain:!!prefs.plain,when:'',template:'',intent:'new',original:'',folder:'inbox',quote:'',missing:false,...seed}));
@@ -71,7 +83,7 @@ export default function Composer({desk:d,seed,close,page}:{desk:Desk;seed:Partia
   patch({branded});
  }
  const template=templates?.find(x=>x.id===v.template);
- function apply(){if(!template||(v.content||v.subject)&&!confirm('Replace subject and message with this template?'))return;const t=fillTemplate({...template,content:template.body,category:'',name:''},{recipient:emails(v.to),sender:d.session.boxes.find(x=>x.id===v.mailbox)?.address??'',subject:v.subject});patch({subject:t.subject});insert(v.plain?t.content:formattedMail(t.content))}
+ function apply(){if(!template||(v.content||v.subject)&&!confirm('Replace subject and message with this template?'))return;const t=fillTemplate({...template,content:template.body,category:'',name:''},{recipient:emails(v.to),sender:d.session.boxes.find(x=>x.id===v.mailbox)?.address??'',subject:v.subject});patch({subject:t.subject});insert(v.plain?t.content:linkedTemplate(t.content))}
  return <section className={'om uk-zoho '+size} aria-label="Compose email">
  <header><strong>{v.subject||'New message'}</strong><button title="Minimize" aria-label="Minimize" onClick={()=>resize('mini')}>−</button><button title="Maximize or restore" aria-label="Maximize or restore" onClick={()=>resize(size==='normal'?'max':'normal')}>□</button><button disabled={busy} title="Save and close" aria-label="Save and close" onClick={()=>submit('close')}>×</button></header>
  <fieldset hidden={size==='mini'} disabled={busy}><SplitComposer preview={preview} html={rendered}>
