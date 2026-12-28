@@ -1,3 +1,4 @@
+import {loadCampaign} from './zoho-campaigns';
 import type {PoolClient} from 'pg';
 import {transaction} from '../admin/db';
 import {dispatchCampaign} from './campaign-worker';
@@ -46,7 +47,8 @@ export async function dispatch(channel:Channel,target?:string,deploy?:{context:s
   await service(c);
   await c.query('update welmity_admin.om_control set heartbeat=now() where channel=$1',[channel]);
  });
- const p=provider(channel);if(!p||!released(channel,!target||productionWeb())||p.channel!==channel)return;
+ const cfg=channel==='campaign'?await transaction(async c=>{await service(c);return loadCampaign(c)}):undefined;
+ const p=provider(channel,cfg);if(!p||!released(channel,!target||productionWeb())||p.channel!==channel)return;
  if(!target)await transaction(async c=>{
   await service(c);
   const ctl=(await c.query('select * from welmity_admin.om_control where channel=$1 for update',[channel])).rows[0];
@@ -57,7 +59,7 @@ export async function dispatch(channel:Channel,target?:string,deploy?:{context:s
   const stale=await c.query(`update welmity_admin.om_job j set state='unknown',note='Reconcile with provider',updated=now() from welmity_admin.om_item i where i.id=j.item and i.channel=$1 and j.state='sending' and j.updated<now()-interval '5 minutes' returning j.id,j.item`,[channel]);
   for(const j of stale.rows){await c.query("update welmity_admin.om_attempt set result='unknown' where job=$1 and result='reserved'",[j.id]);await finish(c,j.item)}
  });
- if(channel==='campaign')return dispatchCampaign(p,usage,target);
+ if(channel==='campaign')return cfg?dispatchCampaign(cfg,p,usage,target):undefined;
  for(let i=0;i<(target?1:10)&&Date.now()-start<13000;i++){
   const task=await transaction(c=>claim(c,p,i,target));if(task===undefined)break;if(!task)continue;
   // Commit the reservation before any network I/O. Never recycle ambiguous attempts.

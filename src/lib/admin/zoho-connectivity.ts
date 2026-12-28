@@ -167,7 +167,7 @@ export function unsealMail(id:string,sealed:string):MailCredentials{
  return {};
 }
 export const zohoRedirect='https://www.welmity.com/api/zoho/callback';
-export async function linkZoho(id:string,code:string,verifier:string,request:typeof fetch){
+export async function linkZoho(id:string,code:string,verifier:string,request:typeof fetch,required:readonly string[]=mailScopes){
  const client=zohoServerClient();if(!client||!secret(code))throw Error('Grant unavailable');
  const c={...client,refreshToken:''};
  const v=await provider('OAuth exchange',request(hosts.in[0]+'/oauth/v2/token',{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({client_id:c.clientId,client_secret:c.clientSecret,code,code_verifier:verifier,redirect_uri:zohoRedirect,grant_type:'authorization_code'}),signal:AbortSignal.timeout(6000),redirect:'error',cache:'no-store'}));
@@ -175,8 +175,8 @@ export async function linkZoho(id:string,code:string,verifier:string,request:typ
  if(!secret(v.refresh_token))throw new ZohoFailure('OAuth exchange: missing offline refresh token. Retry consent with offline access.');
  if(v.scope!==undefined){
   const granted=new Set((Array.isArray(v.scope)?v.scope.join(' '):String(v.scope)).split(/[\s,]+/));
-  const missing=mailScopes.filter(k=>!granted.has(k)&&!granted.has(k.replace(/\.[A-Z]+$/,'.ALL')));
-  if(missing.length)throw new ZohoFailure('OAuth exchange: missing permissions: '+missing.join(', ')+'. Reauthorize the Mail scopes.');
+  const missing=required.filter(k=>!granted.has(k)&&!granted.has(k.replace(/\.[A-Z]+$/,'.ALL')));
+  if(missing.length)throw new ZohoFailure('OAuth exchange: missing permissions: '+missing.join(', ')+'. Reauthorize the requested scopes.');
  }
  const iv=randomBytes(12),cipher=createCipheriv('aes-256-gcm',keyFor(c,id),iv);
  const bytes=Buffer.concat([cipher.update(v.refresh_token),cipher.final()]);

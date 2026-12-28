@@ -4,7 +4,7 @@ import {transaction} from '../admin/db';
 import {renderLetter,type Letter} from '../admin/outbound';
 import {permitsCommunication,communicationDependencies,type CommunicationAction} from '../admin/communication-access';
 import {digest,status,type Transport} from './outbound-provider';
-import {campaignConfig,checkRecipients,providerKey,zoho} from './zoho-campaigns';
+import {type CampaignConfig,checkRecipients,providerKey,zoho} from './zoho-campaigns';
 import {recordEvent} from './outbound-events';
 
 type Stage={hash:string;list:string;offset:number;campaign?:string};
@@ -17,7 +17,7 @@ async function event(c:PoolClient,id:string,kind:string,value?:unknown){
 }
 // Only a list that still matches the exact approved snapshot can cross the
 // provider handoff. Preparation can resume across five-minute ticks.
-async function prepare(c:PoolClient,p:Transport,usage:Usage,target?:string){
+async function prepare(c:PoolClient,cfg:CampaignConfig,p:Transport,usage:Usage,target?:string){
  const ctl=(await c.query(`select * from welmity_admin.om_control where channel='campaign' for update`)).rows[0];
  if(!status(ctl,p,true).active)return;
  const item=(await c.query(`select * from welmity_admin.om_item where channel='campaign' and state='queued' and kind='message' and due<=now()
@@ -47,8 +47,8 @@ async function prepare(c:PoolClient,p:Transport,usage:Usage,target?:string){
   try{
    for(let i=0;i<ctl.batch&&stage.offset<n;i++){
     const batch=emails.slice(stage.offset,stage.offset+10),emailids=batch.join(',');
-    const data=stage.list?await zoho('addlistsubscribersinbulk',{listkey:stage.list,emailids},signal):
-     await zoho('addlistandcontacts',{listname:'WM '+hash.slice(0,28),signupform:'private',mode:'newlist',emailids},signal);
+    const data=stage.list?await zoho(cfg,'addlistsubscribersinbulk',{listkey:stage.list,emailids},signal):
+     await zoho(cfg,'addlistandcontacts',{listname:'WM '+hash.slice(0,28),signupform:'private',mode:'newlist',emailids},signal);
     const key=providerKey(data.listkey);
     if(stage.list&&key!==stage.list)throw Error('List changed');
     stage.list=key;stage.offset+=batch.length;
@@ -67,28 +67,28 @@ async function prepare(c:PoolClient,p:Transport,usage:Usage,target?:string){
   await c.query(`insert into welmity_admin.om_event(id,item,kind,evidence) values($1,$2,'campaign_content',$3)`,[digest('html:'+key),id,html]);
   return {step:'create' as const,id,stage,key,subject:rendered.subject,address,person:who.person};
  }
- try{await checkRecipients(stage.list,emails,AbortSignal.timeout(6000))}catch{return block('campaign_list_mismatch')}
+ try{await checkRecipients(cfg,stage.list,emails,AbortSignal.timeout(6000))}catch{return block('campaign_list_mismatch')}
  // Recheck after provider I/O. A changed audience must never use this list.
  if((await c.query(`select 1 from welmity_admin.om_job j where item=$1 and state='waiting' and
    (exists(select 1 from welmity_admin.om_stop where email=j.email) or not exists(select 1 from welmity_admin.om_member where audience=$2 and email=j.email and consent)) limit 1`,[id,v.list])).rowCount)return block('campaign_consent_changed');
  await c.query(`insert into welmity_admin.om_attempt(job,attempt,channel,units,cost) select id,attempts+1,'campaign',1,$2 from welmity_admin.om_job where item=$1 and state='waiting'`,[id,p.unit]);
  await c.query(`update welmity_admin.om_job set state='sending',attempts=attempts+1,reference=$2,updated=now() where item=$1 and state='waiting'`,[id,stage.campaign]);
- await event(c,id,'zoho_handoff',{campaign:stage.campaign,account:campaignConfig().account});
+ await event(c,id,'zoho_handoff',{campaign:stage.campaign,account:cfg.account});
  return {step:'send' as const,id,campaign:stage.campaign};
 }
 
-export async function dispatchCampaign(p:Transport,usage:Usage,target?:string){
+export async function dispatchCampaign(cfg:CampaignConfig,p:Transport,usage:Usage,target?:string){
  const start=Date.now();
- if(!target)await reports().catch(()=>undefined);
+ if(!target)await reports(cfg).catch(()=>undefined);
  for(let i=0;i<3&&Date.now()-start<12000;i++){
-  const task=await run(c=>prepare(c,p,usage,target));
+  const task=await run(c=>prepare(c,cfg,p,usage,target));
   if(!task)return;
   const {id}=task;
   target=id;
   if(task.step==='continue')continue;
   if(task.step==='create'){
-   const {stage,subject,address,person,key}=task,{topic}=campaignConfig();
-   const campaign=await zoho('createCampaign',{
+   const {stage,subject,address,person,key}=task,{topic}=cfg;
+   const campaign=await zoho(cfg,'createCampaign',{
     campaignname:'WM '+stage.hash.slice(0,28),subject,from_email:address,from_name:person,
     list_details:JSON.stringify({[stage.list]:[]}),...(topic?{topicId:topic}:{}),
     content_url:`https://www.welmity.com/api/campaign-content?k=${key}`
@@ -104,7 +104,7 @@ export async function dispatchCampaign(p:Transport,usage:Usage,target?:string){
    continue;
   }
   // No replay on timeout or provider review. The reservation already committed.
-  const result=await zoho('sendcampaign',{campaignkey:task.campaign},AbortSignal.timeout(6000))
+  const result=await zoho(cfg,'sendcampaign',{campaignkey:task.campaign},AbortSignal.timeout(6000))
    .then(r=>/^(inprogress|sent|sending|queued)$/i.test(r.campaign_status)?'accepted':'unknown').catch(()=>'unknown');
   await run(async c=>{
    await c.query(`update welmity_admin.om_attempt a set result=$2 from welmity_admin.om_job j where j.item=$1 and a.job=j.id and a.result='reserved'`,[id,result]);
@@ -118,19 +118,19 @@ export async function dispatchCampaign(p:Transport,usage:Usage,target?:string){
 
 // Rotate across campaigns, including ambiguous submissions. Never infer an
 // individual delivery from a summary count or a sent-contact record.
-async function reports(){
+async function reports(cfg:CampaignConfig){
  const row=await run(async c=>{
   const r=(await c.query(`select h.item,h.evidence::jsonb->>'campaign' as key from welmity_admin.om_event h
    join welmity_admin.om_item i on i.id=h.item left join lateral (select max(stamp) last_poll from welmity_admin.om_event where item=h.item and kind='zoho_poll') p on true
    where h.kind='zoho_handoff' and i.state='finished' and i.channel='campaign' and case when h.kind='zoho_handoff' then h.evidence::jsonb->>'account' end=$1
    and (last_poll is null or last_poll<now()-case when h.stamp>now()-interval '7 days' then interval '15 minutes' else interval '1 day' end)
-   order by last_poll nulls first,h.stamp limit 1`,[campaignConfig().account])).rows[0];
+   order by last_poll nulls first,h.stamp limit 1`,[cfg.account])).rows[0];
   if(r)await event(c,r.item,'zoho_poll');
   return r;
  });
  if(!row)return;
  const campaignkey=providerKey(row.key),signal=AbortSignal.timeout(5500);
- const data=await zoho('campaignreports',{campaignkey},signal),summary=data['campaign-reports']?.[0];
+ const data=await zoho(cfg,'campaignreports',{campaignkey},signal),summary=data['campaign-reports']?.[0];
  if(!summary)return;
  const metrics:Record<string,number>={};
  for(const k of ['emails_sent','delivered','unsent','opens','unique_clicks','hardbounce','softbounce','unsub','spams','complaints']){
@@ -140,7 +140,7 @@ async function reports(){
  const actions=[['optoutcontacts','unsubscribe'],['spamcontacts','complaint'],['senthardbounce','bounce'],['sentsoftbounce','softbounce']] as const;
  for(const [action,kind] of actions){
   for(let from=1;from<=5000;){
-   const page=await zoho('getcampaignrecipientsdata',{campaignkey,action,fromindex:String(from),range:'200'},signal).catch(()=>null);
+   const page=await zoho(cfg,'getcampaignrecipientsdata',{campaignkey,action,fromindex:String(from),range:'200'},signal).catch(()=>null);
    const list=page?.list_of_details;
    if(!Array.isArray(list)||!list.length||Number(page.requestdetails?.fromindex??from)!==from||page.requestdetails?.action&&page.requestdetails.action!==action)break;
    const emails=list.map(x=>String(x.contactemailaddress??x.contact_email).trim().toLowerCase());

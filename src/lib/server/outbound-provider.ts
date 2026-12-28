@@ -1,5 +1,5 @@
 import {createHash} from 'node:crypto';
-import {campaignConfig,checkCampaigns} from './zoho-campaigns';
+import {type CampaignConfig,checkCampaigns} from './zoho-campaigns';
 import {zeptoConfig,verifyZepto} from './zepto-config';
 import type {Channel,FilePart} from '../admin/outbound';
 export const digest=(s:string)=>createHash('sha256').update(s).digest('hex');
@@ -17,10 +17,10 @@ export interface Transport {
  send:(mail:Envelope)=>Promise<Result>;
 }
 // Campaigns use one provider submission per approved list, never the per-job transport.
-function marketing():Transport|null{
- const {valid,binding,unit}=campaignConfig();
+function marketing(cfg:CampaignConfig):Transport|null{
+ const {valid,binding,unit}=cfg;
  if(!valid)return null;
- return {channel:'campaign',binding,unit,attachments:false,inlineImages:false,verify:checkCampaigns,
+ return {channel:'campaign',binding,unit,attachments:false,inlineImages:false,verify:()=>checkCampaigns(cfg),
   async send(){throw Error('Campaigns require list dispatch')}};
 }
 export const productionWeb=()=>!!process.env.WELMITY_OUTBOUND_BUILD&&process.env.SITE_ID==='02f41e9e-497c-4e0f-ab58-09821a4368ea'&&process.env.WELMITY_ADMIN_ORIGIN==='https://www.welmity.com';
@@ -37,8 +37,8 @@ export function verification(){
  return {info:{...info,canConfirm},binding,ownerBinding,verify:()=>verifyZepto(config)};
 }
 const recipients=(values:string[])=>values.map(address=>({email_address:{address}}));
-export function provider(channel:Channel):Transport|null{
- if(channel==='campaign')return marketing();
+export function provider(channel:Channel,cfg?:CampaignConfig):Transport|null{
+ if(channel==='campaign')return cfg?marketing(cfg):null;
  const {endpoint,token,info,from,name}=zeptoConfig(),unit=info.cost;
  if(!endpoint||!token||!info.sender||!unit||!info.agent)return null;
  const {binding,verify}=verification();

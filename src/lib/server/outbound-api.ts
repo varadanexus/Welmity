@@ -7,7 +7,7 @@ import {attachmentMime,attachmentMatches} from '../admin/zoho-connectivity';
 import {permitsCommunication,type CommunicationAction,communicationDependencies} from '../admin/communication-access';
 import {provider,status,digest,embedded,verification,productionWeb} from './outbound-provider';
 import {usage} from './outbound-worker';
-import {campaignConfig} from './zoho-campaigns';
+import {loadCampaign,campaignTopics} from './zoho-campaigns';
 
 // One predicate for both the control and the locked mutation. A later webhook
 // cannot turn a previously accepted submission into a retry candidate.
@@ -47,7 +47,7 @@ function letter(input:unknown,campaign:boolean,template:boolean,attach:boolean){
  check(Buffer.byteLength(JSON.stringify(out))<3090000,'Combined draft and encoded media exceed the storage limit.');
  return out;
 }
-export async function outbound(c:PoolClient,a:Actor,b:Input,drive:boolean){
+export async function outbound(c:PoolClient,a:Actor,b:Input,drive:boolean,sealedGrant?:string){
  const page=String(b.page) as Section;check(Object.hasOwn(sections,page));
  const op=String(b.op),campaign=page.startsWith('email-campaign-'),channel:Channel=campaign?'campaign':'zepto',area=page.split('-')[2];
  const has=(key:string)=>permitsCommunication(a,key as CommunicationAction)&&communicationDependencies(key).every(k=>permitsCommunication(a,k));
@@ -59,13 +59,33 @@ export async function outbound(c:PoolClient,a:Actor,b:Input,drive:boolean){
  const settings=area==='settings',template=area==='templates',compose=['compose','create'].includes(area),report=['all','outbox','analytics'].includes(area);
  const attach=compose&&(campaign||can('attach'));
  const control=await first(`select * from welmity_admin.om_control where channel=$1 ${op==='load'?'':'for update'}`,[channel]);
- const p=provider(channel),health=status(control,p);
+ const cfg=campaign&&op!=='suspend'?await loadCampaign(c):undefined;
+ const p=provider(channel,cfg),health=status(control,p);
  const audit=async(item?:string)=>{await c.query(`insert into welmity_admin.audit(actor_id,module,action,target) values($1,'email',$2,$3)`,[a.id,'om_'+op,item||channel]);if(item)await c.query('insert into welmity_admin.om_event(item,actor,kind) values($1,$2,$3)',[item,a.id,op])};
  if(settings&&op!=='load'){
-  check(can(op)&&['limits','suspend','activate','verify'].includes(op)&&b.confirm===true);
+  const connection=campaign&&['connect','link','disconnect','topic'].includes(op);
+  check(b.confirm===true&&(connection?a.is_owner&&can('verify')&&productionWeb()&&a.id===b.actor:can(op)&&['limits','suspend','activate','verify'].includes(op)));
   if(op!=='suspend'){
    check(admin&&await first(`select 1 from welmity_admin.sessions where token_hash=current_setting('welmity.register_session',true) and user_id=$1 and created_at>now()-interval '10 minutes' and expires_at>now()`,[a.id]),'Sign in again as Administrator to change provider settings.');
    check(control.revision===b.revision,'Settings changed. Refresh first.');
+  }
+  if(connection){
+   check(cfg);
+   if(op==='connect'){
+    check(cfg.clientReady,'Zoho India client unavailable.');
+    await audit();return {campaignStart:true,actor:a.id,revision:control.revision};
+   }
+   if(op==='topic'){
+    const topic=text(b.topic,30);
+    const info=await campaignTopics(cfg).catch(()=>null);
+    check(info&&(info.required?info.topics.some(t=>t.id===topic):topic===''),'Refresh and select an available Zoho topic.');
+    check((await c.query('update welmity_admin.om_campaign_connection set topic=$1 where singleton and sealed is not null',[topic||null])).rowCount);
+   }else{
+    check(op==='disconnect'?!!cfg.linked:op==='link'&&!!sealedGrant);
+    check((await c.query(`update welmity_admin.om_campaign_connection set sealed=$1,topic=null,linked=case when $1::text is null then null else now() end where singleton`,[sealedGrant??null])).rowCount);
+   }
+   check((await c.query(`update welmity_admin.om_control set enabled=false,suspended=true,domains='{}',binding=null,checked=null,revision=revision+1 where channel='campaign'`)).rowCount);
+   await audit();return {notice:(op==='topic'?'Topic saved.':op==='disconnect'?'Disconnected from WELMITY.':'Connected.')+' Campaign sending remains off.'};
   }
   if(op==='limits'){
    const n=(v:unknown,max:number,min=0)=>{check(typeof v==='number'&&Number.isSafeInteger(v)&&v>=min&&v<=max,'Check daily, batch and monthly limits.');return v};
@@ -118,7 +138,11 @@ export async function outbound(c:PoolClient,a:Actor,b:Input,drive:boolean){
  if(op==='load'){
   const data:Record<string,unknown>={actor:a.id,name:a.display_name,admin,boxes,sender:box?.id,health,actions:sections[page][1].split(' ').filter(can),enabled:control.enabled,suspended:control.suspended};
   if(settings||area==='overview'){
-   if(settings&&campaign){const cfg=campaignConfig();data.campaign={oauth:cfg.oauth,topic:!!cfg.topic,production:productionWeb()}}
+   if(settings&&cfg){
+    const owner=a.is_owner&&can('verify'),production=productionWeb();
+    const info=owner&&production&&cfg.oauth?await campaignTopics(cfg).catch(()=>null):null;
+    data.campaign={owner,production,oauth:cfg.oauth,linked:cfg.linked,clientReady:cfg.clientReady,topic:owner?cfg.topic:undefined,info};
+   }
    const {daily,budget,credits,batch,revision,checked,heartbeat}=control;
    if(settings&&channel==='zepto')data.zepto={...verification().info,production:productionWeb(),owner:a.is_owner===true,manual:!!control.binding?.startsWith('owner:')};
    if(settings)Object.assign(data,{daily,budget,credits,batch,revision,checked,heartbeat,unit:p?.unit,usage:await usage(c,channel),failures:(await first(`select count(*) n from welmity_admin.om_attempt where channel=$1 and stamp>now()-interval '24 hours' and result in ('unknown','rejected')`,[channel])).n});

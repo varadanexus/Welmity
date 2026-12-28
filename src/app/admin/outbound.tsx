@@ -87,7 +87,33 @@ export default function Outbound({page,scope=''}:{page:Section;scope?:string}){
  <span>{campaign?'Zoho Campaigns India · consented marketing only':'Transactional only · no promotions'}</span></div>
  {settings?<article><h2>Provider readiness</h2>
  <p>{data.health.configured?'Server configuration present':'Server configuration required.'} · {data.health.verified?(campaign?'Mailing list access confirmed':'Domain verified'):'No current verification'} · {data.health.worker?'Worker reporting':'Worker not ready'} · {data.health.release?'Release enabled':'Release locked'}</p>
- {campaign&&data.campaign&&<p>Zoho Campaigns India · Separate OAuth grant: {data.campaign.oauth?'present':'missing'} · Topic: {data.campaign.topic?'configured':'not set'} · Reservation: {data.unit?`${data.unit} paise per recipient`:'not configured'}. Verify sender addresses in Zoho. Scheduled jobs stay in WELMITY until due; cancellation cannot recall a provider submission.</p>}
+ {campaign&&data.campaign&&<section aria-label="Zoho Campaigns connection">
+  <h3>Zoho Campaigns India · {data.campaign.oauth?(data.campaign.info?'Connected':'Authorization stored · live status unconfirmed'):data.campaign.linked?'Reconnect required':'Not connected'}</h3>
+  {data.campaign.linked&&<p>Authorized {stamp(data.campaign.linked)}. Confirm the organization and verified senders in Zoho Campaigns.</p>}
+  {data.campaign.owner&&data.campaign.production&&<>
+   <p>Use the intended Zoho organization. Connecting does not change Mail accounts or enable sending.</p>
+   <div className="om-row">
+    <button disabled={!data.campaign.clientReady} onClick={()=>{
+     if(data.campaign.linked&&!confirm('Replace Campaigns access? A successful reconnect clears the topic and disables sending.'))return;
+     void act('connect',{revision:data.revision,confirm:true},false,res=>{
+      const url=new URL(res.authorization);
+      if(url.origin!=='https://accounts.zoho.in'||url.pathname!=='/oauth/v2/auth')throw Error('Invalid authorization URL.');
+      location.assign(url.href);
+     });
+    }}>{data.campaign.linked?'Reconnect':'Connect Zoho Campaigns'}</button>
+    {data.campaign.linked&&<button onClick={()=>{if(confirm('Remove the stored Campaigns grant from WELMITY and suspend sending? This does not revoke access at Zoho or recall submissions.'))void act('disconnect',{revision:data.revision,confirm:true})}}>Disconnect</button>}
+   </div>
+   {data.campaign.oauth&&(!data.campaign.info?<p role="alert">Could not check topics. Refresh or reconnect before verifying access.</p>:
+    data.campaign.info.required?<form key={'topic'+data.revision} onSubmit={e=>{
+     e.preventDefault();const topic=new FormData(e.currentTarget).get('topic');
+     if(confirm('Save this topic for all campaigns and suspend sending until verified?'))void act('topic',{topic,revision:data.revision,confirm:true});
+    }}><label>Campaign topic <select name="topic" required defaultValue={data.campaign.topic}>
+     <option value="">Choose a topic</option>{data.campaign.info.topics.map((t:Row)=><option key={t.id} value={t.id}>{t.name}</option>)}
+    </select></label><button disabled={!data.campaign.info.topics.length}>Save topic</button></form>:
+    <p>Contact topics are not enabled in Zoho. {data.campaign.topic&&<button onClick={()=>void act('topic',{topic:'',revision:data.revision,confirm:true})}>Clear topic and suspend</button>}</p>)}
+  </>}
+  <p>Reservation: {data.unit?`${data.unit} paise per recipient`:'not configured'}. Scheduled jobs stay in WELMITY until due; cancellation cannot recall a provider submission.</p>
+ </section>}
  <p>Last verification {stamp(data.checked)} · Queue heartbeat {stamp(data.heartbeat)} · Rejected / uncertain in 24h: {data.failures}</p>
  {data.zepto&&<section aria-label="ZeptoMail configuration">
  <h3>Server configuration · {data.zepto.production?'Production':'Production not confirmed'}</h3>

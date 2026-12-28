@@ -107,6 +107,7 @@ import {isHospitalModule} from '../../../lib/admin/hospital-fields';
 import {listCms,changeCms} from '../../../lib/admin/cms';
 import {adminOrigin,authTransaction,transaction} from '../../../lib/admin/db';
 import {outbound,MailProblem} from '../../../lib/server/outbound-api';
+import {authorizeCampaign,campaignScopes} from '../../../lib/server/zoho-campaigns';
 import {dispatch as dispatchEmail} from '../../../lib/server/outbound-worker';
 import {runtimeProfile} from '../../../lib/admin/runtime-profile';
 import {deferredAction} from '../../../lib/admin/initial-release';
@@ -804,6 +805,13 @@ function oauthProof(r:NextRequest,data:string){
  const mac=(purpose:string)=>createHmac('sha256',client.clientSecret).update(JSON.stringify([purpose,session,client.clientId,data])).digest('base64url');
  return {state:mac('state'),verifier:mac('pkce'),clientId:client.clientId};
 }
+function startOAuth(r:NextRequest,flow:Record<string,unknown>,scopes:readonly string[]){
+ const data=Buffer.from(JSON.stringify({...flow,until:Date.now()+300000,nonce:oauthRandom(32).toString('base64url')})).toString('base64url');
+ const {state,clientId,verifier}=oauthProof(r,data);
+ const params=new URLSearchParams({client_id:clientId,redirect_uri:zohoRedirect,response_type:'code',access_type:'offline',prompt:'consent',state,code_challenge_method:'S256',code_challenge:Buffer.from(sha(verifier),'hex').toString('base64url'),scope:scopes.join(',')});
+ const response=out({authorization:'https://accounts.zoho.in/oauth/v2/auth?'+params});
+ response.cookies.set(flowCookie,data,{...oauthCookie,maxAge:300});return response;
+}
 async function finishOAuth(r:NextRequest){
  const data=r.cookies.get(flowCookie)?.value??'',proof=oauthProof(r,data);
  let result:Record<string,string>,flow:Record<string,unknown>;
@@ -813,6 +821,23 @@ async function finishOAuth(r:NextRequest){
  }catch{throw new HttpError(400,'Authorization expired. Start again from Email accounts.')}
  if(!flow||!result||typeof flow.until!=='number'||flow.until<Date.now()||typeof result.state!=='string'||!/^[\w-]{43}$/.test(result.state)||!oauthEqual(Buffer.from(result.state),Buffer.from(proof.state)))fail(403,'Invalid or expired Zoho request. Restart in this browser, one mailbox at a time.');
  try{
+  if(flow.kind==='campaign'){
+   const problem=(error:string)=>out({campaign:true,error},409);
+   if(result.issue||!result.code)return problem(result.issue==='denied'?'Campaigns consent declined. No changes made.':'Zoho did not authorize Campaigns. Check the India account and permissions.');
+   const input={page:'email-campaign-settings',actor:flow.actor,revision:flow.revision,confirm:true};
+   try{
+    await transaction(async c=>{
+     const a=await actor(c,r,'other','write');
+     await outbound(c,a,{...input,op:'connect'},false);
+     const key=sha(proof.state);
+     if((await c.query(`select 1 from welmity_admin.audit where module='email' and action='zoho_oauth_used' and target=$1 and created_at>now()-interval '10 minutes'`,[key])).rowCount)fail(409,'Already processed');
+     await log(c,a.id,'zoho_oauth_used','email',key);
+    });
+    const sealed=await authorizeCampaign(result.code,proof.verifier);
+    await transaction(async c=>outbound(c,await actor(c,r,'other','write'),{...input,op:'link'},false,sealed));
+    return out({campaign:true,ok:true});
+   }catch(e){return problem(e instanceof MailProblem?e.message:'Campaigns authorization failed. Check Owner access and Zoho India list permissions, then reconnect.')}
+  }
   if(result.issue==='denied')fail(409,'Zoho consent was declined. Your mailbox was not changed.');
   if(result.issue==='region')fail(409,'Choose a mailbox hosted in Zoho India.');
   if(result.issue==='scope')fail(409,'Zoho rejected the requested Mail scopes. Check the India application permissions.');
@@ -876,14 +901,7 @@ async function manageAccount(r:NextRequest,b:Record<string,unknown>,grant?:{code
   return {id:mailbox,address:String(m.address),revision:m.revision,actorId:a.id,channels};
  });
  if(!reservation)return out({ok:true});
- if(op==='connect'){
-  const data=Buffer.from(JSON.stringify({mailbox,popup,address:reservation.address,revision:reservation.revision,version:b.version,until:Date.now()+300000,nonce:oauthRandom(32).toString('base64url')})).toString('base64url');
-  const {state,clientId,verifier}=oauthProof(r,data);
-  const params=new URLSearchParams({client_id:clientId,redirect_uri:zohoRedirect,response_type:'code',access_type:'offline',prompt:'consent',state,code_challenge_method:'S256',code_challenge:Buffer.from(sha(verifier),'hex').toString('base64url'),scope:mailScopes.join(',')});
-  // Consent is not an account picker. Verify the bound address before storage.
-  const response=out({authorization:'https://accounts.zoho.in/oauth/v2/auth?'+params});
-  response.cookies.set(flowCookie,data,{...oauthCookie,maxAge:300});return response;
- }
+ if(op==='connect')return startOAuth(r,{mailbox,popup,address:reservation.address,revision:reservation.revision,version:b.version},mailScopes);
  const gateway=zohoProviderGateway(r,reservation,false);
  const stop=(e:unknown):never=>fail(gateway.state.message?429:409,gateway.state.message||(e instanceof ZohoFailure?e.message:'Zoho authorization could not be completed securely.'));
  const issued=grant?await linkZoho(mailbox,grant.code,grant.verifier,gateway.request).catch(stop):undefined;
@@ -1172,6 +1190,7 @@ try{
     const a=await actor(c,r,'other',b.op==='load'?'read':'write');
     return outbound(c,a,b,a.is_owner&&canAccessDocuments(a)&&pilotEnabled()&&zohoOutgoingAttachmentsEnabled());
    });
+   if(b.op==='connect'&&b.page==='email-campaign-settings'&&response&&'campaignStart' in response&&response.campaignStart)return startOAuth(r,{kind:'campaign',actor:b.actor,revision:b.revision},campaignScopes);
    if(b.op==='send')await dispatchEmail(b.page==='email-zepto-compose'?'zepto':'campaign',String(b.id)).catch(()=>undefined);
    return out(response)}catch(e){if(e instanceof MailProblem)fail(400,e.message);throw e}
   }
