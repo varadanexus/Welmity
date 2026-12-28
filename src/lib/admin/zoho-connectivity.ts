@@ -507,8 +507,23 @@ function messageRow(x:Record<string,unknown>,folder:LiveFolder){
  return {id:String(x.messageId),folder,subject:plainMail(x.subject,300)||'(No subject)',sender:plainMail(x.sender,150),from:decode(x.fromAddress),to:decode(x.toAddress),cc:decode(x.ccAddress),summary:plainMail(x.summary,400),date:Number(x.receivedTime||x.receivedtime||x.sentDateInGMT)||null,threadId:providerId(x.threadId)&&x.threadId!=='0'?x.threadId:null,count:Number(x.threadCount)||0,attachment:['true','1'].includes(String(x.hasAttachment)),unread:['0','unread'].includes(String(x.status)),star:['important','2'].includes(String(x.flagid))};
 }
 function belongs(x:unknown,f:LiveFolder,c:Credential,address:string){return visibleMail(x,c,address,f==='sent'?'sent':'inbox',f==='archive'||f==='trash')}
-export async function liveList(address:string,c:Credential,request:typeof fetch,folders:LiveFolder[],view:string,start:number,filter:string,term:string,field:string,thread:string){
+export async function liveList(address:string,c:Credential,request:typeof fetch,folders:LiveFolder[],view:string,start:number,filter:string,term:string,field:string,thread:string,trace=''){
  const box=await liveBox(address,c,request),limit=100;
+ if(trace){
+  const folderId=box.folder('inbox'),base=box.base+'/messages/',q=`view?folderId=${folderId}&start=1&limit=100&includeto=true&includesent=false&status=all`;
+  const routes:Record<string,string>={active:q+'&includearchive=false',combined:q+'&includearchive=true',camel:q+'&includeArchive=true',only:q+'&isArchive=true',search:'search?includeto=true&limit=100&start=1&searchKey=is%3Aarchived&receivedTime='+Date.now(),all:'view?includeto=true&includearchive=true&limit=100&start=1'};
+  if(box.folder('archive'))routes.dedicated=q.replace(folderId,box.folder('archive'))+'&includearchive=true';
+  const stats:Record<string,unknown>={};
+  for(const [k,path] of Object.entries(routes)){
+   const data=await box.get(base+path).catch(()=>null);
+   if(!Array.isArray(data)){stats[k]='unavailable';continue}
+   const rows=data.filter(object).filter(x=>belongs(x,'inbox',c,address)),x=rows.find(x=>x.messageId===trace);
+   stats[k]=[rows.length,!!x,x?.folderId===folderId,rows.filter(r=>r.folderId===folderId).length,x?Object.keys(x).filter(key=>/archiv/i.test(key)):[]];
+  }
+  const detail=await box.get(`${box.base}/folders/${folderId}/messages/${trace}/details`).catch(()=>null);
+  if(object(detail)&&detail.messageId===trace&&belongs(detail,'inbox',c,address))stats.detail=[detail.folderId===folderId,detail.folderId===box.folder('archive'),Object.entries(detail).filter(([k,v])=>/archiv/i.test(k)&&/^(true|false|1|0)$/.test(String(v)))];
+  return {rows:[],more:false,stats};
+ }
  // A system Archive folder does not prove archiveMails moved the message.
  // In-place and moved mail may coexist. Keep the real folder for details.
  const sources=folders.filter(f=>f!=='archive'||!!box.folder('archive'));
