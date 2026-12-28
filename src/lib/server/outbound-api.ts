@@ -8,6 +8,7 @@ import {permitsCommunication,type CommunicationAction,communicationDependencies}
 import {provider,status,digest,embedded,verification,productionWeb} from './outbound-provider';
 import {usage} from './outbound-worker';
 import {loadCampaign,campaignTopics} from './zoho-campaigns';
+import {campaignRows,contactRows,manageContacts,refreshReport} from './campaign-desk';
 
 // One predicate for both the control and the locked mutation. A later webhook
 // cannot turn a previously accepted submission into a retry candidate.
@@ -31,6 +32,10 @@ function id(v:unknown){check(typeof v==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){
 function letter(input:unknown,campaign:boolean,template:boolean,attach:boolean){
  const v=input as Letter;check(v&&typeof v.html==='string'&&v.html.length<=3000000&&typeof v.branded==='boolean'&&validDesignation(v.designation)&&Array.isArray(v.files)&&v.files.length<=10);
  const out:Letter={...emptyLetter,subject:text(v.subject,200),html:v.plain===true?v.html:cleanRich(v.html),branded:v.branded,designation:v.designation,files:[]};
+ if(campaign){
+  if(v.campaignName)out.campaignName=text(v.campaignName,120);
+  if(v.fromName){out.fromName=text(v.fromName,80);check(!/[<>@]|\$\[/.test(out.fromName),'Use a display name, not an address.');}
+ }
  if(v.plain===true)out.plain=true;
  if(v.when){check(/^\d{4}-\d\d-\d\dT\d\d:\d\d$/.test(text(v.when,16)));out.when=v.when}
  if(v.links!==undefined){check(campaign&&!template&&Array.isArray(v.links)&&v.links.length<=10&&v.links.every(x=>typeof x==='string'&&hostedDocument(x)));out.links=v.links}
@@ -140,7 +145,8 @@ export async function outbound(c:PoolClient,a:Actor,b:Input,drive:boolean,sealed
  const members=async(list:string,segment:string)=>{
   const options=await rows(listSQL,scope),tag=segment?options.find(x=>x.id===segment&&x.kind==='segment')?.tag:'';
   check(options.some(x=>x.id===list&&x.kind==='list')&&(!segment||tag),'Select a valid list and segment.');
-  return rows(`select email,name from welmity_admin.om_member m where audience=$1 and consent and ($2='' or tag=$2) and not exists(select from welmity_admin.om_stop s where s.email=m.email)
+  return rows(`select email,name from welmity_admin.om_member m where audience=$1 and consent and ($2='' or tag=$2 or $2=any(regexp_split_to_array(tag,', *'))) and not exists(select from welmity_admin.om_stop s where s.email=m.email)
+   and not exists(select from welmity_admin.om_event w where w.kind='withdrawal' and w.email=m.email and w.stamp>=m.changed)
    and ($3='' or exists(select from welmity_admin.om_event e where e.item=m.audience and e.email=m.email and e.kind='topic_consent' and e.stamp=m.changed and e.evidence=$3)) order by email limit 5001`,[list,tag,consentKey]);
  };
  const offset=Number(b.offset??0);check(Number.isSafeInteger(offset)&&offset>=0&&offset<1000000);
@@ -166,7 +172,10 @@ export async function outbound(c:PoolClient,a:Actor,b:Input,drive:boolean,sealed
    data.events=await rows(`select e.kind,count(distinct e.job) n from welmity_admin.om_item i join welmity_admin.om_event e on e.item=i.id where ${where} and e.kind in ('open','click','unsubscribe','bounce','complaint') group by e.kind`,scope);
   }
   if(campaign&&report)data.heartbeat=control.heartbeat;
-  if(compose||report||template)data.items=await rows(`select id,state,revision,updated,due,value->>'subject' title,
+  if(campaign&&report){
+   data.items=await campaignRows(c,scope,b,offset,check);
+   data.canEdit=has('email-campaign-create.view')&&has('email-campaign-create.edit');
+  }else if(compose||report||template)data.items=await rows(`select id,state,revision,updated,due,value->>'subject' title,
    case when i.channel='campaign' and i.state='queued' then (select greatest(i.due,min(j.due)) from welmity_admin.om_job j where j.item=i.id and j.state='waiting' having count(*)>0) end next_due,
    case when i.channel='campaign' then (select max(e.stamp) from welmity_admin.om_event e where e.item=i.id and e.kind='zoho_status') end status_time,
    case when i.channel='campaign' and i.state not in ('paused','cancelled') then (select e.evidence::jsonb from welmity_admin.om_event e where e.item=i.id and e.kind='zoho_status' order by stamp desc limit 1) end as provider_status,
@@ -181,9 +190,10 @@ export async function outbound(c:PoolClient,a:Actor,b:Input,drive:boolean,sealed
    data.consentKey=consentKey;
    data.canObserveTopic=a.is_owner&&productionWeb();
   }
-  if(area==='audience'||area==='suppression')data.contacts=await rows(`select m.email,m.name,m.tag,m.consent,m.evidence,m.changed,m.audience,s.reason,i.value->>'subject' title,
-   exists(select from welmity_admin.om_event e where e.item=m.audience and e.email=m.email and e.kind='topic_consent' and e.stamp=m.changed and e.evidence=$5) topic_consent
-   from welmity_admin.om_member m join welmity_admin.om_item i on i.id=m.audience left join welmity_admin.om_stop s using(email) where ${where} ${area==='suppression'?'and (s.email is not null or not consent)':''} order by m.changed desc,m.email,m.audience limit 51 offset $4`,[...scope,offset,consentKey]);
+  if(area==='audience'||area==='suppression'){
+   data.contacts=await contactRows(c,scope,b,offset,consentKey,area==='suppression');
+   data.canExport=area==='audience'&&a.is_owner&&can('import');
+  }
   if(data.canObserveTopic&&data.consentTopic&&Array.isArray(data.contacts)){
    const keys=data.contacts.map(x=>digest(JSON.stringify(['topic',topic,x.email]))+':result');
    const results=await rows(`select r.id,r.evidence from welmity_admin.om_event r join welmity_admin.om_event q on q.item=r.item and q.kind='topic_queue' and q.evidence=$2
@@ -194,6 +204,7 @@ export async function outbound(c:PoolClient,a:Actor,b:Input,drive:boolean,sealed
   return data;
  }
  check(box&&b.sender===box.id&&b.actor===a.id,'Reopen this page after changing identity.');
+ if(campaign&&area==='audience'&&op==='contacts')return manageContacts(c,scope,b,consentKey,cfg,can,a.is_owner,check,text,email,id);
  if(op==='count'&&compose&&campaign){const n=(await members(id(b.list),b.segment?id(b.segment):'')).length;return {notice:n>5000?'Over 5,000. Narrow the segment.':`${n} eligible recipients`,count:n}}
  if(['lists','segments'].includes(op)&&can(op)){
   const title=text(b.title),tag=op==='segments'?text(b.tag,60):'';check(title&&(op==='lists'||tag));
@@ -204,6 +215,10 @@ export async function outbound(c:PoolClient,a:Actor,b:Input,drive:boolean,sealed
   await c.query(`insert into welmity_admin.om_stop(email,reason) values($1,'manual') on conflict do nothing`,[addr]);await audit();return {notice:'Marketing suppressed.'};
  }
  const key=id(b.id),row=await first(`select * from welmity_admin.om_item where ${where} and id=$4 and address=$5 for update`,[...scope,key,box.address]);
+ if(campaign&&report&&row?.kind==='message'&&op==='sync'){
+  check(cfg&&productionWeb()&&health.release&&(can('history')||can('deliveries'))&&row.state==='finished');
+  return refreshReport(c,key,cfg);
+ }
  if(op==='observeTopic'&&campaign&&area==='audience'&&row?.kind==='list'){
   check(a.is_owner&&productionWeb()&&can('consent')&&cfg&&topic&&topic===b.topic&&b.consentKey===consentKey&&b.confirm===true);
   const addr=email(b.email),result=digest(JSON.stringify(['topic',topic,addr]))+':result';
@@ -221,7 +236,7 @@ export async function outbound(c:PoolClient,a:Actor,b:Input,drive:boolean,sealed
   if(op==='import'){
    check(Array.isArray(b.contacts)&&b.contacts.length&&b.contacts.length<=500,'Import 1–500 contacts.');
    const values=Array.from(new Map(b.contacts.map(x=>{const addr=email(x.email);return [addr,{email:addr,name:text(x.name),tag:text(x.tag,60)}] as const})).values());
-   const inserted=await c.query(`insert into welmity_admin.om_member(audience,email,name,tag) select $1,email,name,tag from jsonb_to_recordset($2::jsonb) as t(email text,name text,tag text) on conflict do nothing`,[key,JSON.stringify(values)]);await audit(key);return {notice:`${inserted.rowCount} new contacts. Consent not inferred.`};
+   const inserted=await c.query(`with added as (insert into welmity_admin.om_member(audience,email,name,tag) select $1,email,name,tag from jsonb_to_recordset($2::jsonb) as t(email text,name text,tag text) on conflict do nothing returning audience,email) insert into welmity_admin.om_event(item,email,actor,kind) select audience,email,$3,'contact_added' from added`,[key,JSON.stringify(values),a.id]);await audit(key);return {notice:`${inserted.rowCount} added · ${b.contacts.length-(inserted.rowCount||0)} skipped · 0 failed. Consent not inferred.`};
   }
   if(op==='consent'){
    const addr=email(b.email),proof=text(b.evidence,240);check(proof.length>=5&&typeof b.consent==='boolean');
@@ -244,8 +259,8 @@ export async function outbound(c:PoolClient,a:Actor,b:Input,drive:boolean,sealed
   if(op==='history'||op==='deliveries')return {
    providerStatus:campaign?await first(`select stamp,evidence::jsonb as detail from welmity_admin.om_event where item=$1 and kind='zoho_status' order by stamp desc limit 1`,[key]):undefined,
    queueState:row.state,
-   report:campaign&&op==='deliveries'?await first(`select stamp,evidence::jsonb as metrics from welmity_admin.om_event where item=$1 and kind='zoho_report' order by stamp desc limit 1`,[key]):undefined,
-   jobs:await rows(`select case when j.state='accepted' and exists(select 1 from welmity_admin.om_event e where e.item=j.item and e.job=j.id and e.kind='sent') then 'sent' else ${jobState} end state,attempts,reference,note,updated from welmity_admin.om_job j where item=$1 order by updated desc,id limit 51 offset $2`,[key,offset]),history:await rows(`select kind,stamp,case when kind='zoho_status' then evidence::jsonb end as status from welmity_admin.om_event where item=$1 and kind not in ('campaign_content','zoho_stage','zoho_poll') order by stamp desc limit 60`,[key])};
+   report:campaign?await first(`select stamp,evidence::jsonb as metrics from welmity_admin.om_event where item=$1 and kind='zoho_report' order by stamp desc limit 1`,[key]):undefined,
+   jobs:await rows(`select ${campaign?'j.name,j.email,':''}case when j.state='accepted' and exists(select 1 from welmity_admin.om_event e where e.item=j.item and e.job=j.id and e.kind='sent') then 'sent' else ${jobState} end state,attempts,reference,note,updated from welmity_admin.om_job j where item=$1 order by updated desc,id limit 51 offset $2`,[key,offset]),history:await rows(`select kind,stamp,case when kind='zoho_status' then evidence::jsonb end as status from welmity_admin.om_event where item=$1 and kind not in ('campaign_content','zoho_stage','zoho_poll') order by stamp desc limit 60`,[key])};
   check(row.revision===b.revision,'Changed. Refresh your list.');
   if(op==='duplicate'){
    const copy=randomUUID();await c.query(`insert into welmity_admin.om_item(employee,sender,channel,id,address,kind,value) values($1,$2,$3,$4,$5,'message',$6)`,[...scope,copy,box.address,row.value]);await audit(copy);return {notice:'Copied to Create Campaign drafts.'};
@@ -287,7 +302,7 @@ export async function outbound(c:PoolClient,a:Actor,b:Input,drive:boolean,sealed
   if(!campaign)check(v.to&&purposes.some(x=>x===v.purpose)&&b.transactional===true&&!/\b(newsletter|discount|promotion|campaign|special offer|sale|coupon|unsubscribe|marketing)\b/i.test(v.subject+' '+plain),'Transactional notifications only.');
   const recipients=campaign?await members(id(v.list),v.segment):[{email:v.to.split(',')[0],name:''}];
   check(recipients.length&&recipients.length<=5000&&(!campaign||b.count===recipients.length),'Preview the eligible recipient count again (1–5,000).');
-  const fingerprint=digest(JSON.stringify([box.address,channel,v,recipients.map(x=>x.email)]));
+  const fingerprint=digest(JSON.stringify([box.address,channel,campaign?{...v,campaignName:undefined,fromName:undefined}:v,recipients.map(x=>x.email)]));
   await c.query('select pg_advisory_xact_lock(hashtextextended($1,0))',[fingerprint]);
   check(!await first(`select 1 from welmity_admin.om_item i where fingerprint=$1 and state<>'cancelled' and (updated>now()-interval '15 minutes' or state in ('queued','paused','blocked') or (channel='campaign' and exists(select from welmity_admin.om_job j where j.item=i.id and j.state in ('sending','unknown'))))`,[fingerprint]),'Possible duplicate. Review previous submissions.');
   await c.query(`update welmity_admin.om_item set state='queued',authority=$2,due=$3,fingerprint=$4 where id=$1`,[key,page+'.'+op,due,fingerprint]);

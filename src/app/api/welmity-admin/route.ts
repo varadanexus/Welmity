@@ -1184,7 +1184,7 @@ try{
  if(profile==='auth'&&!authAction||profile==='operations'&&authAction)fail(403,'Operation unavailable in this service.');
   bindDocumentOperation(r,b.action,b.operation);
   if(b.action==='outbound'){
-   if(['open','import','save','send','schedule'].includes(String(b.op)))sensitiveTransfers.add(r);
+   if(['open','import','save','send','schedule','contacts','history','deliveries'].includes(String(b.op)))sensitiveTransfers.add(r);
    try{const response=await transaction(async c=>{
     await c.query('set transaction isolation level read committed');
     const a=await actor(c,r,'other',b.op==='load'?'read':'write');

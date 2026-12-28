@@ -68,6 +68,21 @@ export function campaignState(data:any){
  if(['failed','rejected','denied','cancelled','canceled','stopped','deleted'].includes(s))return 'failed';
  return 'unknown';
 }
+export function reportMetrics(summary:any,info?:any){
+ const metrics:Record<string,number|string>={};
+ if(!summary)return metrics;
+ for(const k of ['emails_sent','delivered','unsent','opens','unique_opens','unique_clicks','hardbounce','softbounce','bounces','unsub','spams','complaints','excluded']){
+  const v=summary[k+'_count'];if(/^\d+$/.test(String(v))&&Number.isSafeInteger(Number(v)))metrics[k]=Number(v);
+ }
+ for(const k of ['open_percent','delivered_percent','unique_clicked_percent']){
+  const v=summary[k];if(/^\d+(\.\d+)?$/.test(String(v))&&Number(v)<=100)metrics[k]=Number(v);
+ }
+ if(Object.keys(metrics).length){
+  if(typeof info?.reply_to==='string'&&/^[^\s<>@]+@[^\s<>@]+$/.test(info.reply_to))metrics.reply_to=info.reply_to;
+  if(typeof info?.sent_time==='string'&&info.sent_time.length<=60)metrics.sent_time=info.sent_time;
+ }
+ return metrics;
+}
 export async function zoho(cfg:CampaignConfig,op:Operation,params:Record<string,string>,signal:AbortSignal){
  return request(await access(cfg,signal),op,params,signal);
 }
@@ -152,9 +167,13 @@ async function subscriberCount(cfg:CampaignConfig,listkey:string,status:'active'
  const json=res.ok?await res.json():null,data=json?.response??json;
  return String(data?.code)==='0'&&data.status!=='error'?count(data.no_of_contacts):null;
 }
-export async function associateTopic(cfg:CampaignConfig,listkey:string,email:string,signal:AbortSignal){
+export function profile(name:string){
+ const [first,...tail]=name.trim().split(/\s+/);
+ return first&&!/[<>\r\n]|\$\[/.test(name)?{'First Name':first,...(tail.length?{'Last Name':tail.join(' ')}:{})}:{};
+}
+export async function associateTopic(cfg:CampaignConfig,listkey:string,email:string,signal:AbortSignal,name=''){
  if(!cfg.topic)throw Error('Topic required');
- return zoho(cfg,'json/listsubscribe',{listkey,topic_id:cfg.topic,contactinfo:JSON.stringify({'Contact Email':email})},signal);
+ return zoho(cfg,'json/listsubscribe',{listkey,topic_id:cfg.topic,contactinfo:JSON.stringify({'Contact Email':email,...profile(name)})},signal);
 }
 // Only persist aggregate diagnostics. Never infer topic membership from list size.
 export async function inspectAudience(cfg:CampaignConfig,listkey:string,emails:string[],remote?:any,confirmed?:Set<string>,missing?:Set<string>){

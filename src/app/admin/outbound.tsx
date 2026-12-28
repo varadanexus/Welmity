@@ -8,6 +8,8 @@ import {Chips} from './mail-compose';
 import {permitsCommunication,type CommunicationAction} from '../../lib/admin/communication-access';
 import type {CommandActor} from './command-navigation';
 import './outbound.css';
+import {CampaignTable,Contacts,Dialog} from './campaign-desk';
+import {senderName} from '../../lib/admin/outbound';
 
 type Row=Record<string,any>;
 type Data=Row&{boxes:Row[];options?:Row[];items?:Row[];templates?:Row[];contacts?:Row[];actions:string[];stats?:Row[];events?:Row[]};
@@ -52,7 +54,9 @@ export function MailControls({actor}:{actor:CommandActor}){
  const pages=(['email-zepto-settings','email-campaign-settings'] as const).filter(p=>permitsCommunication(actor,(p+'.view') as CommunicationAction));
  return pages.length?<details className="om-console" onToggle={e=>set(e.currentTarget.open)}><summary>Email operations · activation, budgets & emergency suspension</summary>{open&&pages.map(page=><Outbound key={page} scope={actor.id} page={page}/>)}</details>:null;
 }
-export default function Outbound({page,scope=''}:{page:Section;scope?:string}){
+export default function Outbound({page,scope='',draft}:{page:Section;scope?:string;draft?:string}){
+ const [filters,filter]=useState<Row>({}),[review,reviewOp]=useState(''),[editing,setEditing]=useState('');
+ const pollStart=useRef(Date.now());
  const campaign=page.startsWith('email-campaign-'),area=page.split('-')[2],settings=area==='settings',template=area==='templates',composer=['compose','create'].includes(area),editor=template||composer;
  const [data,set]=useState<Data>(),[error,err]=useState(''),[notice,say]=useState(''),[busy,wait]=useState(false),[offset,move]=useState(0),[version,reload]=useState(0);
  const [sender,choose]=useState(''),[v,write]=useState<Letter>(emptyLetter),[item,edit]=useState({id:'',revision:0}),[due,time]=useState(''),[count,tally]=useState<number>(),[detail,show]=useState<Row>(),[list,select]=useState('');
@@ -61,19 +65,19 @@ export default function Outbound({page,scope=''}:{page:Section;scope?:string}){
  useEffect(()=>{
   let live=true;wait(true);err('');
   let selected=sender;try{if(!selected&&!settings&&scope)selected=sessionStorage.getItem(storage)||''}catch{}
-  load({page,op:'load',sender:selected,offset},scope).then(d=>{if(live){set(d);if(d.sender&&!settings&&scope)try{sessionStorage.setItem(storage,d.sender)}catch{}}}).catch(e=>{if(live){err(e.message);set(undefined);try{sessionStorage.removeItem(storage)}catch{}}}).finally(()=>{if(live)wait(false)});
+  load({page,op:'load',sender:selected,offset,filters},scope).then(d=>{if(live){set(d);if(d.sender&&!settings&&scope)try{sessionStorage.setItem(storage,d.sender)}catch{}}}).catch(e=>{if(live){err(e.message);set(undefined);try{sessionStorage.removeItem(storage)}catch{}}}).finally(()=>{if(live)wait(false)});
   return()=>{live=false};
- },[page,offset,sender,version,scope,storage,settings]);
+ },[page,offset,sender,version,scope,storage,settings,filters]);
  // Refresh snapshots only; never dispatch from the browser or replace unsaved edits.
  useEffect(()=>{
   if(!campaign||busy||!data||!['all','analytics','outbox'].includes(area)||
-   !(data.items?.some(x=>x.state==='queued')||detail?.queueState==='queued'))return;
+   !(data.items?.some(x=>x.state==='queued'||x.handed&&Date.now()-Date.parse(x.handed)<86400000&&Date.now()-pollStart.current<1800000)||detail?.queueState==='queued'))return;
   let live=true,running=false;
   async function poll(snapshot:Data){
    if(document.hidden||running||lock.current)return;
    running=true;
    try{
-    const fresh=await load({page,op:'load',sender:snapshot.sender,offset},scope);
+     const fresh=await load({page,op:'load',sender:snapshot.sender,offset,filters},scope);
     if(!live||lock.current||fresh.actor!==snapshot.actor||fresh.sender!==snapshot.sender)return;
     const current=detail&&await post({page,op:detail.op,sender:fresh.sender,actor:fresh.actor,id:detail.x.id,offset:detail.start}).catch(()=>null);
     if(!live||lock.current)return;
@@ -88,10 +92,12 @@ export default function Outbound({page,scope=''}:{page:Section;scope?:string}){
   const timer=window.setInterval(update,20000);
   document.addEventListener('visibilitychange',update);
   return()=>{live=false;clearInterval(timer);document.removeEventListener('visibilitychange',update)};
- },[campaign,busy,data,area,detail,page,offset,scope,sender,version]);
+ },[campaign,busy,data,area,detail,page,offset,scope,sender,version,filters]);
  const box=data?.boxes.find(x=>x.id===data?.sender);
  useEffect(()=>{if(box&&editor&&initialized.current!==box.id){initialized.current=box.id;restore()}},[box?.id,editor]);
- const preview=useMemo(()=>editor&&box?renderLetter(v,data?.name,box.address,campaign?{email:'recipient@example.com',name:'Recipient'}:undefined,campaign?'https://www.welmity.com/api/email-unsubscribe':undefined).html:'',[editor,box,v,data,campaign]);
+ const preview=useMemo(()=>editor&&box?renderLetter(v,campaign?senderName(v,box.address,data?.name):data?.name,box.address,campaign?{email:'recipient@example.com',name:'Prudhvi'}:undefined,campaign?'#preview':undefined).html:'',[editor,box,v,data,campaign]);
+ const opened=useRef('');
+ useEffect(()=>{if(draft&&data&&box&&!busy&&opened.current!==draft){opened.current=draft;void act('open',{id:draft},false,r=>restore(r.value,draft,r.revision))}},[draft,data,box,busy]);
  const can=(op:string)=>data?.actions.includes(op);
  const change=(value:Partial<Letter>)=>{dirty.current=true;write(old=>({...old,...value}));if('list' in value||'segment' in value)tally(undefined)};
  function restore(value?:Letter,id='',revision=0){dirty.current=false;newKey.current='';write(value||{...emptyLetter,designation:data?.designation||''});edit({id,revision});time(value?.when||'');tally(undefined)}
@@ -102,8 +108,9 @@ export default function Outbound({page,scope=''}:{page:Section;scope?:string}){
   if(busy||lock.current||!data)return;lock.current=true;wait(true);err('');say('');
   try{const res=await post({page,op,sender:data.sender,actor:data.actor,...params});say(res.notice||'');after?.(res);if(refresh){show(undefined);reload(n=>n+1)}}catch(e){err(e instanceof Error?e.message:'Request unavailable.')}finally{lock.current=false;wait(false)}
  }
- function submit(op:string){
-  if(op!=='save'&&!confirm(`${op==='send'?'Submit now':'Schedule'} from ${box?.address}? ${campaign?`${count??'Check'} recipients.`:'I confirm this is a permitted transactional notification, not a promotion.'}`))return;
+ function submit(op:string,confirmed=false){
+  if(campaign&&op!=='save'&&!confirmed){reviewOp(op);return}
+  if(!campaign&&op!=='save'&&!confirm(`${op==='send'?'Submit now':'Schedule'} from ${box?.address}? I confirm this is a permitted transactional notification, not a promotion.`))return;
   newKey.current||=crypto.randomUUID();
   void act(op,{id:item.id||newKey.current,revision:item.revision,value:{...v,when:due},due:due?new Date(due+':00+05:30').toISOString():'',count,confirm:true,transactional:!campaign},true,res=>{
    if(op==='save'){edit({id:item.id||newKey.current,revision:res.revision});dirty.current=false}else restore();
@@ -115,13 +122,30 @@ export default function Outbound({page,scope=''}:{page:Section;scope?:string}){
  const unsupported=(campaign||!!data?.health.configured)&&((v.files.length&&!data?.binary)||(!v.plain&&/<img /i.test(v.html)&&!data?.inline));
  const available=!!(data?.health.active&&box?.verified&&(!campaign||count)&&!unsupported);
  const selector=(kind:string,value:string,fn:(x:string)=>void)=><select aria-label={kind} value={value} onChange={e=>fn(e.target.value)}><option value="">{kind==='list'?'Choose audience':'All eligible contacts'}</option>{data?.options?.filter(x=>x.kind===kind).map(x=><option key={x.id} value={x.id}>{x.title} {x.tag&&`· ${x.tag}`}</option>)}</select>;
- const details=(x:Row,op:string,start=0)=>act(op,{id:x.id,offset:start},false,r=>show({...r,x,op,start}));
- return <section className="om" aria-busy={busy}>
+ const details=async(x:Row,op:string,start=0)=>{
+  if(campaign&&data&&detail&&x.handed&&x.state==='finished'&&start===detail.start){
+   if(busy||lock.current)return;
+   lock.current=true;wait(true);err('');say('');
+   const request={page,sender:data.sender,actor:data.actor,id:x.id};
+   try{
+    const sync=await post({...request,op:'sync'});
+    const [fresh,current]=await Promise.all([post({page,sender:data.sender,op:'load',filters,offset}),post({...request,op,offset:start})]);
+    if(fresh.actor!==data.actor||fresh.sender!==data.sender)throw Error('Reopen after changing identity.');
+    set(fresh);say(sync.notice);show({...current,x:fresh.items?.find(i=>i.id===x.id)||x,op,start});
+   }catch(e){err(e instanceof Error?e.message:'Refresh unavailable.')}finally{lock.current=false;wait(false)}
+   return;
+  }
+  await act(op,{id:x.id,offset:start},false,r=>show({...r,x,op,start}));
+ };
+ const desk=data&&{data,act,filters,filter:(f:Row)=>{filter(f);move(0)},busy,error,notice};
+ if(editing&&area==='all')return <><button onClick={()=>{if(window.dispatchEvent(new Event('mail-leave',{cancelable:true})))(setEditing(''),reload(n=>n+1))}}>← All Campaigns</button><Outbound page="email-campaign-create" scope={scope} draft={editing}/></>;
+ return <section className={campaign?'om cd':'om'} aria-busy={busy}>
  <header><div><small>WELMITY / EMAIL</small><h1>{sections[page][0]}</h1></div><button disabled={busy} onClick={refresh}>Refresh</button></header>
  {busy&&<div role="status" className="om-progress">Working…</div>}{error&&<p role="alert" className="wa-error">{error}</p>}{notice&&<p role="status">{notice}</p>}
  {data&&<fieldset disabled={busy}><div className="om-row"><strong>{data.health.active?'Active':!data.enabled?'Disabled':data.suspended?'Suspended':'Not ready'}</strong>
- {!settings&&<select aria-label="Authorized sender" value={data.sender||''} onChange={e=>{if(!discard())return;restore();move(0);show(undefined);select('');choose(e.target.value);set(undefined);say('')}}>{data.boxes.map(x=><option key={x.id} value={x.id}>{x.address} · {campaign?`${x.verified?'Assigned':'Draft only'} · Verification Unavailable`:x.verified?'Verified':'Draft only'}</option>)}</select>}
+ {!settings&&<select aria-label="Authorized sender" value={data.sender||''} onChange={e=>{if(!discard())return;restore();move(0);filter({});show(undefined);select('');choose(e.target.value);set(undefined);say('')}}>{data.boxes.map(x=><option key={x.id} value={x.id}>{x.address}{campaign?'':x.verified?' · Verified':' · Draft only'}</option>)}</select>}
  <span>{campaign?'Zoho Campaigns India · consented marketing only':'Transactional only · no promotions'}</span></div>
+ {campaign&&box&&!settings&&<details><summary>Sender details · {box.address}</summary><p>{box.verified?'Assigned · Campaigns list access confirmed':'Draft only'} · Sender approval and domain verification are managed by Zoho, not independently verified here.</p></details>}
  {settings?<article><h2>Provider readiness</h2>
  <p>{data.health.configured?'Server configuration present':'Server configuration required.'} · {data.health.verified?(campaign?'Mailing list access confirmed':'Domain verified'):'No current verification'} · {data.health.worker?'Worker reporting':'Worker not ready'} · {data.health.release?'Release enabled':'Release locked'}</p>
  {campaign&&data.campaign&&<section aria-label="Zoho Campaigns connection">
@@ -179,12 +203,12 @@ export default function Outbound({page,scope=''}:{page:Section;scope?:string}){
  <fieldset disabled={!writable}>
  {!!data.templates?.length&&<select aria-label="Use template" value="" onChange={e=>{if(e.target.value)void act('open',{id:e.target.value},false,r=>{const {html,subject,purpose,designation,branded,plain}=r.value;change({html,subject,purpose,designation,branded,plain})})}}><option value="">Apply template…</option>{data.templates.map(x=><option key={x.id} value={x.id}>{x.title}</option>)}</select>}
  {!campaign&&<><select aria-label="Transactional purpose" value={v.purpose} onChange={e=>change({purpose:e.target.value})}><option value="">Select purpose</option>{purposes.map(x=><option key={x}>{x}</option>)}</select>{!template&&(['to','cc','bcc'] as const).map(k=><Chips key={k} label={k.toUpperCase()} value={v[k]} change={x=>change({[k]:x})}/>)}</>}
- {campaign&&composer&&<>{selector('list',v.list,list=>change({list}))}{selector('segment',v.segment,segment=>change({segment}))}</>}
+ {campaign&&composer&&<><div className="om-grid"><label>Campaign name<input maxLength={120} value={v.campaignName||''} placeholder="Defaults to subject" onChange={e=>change({campaignName:e.target.value})}/></label><label>Sender display name<input maxLength={80} placeholder={senderName({},box.address,data.name)} value={v.fromName||''} onChange={e=>change({fromName:e.target.value})}/></label><label>Audience{selector('list',v.list,list=>change({list}))}</label><label>Segment{selector('segment',v.segment,segment=>change({segment}))}</label></div><p className="cd-note">{count==null?'Preview eligible recipients before submission.':`${count} eligible before final Zoho topic and suppression checks.`}</p></>}
  <label>Subject<input maxLength={200} value={v.subject} onChange={e=>change({subject:e.target.value})}/></label>
  <div className="om-row"><button aria-pressed={v.branded} onClick={()=>change({branded:true})}>Branded Email</button><button aria-pressed={!v.branded} onClick={()=>change({branded:false})}>Plain Email</button></div>
- {v.branded&&<label>{data.name} · Designation<input placeholder="Team Member" maxLength={100} value={v.designation} onChange={e=>change({designation:e.target.value})}/></label>}
- {campaign&&<p>Personalize with {'{{name}}'} (Zoho first name, fallback “Customer”) and {'{{email}}'}. Preview uses sample data. Only email addresses are uploaded. Use hosted links, not binary attachments or embedded images. Zoho handles unsubscribes.</p>}
- <Editor content={v.html} plain={!!v.plain} change={(html,plain)=>change({html,plain})} disabled={!writable||busy} limit={attach?250000:0} signature={data.signature||`${data.name}\n${v.designation||'Team Member'}\n${box.address}`} warn={err}/>
+ {v.branded&&<label>{campaign?senderName(v,box.address,data.name):data.name} · Designation<input placeholder="Team Member" maxLength={100} value={v.designation} onChange={e=>change({designation:e.target.value})}/></label>}
+ {campaign&&<><div className="om-row"><button onClick={()=>change({html:(v.plain?'Dear {{name}},\n\n':'<p>Dear {{name}},</p>')+v.html})}>Add greeting</button><button onClick={()=>change({html:v.html+' {{email}}'})}>Append email</button></div><p>Use {'{{name}}'} for first name (fallback: Customer). Preview uses sample data. Personalization syncs saved names to Zoho. Branded messages include a signature automatically.</p></>}
+ <Editor content={v.html} plain={!!v.plain} change={(html,plain)=>change({html,plain})} disabled={!writable||busy} limit={attach?250000:0} signature={campaign&&v.branded?'':data.signature||`${data.name}\n${v.designation||'Team Member'}\n${box.address}`} warn={err}/>
  {attach&&<><label>Binary attachments · PDF, JPEG, PNG · 10 files / 2 MiB total<input type="file" accept=".pdf,.png,.jpg,.jpeg" multiple onChange={e=>{const files=Array.from(e.target.files||[]);e.target.value='';void add(Promise.resolve(files))}}/></label>
  {data.drive&&<><p>Drive selection attaches a private copy to this draft, not a public link.</p><ZohoDrivePicker disabled={busy} selected={[]} onChange={rows=>void add(Promise.all(rows.map(driveCopy)))}/></>}</>}
  {campaign&&composer&&<><button onClick={()=>{const url=prompt('Existing HTTPS document URL on www.welmity.com. Only use materials approved for marketing.');if(!url)return;if(!hostedDocument(url)||(v.links?.length||0)>=10)return err('Use up to ten WELMITY PDF, PNG or JPEG links. No private Drive links.');change({links:[...new Set([...(v.links||[]),url])]})}}>Add hosted document link</button>
@@ -197,25 +221,15 @@ export default function Outbound({page,scope=''}:{page:Section;scope?:string}){
  {can('send')&&<button className="om-primary" disabled={!available} onClick={()=>submit('send')}>Send now</button>}
  {can('schedule')&&<><label>Schedule · IST (UTC+05:30)<input type="datetime-local" value={due} onChange={e=>{dirty.current=true;time(e.target.value)}}/></label><button disabled={!available||!due} onClick={()=>submit('schedule')}>Schedule</button></>}</div>
  <p>No patient records, identity documents or clinical details. Save before navigating away.</p></SplitComposer>}
+ {review&&<Dialog title="Review campaign" close={()=>reviewOp('')}><h3>{v.campaignName||v.subject}</h3><p>Subject: {v.subject}</p><p>{senderName(v,box.address,data.name)} · {box.address}</p><p>{data.options?.find(x=>x.id===v.list)?.title} · {count} eligible · {review==='send'?'Send now':due+' IST'}</p><p>Check the preview and explicit consent. Submission cannot be recalled. Provider restrictions and budget limits still apply.</p><button className="om-primary" disabled={!available||busy} onClick={()=>{reviewOp('');submit(review,true)}}>Confirm {review}</button></Dialog>}
  {area==='audience'&&<article><h2>Audience lists & reusable segments</h2>
  <div className="om-row">{selector('list',list,select)}{['lists','segments'].map(op=>can(op)&&<button key={op} onClick={()=>{const title=prompt('Name');if(!title)return;const tag=op==='segments'?prompt('Exact contact tag to match across lists'):'';if(tag!==null)void act(op,{title,tag})}}>New {op==='lists'?'list':'segment'}</button>)}</div>
  <p>{data.options?.filter(x=>x.kind==='segment').map(x=>`${x.title} · ${x.tag}`).join(' / ')}</p>
- {can('import')&&<label>CSV · email,name,tag · up to 500 rows per import · new records start without consent<input type="file" accept=".csv" disabled={!list} onChange={async e=>{const f=e.target.files?.[0];e.target.value='';if(!f)return;try{if(f.size>200000)throw Error('CSV exceeds 200 KB.');const contacts=csv(await f.text());if(confirm(`Import ${contacts.length} rows into the selected list?`))void act('import',{id:list,contacts})}catch(e){err(e instanceof Error?e.message:'Invalid CSV.')}}}/></label>}
+ {can('import')&&<label>CSV Import · email,name,tag · up to 500 rows per import · new records start without consent<input type="file" accept=".csv" disabled={!list} onChange={async e=>{const f=e.target.files?.[0];e.target.value='';if(!f)return;try{if(f.size>200000)throw Error('CSV exceeds 200 KB.');const contacts=csv(await f.text());if(confirm(`Import ${contacts.length} rows into the selected list?`))void act('import',{id:list,contacts})}catch(e){err(e instanceof Error?e.message:'Invalid CSV.')}}}/></label>}
  </article>}
- {data.contacts&&<article><h2>{area==='audience'?'Contacts across lists':'Not eligible for marketing'}</h2>
- {can('suppress')&&<button onClick={()=>{const email=prompt('Existing contact email to suppress across all lists');if(email&&confirm('Block marketing to this address globally?'))void act('suppress',{email})}}>Suppress address</button>}
- {!data.contacts.length&&<p>No matching contacts.</p>}
- {data.contacts.slice(0,50).map(x=><div className="om-record" key={x.audience+x.email}><div><b>{x.name} · {x.email}</b><p>{x.title} / {x.tag} · {x.reason||(!x.consent?'No consent':x.topic_consent?'Topic consent recorded':data.consentKey?'Topic consent required':'Consent recorded')} · {stamp(x.changed)}</p>{area==='audience'&&<small>{x.evidence}</small>}</div>
- {can('consent')&&!x.reason&&<>
- {x.reconcile&&x.consent&&x.topic_consent&&data.consentTopic&&<button onClick={()=>{
-  if(confirm(`Verify in Zoho Contact Details that ${x.email} is Marketing, has ${data.consentTopic.name} associated now, has completed any required confirmation and has not withdrawn. Do not click Assign. Record this observation for 24 hours? This does not retry or send.`))void act('observeTopic',{id:x.audience,email:x.email,topic:data.consentTopic.id,consentKey:data.consentKey,confirm:true});
- }}>Record verified Zoho membership ({x.reconcile})</button>}
- {x.consent&&<button onClick={()=>{const evidence=prompt('Withdrawal reference (no clinical data)');if(evidence)void act('consent',{id:x.audience,email:x.email,evidence,consent:false})}}>Withdraw</button>}
- {((data.consentTopic&&!x.topic_consent)||(!data.consentKey&&!x.consent))&&<button onClick={()=>{
-  const evidence=prompt(`Record dated proof of current explicit opt-in for ${data.consentTopic?.name||'marketing'}. Verify no later withdrawal in Zoho. Zoho may send a confirmation. No clinical data.`);
-  if(evidence)void act('consent',{id:x.audience,email:x.email,evidence,consent:true,topic:data.consentTopic?.id,consentKey:data.consentKey});
- }}>Record {data.consentTopic?.name||'marketing'} opt-in</button>}</>}</div>)}</article>}
- {data.items&&<article><h2>{template?'Saved templates':composer?'Saved drafts':'Submission records'}</h2>
+ {campaign&&data.contacts&&desk&&<Contacts {...desk} suppression={area==='suppression'} list={list}/>}
+ {campaign&&!editor&&data.items&&desk&&<CampaignTable {...desk} analytics={area==='analytics'} detail={detail} details={details} close={()=>show(undefined)} edit={x=>setEditing(x.id)} timing={x=>queueTiming(x,data)}/>}
+ {(!campaign||editor)&&data.items&&<article><h2>{template?'Saved templates':composer?'Saved drafts':'Submission records'}</h2>
  {!data.items.length&&<p>No records for this sender.</p>}
  {campaign&&data.items.some(x=>x.state==='queued')&&<p>Worker heartbeat: {stamp(data.heartbeat)} · Checks every five minutes. Status refreshes automatically.</p>}
  {data.items.slice(0,50).map(x=><div className="om-record" key={x.id}><div><b>{x.title}</b><p>{outcomeLabel(x.state==='blocked'?'blocked':x.provider_status?.state||x.outcome||x.state)} · {stamp(x.status_time||x.updated)} {x.due&&` / ${campaign?'Scheduled':'Due'} ${stamp(x.due)} · ${x.total} jobs`}</p>{x.provider_status?.note&&<small>{providerNote(x.provider_status.note)}</small>}
@@ -225,8 +239,7 @@ export default function Outbound({page,scope=''}:{page:Section;scope?:string}){
  {['duplicate','delete',...(x.state==='queued'?['pause']:[]),...(['paused','blocked'].includes(x.state)?['resume']:[]),...(['queued','paused','blocked'].includes(x.state)?['cancel']:[]),...(x.retryable?['retry']:[])].map(op=>can(op)&&<button key={op} onClick={()=>{if(confirm(`${op} “${x.title}”?`))void act(op,{id:x.id,revision:x.revision,confirm:true},true,()=>{if(op==='delete'&&item.id===x.id)restore()})}}>{op}</button>)}
  </div></div>)}</article>}
  {(offset>0||(data.items?.length||data.contacts?.length||0)>50)&&<div className="om-row"><button disabled={!offset} onClick={()=>move(offset-50)}>Previous</button><button disabled={(data.items?.length||data.contacts?.length||0)<=50} onClick={()=>move(offset+50)}>Next</button></div>}
- {campaign&&detail?.report&&<article><h3>Zoho Campaigns · {stamp(detail.report.stamp)}</h3><div className="om-row">{Object.entries(detail.report.metrics).map(([key,count])=><span key={key}>{key}: {String(count)}</span>)}</div></article>}
- {detail&&<article><h2>{detail.x.title} · delivery history</h2><p>Submitted means provider acceptance only. Delivery requires provider confirmation. Reconcile uncertain outcomes before any further sends.</p>
+ {!campaign&&detail&&<article><h2>{detail.x.title} · delivery history</h2><p>Submitted means provider acceptance only. Delivery requires provider confirmation. Reconcile uncertain outcomes before any further sends.</p>
  {detail.providerStatus&&<p>Zoho: {outcomeLabel(detail.queueState==='blocked'?'blocked':detail.providerStatus.detail.state)} · {stamp(detail.providerStatus.stamp)} {providerNote(detail.providerStatus.detail.note)}</p>}
  {detail.jobs.slice(0,50).map((x:Row,i:number)=><div className="om-record" key={i}><b>{detail.queueState==='blocked'&&x.state==='waiting'?(x.attempts?'Blocked':'Blocked · not submitted'):outcomeLabel(['waiting','unknown'].includes(x.state)&&['draft','pending_approval','approved'].includes(detail.providerStatus?.detail.state)?detail.providerStatus.detail.state:x.state)} · attempts {x.attempts}</b><span>{x.reference} {x.note} · {stamp(x.updated)}</span></div>)}
  {detail.start>0&&<button onClick={()=>details(detail.x,detail.op,detail.start-50)}>Previous</button>}{detail.jobs.length>50&&<button onClick={()=>details(detail.x,detail.op,detail.start+50)}>Next</button>}
