@@ -14,7 +14,27 @@ function outcome(name:unknown){
   case 'fblcomplaint':case 'feedbackloop':return 'complaint' as const;
  }
 }
+// Registration checks reachability before the Agent signing key is configured.
+// Accept only an empty probe, never an unsigned event or a failed signature.
+async function registrationProbe(request:Request){
+ const reader=request.body?.getReader();
+ if(!reader)return true;
+ let body='';
+ for(;;){
+  const {done,value}=await reader.read();
+  if(done)return /^[ \t\r\n]*(?:\{[ \t\r\n]*\})?[ \t\r\n]*$/.test(body);
+  if(body.length+value.length>64){await reader.cancel();return false}
+  body+=Buffer.from(value).toString('latin1');
+ }
+}
 export async function POST(request:Request){
+ if(!request.headers.has('producer-signature')){
+  const probe=await registrationProbe(request).catch(()=>false);
+  return new Response(null,{status:probe?200:403});
+ }
+ return signedDelivery(request);
+}
+async function signedDelivery(request:Request){
  const {secret:key,agent}=zeptoConfig();
  const deny=()=>new Response(null,{status:403});
  if(!key||key.length<24||!agent||Number(request.headers.get('content-length'))>524288)return deny();
