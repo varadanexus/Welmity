@@ -12,7 +12,8 @@ import './outbound.css';
 type Row=Record<string,any>;
 type Data=Row&{boxes:Row[];options?:Row[];items?:Row[];templates?:Row[];contacts?:Row[];actions:string[];stats?:Row[];events?:Row[]};
 const stamp=(s:string)=>s?new Date(s).toLocaleString():'—';
-const outcomeLabel=(state:string)=>state==='accepted'?'Submitted':state;
+const labels:Record<string,string>={accepted:'Submitted',submitted:'Submitted',pending_approval:'Pending approval',draft:'Draft',sent:'Sent',delivered:'Delivered',failed:'Failed',unknown:'Unknown',approved:'Approved',sending:'Submitting',zoho_status:'Provider status updated'};
+const outcomeLabel=(state:string)=>labels[state]||state;
 const pending=new Map<string,Promise<Data>>();
 async function post(body:Row):Promise<Data>{
  const r=await fetch('/api/welmity-admin',{method:'POST',cache:'no-store',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'outbound',...body})});
@@ -171,7 +172,7 @@ export default function Outbound({page,scope=''}:{page:Section;scope?:string}){
  {can('consent')&&!x.reason&&<button onClick={()=>{const evidence=prompt('Record dated evidence or withdrawal reference (no clinical data)');if(evidence)void act('consent',{id:x.audience,email:x.email,evidence,consent:!x.consent})}}>{x.consent?'Withdraw':'Record opt-in'}</button>}</div>)}</article>}
  {data.items&&<article><h2>{template?'Saved templates':composer?'Saved drafts':'Submission records'}</h2>
  {!data.items.length&&<p>No records for this sender.</p>}
- {data.items.slice(0,50).map(x=><div className="om-record" key={x.id}><div><b>{x.title}</b><p>{outcomeLabel(x.outcome||x.state)} · {stamp(x.updated)} {x.due&&` / Due ${stamp(x.due)} · ${x.total} jobs`}</p></div><div className="om-row">
+ {data.items.slice(0,50).map(x=><div className="om-record" key={x.id}><div><b>{x.title}</b><p>{outcomeLabel(x.provider_status?.state||x.outcome||x.state)} {x.state==='blocked'&&x.provider_status&&'· blocked'} · {stamp(x.updated)} {x.due&&` / Due ${stamp(x.due)} · ${x.total} jobs`}</p>{x.provider_status?.note&&<small>{x.provider_status.note}</small>}</div><div className="om-row">
  {editor&&<button onClick={()=>{if(discard())void act('open',{id:x.id},false,d=>restore(d.value,x.id,d.revision))}}>Open</button>}
  {['history','deliveries'].map(op=>can(op)&&<button key={op} onClick={()=>details(x,op)}>{op}</button>)}
  {['duplicate','delete',...(x.state==='queued'?['pause']:[]),...(['paused','blocked'].includes(x.state)?['resume']:[]),...(['queued','paused','blocked'].includes(x.state)?['cancel']:[]),...(x.retryable?['retry']:[])].map(op=>can(op)&&<button key={op} onClick={()=>{if(confirm(`${op} “${x.title}”?`))void act(op,{id:x.id,revision:x.revision,confirm:true},true,()=>{if(op==='delete'&&item.id===x.id)restore()})}}>{op}</button>)}
@@ -179,8 +180,9 @@ export default function Outbound({page,scope=''}:{page:Section;scope?:string}){
  {(offset>0||(data.items?.length||data.contacts?.length||0)>50)&&<div className="om-row"><button disabled={!offset} onClick={()=>move(offset-50)}>Previous</button><button disabled={(data.items?.length||data.contacts?.length||0)<=50} onClick={()=>move(offset+50)}>Next</button></div>}
  {campaign&&detail?.report&&<article><h3>Zoho Campaigns · {stamp(detail.report.stamp)}</h3><div className="om-row">{Object.entries(detail.report.metrics).map(([key,count])=><span key={key}>{key}: {String(count)}</span>)}</div></article>}
  {detail&&<article><h2>{detail.x.title} · delivery history</h2><p>Submitted means provider acceptance only. Delivery requires provider confirmation. Reconcile uncertain outcomes before any further sends.</p>
- {detail.jobs.slice(0,50).map((x:Row,i:number)=><div className="om-record" key={i}><b>{outcomeLabel(x.state)} · attempts {x.attempts}</b><span>{x.reference||x.note} · {stamp(x.updated)}</span></div>)}
+ {detail.providerStatus&&<p>Zoho: {outcomeLabel(detail.providerStatus.detail.state)} · {stamp(detail.providerStatus.stamp)} {detail.providerStatus.detail.note}</p>}
+ {detail.jobs.slice(0,50).map((x:Row,i:number)=><div className="om-record" key={i}><b>{outcomeLabel(['waiting','unknown'].includes(x.state)&&['draft','pending_approval','approved'].includes(detail.providerStatus?.detail.state)?detail.providerStatus.detail.state:x.state)} · attempts {x.attempts}</b><span>{x.reference} {x.note} · {stamp(x.updated)}</span></div>)}
  {detail.start>0&&<button onClick={()=>details(detail.x,detail.op,detail.start-50)}>Previous</button>}{detail.jobs.length>50&&<button onClick={()=>details(detail.x,detail.op,detail.start+50)}>Next</button>}
- <h3>Recent audit events</h3>{detail.history.map((x:Row,i:number)=><p key={i}>{stamp(x.stamp)} · {outcomeLabel(x.kind)}</p>)}</article>}
+ <h3>Recent audit events</h3>{detail.history.map((x:Row,i:number)=><p key={i}>{stamp(x.stamp)} · {outcomeLabel(x.status?.state||x.kind)} {x.status?.note}</p>)}</article>}
  </>}</fieldset>}</section>;
 }

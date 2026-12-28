@@ -157,7 +157,8 @@ export async function outbound(c:PoolClient,a:Actor,b:Input,drive:boolean,sealed
    data.events=await rows(`select e.kind,count(distinct e.job) n from welmity_admin.om_item i join welmity_admin.om_event e on e.item=i.id where ${where} and e.kind in ('open','click','unsubscribe','bounce','complaint') group by e.kind`,scope);
   }
   if(compose||report||template)data.items=await rows(`select id,state,revision,updated,due,value->>'subject' title,
-   i.state='finished' and exists(select 1 from welmity_admin.om_job j where j.item=i.id and ${retryable}) as retryable,
+   case when i.channel='campaign' and i.state not in ('paused','cancelled') then (select e.evidence::jsonb from welmity_admin.om_event e where e.item=i.id and e.kind='zoho_status' order by stamp desc limit 1) end as provider_status,
+   i.channel='zepto' and i.state='finished' and exists(select 1 from welmity_admin.om_job j where j.item=i.id and ${retryable}) as retryable,
    case when i.channel='zepto' and i.state='finished' then (select min(j.state) from welmity_admin.om_job j where j.item=i.id having count(*)=1) end outcome,
    (select count(*) from welmity_admin.om_job j where j.item=i.id) total from welmity_admin.om_item i where ${where} and kind=$4 ${compose||template?"and state='draft'":''} order by updated desc,id limit 51 offset $5`,[...scope,template?'template':'message',offset]);
   if(compose&&has(`email-${channel}-templates.view`))data.templates=await rows(`select id,value->>'subject' title from welmity_admin.om_item where ${where} and kind='template' and state='draft' order by updated desc limit 200`,scope);
@@ -197,8 +198,9 @@ export async function outbound(c:PoolClient,a:Actor,b:Input,drive:boolean,sealed
  }
  if(report&&row?.kind==='message'&&can(op)){
   if(op==='history'||op==='deliveries')return {
+   providerStatus:campaign?await first(`select stamp,evidence::jsonb as detail from welmity_admin.om_event where item=$1 and kind='zoho_status' order by stamp desc limit 1`,[key]):undefined,
    report:campaign&&op==='deliveries'?await first(`select stamp,evidence::jsonb as metrics from welmity_admin.om_event where item=$1 and kind='zoho_report' order by stamp desc limit 1`,[key]):undefined,
-   jobs:await rows('select state,attempts,reference,note,updated from welmity_admin.om_job where item=$1 order by updated desc,id limit 51 offset $2',[key,offset]),history:await rows(`select kind,stamp from welmity_admin.om_event where item=$1 and kind not in ('campaign_content','zoho_stage','zoho_poll') order by stamp desc limit 60`,[key])};
+   jobs:await rows(`select case when j.state='accepted' and exists(select 1 from welmity_admin.om_event e where e.item=j.item and e.job=j.id and e.kind='sent') then 'sent' else j.state end state,attempts,reference,note,updated from welmity_admin.om_job j where item=$1 order by updated desc,id limit 51 offset $2`,[key,offset]),history:await rows(`select kind,stamp,case when kind='zoho_status' then evidence::jsonb end as status from welmity_admin.om_event where item=$1 and kind not in ('campaign_content','zoho_stage','zoho_poll') order by stamp desc limit 60`,[key])};
   check(row.revision===b.revision,'Changed. Refresh your list.');
   if(op==='duplicate'){
    const copy=randomUUID();await c.query(`insert into welmity_admin.om_item(employee,sender,channel,id,address,kind,value) values($1,$2,$3,$4,$5,'message',$6)`,[...scope,copy,box.address,row.value]);await audit(copy);return {notice:'Copied to Create Campaign drafts.'};
@@ -211,7 +213,7 @@ export async function outbound(c:PoolClient,a:Actor,b:Input,drive:boolean,sealed
    state='cancelled';await c.query(`update welmity_admin.om_job set state='cancelled',updated=now() where item=$1 and state='waiting'`,[key]);
   }else{
    check(health.active&&box.verified&&has(row.authority),'Original submission authority and active provider required.');
-   if(op==='retry'&&row.state==='finished')check((await c.query(`update welmity_admin.om_job j set state='waiting',due=now()+interval '2 minutes',updated=now() where j.item=$1 and ${retryable}`,[key])).rowCount,'No safely retryable submissions.');
+   if(op==='retry'&&row.state==='finished'&&!campaign)check((await c.query(`update welmity_admin.om_job j set state='waiting',due=now()+interval '2 minutes',updated=now() where j.item=$1 and ${retryable}`,[key])).rowCount,'No safely retryable submissions.');
    else check(op==='resume'&&['paused','blocked'].includes(row.state));
   }
   await c.query('update welmity_admin.om_item set state=$2,updated=now(),revision=revision+1 where id=$1',[key,state]);await audit(key);return {notice:`${state}. In-flight submissions cannot be recalled.`};
@@ -242,7 +244,7 @@ export async function outbound(c:PoolClient,a:Actor,b:Input,drive:boolean,sealed
   check(recipients.length&&recipients.length<=5000&&(!campaign||b.count===recipients.length),'Preview the eligible recipient count again (1–5,000).');
   const fingerprint=digest(JSON.stringify([box.address,channel,v,recipients.map(x=>x.email)]));
   await c.query('select pg_advisory_xact_lock(hashtextextended($1,0))',[fingerprint]);
-  check(!await first(`select 1 from welmity_admin.om_item where fingerprint=$1 and state<>'cancelled' and (updated>now()-interval '15 minutes' or state in ('queued','paused','blocked'))`,[fingerprint]),'Possible duplicate. Review previous submissions.');
+  check(!await first(`select 1 from welmity_admin.om_item i where fingerprint=$1 and state<>'cancelled' and (updated>now()-interval '15 minutes' or state in ('queued','paused','blocked') or (channel='campaign' and exists(select from welmity_admin.om_job j where j.item=i.id and j.state in ('sending','unknown'))))`,[fingerprint]),'Possible duplicate. Review previous submissions.');
   await c.query(`update welmity_admin.om_item set state='queued',authority=$2,due=$3,fingerprint=$4 where id=$1`,[key,page+'.'+op,due,fingerprint]);
   await c.query(`insert into welmity_admin.om_job(item,email,name,due) select $1,email,name,$2 from jsonb_to_recordset($3::jsonb) as t(email text,name text)`,[key,due,JSON.stringify(recipients)]);await audit(key);return {notice:'Queued. Check submission history for provider outcomes.'};
  }

@@ -38,18 +38,49 @@ async function access({grant,account,oauth}:CampaignConfig,signal:AbortSignal){
  cached={account,token:data.access_token,until:Date.now()+Math.max(0,Math.min(3600,Number(data.expires_in)||0)-120)*1000};
  return cached.token;
 }
-type Operation='getmailinglists'|'addlistandcontacts'|'addlistsubscribersinbulk'|'getlistsubscribers'|'createCampaign'|'sendcampaign'|'campaignreports'|'getcampaignrecipientsdata';
+type Operation='getmailinglists'|'addlistandcontacts'|'addlistsubscribersinbulk'|'getlistsubscribers'|'createCampaign'|'sendcampaign'|'getcampaigndetails'|'campaignreports'|'getcampaignrecipientsdata';
+// Never store raw provider text: responses may echo addresses or content URLs.
+const hints:Record<string,string>={
+ '401':'Reconnect Campaigns in Settings.', '403':'Check Zoho permissions and the authorized organization.',
+ '429':'Zoho rate limit. Wait for the next status check.', '1004':'Check the protected HTML import URL.',
+ '2206':'Campaign missing. Check the connected organization.', '6301':'Check the campaign key and organization.',
+ '6601':'Check Zoho sending privileges.', '6603':'Check coupon setup in Zoho.', '6604':'Check Shopify setup in Zoho.', '6605':'Campaign changed. Check its current status.',
+ '6606':'Check the campaign mailing list.', '6607':'Check imported HTML and campaign permissions.',
+ '6608':'Campaign deleted in Zoho.', '6611':'Content not reviewed. Check approval in Zoho; do not send manually.'
+};
+export class CampaignError extends Error{
+ constructor(readonly code:string,op:Operation,reason:string){
+  const hint=hints[code]??(/scope|oauth|privilege/i.test(reason)?'Check permissions and reconnect Campaigns.':
+   /topic/i.test(reason)?'Check the selected topic and subscription eligibility.':/sender|from.email|verified/i.test(reason)?'Verify the sender in Zoho.':
+   /content|html/i.test(reason)?'Check imported HTML and content approval.':/contact|recipient|list/i.test(reason)?'Check audience and topic eligibility.':'Check campaign status in Zoho before any further submission.');
+  super(`Zoho ${op} (${code}): ${hint}`);
+ }
+}
+export function safeIssue(e:unknown){return e instanceof CampaignError?e.message:'Zoho response missing or invalid. Check connection and provider status; do not resend.'}
+export function campaignState(data:any){
+ const s=String(data?.campaign_status??data?.campaignStatus??data?.['campaign-details']?.[0]?.email_status??'').toLowerCase().replace(/[\s_-]/g,'');
+ if(s==='sent')return 'sent';
+ if(['inprogress','sending','queued','scheduled','submitted'].includes(s))return 'submitted';
+ if(['scheduledafterreviewed','tobereviewed','pendingapproval','pendingreview','underreview','inreview','awaitingapproval'].includes(s))return 'pending_approval';
+ if(['approved','reviewed'].includes(s))return 'approved';
+ if(s==='draft')return 'draft';
+ if(['failed','rejected','denied','cancelled','canceled','stopped','deleted'].includes(s))return 'failed';
+ return 'unknown';
+}
 export async function zoho(cfg:CampaignConfig,op:Operation,params:Record<string,string>,signal:AbortSignal){
  return request(await access(cfg,signal),op,params,signal);
 }
 async function request(token:string,op:Operation,params:Record<string,string>,signal:AbortSignal){
  const response=await fetch('https://campaigns.zoho.in/api/v1.1/'+op,{method:'POST',headers:{Authorization:`Zoho-oauthtoken ${token}`,'Content-Type':'application/x-www-form-urlencoded'},body:new URLSearchParams({resfmt:'JSON',...params}),cache:'no-store',redirect:'error',signal});
  if(response.status===401)cached=undefined;
- if(!response.ok)throw Error('Campaign HTTP error');
- const json=await response.json(),data=json?.response??json;
- const code=String(data?.code??data?.Code);
+ const json=await response.json().catch(()=>null),data=json?.response??json;
+ const raw=String(data?.code??data?.Code??json?.code??'');
+ const code=/^\d{1,6}$/.test(raw)?raw:response.ok?'invalid':String(response.status);
+ const problem=()=>new CampaignError(code,op,String(data?.message??data?.error??'').slice(0,500));
+ if(!response.ok)throw problem();
  if(op==='getmailinglists'&&code==='2401'||op==='getcampaignrecipientsdata'&&code==='6303')return {list_of_details:[]};
- if(data?.status==='error'||code!==(op==='createCampaign'||op==='sendcampaign'?'200':'0'))throw Error('Campaign request not confirmed');
+ if(op==='sendcampaign'&&code==='6600')return {campaign_status:'Sent'};
+ if(/^(error|failure|failed)$/i.test(data?.status)||data?.error||code!==(op==='createCampaign'||op==='sendcampaign'?'200':'0'))throw problem();
  return data;
 }
 export async function checkCampaigns(cfg:CampaignConfig){

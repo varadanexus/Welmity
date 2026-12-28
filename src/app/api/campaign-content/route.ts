@@ -11,10 +11,12 @@ export async function GET(request:Request){
  if(!productionWeb()||!released('campaign')||adminMaintenanceEnabled()||!/^\w{64}$/.test(key))return missing();
  const html=await transaction(async c=>{
   await c.query("set local welmity.om_service='dispatch'");
-  return (await c.query(`select e.evidence from welmity_admin.om_event e join welmity_admin.om_item i on i.id=e.item
+  const row=(await c.query(`select e.item,e.evidence from welmity_admin.om_event e join welmity_admin.om_item i on i.id=e.item
    join welmity_admin.om_control ctl on ctl.channel=i.channel where i.channel='campaign' and i.state='queued'
    and ctl.enabled and not ctl.suspended and ctl.binding=$2 and e.id=$1 and e.kind='campaign_content'
-   and e.stamp>now()-interval '15 minutes'`,[digest('html:'+key),(await loadCampaign(c)).binding])).rows[0]?.evidence;
+   and e.stamp>now()-interval '15 minutes'`,[digest('html:'+key),(await loadCampaign(c)).binding])).rows[0];
+  if(row&&request.method==='GET')await c.query(`insert into welmity_admin.om_event(id,item,kind) values($1,$2,'campaign_content_requested') on conflict do nothing`,[digest('fetch:'+key),row.item]);
+  return row?.evidence;
  });
  if(!html)return missing();
  return new Response(html,{headers:{'Content-Type':'text/html; charset=utf-8','Cache-Control':'private, no-store','Referrer-Policy':'no-referrer','X-Robots-Tag':'noindex, nofollow','Content-Security-Policy':"sandbox; default-src 'none'; img-src https://www.welmity.com; style-src 'unsafe-inline'"}});
