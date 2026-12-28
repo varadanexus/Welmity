@@ -5,7 +5,7 @@ import {cleanRich} from '../admin/mail-rich';
 import {validDesignation} from '../admin/mail-brand';
 import {attachmentMime,attachmentMatches} from '../admin/zoho-connectivity';
 import {permitsCommunication,type CommunicationAction,communicationDependencies} from '../admin/communication-access';
-import {provider,status,digest,embedded} from './outbound-provider';
+import {provider,status,digest,embedded,verification,productionWeb} from './outbound-provider';
 import {usage} from './outbound-worker';
 
 type Actor={id:string;display_name:string;permissions:string[];must_change_password:boolean;is_owner:boolean;qa_account?:boolean;administratorRevision?:string};
@@ -63,8 +63,11 @@ export async function outbound(c:PoolClient,a:Actor,b:Input,drive:boolean){
    const n=(v:unknown,max:number,min=0)=>{check(typeof v==='number'&&Number.isSafeInteger(v)&&v>=min&&v<=max,'Check daily, batch and monthly limits.');return v};
    await c.query('update welmity_admin.om_control set daily=$2,batch=$3,budget=$4,credits=$5,revision=revision+1 where channel=$1',[channel,n(b.daily,5000),n(b.batch,10,1),n(b.budget,100000000),n(b.credits,150000)]);
   }else if(op==='verify'){
-   check(p,'Provider settings are incomplete.');const domains=await p.verify().catch(()=>[]);
-   await c.query(`update welmity_admin.om_control set domains=$2,binding=$3,checked=now(),revision=revision+1,suspended=suspended or cardinality($2::text[])=0 where channel=$1`,[channel,domains,p.binding]);
+   const v=verification();
+   check(channel==='zepto'&&productionWeb()&&v.info.canVerify,'Check production, OAuth and provider identifiers.');
+   check(control.binding!==v.binding||!(Date.parse(control.checked)>Date.now()-60000),'Please wait one minute before checking again.');
+   const domains=await v.verify().catch(()=>[]);
+   await c.query(`update welmity_admin.om_control set domains=$2,binding=$3,checked=now(),revision=revision+1,suspended=suspended or cardinality($2::text[])=0 where channel=$1`,[channel,domains,v.binding]);
    await audit();return {notice:domains.length?'Verified domains refreshed.':'No verified domains. Dispatch suspended.'};
   }else{
    const enable=op==='activate'&&b.enabled===true;check(!enable||health.ready,'Complete provider, worker and budget prerequisites.');
@@ -87,6 +90,7 @@ export async function outbound(c:PoolClient,a:Actor,b:Input,drive:boolean){
   const data:Record<string,unknown>={actor:a.id,name:a.display_name,admin,boxes,sender:box?.id,health,actions:sections[page][1].split(' ').filter(can),enabled:control.enabled,suspended:control.suspended};
   if(settings||area==='overview'){
    const {daily,budget,credits,batch,revision,checked,heartbeat}=control;
+   if(settings&&channel==='zepto')data.zepto={...verification().info,production:productionWeb()};
    if(settings)Object.assign(data,{daily,budget,credits,batch,revision,checked,heartbeat,unit:p?.unit,usage:await usage(c,channel),failures:(await first(`select count(*) n from welmity_admin.om_attempt where channel=$1 and stamp>now()-interval '24 hours' and result in ('unknown','rejected')`,[channel])).n});
   }
   if(!box||settings)return data;

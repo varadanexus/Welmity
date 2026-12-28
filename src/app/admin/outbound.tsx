@@ -87,11 +87,21 @@ export default function Outbound({page,scope=''}:{page:Section;scope?:string}){
  {settings?<article><h2>Provider readiness</h2>
  <p>{data.health.configured?'Server configuration present':campaign?'No marketing adapter selected.':'Server configuration required.'} · {data.health.verified?'Domain verified':'No current verification'} · {data.health.worker?'Worker reporting':'Worker not ready'} · {data.health.release?'Release enabled':'Release locked'}</p>
  <p>Last verification {stamp(data.checked)} · Queue heartbeat {stamp(data.heartbeat)} · Rejected / uncertain in 24h: {data.failures}</p>
+ {data.zepto&&<section aria-label="ZeptoMail configuration">
+ <h3>Server configuration · {data.zepto.production?'Production':'Production not confirmed'}</h3>
+ <p>Send key: {data.zepto.key?'present':'missing or invalid'} · Default sender: {data.zepto.sender?'configured':'incomplete'} · {data.zepto.region||'No approved region'} · {data.zepto.endpoint||'Check API URL'}</p>
+ <p>Agent key: {data.zepto.agent?'present':'missing'} · Domain key: {data.zepto.domainKey?'present':'missing or invalid'} · OAuth renewal: {data.zepto.oauth?'configured':'incomplete'}</p>
+ <p>Webhook: {data.zepto.webhook?'signing configured; subscription not confirmed':'agent or signing key missing'} · /api/zeptomail-events</p>
+ <p>Your assigned senders: {data.boxes.length} · On a verified domain: {data.boxes.filter(x=>x.verified).length}</p>
+ <p>Reservation per recipient: {data.zepto.cost?`${data.zepto.cost} paise`:'not set'} · Activation: {data.enabled?'on':'off'} · Emergency suspension: {data.suspended?'on':'off'}</p>
+ <h3>Provider checks</h3>
+ <p>welmity.com: {data.health.verified?'verified (one-hour cache)':'no current confirmation'}. Confirm association with WELMITY_Administrator, send token and credit balance in Zoho.</p>
+ </section>}
  <p>Reserved today: {data.usage.today} · Month: {data.usage.total} recipient units / ₹{(Number(data.usage.spent)/100).toFixed(2)} · UTC · Not a provider balance</p>
  <form key={data.revision} onSubmit={e=>{e.preventDefault();const fields=Object.fromEntries(Array.from(new FormData(e.currentTarget),([k,x])=>[k,Number(x)]));if(confirm('Apply these channel-wide limits?'))void act('limits',{...fields,revision:data.revision,confirm:true})}}>
  <div className="om-grid">{[['daily','Recipients / day'],['batch','Jobs / tick (1–10)'],['credits','Recipient units / month'],['budget','Monthly ceiling (paise)']].map(([key,title])=><label key={key}>{title}<input disabled={!can('limits')||!data.admin} required type="number" name={key} min={key==='batch'?1:0} defaultValue={data[key]}/></label>)}</div>
  {can('limits')&&data.admin&&<button>Save limits</button>}</form>
- <div className="om-row">{can('verify')&&data.admin&&<button disabled={!data.health.configured} onClick={()=>act('verify',{revision:data.revision,confirm:true})}>Verify domains</button>}
+ <div className="om-row">{can('verify')&&data.admin&&<button disabled={campaign?!data.health.configured:!data.zepto?.production||!data.zepto?.canVerify} onClick={()=>act('verify',{revision:data.revision,confirm:true})}>Verify domains</button>}
  {can('activate')&&data.admin&&[true,false].map(enabled=><button key={String(enabled)} disabled={enabled?!data.health.ready||data.health.active:!data.enabled} onClick={()=>{if(confirm(enabled?'Enable sending, including pending jobs?':'Disable this channel?'))void act('activate',{revision:data.revision,enabled,confirm:true})}}>{enabled?'Activate / resume':'Disable'}</button>)}
  {can('suspend')&&<button className="om-stop" onClick={()=>act('suspend',{confirm:true})}>Emergency suspend</button>}</div><p>In-flight messages cannot be recalled. Configuration requires recent administrator sign-in.</p></article>:!box?<article>Ask an administrator to assign a sender in Employee Access.</article>:<>
  {data.stats&&<article><h2>Recorded outcomes</h2><div className="om-row">{[...data.stats,...data.events||[]].map(x=><strong key={x.state||x.kind}>{x.state||x.kind} · {x.n}</strong>)}</div>{!data.stats.length&&<p>No delivery records for this sender.</p>}{campaign&&<p>Open and click counts require permitted provider events. No tracking is enabled.</p>}</article>}

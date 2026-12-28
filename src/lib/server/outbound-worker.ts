@@ -2,7 +2,7 @@ import type {PoolClient} from 'pg';
 import {transaction} from '../admin/db';
 import {renderLetter,type Channel,type Letter} from '../admin/outbound';
 import {permitsCommunication,type CommunicationAction} from '../admin/communication-access';
-import {provider,status,released,embedded,type Transport,type Envelope} from './outbound-provider';
+import {provider,status,released,productionWeb,embedded,type Transport,type Envelope} from './outbound-provider';
 
 export async function service(c:PoolClient){await c.query("set local welmity.om_service='dispatch'")}
 export async function usage(c:PoolClient,channel:Channel){
@@ -15,7 +15,7 @@ async function claim(c:PoolClient,p:Transport,index:number,target?:string){
  await service(c);
  const channel=p.channel,marketing=channel==='campaign';
  const ctl=(await c.query('select * from welmity_admin.om_control where channel=$1 for update',[channel])).rows[0];
- if(!status(ctl,p).active||index>=ctl.batch)return;
+ if(!status(ctl,p,!target||productionWeb()).active||index>=ctl.batch)return;
  const j=(await c.query(`select j.*,i.employee,i.sender,i.address,i.authority,i.value from welmity_admin.om_job j join welmity_admin.om_item i on i.id=j.item where i.channel=$1 and i.state='queued' and j.state='waiting' and j.due<=now() and ($2::uuid is null or i.id=$2) order by j.due,j.id limit 1 for update of i,j skip locked`,[channel,target??null])).rows[0];
  if(!j)return;
  const who=(await c.query('select * from welmity_admin.om_authority($1,$2,$3)',[j.employee,j.sender,j.address])).rows[0];
@@ -37,12 +37,22 @@ async function claim(c:PoolClient,p:Transport,index:number,target?:string){
  await c.query(`update welmity_admin.om_job set attempts=attempts+1,state='sending',updated=now(),note=null where id=$1`,[j.id]);
  return {mail,item:j.item,attempt:j.attempts+1};
 }
-export async function dispatch(channel:Channel,target?:string){
- const p=provider(channel);if(!p||!released(channel)||p.channel!==channel)return;
+export async function dispatch(channel:Channel,target?:string,deploy?:{context:string;published:boolean}){
+ if(target?!productionWeb():deploy?.context!=='production'||!deploy.published)return;
  const start=Date.now();
+ // Untargeted dispatch is exclusive to the published production scheduler.
  if(!target)await transaction(async c=>{
   await service(c);
   await c.query('update welmity_admin.om_control set heartbeat=now() where channel=$1',[channel]);
+ });
+ const p=provider(channel);if(!p||!released(channel,!target||productionWeb())||p.channel!==channel)return;
+ if(!target)await transaction(async c=>{
+  await service(c);
+  const ctl=(await c.query('select * from welmity_admin.om_control where channel=$1 for update',[channel])).rows[0];
+  if(ctl.enabled&&!ctl.suspended&&ctl.binding===p.binding&&ctl.domains.length&&Date.parse(ctl.checked)<=Date.now()-45*60000){
+   const domains=await p.verify().catch(()=>[]);
+   await c.query(`update welmity_admin.om_control set domains=$2,checked=now(),suspended=suspended or cardinality($2::text[])=0,revision=revision+1 where channel=$1`,[channel,domains]);
+  }
   const stale=await c.query(`update welmity_admin.om_job j set state='unknown',note='Reconcile with provider',updated=now() from welmity_admin.om_item i where i.id=j.item and i.channel=$1 and j.state='sending' and j.updated<now()-interval '5 minutes' returning j.id,j.item`,[channel]);
   for(const j of stale.rows){await c.query("update welmity_admin.om_attempt set result='unknown' where job=$1 and result='reserved'",[j.id]);await finish(c,j.item)}
  });

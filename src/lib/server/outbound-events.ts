@@ -1,7 +1,7 @@
 import type {PoolClient} from 'pg';
 import type {Channel} from '../admin/outbound';
 import {digest} from './outbound-provider';
-type Event='delivered'|'bounce'|'complaint'|'failed'|'open'|'click'|'unsubscribe';
+type Event='delivered'|'bounce'|'softbounce'|'complaint'|'failed'|'open'|'click'|'unsubscribe';
 // Called only after provider authentication, or proof of possession of a per-job unsubscribe URL.
 export async function recordEvent(c:PoolClient,channel:Channel,id:string,kind:Event,reference?:string){
  const j=(await c.query(`select j.id,j.item,j.email,j.reference from welmity_admin.om_job j join welmity_admin.om_item i on i.id=j.item where i.channel=$1 and j.id=$2 and j.attempts>0 for update of j`,[channel,id])).rows[0];

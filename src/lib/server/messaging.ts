@@ -1,4 +1,5 @@
 import {productionTotp} from '../admin/security-environment';
+import {zeptoConfig} from './zepto-config';
 import { Buffer } from 'node:buffer';
 import {buildSecurityNotice,type SecurityNoticeKind} from '../admin/security-notice';
 
@@ -84,11 +85,9 @@ export async function sendSecurityNotice(to:string,kind:SecurityNoticeKind,at:st
 async function sendTransactionalEmail(to:string,message:{subject:string;textbody:string;htmlbody:string}):Promise<void> {
   enabled('WELMITY_EMAIL_ENABLED');
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to) || to.length>254 || /@(?:example\.(?:com|net|org)|[^@]*\.invalid)$/i.test(to)) throw new Error('Invalid or fictional email recipient.');
-  const url = env('WELMITY_ZEPTO_API_URL');
-  if (!['https://cpaas.zoho.in/v1.1/email','https://api.zeptomail.in/v1.1/email'].includes(url)) throw new Error('Unexpected ZeptoMail endpoint.');
-  const from = env('WELMITY_ZEPTO_FROM_EMAIL');
-  if (!/^[a-z0-9._+-]+@welmity\.com$/i.test(from)) throw new Error('Invalid WELMITY sender.');
-  const key = env('WELMITY_ZEPTO_API_KEY').replace(/^Zoho-enczapikey\s+/i,'');
+  const {endpoint:url,from,sender,token:key}=zeptoConfig();
+  if (!url) throw new Error('Unexpected ZeptoMail endpoint.');
+  if (!sender) throw new Error('Invalid WELMITY sender.');
   if (!key || /[\r\n]/.test(key)) throw new Error('Invalid email API key.');
   const r = await fetch(url, {method:'POST',headers:{Authorization:`Zoho-enczapikey ${key}`,'Content-Type':'application/json'},body:JSON.stringify({from:{address:from,name:env('WELMITY_ZEPTO_FROM_NAME')},to:[{email_address:{address:to}}],...message,inline_images:[{cid:EMAIL_LOGO_CID,mime_type:"image/png",content:EMAIL_LOGO_BASE64}],track_opens:false,track_clicks:false}),redirect:'error',cache:'no-store',signal:AbortSignal.timeout(10000)});
   if (!r.ok) throw new Error(`Email request failed (HTTP ${r.status}).`);
