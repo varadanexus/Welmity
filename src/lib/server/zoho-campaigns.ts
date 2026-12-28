@@ -158,8 +158,11 @@ export async function inspectAudience(cfg:CampaignConfig,listkey:string,emails:s
  const listMatch=Array.isArray(lists)&&lists.length===1&&lists[0]?.listkey===listkey&&String(lists[0]?.liststatus).toLowerCase()==='active'&&!Object.keys(remote.segments_info??{}).length;
  const listCount=count(lists?.[0]?.contactscount),total=count(remote?.total_contacts_count),size=count(remote?.campaign_contacts_size);
  const expected=emails.length,matched=expected-remaining.size;
- const ready=expected>0&&active===expected&&matched===expected&&!unexpected&&!ineligible&&unsub===0&&bounce===0&&spam===0&&topicValid&&(!remote||
-  (listMatch&&topicMatch!==false&&listCount===expected&&(total??size)===expected&&(size===null||size===expected)));
+ // Normal drafts can expose only associated_mailing_lists[].contactscount.
+ // Never substitute our local size for a missing provider count.
+ const draftMatches=listMatch&&listCount===expected&&(cfg.topic?topicMatch===true:topicMatch!==false)&&
+  (remote?.total_contacts_count==null||total===expected)&&(remote?.campaign_contacts_size==null||size===expected);
+ const ready=expected>0&&active===expected&&matched===expected&&!unexpected&&!ineligible&&unsub===0&&bounce===0&&spam===0&&topicValid&&(!remote||draftMatches);
  return {expected,active,matched,unexpected,unsub,bounce,spam,ineligible,subscriptionKnown,topicValid,topicConfirmed,topicMatch,listMatch,listCount,total,size,ready,
   keyMatches:lists?.[0]?.listkey===listkey,statusPresent:lists?.[0]?.liststatus!=null,lists:Array.isArray(lists)?lists.length:null};
 }

@@ -72,7 +72,7 @@ async function prepare(c:PoolClient,cfg:CampaignConfig,p:Transport,usage:Usage,t
    if(result.unexpected||result.ineligible||result.unsub||result.bounce||result.spam||!result.topicValid||result.topicMatch===false||Number(result.active)>n){
     await block('campaign_list_mismatch','Zoho membership, suppression or topic eligibility differs. Check subscriptions. No contacts were resubscribed.');return false;
    }
-   note=`Zoho: ${result.matched}/${n} active addresses matched. ${remote?`Draft list: ${result.listMatch?'matched':'unconfirmed'}; recipients: ${result.total??result.size??'unconfirmed'}.`:''}`;
+   note=`Zoho: ${result.matched}/${n} active addresses matched. ${remote?`Draft list: ${result.listMatch?'matched':'unconfirmed'}; list count: ${result.listCount??'unconfirmed'}.`:''}`;
   }catch(e){note=safeIssue(e)}
   const tries=(await c.query(`select count(*)::int n from welmity_admin.om_event where item=$1 and kind=$2 and stamp>coalesce((select max(stamp) from welmity_admin.om_event where item=$1 and kind in ('resume','zoho_stage')),'-infinity')`,[id,phase])).rows[0].n;
   await event(c,id,phase);
@@ -210,7 +210,7 @@ export async function dispatchCampaign(cfg:CampaignConfig,p:Transport,usage:Usag
 
 // Rotate across campaigns, including ambiguous submissions. Never infer an
 // individual delivery from a summary count or a sent-contact record.
-async function reports(cfg:CampaignConfig){
+async function inspectRejection(cfg:CampaignConfig){
  // One observation per rejected handoff, independent of the status poll cadence.
  const rejected=await run(async c=>(await c.query(`select h.item,s.evidence::jsonb stage,
   array(select email from welmity_admin.om_job where item=h.item and reference=h.evidence::jsonb->>'campaign') emails
@@ -222,11 +222,15 @@ async function reports(cfg:CampaignConfig){
   and exists(select from welmity_admin.om_event where item=h.item and kind='zoho_status' and evidence like '%sendcampaign (6606)%')
   and not exists(select from welmity_admin.om_event where item=h.item and kind='zoho_rejected_audience') limit 1`,[cfg.account])).rows[0]);
  if(rejected){
-  const remote=await details(cfg,providerKey(rejected.stage.campaign));
-  const result=await inspectAudience(cfg,providerKey(rejected.stage.list),rejected.emails,remote);
-  await run(c=>event(c,rejected.item,'zoho_rejected_audience',{state:campaignState(remote),...result}));
-  return;
+  try{
+   const remote=await details(cfg,providerKey(rejected.stage.campaign));
+   const result=await inspectAudience(cfg,providerKey(rejected.stage.list),rejected.emails,remote);
+   await run(c=>event(c,rejected.item,'zoho_rejected_audience',{state:campaignState(remote),...result}));
+  }catch(e){await run(c=>event(c,rejected.item,'zoho_rejected_audience',{issue:safeIssue(e)}))}
  }
+}
+async function reports(cfg:CampaignConfig){
+ await inspectRejection(cfg).catch(()=>undefined);
  const row=await run(async c=>{
   const r=(await c.query(`select h.item,h.evidence::jsonb->>'campaign' as key from welmity_admin.om_event h
    join welmity_admin.om_item i on i.id=h.item left join lateral (select max(stamp) last_poll from welmity_admin.om_event where item=h.item and kind='zoho_poll') p on true
