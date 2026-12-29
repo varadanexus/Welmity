@@ -21,11 +21,11 @@ export async function store(c:PoolClient,p:string,channel:string,samples:Sample[
  await c.query(`delete from welmity_admin.search_samples where ctid in (select tid from (select ctid tid,row_number() over w n,sum(octet_length(payload::text)) over w bytes from welmity_admin.search_samples where provider=$1 window w as (order by updated desc,day desc,kind,part,channel)) ranked where n>600 or bytes>8388608)`,[p]);
 }
 
-function parsePerformanceCsv(input:string,paths:string[],from:string,to:string,fail:Fail){
+function parsePerformanceCsv(input:string,paths:string[],from:string,to:string,provider:string,fail:Fail){
  const rows=parseCsvRows(input),header=rows.shift()?.map(v=>v.trim());
  if(!header||!rows.length||rows.length>500)fail(400,'CSV must contain a header and no more than 500 data rows.');
  const normalized=header.join(',')===dataHeader.join(',')?rows.map(r=>({day:r[0],kind:r[1],label:r[2],clicks:r[3],impressions:r[4],position:r[5]})):
-  (()=>{const dimension=header.findIndex(h=>h==='Date'),clicks=header.indexOf('Clicks'),impressions=header.indexOf('Impressions'),position=header.indexOf('Position');if(dimension<0||clicks<0||impressions<0||position<0)fail(400,'Use the normalized template or a native Google Search Console Date export. Dimension exports need the normalized template so dates are not fabricated.');return rows.map(r=>({day:r[dimension],kind:'date',label:r[dimension],clicks:r[clicks],impressions:r[impressions],position:r[position]}))})();
+  (()=>{const date=header.findIndex(h=>h.toLowerCase()==='date'),clicks=header.findIndex(h=>h.toLowerCase()==='clicks'),impressions=header.findIndex(h=>h.toLowerCase()==='impressions'),position=header.findIndex(h=>['position','avg. position','avg position','average position','avgimpressionposition'].includes(h.toLowerCase())),dimension=header.findIndex(h=>['page','url','top pages','query','keyword','top queries'].includes(h.toLowerCase()));if(date<0||clicks<0||impressions<0||position<0)fail(400,provider==='Bing'?'Use the normalized Bing template or a native Bing Webmaster export containing Date, Clicks, Impressions and Avg. position.':'Use the normalized template or a native Google Search Console Date export. Dimension exports need the normalized template so dates are not fabricated.');const name=dimension<0?'date':['page','url','top pages'].includes(header[dimension].toLowerCase())?'page':['query','keyword','top queries'].includes(header[dimension].toLowerCase())?'query':'date';return rows.map(r=>({day:r[date],kind:name,label:name==='date'?r[date]:r[dimension],clicks:r[clicks],impressions:r[impressions],position:r[position]}))})();
  const groups=new Map<string,Sample>();let first='',last='';
  try{for(const row of normalized){if(!metrics.includes(row.kind)||!dateOK(row.day)||row.day<from||row.day>to||!/^[0-9]+$/.test(row.clicks)||!/^[0-9]+$/.test(row.impressions)||row.position&&!/^[0-9]+(?:\.[0-9]+)?$/.test(row.position))throw Error();const p=point(row.kind,row.day,row.kind==='date'?row.day:row.label,+row.clicks,+row.impressions,row.position?+row.position:null,paths);if(!p)throw Error();const key=p.day+p.kind,s=groups.get(key)??{kind:p.kind,day:p.day,part:'0',payload:[]};if(s.payload.some(v=>v.label===p.label))throw Error();s.payload.push(p);groups.set(key,s);first=!first||p.day<first?p.day:first;last=!last||p.day>last?p.day:last;}}catch{return fail(400,'Check CSV header, dates, registered paths, dimensions, duplicate labels and numeric values.')}
  return {groups,rows:normalized.length,first,last};
@@ -84,7 +84,7 @@ export async function performanceAction(r:Request,b:Body,fail:Fail,authorize:(c:
   }
   if(op==='import'||op==='preview'){
    if(channel!=='CSV')return fail(400,'Select the CSV source.');
-   const parsed=parsePerformanceCsv(String(b.csv),paths,from,to,fail);
+   const parsed=parsePerformanceCsv(String(b.csv),paths,from,to,provider,fail);
    if(op==='preview'||b.preview===true)return {response:{notice:'CSV validated; no data was written.',preview:{rows:parsed.rows,days:new Set([...parsed.groups.values()].map(s=>s.day)).size,first:parsed.first,last:parsed.last}}};
    const groups=parsed.groups;
    await store(c,provider,'CSV',[...groups.values()],state.retention,fail);await log('report_import',provider);return {response:{notice:'CSV snapshots saved.'}};

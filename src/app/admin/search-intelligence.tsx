@@ -8,7 +8,7 @@ import Performance from './search-performance';
 
 export default function Intelligence({page,request}:{page:string;request:Request}){
  const performance=page==='search-performance';
- const [params,configure]=useState<Body>(()=>performance?{provider:'Google',channel:'API',from:day(-9),to:day(-3)}:{});
+  const [params,configure]=useState<Body>(()=>performance?{provider:'Google',channel:'CSV',from:day(-9),to:day(-3)}:{});
  const [board,set]=useState<Report|Register>(),[versions,history]=useState<Saved[]>([]),[epoch,refresh]=useState(0);
  const [busy,wait]=useState(true),[error,warn]=useState(''),[notice,tell]=useState('');
  useEffect(()=>{

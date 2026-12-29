@@ -4,7 +4,13 @@
 
 Current reporting path is native Google Search Console plus EMS CSV import. Open the Search Performance dashboard link for `sc-domain:welmity.com`, export a Performance report, or use the downloadable normalized header `day,kind,label,clicks,impressions,position`. Preview validates dates, dimensions, registered paths, numeric values and duplicates without writing; import then replaces only the included bounded snapshots. The workspace shows imported coverage, last observation, stale/partial/incomplete labels and date-range comparisons. Calendar dates are America/Los_Angeles, including DST transitions.
 
-Automated API synchronization is **deferred**, not failed: the existing read-only Google adapter remains disabled until a suitable credential-isolation boundary is approved. Do not add credentials, Vault accessors, Workers, paid services, privileges or migrations. Preserve the existing retention, 600-snapshot/8 MiB bounds, 24-attempt budget, duplicate protection, EMS permissions and `report_import` audit event. Stop before Bing Webmaster integration. Manual Owner acceptance remains required after production publication.
+Automated API synchronization is **deferred**, not failed: the existing read-only Google adapter remains disabled until a suitable credential-isolation boundary is approved. Do not add credentials, Vault accessors, Workers, paid services, privileges or migrations. Preserve the existing retention, 600-snapshot/8 MiB bounds, 24-attempt budget, duplicate protection, EMS permissions and `report_import` audit event. Manual Owner acceptance remains required after production publication.
+
+## M02.14C.3 · 29 December 2026 · Bing Webmaster reporting finalization
+
+Bing automation is also **deferred**, not failed. Microsoft OAuth requires a client ID, client secret and refresh token with `Webmaster.read`, but does not isolate those secrets from the current Netlify/free deployment boundary. Do not configure Bing credentials or enable the API adapter. The Search Performance source defaults to CSV for Bing; API remains selectable only to inspect historical cached API observations.
+
+Use the native Bing Webmaster dashboard link and export Reports → Page Traffic, Query Traffic or Rank & Traffic. Native imports require Date, Clicks, Impressions and Avg. position; the normalized template is `day,kind,label,clicks,impressions,position`. Preview performs no write and validates dates, dimensions, registered paths, numeric values and duplicates. Bing dates are retained exactly as provider-exported calendar dates; no America/Los_Angeles conversion is applied. Coverage, last imported date, period comparison and missing/incomplete labels remain subject to the existing retention, storage bounds, budgets, permissions, duplicate protection and `report_import` audit event. No migration, credential, paid service, privilege change, IndexNow change or M03.
 
 ## M02.14C.1C · 29 December 2026 · released and conditionally activated
 
