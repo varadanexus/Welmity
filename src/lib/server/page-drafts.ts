@@ -73,7 +73,9 @@ Unsure|غير متأكد|Je ne sais pas|নিশ্চিত নই|Не зна
 Yes|نعم|Oui|হ্যাঁ|Да|Sí|Sim|Ndiyo|हाँ|ہاں
 No|لا|Non|না|Нет|No|Não|Hapana|नहीं|نہیں
 Second opinion|رأي ثانٍ|Deuxième avis|দ্বিতীয় মতামত|Второе мнение|Segunda opinión|Segunda opinião|Maoni ya pili|दूसरी राय|دوسری رائے`;
- for(const row of [requests,rows,content,passages,forms].join('\n').split('\n')){
+ const headings=`Our mission|رسالتنا|Notre mission|আমাদের লক্ষ্য|Наша миссия|Nuestra misión|A nossa missão|Dhamira yetu|हमारा मिशन|ہمارا مشن
+Our vision|رؤيتنا|Notre vision|আমাদের দৃষ্টিভঙ্গি|Наше видение|Nuestra visión|A nossa visão|Dira yetu|हमारा दृष्टिकोण|ہمارا وژن`;
+ for(const row of [requests,rows,content,passages,forms,headings].join('\n').split('\n')){
   const [source,...values]=row.split('|');
   if(values.length===languages.length&&values[index])result.set(source,values[index]);
  }

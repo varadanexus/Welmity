@@ -32,20 +32,20 @@ export function EnglishPicker({links}:{links:Words}){
  return slots.length?<>{slots.map(slot=>createPortal(picker,slot,slot.id))}</>:picker;
 }
 export function EditionMenu({links,lang,label}:{links:Words;lang:string;label:string}){
- const [preferred,set]=useState('');
- useEffect(()=>{try{set(localStorage.getItem('welmity.language')||'')}catch{}},[]);
+ const active=localeOf(lang);
  const menu=useRef<HTMLDetailsElement>(null);
  useEffect(()=>{
   function close(event:PointerEvent){if(menu.current&&!menu.current.contains(event.target as Node))menu.current.open=false}
   document.addEventListener('pointerdown',close);return()=>document.removeEventListener('pointerdown',close);
  },[]);
  return <details ref={menu} className="wi-picker globe" onKeyDown={e=>{if(e.key==='Escape'&&menu.current){menu.current.open=false;menu.current.querySelector('summary')?.focus()}}}>
-  <summary aria-label={`${label} · ${locales[localeOf(lang)]}`} title={label}>
+  <summary aria-label={`${label} · ${locales[active]}`} title={`${label} · ${locales[active]}`}>
    <svg aria-hidden="true" viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" strokeWidth="1.6"><circle cx="12" cy="12" r="9.5"/><ellipse cx="12" cy="12" rx="4.4" ry="9.5"/><path d="M2.5 12h19M4 7.2Q12 10 20 7.2M4 16.8Q12 14 20 16.8"/></svg>
-   <bdi>{lang.toUpperCase()}</bdi>
+   <bdi className="language-name" lang={active} dir={direction(active)}>{locales[active]}</bdi>
+   <bdi className="language-code" dir="ltr">{active.toUpperCase()}</bdi>
   </summary>
   <nav aria-label={label}>{Object.entries(locales).map(([code,name])=>links[code]?
-   <a key={code} href={links[code]} hrefLang={code} lang={code} dir={direction(code)} aria-current={lang===code?'page':undefined} onClick={e=>{try{localStorage.setItem('welmity.language',code)}catch{}if(['#contact','#resources','#main','#request','#guides'].includes(location.hash))e.currentTarget.hash=location.hash}}>{name}{lang===code?' ✓':preferred===code?' ★':''}</a>:
+   <a key={code} href={links[code]} hrefLang={code} lang={code} dir={direction(code)} aria-current={active===code?'page':undefined} onClick={e=>{try{localStorage.setItem('welmity.language',code)}catch{}if(['#contact','#resources','#main','#request','#guides'].includes(location.hash))e.currentTarget.hash=location.hash}}>{name}{active===code?' ✓':''}</a>:
    <span key={code} lang={code} dir={direction(code)} aria-disabled="true">{name}</span>)}</nav>
  </details>;
 }

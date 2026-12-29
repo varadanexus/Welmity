@@ -12,9 +12,7 @@ export function Plate({icon,src,alt=''}:{icon:SymbolName;src?:string;alt?:string
  <circle cx="318" cy="194" r="88" fill="#0a2439" stroke="#c4a46e"/><g transform="translate(280 156)" color="#edd198"><Icon name={icon} size={76}/></g></svg>;
 }
 export function Edition({title,accent,description,label,action,icon,photo}:{photo?:string;title:string;accent:string;description:string;label:string;action?:string;icon:SymbolName}){
- const tr=useCopy();
-
- return <section className={photo?"edition cinematic":"edition"}><div className="wrap duo"><div><p className="eyebrow">{label}</p><h1>{tr(title)}<br/><em>{accent}</em></h1><p>{description}</p>{action&&<ContentLink plain className="btn btn-primary" href="#request">{action} →</ContentLink>}</div>{photo?<Photo name={photo}/>:<Plate icon={icon}/>}</div></section>;
+ return <section className={photo?"edition cinematic":"edition"}><div className="wrap duo"><div><p className="eyebrow">{label}</p><h1>{title}<br/><em>{accent}</em></h1><p>{description}</p>{action&&<ContentLink plain className="btn btn-primary" href="#request">{action} →</ContentLink>}</div>{photo?<Photo name={photo}/>:<Plate icon={icon}/>}</div></section>;
 }
 export function Features({rows}:{rows:[SymbolName,string,string?][]}){
  const tr=useCopy();

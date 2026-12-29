@@ -181,7 +181,7 @@ export default function WelmityConcierge({sandbox,onSandboxBusy,publicLive=false
  function onSubmit(e:FormEvent<HTMLFormElement>){e.preventDefault();void submit(input);}
  return <aside className={isolated?styles.root+' '+styles.sandboxRoot:styles.root} aria-label={NAME} onKeyDown={e=>{if(e.key==='Escape'&&open&&!isolated)hide();}}>
  {open&&<section ref={panel} id="welmity-concierge-panel" className={styles.panel} role="region" aria-label={tr('Conversation')}>
- <header className={styles.header}><span className={styles.mark}><SymbolIcon name="headset"/></span><div><strong>{NAME}</strong><small>{tr('Your medical travel concierge')}</small></div>
+ <header className={styles.header}><span className={styles.mark}><SymbolIcon name="headset"/></span><div><strong><bdi dir="ltr" translate="no">{NAME}</bdi></strong><small>{tr('Your medical travel concierge')}</small></div>
  <button aria-label={tr('AMITY information')} aria-expanded={info} onClick={()=>showInfo(!info)}><SymbolIcon name="info" size={19}/></button>
  {!isolated&&<><button onClick={minimise} aria-label={tr('Minimise AMITY AI')}><SymbolIcon name="minus" size={19}/></button><button ref={close} onClick={hide} aria-label={tr('Close AMITY AI')}><SymbolIcon name="x" size={19}/></button></>}</header>
  {info?<div className={styles.about}>

@@ -12,7 +12,7 @@ export function useCopy(){
   if(!edition||!value)return value;
   const translated=edition.words[copyKey(value)]?.trim();
   if(translated)return translated;
-  return edition.preview?'⚠ '+value:'[EN] '+value;
+  return edition.preview?'⚠ '+value:value;
  };
 }
 export function editionHref(e:EditionShell|null,href:string){
@@ -27,5 +27,5 @@ export function ContentLink({href,children,prefetch,plain,onNavigate,...props}:O
  const path=href.split('#')[0];
  if(e.hidden.includes(path))return null;
  const english=href.startsWith('/')&&!e.routes[path]&&!(path==='/plan'&&e.routes['/']);
- return <a {...props} href={e.preview&&!href.startsWith('#')?undefined:editionHref(e,href)} hrefLang={english?'en':undefined}>{children}{english&&<bdi lang="en"> (EN)</bdi>}</a>;
+ return <a {...props} href={e.preview&&!href.startsWith('#')?undefined:editionHref(e,href)} hrefLang={english?'en':undefined}>{children}</a>;
 }

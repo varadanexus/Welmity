@@ -19,13 +19,22 @@ async function lookup({params}:Props){
  return {entity,t:entity.translation,root:entity.translationGroup,lang};
 }
 export async function generateMetadata(props:Props){const {entity}=await lookup(props);return {title:entity.name,description:entity.summary,openGraph:{title:entity.name,description:entity.summary},...await searchMetadata(entity.path)}}
+// Display only: never insert bidi controls in stored words, source digests or SEO.
+function displayText(text:string,lang:string){
+ const brands:Record<string,string>={'welmity':'WELMITY','amity ai':'AMITY AI','varada nexus private limited':'Varada Nexus Private Limited'};
+ return text.replace(/(?<![\w@/])(?:WELMITY|AMITY AI|Varada Nexus Private Limited)(?!\w|\.\w|@)/gi,match=>{
+  const name=brands[match.toLowerCase()];
+  return lang==='ar'||lang==='ur'?'\u2066'+name+'\u2069':name;
+ });
+}
 export default async function Localized(props:Props){
  const {entity:e,t,root,lang}=await lookup(props),c=e.clinical;
  const links=Object.fromEntries((await siblings(root)).map(x=>[x.locale!,x.path]));
  const {routes,hidden}=await editionNavigation(lang);
  const related=(await Promise.all((e.related??[]).map(p=>routes[p]?publicEntity(routes[p]):undefined))).flatMap(item=>item?[{path:item.translationGroup!,title:item.name}]:[]);
- const data={...await editionData(root),clinical:c,related,routes};
- return <SiteShell edition={{lang,root,words:t,links,routes,hidden}}>
+ const words=Object.fromEntries(Object.entries(t).map(([key,value])=>[key,displayText(value,lang)]));
+ const data={...await editionData(root),clinical:c,related:related.map(item=>({...item,title:displayText(item.title,lang)})),routes};
+ return <SiteShell edition={{lang,root,words,links,routes,hidden}}>
  <EditionPage data={data} fixed={publicPaths.includes(root)}/>
  <SearchGraph path={e.path}/></SiteShell>;
 }

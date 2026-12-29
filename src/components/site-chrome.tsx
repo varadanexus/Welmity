@@ -27,7 +27,7 @@ function Link({href,children,prefetch,...props}:Omit<ComponentProps<'a'>,'href'>
  if(edition.hidden.includes(path))return null;
  const target=edition.routes[path]??(path==='/plan'&&edition.routes['/']?edition.routes['/']+'#planner':undefined);
  const url=target?target+(fragment?'#'+fragment:''):href;
- return <a {...props} href={edition.preview?undefined:url} hrefLang={target?edition.lang:'en'}>{children}{!target&&<bdi className="wi-en" lang="en"> (EN)</bdi>}</a>;
+ return <a {...props} href={edition.preview?undefined:url} hrefLang={target?edition.lang:'en'}>{children}</a>;
 }
 function useChrome(){
  const edition=useContext(EditionContext),legacy=useLanguage(),w=edition?.words;
@@ -39,7 +39,7 @@ function useChrome(){
  const t=(label:string)=>!w?legacy.t(label):({'Home':w.home,'Skip to content':w.skip,'Care in India':text(0,''),'For partners':text(1,''),'Contact us':w.contact,'Open navigation':text(2,'')} as Words)[label]??label;
  return {edition,w,text,groups,t};
 }
-export function Brand(){const {w}=useChrome();return <Link href="/" className="brand" aria-label={w?'WELMITY · '+w.home:'Welmity home'}><img className="brand-image" src="/brand/welmity-388.webp" srcSet="/brand/welmity-388.webp 2x, /brand/welmity-776.webp 4x" alt="WELMITY" width={388} height={68}/></Link>}
+export function Brand(){const {w}=useChrome();return <Link href="/" className="brand" dir="ltr" translate="no" style={{unicodeBidi:'isolate'}} aria-label={w?'WELMITY · '+w.home:'WELMITY home'}><img className="brand-image" src="/brand/welmity-388.webp" srcSet="/brand/welmity-388.webp 2x, /brand/welmity-776.webp 4x" alt="WELMITY" width={388} height={68}/></Link>}
 const utilities=[['For partners','/partners'],['Contact us','/contact']];
 function Utilities(){const {t}=useChrome();return <>{utilities.map(([label,url])=><Link key={url} href={url}>{t(label)}</Link>)}</>}
 export function SiteHeader(){
@@ -129,7 +129,7 @@ export function SiteFooter(){
  <p>{text(16,'WELMITY is a brand of Varada Nexus Private Limited. Your treating doctors make all clinical decisions. We facilitate healthcare journeys, not medical treatment or emergency care. This site does not accept medical records, bookings or payments.')}</p>
  <p className="image-note">{text(17,'The reception is an AI-generated architectural concept, not an actual office.')}</p>
  <details className="fold"><summary>{text(14,'Legal & Policy Centre')}</summary>{Object.entries(policies).map(([k,v],i)=><Link key={k} href={'/'+k}>{w?.['shell.policy.'+i]??v}</Link>)}</details>
- <div className="fine"><span dir="ltr">© 2026 Varada Nexus Private Limited</span><Link href="/privacy">{w?.privacy??'Privacy'}</Link><Link href="/terms">{w?.terms??'Terms'}</Link><Link href="/accessibility">{w?.accessibility??'Accessibility'}</Link></div></div></footer>
+ <div className="fine"><span dir="ltr" translate="no" style={{unicodeBidi:'isolate'}}>© 2026 Varada Nexus Private Limited</span><Link href="/privacy">{w?.privacy??'Privacy'}</Link><Link href="/terms">{w?.terms??'Terms'}</Link><Link href="/accessibility">{w?.accessibility??'Accessibility'}</Link></div></div></footer>
 }
 function ChapterMotion(){
  const path=usePathname();
