@@ -1,18 +1,22 @@
 # WELMITY development roadmap V4.0 — controlling sequence
 
-## CC01 · 29 December 2026 · Central Command Centre · Owner acceptance pending
+## M03.1 · 29 December 2026 · Hospital & Doctor Management · Blueprint ready for review
+
+M03 has begun with architecture only. The [M03.1 development blueprint](WELMITY_M03_BLUEPRINT.md) controls provider scope, reuse, sequencing and release gates over earlier proposals. **Stop before M03.2** pending Owner review and authorization. No application change, data import, migration, production portal activation or catalogue release in this phase. M02 and CC01 remain closed.
+
+## CC01 · 29 December 2026 · Central Command Centre · Closed
 
 Standalone `/admin` experience upgrade, not M03. The existing department registry and employee permissions drive dashboard, grid, list, quick actions, group filters and navigation. Only display preferences and workspace identifiers are saved locally per employee; reassess them against the visible registry on return. Clear a browser profile before reassigning a shared device.
 
 The authenticated dashboard read separates scoped live lead, callback and follow-up aggregates from account checks, selected audit activity and Owner live WhatsApp status. Account checks cover active non-QA users needing a password change or email verification. Security alerts count selected personal exhaustion or uncertain-notice events over 24 hours, not unread mail. Inbox enablement is configuration, not provider uptime. Zoho page counts and delegated WhatsApp records are not promoted to global totals. No synthetic registers, remote provider refresh, new polling, migration or new task system. Summary failure is not a zero. Performance goals are not measurements.
 
-Owner review: compare Owner and restricted access, verify counts and links against source workspaces, switch views and devices, pin/reorder and revisit, check permission removal, failure isolation, and confirm navigation and load responsiveness. M02 remains closed; M03 remains unstarted.
+**Owner accepted all 10/10 manual checks.** Production commit `33163959` (`33163959deb8dca68ba86acdc1c5b468434ae257`), Netlify deployment `6b341090b31a34f5a01f51d6`. CC01 is formally closed.
 
 ## M02.15 · 29 December 2026 · Search & SEO closed
 
 **Completed, published and Owner-accepted.** The Owner passed all 10 manual checks on M02.14J.1 (`ae6a8243`), including all 14 views, initial loading, cached navigation and all 1,300 published URLs across 10 languages. Automatic daily Google and Bing reporting is enabled. [Release record](WELMITY_SEARCH_RELEASE.md) governs M02 status over earlier checkpoints below, including local-only, English-only, CSV-only and acceptance-pending notes. Retain operational safeguards; do not replay historical activation steps.
 
-Microsoft Azure Translator is explicitly deferred, not a closure blocker. Search-engine inclusion, rankings, traffic and earned links remain ongoing outcomes. **M03 is next for planning only**, subject to separate Owner authorization and existing administration gates. No M03 implementation has started.
+Microsoft Azure Translator is explicitly deferred, not a closure blocker. Search-engine inclusion, rankings, traffic and earned links remain ongoing outcomes. M03 planning does not reopen M02.
 
 ## M02.14C.2D · 29 December 2026 · Google reporting finalization
 
@@ -255,7 +259,7 @@ The first ten phases follow the owner's requested order. Remaining phases are pr
 |---|---|---|---|
 | M01 | Advanced Administration Workspace | See L13D gate; L13E–L13P paused | 4–6 |
 | M02 | Public Website Optimization & SEO | Closed · Owner accepted | 3–5 |
-| M03 | Hospital & Doctor Management + Hospital Portal | Next proposed · not started | 5–8 |
+| M03 | Hospital & Doctor Management + Hospital Portal | M03.1 blueprint awaiting review · M03.2 held | Re-estimate after review |
 | M04 | Procedures, Packages & Pricing | Planned | 4–6 |
 | M05 | Travel & Concierge | Planned | 3–5 |
 | M06 | Referral Partner Management + Portal | Planned | 4–6 |
@@ -301,7 +305,7 @@ Executive overview, organization/branches/departments/designations, users, granu
 Preserve the production indexing policy, applicable clinical evidence gates, approved L14 design, accessibility, patient rights, privacy and consent. Provider onboarding remains M03; procedures, packages and pricing remain M04.
 
 ### M03 — Hospitals & doctors
-**Proposed sequence only.** Re-estimate after discovery. Each step depends on the preceding controls; no portal access, data import or publication is authorized by this plan.
+**M03.1 drafted; subsequent phases proposed only.** See [blueprint and review decisions](WELMITY_M03_BLUEPRINT.md). Employee Access remains User → Workspace → Page → Full / Custom / No Access → permitted actions within scope. No portal access, data import or publication is authorized by this plan.
 
 | Step | Deliverable | Exit condition for future review |
 |---|---|---|
