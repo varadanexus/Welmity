@@ -70,7 +70,7 @@ async function current(build:string,key:string){
 
 // Deadline includes work already performed by the EMS request. Leave three seconds
 // of platform margin, then ten for pool acquisition, baseline, finish and commit.
-export async function dispatchSearch(build:string,deadline:number){
+export async function dispatchSearch(build:string,deadline:number,mode:'normal'|'backlog'='normal'){
  const key=runtimeKey(build);
  if(!indexingActive||!key||!Number.isFinite(deadline))return;
  const started=Date.now(),settleBy=Math.min(deadline,started+27000);
@@ -79,6 +79,16 @@ export async function dispatchSearch(build:string,deadline:number){
  const nonce=randomUUID(),time=String(Date.now());
  const state=await transaction(async c=>{
   await c.query("set local statement_timeout = '2000ms'");
+  if(mode==='backlog'){
+   // The snapshot orders pending timestamps oldest first. Never claim for a
+   // later edit or routine reconciliation alone. SQL remains the lease arbiter.
+   const {rows}=await c.query<{needed:boolean}>(`select exists(
+    select from jsonb_array_elements(welmity_admin.search_snapshot()->'queue') q
+    where (q->>'pending')::timestamptz < timestamptz '2026-12-29 13:35:00+00'
+     and (q->>'acknowledged')::boolean is false
+   ) as needed`);
+   if(!rows[0]?.needed)return null;
+  }
   if(sendBy-Date.now()<7000)return null;
   return (await c.query<{claim:Claim|null}>(
    'select welmity_admin.search_claim($1,$2,$3) as claim',[build,nonce,time])).rows[0].claim;
