@@ -47,7 +47,9 @@ export async function performanceAction(r:Request,b:Body,fail:Fail,authorize:(c:
   const state=(await c.query(`select *,case when usage_day=(now() at time zone 'UTC')::date then calls else 0 end used,next_at>now() busy from welmity_admin.search_connections where provider=$1 ${op==='list'?'':'for update'}`,[provider])).rows[0];
   const installed=Object.hasOwn(state,'report_daily');
   const status=installed?(await c.query('select welmity_reporting.status($1) s',[provider])).rows[0].s:{};
-  const ready=!!status.ready&&process.env.WELMITY_SEARCH_REPORTING==='enabled'&&process.env.CONTEXT==='production'&&process.env.NETLIFY==='true'&&process.env.SITE_ID==='02f41e9e-497c-4e0f-ab58-09821a4368ea'&&process.env.WELMITY_ADMIN_ORIGIN===origin&&new URL(r.url).origin===origin&&r.headers.get('host')===new URL(origin).host;
+  const ready=status.ready===true&&process.env.WELMITY_REPORTING_BUILD==='production'&&
+   process.env.WELMITY_SEARCH_REPORTING==='enabled'&&process.env.SITE_ID==='02f41e9e-497c-4e0f-ab58-09821a4368ea'&&
+   process.env.WELMITY_ADMIN_ORIGIN===origin&&new URL(r.url).origin===origin&&r.headers.get('host')===new URL(origin).host;
   if(op==='list'){
    const points:Point[]=[],details:Fields[]=[];
     const rows=(await c.query(`select kind,day::text,part,payload,updated from welmity_admin.search_samples where provider=$1 and channel=$2 and day >= $3::date and (case when kind=any($4::text[]) then day between $5::date and $6::date else day<=current_date end) order by updated desc,day desc limit 330`,[provider,channel,day(1-state.retention),metrics,previous,to])).rows;

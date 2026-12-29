@@ -15,6 +15,8 @@ export default function config(phase){
     WELMITY_SEARCH_SOURCES:JSON.stringify(sources),
     WELMITY_CLINICAL_TEMPLATES:JSON.stringify(templates),
     WELMITY_OUTBOUND_BUILD: process.env.CONTEXT === 'production' ? process.env.DEPLOY_ID || '' : '',
+    // Netlify exposes CONTEXT and NETLIFY at build time, not to the reporting Function.
+    WELMITY_REPORTING_BUILD: process.env.NETLIFY === 'true' && process.env.CONTEXT === 'production' ? 'production' : '',
     WELMITY_SEARCH_BUILD: search,
   },
   trailingSlash: false,
