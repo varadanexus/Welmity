@@ -3,10 +3,15 @@ import {notFound} from 'next/navigation';
 import {articles} from '../../../lib/knowledge';
 import {PublicPage,LinkCards} from '../../../components/public-page';
 type Props={params:Promise<{slug:string}>};
-export function generateStaticParams(){return articles.map(x=>({slug:x.slug}))}
+export const dynamic='force-dynamic';
+import {clinicalPage} from '../../../lib/server/clinical-public';
+import {ClinicalPage} from '../../../components/clinical-page';
 import {searchMetadata} from '../../../lib/server/search-policy';
 export async function generateMetadata({params}:Props):Promise<Metadata>{
  const {slug}=await params;
+ const edition=await clinicalPage(`/knowledge/${slug}`);
+ if(edition===null)notFound();
+ if(edition)return {title:edition.title,description:edition.summary,...await searchMetadata(`/knowledge/${slug}`)};
  const x=articles.find(a=>a.slug===slug)??notFound();
  return {title:`${x.title} | Welmity`,description:x.summary,...await searchMetadata(`/knowledge/${x.slug}`)};
 }
@@ -39,6 +44,9 @@ const guides:Record<string,[string,string,string[][],string[]]>={
 import {SearchGraph} from '../../../components/search-graph';
 export default async function Page(props:Props){
  const {slug}=await props.params;
+ const path=`/knowledge/${slug}`,edition=await clinicalPage(path);
+ if(edition===null)notFound();
+ if(edition)return <ClinicalPage path={path} edition={edition}/>;
  return <><Article {...props}/><SearchGraph path={`/knowledge/${slug}`}/></>;
 }
 async function Article({params}:Props){const {slug}=await params;const x=articles.find(a=>a.slug===slug);if(!x)notFound();

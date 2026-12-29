@@ -4,7 +4,7 @@ import { specialties as editorialGuides } from './public-catalog';
 export type CareGuide = (typeof editorialGuides)[number];
 export type Provider = {slug:string;name:string;kind:'hospital'|'doctor';city:string;description:string;specialty_slugs:string[];website:string|null};
 // Public content only. The publishable key is not a privileged service-role key.
-async function readPublic<T>(table:string, query:string,range?:{total?:number}):Promise<T[]|null>{
+export async function readPublic<T>(table:string, query:string,range?:{total?:number}):Promise<T[]|null>{
   const url=process.env.NEXT_PUBLIC_SUPABASE_URL;
   const key=process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
   if(url?.replace(/\/$/,'')!==publicDatabase||!key?.startsWith('sb_publishable_'))return null;

@@ -1,0 +1,36 @@
+export type Fields=Record<string,string>;
+export type Saved={id:string;version:number;data:Fields;changed:string};
+export const keywordFields=['keyword','group','cluster','intent','language','market','priority','landing','competitor','opportunity','attribution','observed','status'];
+export const pageFields=['mode','title','description','socialTitle','socialDescription','canonical','primary','secondary','intent'];
+export const regionalFields=['keyword','market','intent','title','description'];
+export const redirectFields=['destination','code','status','reason'];
+export const settingsFields=['freshnessDays','titleLimit','descriptionLimit'];
+export const defaults:Fields={freshnessDays:'365',titleLimit:'65',descriptionLimit:'160'};
+export type Finding={path:string;issue:string;fix:string};
+export type SearchRow={path:string;kind:string;name:string;title:string;description:string;socialTitle:string;socialDescription:string;canonical:string;source:string;manual:boolean;published:boolean;eligible:boolean;sitemap:boolean;reason:string;links:string[];modified:string;expires:string;clinical:string;alternates:Fields;schema?:unknown;types:string[];errors:string[]};
+export type EditionRow={lang:string;path:string;url:string;status:string;enabled:boolean;eligible:boolean;canonical:string;title:string;description:string;missing:number;total:number;live:boolean;alternates:Fields};
+export type Ledger={enabled:boolean;failures:number;pending:number;outcome:number|null;due:string;busy:boolean;queue:{path:string;pending:string|null;claimed:boolean;acknowledged:boolean}[];history:{occurred:string;outcome:number;failures:number;paths:string[]|null}[]};
+export type SearchBoard={rights:string[];rows:SearchRow[];records:Saved[];issues:Finding[];metrics:Fields;policy:Fields;ledger?:Ledger;editions:EditionRow[];languages:Fields;paths:string[];links:Fields;inspected:boolean;opportunities:Fields[]};
+
+// Strict header, quoted commas and doubled quotes. Reject malformed rows rather than shifting columns.
+export function parseKeywords(input:string){return parseRegister(input,keywordFields)}
+export function parseRegister(input:string,keywordFields:string[]){
+ const rows:string[][]=[];let row:string[]=[],cell='',quoted=false,closed=false;
+ const text=input.replace(/^\uFEFF/,'').replace(/\r\n?/g,'\n');
+ for(let i=0;i<=text.length;i++){
+  const ch=text[i]??'\n';
+  if(quoted){
+   if(ch==='"'&&text[i+1]==='"'){cell+='"';i++;}
+   else if(ch==='"'){quoted=false;closed=true;}
+   else cell+=ch;
+  }else if(ch===','||ch==='\n'){
+   row.push(cell.trim());closed=false;cell='';
+   if(ch==='\n'){if(row.some(Boolean))rows.push(row);row=[];}
+  }else if(ch==='"'&&!cell&&!closed)quoted=true;
+  else if(ch==='"'||closed)throw Error('Unexpected CSV quote.');
+  else cell+=ch;
+ }
+ const header=rows.shift();
+ if(quoted||!header||header.length!==keywordFields.length||header.some((v,i)=>v!==keywordFields[i])||!rows.length||rows.length>25||rows.some(r=>r.length!==keywordFields.length))throw Error('Use the exact CSV header and 1–25 complete rows.');
+ return rows.map(r=>Object.fromEntries(keywordFields.map((key,i)=>[key,r[i]])) as Fields);
+}

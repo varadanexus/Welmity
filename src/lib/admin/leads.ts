@@ -25,6 +25,7 @@ const projection=(operational:boolean)=>{const op=operational?"(case when e.expi
  case when e.source='manual' then to_jsonb(e)#>>'{manual_details,source}' when e.source='chat' then 'AMITY AI' when e.website_details is null then 'Contact' else 'Website' end channel,
  coalesce(${op}->>'preferred_contact_method',e.method) method,
  coalesce(${op}->>'preferred_language',e.language) language,
+ case when e.expires_at>now() then coalesce(e.interface_language,e.website_details#>>'{preferences,Interface language,0}') end interface_language,
  nullif(coalesce(${op}->>'mobile',to_jsonb(e)#>>'{manual_details,mobile}',nullif((case when e.expires_at>now() then e.website_details end)->>'phone',''),case when e.method<>'email' then e.contact end),'') phone,
  nullif(coalesce(${op}->>'email',to_jsonb(e)#>>'{manual_details,email}',nullif((case when e.expires_at>now() then e.website_details end)->>'email',''),case when e.method='email' then e.contact end),'') email,
  coalesce(${op}->>'organization_name',to_jsonb(e)#>>'{manual_details,organization}',(case when e.expires_at>now() then e.website_details end)#>>'{preferences,Organisation name,0}') organization,

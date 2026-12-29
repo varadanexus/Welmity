@@ -1,6 +1,6 @@
 'use client';
 import {useEffect,useState} from 'react';
-import Link from 'next/link';
+import {ContentLink as Link,useCopy} from './edition-context';
 import {findKnowledge,type Catalog,type DirectoryTopic,type SearchScope} from '../lib/amity-knowledge';
 import styles from './welmity-concierge.module.css';
 export function useLiveKnowledge(enabled:boolean,pathname:string,revision:number){
@@ -18,12 +18,13 @@ export function useLiveKnowledge(enabled:boolean,pathname:string,revision:number
  return enabled&&state.key===key?state:{catalog:null,status:'loading' as const};
 }
 export function LiveKnowledge({catalog,status,topic,question,scope,heading}:{catalog:Catalog|null;status:'loading'|'ready'|'unavailable';topic:DirectoryTopic;question:string;scope?:SearchScope;heading?:string}){
- if(status==='loading')return <p className={styles.knowledgeNote}>Checking current directory…</p>;
- if(!catalog&&topic!=='treatments')return null;
- if(!catalog)return <p className={styles.knowledgeNote}>The live directory is temporarily unavailable. Please try again or open the directory.</p>;
+ const tr=useCopy();
+ if(status==='loading')return <p className={styles.knowledgeNote}>{tr('Checking current directory…')}</p>;
+ 
+ if(!catalog)return <p className={styles.knowledgeNote}>{tr('Directory unavailable. Please try again later.')}</p>;
  const result=findKnowledge(catalog,topic,question,scope);
- if(topic!=='treatments'&&(!result.available||!result.rows.length))return null;
- if(!result.available)return <p className={styles.knowledgeNote}>The live directory is temporarily unavailable. Please check again later.</p>;
- if(!result.rows.length)return <p className={styles.knowledgeNote}>No matching care guides at the moment.</p>;
- return <div className={styles.knowledgeCards}>{heading&&<strong style={{display:'block',marginTop:10}}>{heading}</strong>}{scope&&(scope.specialty||scope.city)&&<small>Search: {[scope.specialty,topic!=='treatments'?scope.city:undefined].filter(Boolean).join(' · ')}</small>}<small>{result.preview?(result.filtered?'Matching care guides':'Care guides · General information'):result.filtered?'Current published matches for recognized filters':'Current published examples — not personalized matches'}</small>{result.rows.map(r=><Link key={r.href} href={r.href}><strong>{r.name}</strong>{r.detail&&<span>{r.detail}</span>}<span>{topic==='treatments'?'View care guide →':'View profile →'}</span></Link>)}<small>Listings are not clinical recommendations or confirmation of availability. Results reflect the latest catalog check.</small></div>;
+ 
+ if(!result.available)return <p className={styles.knowledgeNote}>{tr('Directory unavailable. Please try again later.')}</p>;
+ if(!result.rows.length)return <p className={styles.knowledgeNote}>{tr('No matching options')}</p>;
+ return <div className={styles.knowledgeCards}>{heading&&<strong style={{display:'block',marginTop:10}}>{tr(heading==='Hospitals'?'Hospital directory':'Specialist directory')}</strong>}{scope&&(scope.specialty||scope.city)&&<small>{tr('Search…')} {[scope.specialty,topic!=='treatments'?scope.city:undefined].filter(Boolean).join(' · ')}</small>}<small>{result.preview?tr('General guidance'):tr('Published examples, not personal recommendations.')}</small>{result.rows.map(r=><Link key={r.href} href={r.href}><strong>{r.name}</strong>{r.detail&&<span>{r.detail}</span>}<span>{tr(topic==='treatments'?'Explore care guides':topic==='doctors'?'Specialist directory':'Hospital directory')} →</span></Link>)}<small>{tr('Listings are not clinical recommendations or confirmation of availability. Results reflect the latest catalog check.')}</small></div>;
 }

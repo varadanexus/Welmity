@@ -11,8 +11,8 @@ export const serviceTransport:WebsiteTransport=request=>fetch('/api/amity-live',
  headers:{'Content-Type':'application/json'},signal:AbortSignal.timeout(15000),
  body:JSON.stringify({kind:'website',...request})
 });
-export function compatibleCallback(request:WebsiteRequest,source:LiveEnquiry['source']){
+export function compatibleCallback(request:WebsiteRequest,source:LiveEnquiry['source'],interfaceLanguage?:string){
  if(!['callback','contact'].includes(request.service)||Object.keys(request.preferences).length||request.email&&request.phone)return null;
  const {requestId,name,country,language,relationship,consent,phone,email}=request;
- return validateLiveEnquiry({requestId,name,country,language,relationship:['parent','spouse','child'].includes(relationship)?'family':relationship,consent,consentVersion,source,method:phone?'phone':'email',contact:phone||email});
+ return validateLiveEnquiry({...(interfaceLanguage===undefined?{}:{interfaceLanguage}),requestId,name,country,language,relationship:['parent','spouse','child'].includes(relationship)?'family':relationship,consent,consentVersion,source,method:phone?'phone':'email',contact:phone||email});
 }

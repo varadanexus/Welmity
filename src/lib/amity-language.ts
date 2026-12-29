@@ -4,6 +4,9 @@ export function detectScripts(text:string):string[]{const found=scripts.filter((
 export function scriptCoverage(terms:Record<string,unknown>){const rows=new Map<string,{script:string;total:number;disease:number;medication:number;ambiguous:number}>();for(const [term,v] of Object.entries(terms)){if(!Array.isArray(v)||!['disease','medication','ambiguous'].includes(v[0]))continue;const kind=v[0] as 'disease'|'medication'|'ambiguous';for(const script of detectScripts(term)){const r=rows.get(script)??{script,total:0,disease:0,medication:0,ambiguous:0};r.total++;r[kind]++;rows.set(script,r);}}return [...rows.values()].sort((a,b)=>b.total-a.total);}
 // Exact standalone greetings only. Never classify a medical message by greeting prefix.
 export const greetings=[
+ ['Portuguese','olá','Olá! Sou a AMITY AI. Como posso ajudar com os serviços da WELMITY?'],
+ ['Swahili','habari','Habari! Mimi ni AMITY AI. Nikusaidieje kuhusu huduma za WELMITY?'],
+ ['Urdu','السلام علیکم','السلام علیکم! میں AMITY AI ہوں۔ WELMITY کی خدمات کے بارے میں کیسے مدد کر سکتی ہوں؟'],
  ['Hindi','नमस्ते','नमस्ते! मैं AMITY AI हूँ। WELMITY की सेवाओं के बारे में मैं आपकी कैसे मदद कर सकता हूँ?'],
  ['Telugu','నమస్కారం','నమస్కారం! నేను AMITY AI. WELMITY సేవల గురించి మీకు ఎలా సహాయం చేయగలను?'],
  ['Tamil','வணக்கம்','வணக்கம்! நான் AMITY AI. WELMITY சேவைகள் பற்றி உங்களுக்கு எப்படி உதவலாம்?'],

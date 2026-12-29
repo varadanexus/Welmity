@@ -23,6 +23,9 @@ registeredIds.push(...registerKeys.filter(id=>!registeredIds.includes(id)));
 export const explicitCampaignActions=['launch','schedule','resume','release','configure'].map(op=>'whatsapp-campaigns.'+op);
 export const assignableIds = registeredIds.filter(id=>!protectedIds.has(id)&&!deferredGrant(id));
 export function ordinaryBusinessKey(k:string){
+ if(k.startsWith('search-')||k.startsWith('page:search/'))return false;
+ if(k.startsWith('translations.')||k==='page:website/translations.open')return false;
+ if(k.startsWith('clinical-editorial.')||k==='page:website/clinical-editorial.open')return false;
  return assignableIds.includes(k)&&!/^(users\.|roles\.|amity_enterprise\.|page:administration\/(users|roles)\.|page:security)/.test(k)&&
   !['cases.update','email-accounts.assign','email-accounts.assign_shared','email-accounts.assignments','whatsapp-operations.resume','whatsapp-operations.increase_budget',
     'whatsapp-campaigns.launch','whatsapp-campaigns.schedule','whatsapp-campaigns.resume','whatsapp-campaigns.release','whatsapp-campaigns.configure'].includes(k);
@@ -75,6 +78,9 @@ export function roleDependencies(id:string,grants:ReadonlySet<string>){
 }
 export const authorizationCatalog:Catalog={registered:id=>registeredIds.includes(id),protected:id=>protectedIds.has(id),requires:id=>prerequisites(id)};
 export function prerequisites(id:string){
+ if(id.startsWith('search-')&&!id.endsWith('.read'))return [id.split('.')[0]+'.read',...(['search-pages.bulk','search-keywords.import','search-backlinks.bulk','search-backlinks.import'].includes(id)?[id.split('.')[0]+'.write']:[])];
+ if(id.startsWith('translations.')&&id!=='translations.read')return ['translations.read',...(id==='translations.approve'?['translations.review']:[])];
+ if(id.startsWith('clinical-editorial.')&&id!=='clinical-editorial.read')return ['clinical-editorial.read',...(id==='clinical-editorial.approve'?['clinical-editorial.review']:[])];
  const register=registerDependencies(id);if(register)return register;
  if(id==='amity-knowledge.lookup')return ['amity-knowledge.read'];
  if(id==='leads.create')return [];

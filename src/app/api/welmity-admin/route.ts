@@ -42,7 +42,9 @@ import {whatsappProviderProbe,whatsappProviderProbeEnabled,whatsappProviderProbe
 import {listTestPortals,saveTestPortal} from '../../../lib/admin/test-portals';
 import {normalizeLoginIdentifier,normalizeUsername,normalizeMobile} from '../../../lib/admin/identifiers';
 import {validAdminSessionToken} from '../../../lib/admin/otp-login';
-import {NextRequest,NextResponse} from 'next/server';
+import {after,NextRequest,NextResponse} from 'next/server';
+import {signalSearch} from '../../../lib/server/search-signal';
+import {indexKey} from '../../../lib/server/indexnow-config';
 import type {PoolClient} from 'pg';
 import {directoryModule,canAccessDirectory,canBrowseBusinessLabels,canWriteDirectory,validateDirectoryQuery,validateDirectoryDraft,validateDirectoryRef,validId} from '../../../lib/admin/contact-directory';
 import {emailModule,canAccessEmail,validateEmailQuery,validateEmailDraft,validateEmailAccount,validateEmailRef} from '../../../lib/admin/email-workspace';
@@ -105,6 +107,10 @@ import {isDoctorModule} from '../../../lib/admin/doctor-fields';
 import {listHospitals,changeHospital} from '../../../lib/admin/hospitals';
 import {isHospitalModule} from '../../../lib/admin/hospital-fields';
 import {listCms,changeCms} from '../../../lib/admin/cms';
+import {clinicalAction} from '../../../lib/admin/clinical-action';
+import {searchAction} from '../../../lib/admin/search-action';
+import {performanceAction} from '../../../lib/admin/search-performance';
+import {translationAction} from '../../../lib/admin/translation-action';
 import {adminOrigin,authTransaction,transaction} from '../../../lib/admin/db';
 import {outbound,MailProblem} from '../../../lib/server/outbound-api';
 import {authorizeCampaign,campaignScopes} from '../../../lib/server/zoho-campaigns';
@@ -167,6 +173,7 @@ const out=(data:unknown,status=200)=>NextResponse.json(data,{status,headers:{'Ca
 function error(e:unknown){if(e instanceof HttpError)return out({error:e.message},e.status);if((e as {code?:string})?.code==='23505')return out({error:'That identifier or name already exists.'},409);if((e as {code?:string})?.code==='23514'||(e as {code?:string})?.code==='22P02')return out({error:'Check the supplied values.'},400);console.error('Welmity admin request failed');return out({error:'Admin service unavailable or not configured.'},503)}
 const can=(a:Actor,p:string)=>a.is_owner||a.permissions.includes(p);
 function adminRegisterPage(a:Actor,m:string){
+ if(String(m).startsWith('search-')||m==='clinical-editorial'||m==='translations')return false; // Never expose generic record reads or writes.
  const page=scopedRegister(m)?emsAreas[m]+'/'+m:m==='users'||m==='roles'?'administration/'+m:m==='audit'?'governance/audit':undefined;
  if(page&&!adminPageAllowed(a,page))return false;
  if(m!=='dashboard'&&['hospitals','doctors','treatments','enquiries','cases','referrals','treatment-pricing','packages','cms','media','seo','settings','users','roles','audit','hospital-credentials','hospital-commercial','doctor-credentials','doctor-affiliations','doctor-schedules','doctor-commercial'].includes(m)&&!kpiAuthorized(a,m))return false;
@@ -1165,6 +1172,21 @@ async function employeeMail(r:NextRequest,b:Record<string,unknown>){
  if(result.kind==='list'&&q.folder==='inbox')return out({...result,rows:result.rows.map(m=>({...m,replyProof:replyProof(m.id,m.from.replace(/^<|>$/g,''))})),rateNotice:gateway.state.message});
  return out({...result,rateNotice:gateway.state.message});
 }
+// The trigger marks material changes inside this transaction. No row data crosses the boundary.
+async function publicationSave<T>(request:NextRequest,module:unknown,work:(c:PoolClient)=>Promise<T>){
+ if((module!=='cms'&&module!=='treatments'&&module!=='clinical-editorial'&&module!=='translations'&&module!=='search')||!indexKey(request))return transaction(work);
+ const {result,pending}=await transaction(async c=>{
+  const result=await work(c);
+  const pending=(await c.query("select current_setting('welmity.search_pending',true)='yes' as queued")).rows[0]?.queued===true;
+  return {result,pending};
+ });
+ // Never turn a committed save into a reported failure. Recovery also covers dropped callbacks.
+ if(pending){
+  try{after(async()=>{try{await signalSearch(process.env.WELMITY_OUTBOUND_BUILD!)}catch{console.warn('Search delivery deferred')}})}
+  catch{console.warn('Search delivery deferred')}
+ }
+ return result;
+}
 export async function POST(r:NextRequest){
  if(adminMaintenanceEnabled())return adminMaintenanceResponse();
 try{
@@ -1175,7 +1197,9 @@ try{
  if(multipart&&Number(r.headers.get('content-length'))>4450000)fail(413,'Upload limit exceeded.');
  const form=multipart?await r.formData():null;const raw=form?String(form.get('payload')):await r.text();if(raw.length>4300000)fail(413,'Request too large.');let b:Record<string,unknown>;try{const v:unknown=JSON.parse(raw);if(!v||typeof v!=='object'||Array.isArray(v))throw Error();b=v as Record<string,unknown>}catch{fail(400,'Invalid request.')}
  if(form&&(b.action!=='mail-live'||b.op!=='send'))fail(400,'Invalid upload.');
- if(b.action==='outbound'?raw.length>3100000:b.action==='mail-live'?raw.length>60000:raw.length>20000&&(b.action!=='zoho-send-mail'||!zohoLocalAttachmentsEnabled()||!Array.isArray(b.localAttachments)||JSON.stringify({...b,localAttachments:null}).length>20000))fail(413,'Request too large.');
+ if(b.action==='translations'&&b.op==='write'){
+  if(new TextEncoder().encode(raw).byteLength>256*1024)fail(413,'Translation draft exceeds 256 KiB.');
+ }else if(b.action==='outbound'?raw.length>3100000:b.action==='mail-live'?raw.length>60000:raw.length>20000&&(b.action!=='zoho-send-mail'||!zohoLocalAttachmentsEnabled()||!Array.isArray(b.localAttachments)||JSON.stringify({...b,localAttachments:null}).length>20000))fail(413,'Request too large.');
  if(b.action==='zoho-attachment-download'||b.action==='zoho-send-mail'&&b.localAttachments)sensitiveTransfers.add(r);
  const authAction=['login','password','logout'].includes(String(b.action));
  if(b.action==='leads'&&(b.op==='export'||b.export===true))sensitiveTransfers.add(r);
@@ -1183,6 +1207,32 @@ try{
  if(['staff-profile','staff-rename','staff-revoke-sessions'].includes(String(b.action)))ownerOnlyStaffRequests.add(r);
  if(profile==='auth'&&!authAction||profile==='operations'&&authAction)fail(403,'Operation unavailable in this service.');
   bindDocumentOperation(r,b.action,b.operation);
+  if(b.action==='search'&&b.page==='search-performance')return out(await performanceAction(r,b,fail,async c=>{
+   const a=await actor(c,r,'other',b.op==='list'?'read':'write');
+   return {a,log:(op,key)=>log(c,a.id,op,'search-performance',key)};
+  }));
+  if(b.action==='search')return out(await publicationSave(r,'search',async c=>{
+   const reading=b.op==='list'||b.op==='history'||b.op==='inspect';
+   if(!reading)await lock(c);
+   const a=await actor(c,r,'other',reading?'read':'write');
+   const page=String(b.page);
+   if(a.qa_account||a.must_change_password||!page.startsWith('search-')||!adminPageAllowed(a,'search/'+page)||!can(a,page+'.read'))fail(403,'Search page unavailable.');
+   return searchAction(c,a,b,fail,(op,key)=>log(c,a.id,op,page,key),!!indexKey(r));
+  }));
+  if(b.action==='translations')return out(await publicationSave(r,'translations',async c=>{
+   const reading=b.op==='list'||b.op==='open';
+   if(!reading)await lock(c);
+   const a=await actor(c,r,'other',reading?'read':'write');
+   if(a.qa_account||a.must_change_password||!adminPageAllowed(a,'website/translations')||!can(a,'translations.read'))fail(403,'Translations unavailable.');
+   return translationAction(c,a,b,fail,(action,path)=>log(c,a.id,action,'translations',path));
+  }));
+  if(b.action==='clinical-editorial')return out(await publicationSave(r,'clinical-editorial',async c=>{
+   const reading=b.op==='open'||b.op==='list'||b.op==='history';
+   if(!reading)await lock(c);
+   const a=await actor(c,r,'other',reading?'read':'write');
+   if(a.qa_account||a.must_change_password||!adminPageAllowed(a,'website/clinical-editorial')||!can(a,'clinical-editorial.read'))fail(403,'Editorial workspace unavailable.');
+   return clinicalAction(c,a,b,fail,(action,path)=>log(c,a.id,action,'clinical-editorial',path));
+  }));
   if(b.action==='outbound'){
    if(['open','import','save','send','schedule','contacts','history','deliveries'].includes(String(b.op)))sensitiveTransfers.add(r);
    try{const response=await transaction(async c=>{
@@ -2179,7 +2229,7 @@ try{
  }));
  if(b.action==='amity-policy-save')return out(await transaction(async c=>{const a=await actor(c,r);if(!a.is_owner||a.must_change_password)fail(403,'Owner access required.');const p=validatePolicy(b.policy);if(!p)fail(400,'Invalid AMITY policy.');await saveAmityPolicy(c,p);await log(c,a.id,'policy_saved','amity-control','daily AI limits');return {ok:true};}));
   if(b.action==='save'&&b.module==='roles')return out(await transaction(c=>businessAdmin(c,r,{...b,action:'business-admin',op:b.edit===true?'edit':'create',role:b.id})));
-  if(b.action==='save')return out(await transaction(async c=>{await lock(c);const a=await actor(c,r,'other',b.module==='users'||b.module==='roles'?'write':undefined);if(a.must_change_password)fail(403,'Change your temporary password first.');
+  if(b.action==='save')return out(await publicationSave(r,b.module,async c=>{await lock(c);const a=await actor(c,r,'other',b.module==='users'||b.module==='roles'?'write':undefined);if(a.must_change_password)fail(403,'Change your temporary password first.');
    if(b.module==='roles'&&b.edit===true){
     if(!a.is_owner||a.qa_account)fail(403,'Use business administration for role changes.');
    const expected=b.expectedRole as {name?:unknown;permissions?:unknown;assigned?:unknown;version?:unknown}|undefined;

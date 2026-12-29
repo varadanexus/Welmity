@@ -1,0 +1,5 @@
+import CatalogExplorer from './catalog-explorer';
+import type {Words} from '../lib/translation';
+export function DestinationDirectory({t,lang,home='/',india='/destinations/india'}:{t:Words;lang:string;home?:string;india?:string}){
+ return <><section className="catalog-intro"><div className="wrap"><nav className="breadcrumbs" aria-label={t.breadcrumb}><a href={home}>{t.home}{lang!=='en'&&home==='/'?' (EN)':''}</a> / {t.destination}</nav><p className="eyebrow">WELMITY / {lang==='en'?'INDIA':t.india}</p><h1>{t.title}</h1><p className="lead">{t.summary}</p><a className="editorial-link" href={india}>{t.readIndia}{lang!=='en'&&india==='/destinations/india'?' (EN)':''} <span aria-hidden="true">{lang==='ar'||lang==='ur'?'←':'→'}</span></a></div></section><CatalogExplorer kind="destinations" words={lang==='en'?undefined:t} lang={lang} india={india}/></>;
+}

@@ -1,31 +1,34 @@
 import 'server-only';
-import {evidence,contentRevision} from './editorial';
-import {variants,type Edition} from './translations';
+import {evidence} from './editorial';
+import {clinicalCollection,clinicalPage,hubEditions,hubFor} from './clinical-public';
+import type {Edition as ClinicalEdition} from '../clinical';
+import {navigationRows,variants,type Edition} from './translations';
 import {localeOf} from '../locales';
 import {cache} from 'react';
 import {getCareCatalog} from '../catalog-server';
 import {readPublishedCms} from '../cms-server';
 import {revision} from './revision.mjs';
 import {copyText,type CmsMap} from '../cms-fields';
-import {articles} from '../knowledge';
-import {specialities} from '../specialities';
-import {guideArea} from '../care-links';
 import {destinations} from '../public-catalog';
-import {publicPaths,privateRoots} from './search-config.mjs';
+import {publicPaths,privateRoots,releasedLocales} from './search-config.mjs';
 
 export type Kind = 'page'|'collection'|'service'|'destination'|'article'|'speciality'|
   'hospital'|'doctor'|'condition'|'disease'|'treatment'|'procedure'|'public-plan'|'public-price'|'package';
 export type PublicEntity = {
+  displayCopy?:string[];translationBody?:string;translation?:Record<string,string>;
   kind: Kind; path: string; name: string; summary: string; title?: string;
   audience: 'public'; published: boolean; verified: boolean;
   modified?: Date; related?: string[]; locale?: string; translationGroup?: string;
   translationReviewed?: boolean; revision?:string; editions?:readonly Edition[];
   sections?:Edition['sections'];
+  clinical?:ClinicalEdition;
 };
 // One module owns each prefix. Only project already-public fields, never raw rows.
 export interface PublicAdapter {
   prefix: string;
   list: () => Promise<PublicEntity[]>;
+  // Undefined means authoritative absence only. Throw on partial/ambiguous reads.
+  lookup?: (path:string) => Promise<PublicEntity|undefined>;
 }
 const publicState = {audience:'public', published:true, verified:true} as const;
 const pages: Record<string,[Kind,string,string]> = {
@@ -46,13 +49,12 @@ const pages: Record<string,[Kind,string,string]> = {
 };
 const slots:Record<string,string> = {'/':'home','/about':'about','/services':'services'};
 export const catalogForRequest=getCareCatalog;
-// Retain M02.2's editorial gate until these sources expose publication evidence.
-const approvedArticles = new Set<string>();
-const approvedSpecialities = new Set<string>();
-const reviewed = (row:object, legacy:boolean) =>
-  'published' in row || 'verified' in row
-    ? 'published' in row && row.published===true && 'verified' in row && row.verified===true
-    : legacy;
+function clinicalAdapter(prefix:string,kind:Kind):PublicAdapter{
+ const project=(path:string,e:ClinicalEdition):PublicEntity=>({...publicState,path,kind,clinical:e,name:e.title,summary:e.summary,
+  revision:revision(path,e,'clinical-public-1'),related:[hubFor(path),'/second-opinion','/travel-support']});
+ return {prefix,list:async()=>[...await clinicalCollection()].flatMap(([path,e])=>e&&path.startsWith(prefix+'/')?[project(path,e)]:[]),
+  lookup:async path=>{const e=await clinicalPage(path);return e?project(path,e):undefined}};
+}
 
 const adapters:PublicAdapter[] = [
   {prefix:'/destinations',list:async()=>destinations.filter(d=>d.slug==='india').map(d=>({
@@ -61,25 +63,7 @@ const adapters:PublicAdapter[] = [
     title:`Planning treatment in ${d.name}: a patient travel guide`,summary:d.focus+' '+d.note,
     related:['/why-india','/travel-support','/treatments'],
   }))},
-  {prefix:'/treatments',list:async()=>{
-    const catalog=await catalogForRequest();
-    if(catalog.source==='unavailable')throw new Error('Public catalogue unavailable');
-    if(catalog.source!=='supabase')return [];
-    return catalog.rows.filter(g=>typeof g.slug==='string' && /^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(g.slug) &&
-      typeof g.questions==='string' && g.questions.trim()).map(g=>({
-      ...publicState,kind:'treatment',path:`/treatments/${g.slug}`,name:g.name,summary:g.description,revision:contentRevision(`/treatments/${g.slug}`,g),
-      title:`${g.name} in India: patient guide`,related:[...specialities.filter(s=>s.name===guideArea[g.slug]&&!s.urgent).map(s=>`/specialities/${s.slug}`),'/second-opinion','/destinations/india','/travel-support'],
-    }));
-  }},
-  {prefix:'/knowledge',list:async()=>articles.filter(a=>a.sections.length && reviewed(a,approvedArticles.has(a.slug))).map(a=>({
-    ...publicState,kind:'article',path:`/knowledge/${a.slug}`,name:a.title,summary:a.summary,revision:contentRevision(`/knowledge/${a.slug}`,a),
-    related:['/services','/travel-support'],
-  }))},
-  {prefix:'/specialities',list:async()=>specialities.filter(s=>s.areas && !s.urgent && reviewed(s,approvedSpecialities.has(s.slug))).map(s=>({
-    ...publicState,kind:'speciality',path:`/specialities/${s.slug}`,name:s.name,revision:contentRevision(`/specialities/${s.slug}`,s),
-    title:`${s.name} consultations in India`,summary:`Prepare questions for a specialist about ${s.areas}. Plan a consultation and follow-up in India.`,
-    related:[...Object.keys(guideArea).filter(key=>guideArea[key]===s.name).map(key=>`/treatments/${key}`),'/treatments','/second-opinion'],
-  }))},
+  clinicalAdapter('/treatments','treatment'),clinicalAdapter('/knowledge','article'),clinicalAdapter('/specialities','speciality'),
 ];
 
 export const submissionPrefixes=adapters.map(adapter=>adapter.prefix);
@@ -87,7 +71,9 @@ const safePath=/^\/(?:[a-z0-9]+(?:-[a-z0-9]+)*(?:\/[a-z0-9]+(?:-[a-z0-9]+)*)*)?$
 export function validEntity(e:PublicEntity) {
   const parts=e.path.split('/');
   const translated=!!e.locale && e.locale!=='en';
-  if(['article','speciality','treatment','condition','disease','procedure'].includes(e.kind)&&!evidence(e.path,e.revision))return false;
+  if(e.clinical){
+    if(e.clinical.expires<=new Date().toISOString().slice(0,10)||(translated?!e.translation:e.revision!==revision(e.path,e.clinical,'clinical-public-1')))return false;
+  }else if(['article','speciality','treatment','condition','disease','procedure'].includes(e.kind)&&!evidence(e.path,e.revision))return false;
   return e.audience==='public' && e.published===true && e.verified===true &&
     safePath.test(e.path) && !privateRoots.includes(parts[1]) &&
     !(translated && privateRoots.includes(parts[2])) &&
@@ -124,34 +110,86 @@ const baseEntity=cache(async(path:string,snapshot?:CmsMap):Promise<PublicEntity|
     const slot=slots[path];
     const cms:CmsMap|null=slot?snapshot??await readPublishedCms():{};
     if(!cms)return undefined;
-    if(path==='/treatments'&&!snapshot&&(await catalogForRequest()).source==='unavailable')return undefined;
+    const catalog=['/treatments','/second-opinion'].includes(path)?await catalogForRequest():null;
+    if(catalog?.source==='unavailable')throw Error('Public catalogue unavailable');
     const copy=Object.entries(cms).filter(([k])=>slot&&(k.startsWith(slot+'.')||k.startsWith('seo.'+slot+'.')));
     const sources:Record<string,string>=JSON.parse(process.env.WELMITY_SEARCH_SOURCES||'{}');
     const publishedText=(key:string)=>cms[key]?.trim()?copyText(cms,key).trim():'';
     const intro=slot==='home'?'home.hero.deck':`${slot}.description`;
-    return {...publicState,kind,path,name,revision:revision(path,Object.fromEntries(copy),sources[path]),title:publishedText(`seo.${slot}.title`)||name,
+    const links=(path==='/knowledge'||catalog)?(await hubEditions(path==='/knowledge'?path:'/treatments')).map(([p,e])=>[p,e?.revision??null,e?.title??null,e?.summary??null]):[];
+    if(catalog)links.push(...catalog.rows.map(g=>[g.slug,g.name,g.category,g.description]));
+    const clinical=path==='/knowledge'||catalog?await clinicalCollection():null;
+    const displayCopy=[...(clinical?[...clinical].flatMap(([p,e])=>e&&hubFor(p)===path?[e.title]:[]):[]),
+     ...(catalog?.rows.flatMap(g=>{
+      const e=clinical?.get('/treatments/'+g.slug);
+      if(e===null)return [];
+      return path==='/second-opinion'?[e?.title??g.name]:[e?.title??g.name,e?.summary??g.description,g.category];
+     })??[])];
+    return {...publicState,kind,path,name,displayCopy,revision:revision(path,links.length?[Object.fromEntries(copy),links]:Object.fromEntries(copy),sources[path]),title:publishedText(`seo.${slot}.title`)||name,
       summary:publishedText(`seo.${slot}.description`)||publishedText(intro)||fallback};
   }
   const adapter=adapters.find(a=>path.startsWith(a.prefix+'/'));
+  if(adapter?.lookup)return adapter.lookup(path);
   return adapter?(await collection(adapter)).get(path):undefined;
 });
 
-function family(base:PublicEntity|undefined):PublicEntity[]{
+const english=(base:PublicEntity):PublicEntity=>({...base,locale:'en',translationGroup:base.path});
+async function family(base:PublicEntity|undefined):Promise<PublicEntity[]>{
   if(!base||!validEntity(base))return [];
-  return [{...base,locale:'en',translationGroup:base.path},...variants(base).filter(validEntity)];
+  return [english(base),...(await variants(base)).filter(validEntity)];
 }
 export const siblings=cache(async(path:string)=>family(await baseEntity(path)));
+export const editionNavigation=cache(async(lang:string)=>{
+  const [rows,clinical]=await Promise.all([navigationRows(lang,publicPaths.slice()),clinicalCollection()]);
+  const routes:Record<string,string>={};
+  await Promise.all(rows.map(async row=>{
+    const base=await baseEntity(row.path);
+    if(!base||!validEntity(base))return;
+    const translated=(await variants(base,[row])).find(validEntity);
+    if(translated)routes[row.path]=translated.path;
+  }));
+  return {routes,hidden:[...clinical].filter(([,edition])=>!edition).map(([path])=>path)};
+});
+// Delivery reads only claimed paths. A failed source read must never look like a deletion.
+export async function publicationEntity(path:string,cms:CmsMap){
+  const prefix=path.split('/')[1];
+  const root=localeOf(prefix)==='en'?path:path.slice(prefix.length+1)||'/';
+  if(publicPaths.includes(root)){
+    const base=await baseEntity(root,cms);
+    if(!base?.revision)throw Error('Incomplete public revision');
+    if(root===path&&validEntity(base))return english(base);
+    return (await family(base)).find(item=>item.path===path);
+  }
+  // Large future adapters must provide a unique indexed public lookup, never list().
+  const adapter=adapters.find(a=>root.startsWith(a.prefix+'/'));
+  if(!adapter?.lookup)throw Error('Publication lookup not registered');
+  const base=await adapter.lookup(root);
+  if(base&&(base.path!==root||!base.revision))throw Error('Ambiguous public revision');
+  if(root===path&&base&&validEntity(base))return english(base);
+  return (await family(base)).find(item=>item.path===path);
+}
 export const publicEntity=cache(async(path:string):Promise<PublicEntity|undefined>=>{
   const prefix=path.split('/')[1];
   const root=localeOf(prefix)==='en'?path:path.slice(prefix.length+1)||'/';
+  if(root===path){
+    const base=await baseEntity(root);
+    return base&&validEntity(base)?{...base,locale:'en',translationGroup:root}:undefined;
+  }
   return (await siblings(root)).find(item=>item.path===path);
 });
-export async function publicEntities() {
-  const cms=await readPublishedCms();
+export async function englishEntities(snapshot?:CmsMap) {
+  const cms=snapshot??await readPublishedCms();
   if(!cms)throw new Error('Public CMS unavailable');
   const [groups,fixed]=await Promise.all([
     Promise.all(adapters.map(adapter=>collection(adapter))),
     Promise.all(publicPaths.filter(path=>pages[path]).map(path=>baseEntity(path,cms))),
   ]);
-  return [...fixed,...groups.flatMap(group=>[...group.values()])].flatMap(family);
+  return [...fixed,...groups.flatMap(group=>[...group.values()])].filter((e):e is PublicEntity=>!!e&&validEntity(e));
+}
+export async function publicEntities(snapshot?:CmsMap){
+  const bases=await englishEntities(snapshot);
+  if(!releasedLocales.length)return bases.map(english);
+  const result:PublicEntity[]=[];
+  for(let i=0;i<bases.length;i+=6)result.push(...(await Promise.all(bases.slice(i,i+6).map(family))).flat());
+  return result;
 }

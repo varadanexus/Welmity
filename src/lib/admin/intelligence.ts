@@ -1,0 +1,17 @@
+import type {Fields,Saved} from './search-model';
+export const links=['name','source','destination','anchor','attributes','discovery','discovered','verified','status','employee','contact','history','followUp','notes','evidence'];
+export const profiles=['name','source','observed','coverage','services','keyword','prospects','positioning','differentiation','action','employee','followUp','status','notes'];
+export const stages=['Prospect','Contacted','Negotiation','Acquired','Rejected','Lost','Archived'];
+export const metrics=['date','page','query','country','device'];
+export const dataHeader=['day','kind','label','clicks','impressions','position'];
+export type Body=Record<string,unknown>;
+export type Staff={id:string;name:string};
+export type Register={records:Saved[];people:Staff[];compose:boolean;rights:string[];paths:string[];total:number;due:number};
+export type Point={day:string;kind:string;label:string;clicks:number;impressions:number;position:number|null};
+export type Report={rights:string[];configured:boolean;enabled:boolean;calls:number;problem:string|null;last_ok:string|null;next_at:string;retention:number;revision:number;points:Point[];details:Fields[];paths:string[];organic:number|null;updated:string|null;limited:boolean};
+export type Request=(path:string,body:Body,signal?:AbortSignal)=>Promise<unknown>;
+export const day=(offset=0)=>new Date(Date.now()+offset*86400000).toISOString().slice(0,10);
+export const dateOK=(v:string)=>/^\d{4}-\d\d-\d\d$/.test(v)&&Number.isFinite(Date.parse(v))&&new Date(v).toISOString().startsWith(v);
+export type Actor={id:string;is_owner:boolean;permissions:string[];qa_account?:boolean;must_change_password:boolean};
+export type Fail=(code:number,message:string)=>never;
+export type Log=(op:string,key:string)=>Promise<void>;

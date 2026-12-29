@@ -14,6 +14,7 @@
  .sheet-row strong{grid-column:auto}
 }
 @media print{
+ body:has(.patient-sheet[data-printing]) .patient-sheet:not([data-printing]){display:none!important}
  body:has(.patient-sheet) :not(.patient-sheet,.patient-sheet *,:has(.patient-sheet)){display:none!important}
  body:has(.patient-sheet),body :has(.patient-sheet),.patient-sheet{display:block!important;overflow:visible!important;height:auto!important;transform:none!important;margin:0!important;padding:0!important;width:100%!important}
  .patient-sheet,.patient-sheet *{opacity:1!important;animation:none!important;color:black!important;font-size:10pt!important;line-height:1.25!important}

@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
+import {publicCopy,type Presentation} from './search-overrides';
 import {cache} from 'react';
-import {origin,publicPaths} from './search-config.mjs';
+import {origin,publicPaths,releasedLocales} from './search-config.mjs';
 import {publicEntity,siblings,validEntity,type PublicEntity} from './search-entities';
 import {localizedPath} from '../locales';
 
@@ -19,6 +20,8 @@ export type SearchRecord = {
 const overrides = new Map<string, Partial<SearchRecord>>();
 // M02 first wave. Expand only in a separately reviewed release, never on evidence alone.
 const releasePaths=new Set<string>(publicPaths);
+for(const lang of releasedLocales)for(const path of publicPaths)releasePaths.add(localizedPath(path,lang));
+export const releasedForSearch=(path:string)=>releasePaths.has(path);
 const clean=(text:string)=>text.replace(/\s+/g,' ').trim();
 function eligible(e:PublicEntity) {
   if(!releasePaths.has(e.path))return false;
@@ -27,7 +30,7 @@ function eligible(e:PublicEntity) {
   if(base&&(base.index===false||base.published===false||base.canonicalPath&&base.canonicalPath!==e.translationGroup))return false;
   return validEntity(e) && rule?.published!==false && rule?.index!==false;
 }
-export async function resolveSearch(entity:PublicEntity) {
+export async function resolveSearch(entity:PublicEntity,copy?:Map<string,Presentation>) {
   if(!eligible(entity))return null;
   const rule=overrides.get(entity.path);
   const target=rule?.canonicalPath??entity.path;
@@ -38,19 +41,42 @@ export async function resolveSearch(entity:PublicEntity) {
   }
   const date=entity.modified??rule?.lastModified;
   const lastModified=date instanceof Date && date.getTime()<=Date.now()?date:undefined;
-  const label=clean(entity.title||entity.name)||clean(entity.name);
+  const saved=publicPaths.includes(entity.path)&&!entity.clinical&&!entity.translation?(copy??await publicCopy().catch(()=>new Map<string,Presentation>())).get(entity.path):undefined;
+  const manual=saved&&entity.revision&&saved.source===entity.revision?saved:undefined;
+  const label=clean(manual?.title||entity.title||entity.name)||clean(entity.name);
   const title=/\bwelmity\b/i.test(label)?label:`${label} | WELMITY`;
-  const summary=clean(entity.summary);
+  const summary=clean(manual?.description||entity.summary);
   const description=summary.length>180?summary.slice(0,177).replace(/\s+\S*$/,'')+'…':summary;
-  return {entity,title,description,primary,url:origin+target,sitemap:primary&&rule?.sitemap!==false,lastModified};
+  return {manual:!!manual,socialTitle:manual?.social_title||title,socialDescription:manual?.social_description||description,entity,title,description,primary,url:origin+target,sitemap:primary&&rule?.sitemap!==false,lastModified};
 }
 export const searchPage=cache(async(path:string)=>{
   const e=await publicEntity(path);
   return e?resolveSearch(e):null;
 });
 
+export async function sitemapInventory(records:PublicEntity[],copy?:Map<string,Presentation>){
+ const seen=new Set<string>();
+ const entries:{url:string;alternates?:{languages:Record<string,string>};lastModified?:Date}[]=[];
+ const families=new Map<string,PublicEntity[]>();
+ for(const entity of records){
+  const key=entity.translationGroup??entity.path;
+  const family=families.get(key)??[];
+  family.push(entity);families.set(key,family);
+ }
+ const saved=copy??await publicCopy().catch(()=>new Map<string,Presentation>());
+ for(const entity of records){
+  const page=await resolveSearch(entity,saved);
+  if(!page?.primary||!page.sitemap||seen.has(page.url))continue;
+  seen.add(page.url);
+  const family=families.get(entity.translationGroup??entity.path);
+  const languages=family&&family.length>1?await alternates(entity,family):undefined;
+  entries.push({url:page.url,...(languages?{alternates:{languages}}:{}),...(page.lastModified?{lastModified:page.lastModified}:{})});
+ }
+ return entries;
+}
+
 export async function alternates(e:PublicEntity,group?:PublicEntity[]):Promise<Record<string,string>|undefined>{
-  if(!e.translationGroup)return undefined;
+  if(!e.translationGroup||!releasedLocales.length)return undefined;
   const languages:Record<string,string>={};
   for(const sibling of group??await siblings(e.translationGroup)){
     if(sibling.translationGroup!==e.translationGroup || sibling.kind!==e.kind)continue;
@@ -80,8 +106,8 @@ export async function searchMetadata(path: string): Promise<Metadata> {
   return {
     title,description,
     alternates:{canonical:url,languages:page.primary?await alternates(entity):undefined},
-    openGraph:{type:entity.kind==='article'?'article':'website',siteName:'WELMITY',title,description,url,images:[image]},
-    twitter:{card:'summary_large_image',title,description,images:[image]},
+    openGraph:{type:entity.kind==='article'?'article':'website',siteName:'WELMITY',title:page.socialTitle,description:page.socialDescription,url,images:[image]},
+    twitter:{card:'summary_large_image',title:page.socialTitle,description:page.socialDescription,images:[image]},
     robots:indexingActive ? {index:true, follow:true} : excluded.robots,
   };
 }

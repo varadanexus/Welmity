@@ -1,5 +1,6 @@
 'use client';
 import {useSyncExternalStore} from 'react';
+import {useEdition,useCopy} from './edition-context';
 import {SymbolIcon} from './symbol';
 
 export const languages={en:'English',ar:'العربية',fr:'Français',bn:'বাংলা',ru:'Русский',sw:'Kiswahili'};
@@ -18,9 +19,10 @@ let language:Locale='en';
 function read(){try{const v=localStorage.getItem(key);if(review&&v&&Object.hasOwn(languages,v))language=v as Locale;}catch{}return language;}
 function subscribe(change:()=>void){window.addEventListener(key,change);return()=>window.removeEventListener(key,change)}
 export function useLanguage(){
- const locale=useSyncExternalStore(subscribe,read,()=>'en' as Locale);
- const t=(label:string,fallback=label)=>locale==='en'?fallback:resources[locale][labels.indexOf(label as typeof labels[number])]||fallback;
- return {locale,t};
+ const preview=useSyncExternalStore(subscribe,read,()=>'en' as Locale);
+ const edition=useEdition(),translate=useCopy();
+ const t=(label:string,fallback=label)=>edition?Object.hasOwn(edition.words,label)&&edition.words[label]||translate(fallback):preview==='en'?fallback:resources[preview][labels.indexOf(label as typeof labels[number])]||fallback;
+ return {locale:edition?.lang??preview,t};
 }
 export function LanguageMenu(){
  const {locale,t}=useLanguage();

@@ -1,6 +1,7 @@
 'use client';
+import {useCopy} from './edition-context';
 
-import Link from 'next/link';
+import {ContentLink as Link} from './edition-context';
 import {useState} from 'react';
 import AmityLiveEnquiry from './amity-live-enquiry';
 import {Icon} from './public-home';
@@ -29,26 +30,28 @@ const topics = [
 ];
 
 export default function PatientContact({contactPage=false}:{contactPage?:boolean}){
+ const tr=useCopy();
+
   const [selected,setSelected]=useState(0);
   const topic=topics[selected];
   return <section id="callback" className={contactPage?'patient-contact contact-page':'patient-contact'} aria-labelledby="contact-title">
-    {contactPage&&<nav className="wrap contact-trail" aria-label="Breadcrumb"><Link href="/">Home</Link> / <span aria-current="page">Contact</span></nav>}
+    {contactPage&&<nav className="wrap contact-trail" aria-label={tr("Breadcrumb")}><Link href="/">{tr("Home")}</Link> / <span aria-current="page">{tr("Contact")}</span></nav>}
     <div className="wrap contact-layout">
       <div className="contact-copy">
-        <p className="eyebrow">Patients &amp; families</p>
-        {contactPage?<h1 id="contact-title">Contact and assistance</h1>:<h2 id="contact-title">What do you need help with?</h2>}
-        <p>Choose a topic to find your next step.</p>
-        <div className="contact-topics" role="group" aria-label="Planning topics">
+        <p className="eyebrow">{tr("Patients & families")}</p>
+        {contactPage?<h1 id="contact-title">{tr("Contact and assistance")}</h1>:<h2 id="contact-title">{tr("What do you need help with?")}</h2>}
+        <p>{tr("Choose a topic to find your next step.")}</p>
+        <div className="contact-topics" role="group" aria-label={tr("Planning topics")}>
           {topics.map((item,i)=><button type="button" key={item.href}
             aria-pressed={selected===i} aria-controls="topic-guide" onClick={()=>setSelected(i)}>
-              <span aria-hidden="true">0{i+1}</span>{item.title}
+              <span aria-hidden="true">0{i+1}</span>{tr(item.title)}
           </button>)}
         </div>
         <div id="topic-guide" aria-live="polite">
-          <p key={topic.href}>{topic.detail}</p>
-          <Link href={topic.href} className="editorial-link">{topic.action} <Icon name="arrow" size={18}/></Link>
+          <p key={topic.href}>{tr(topic.detail)}</p>
+          <Link href={topic.href} className="editorial-link">{tr(topic.action)} <Icon name="arrow" size={18}/></Link>
         </div>
-        {contactPage&&<p className="partner-route"><Link href="/partners#hospitals">Hospitals</Link> · <Link href="/partners#referrals">Referral partners</Link></p>}
+        {contactPage&&<p className="partner-route"><Link href="/partners#hospitals">{tr("Hospitals")}</Link> · <Link href="/partners#referrals">{tr("Referral partners")}</Link></p>}
       </div>
       <div className="request-area">
         <AmityLiveEnquiry source="contact" service={contactPage?"contact":"callback"}/>

@@ -2,7 +2,7 @@
 const campaign:Record<string,string[]>={
  utm_source:['google','bing','newsletter','partner','direct'],utm_medium:['organic','cpc','email','referral','social'],
  utm_campaign:['launch','awareness','international'],utm_content:['header','footer','banner','link'],utm_term:['travel','services','india'],
- 'Interface language':['en','ar','fr','bn','ru','sw']
+ 'Interface language':['en','ar','fr','bn','ru','sw','es','pt','hi','ur']
 };
 export function attribution(query:URLSearchParams,locale:string){
  const result:Record<string,string[]>={'Interface language':[locale]};

@@ -1,13 +1,7 @@
-import {copyText} from '../../lib/cms-fields';
-import {Lead} from '../../components/patient-experience';
+import Content from './view';
 import {getPublicCms} from '../../lib/cms-server';
 export const dynamic='force-dynamic';
-import {PublicPage,LinkCards,Notice} from '../../components/public-page';
-
 import {searchMetadata} from '../../lib/server/search-policy';
 import {SearchGraph} from '../../components/search-graph';
 export function generateMetadata(){return searchMetadata('/services');}
-export default function SearchPage(){return <><Content/><SearchGraph path="/services"/></>}
-async function Content(){const cms=await getPublicCms();const text=(key:string)=>copyText(cms,key);return <PublicPage scene="SERVICES-01" eyebrow={"ACCESS · GUIDE · CONNECT · SUPPORT"} title={text('services.title')} description={text('services.description')} cta={false}><section className="wrap section ledger"><p>Our international healthcare coordination service helps patients worldwide plan treatment in India. A dedicated patient coordinator can gather hospital information, arrange appointments and estimates before travel, and organise arrival, communication during treatment, recovery, return flights and follow-up. Clinical decisions remain with your treating team.</p>{[
-['Explore care','Compare specialties and find questions for a clinician.','/treatments'],['Consultation','Ask about a pre-travel consultation, record preparation or translation.','/knowledge/prepare-for-specialist-review'],['Second opinion','Prepare for an independent specialist discussion.','/second-opinion'],['Estimates','Compare hospital charges and exclusions on a printable worksheet.','/knowledge/understand-written-estimates'],['Coordination','List the dates and responsibilities to confirm with your hospital.','/plan'],['Travel','Arrange flights, airport assistance and hospital transfers.','/destinations/india'],['Accommodation','Request bookings near the hospital, including accessible stays for companions.','/travel-support#stay'],['Continuity','Plan recovery and a handover to your local clinician.','/knowledge/continuity-of-care']
-].map(([title,detail,url])=><a href={url} key={url}><h2>{title}</h2><span>{detail}</span><b aria-hidden="true">↗</b></a>)}</section><section className="wrap section" id="request"><h2>Arranging a hospital appointment in India</h2><p>Ask the coordinator to confirm the hospital branch, appointment status and any separate coordination charges. Request the provider’s fees and cancellation terms in writing before paying.</p><a className="editorial-link" href="/contact">Contact a patient coordinator →</a><Lead service="services"/></section></PublicPage>}
+export default async function SearchPage(){return <><Content cms={await getPublicCms()}/><SearchGraph path="/services"/></>}

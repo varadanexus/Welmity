@@ -11,7 +11,8 @@ export const transitions:Record<LiveStage,readonly LiveStage[]>={new:['new','con
 import {countryDialCodes} from '../components/country-dial-codes';
 import {validMobile} from './patient-number';
 export const liveCountries:readonly string[]=[...new Set([...countryDialCodes.map(c=>c[1]),'Other'])];
-export const liveLanguages=['English','Hindi','Telugu','Arabic','French','Other'] as const;
+import {contactLanguages,locales,type Locale} from './locales';
+export const liveLanguages=[...Object.values(contactLanguages),'Other'] as const;
 export const uuid=(x:unknown):x is string=>typeof x==='string'&&/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(x);
 const object=(v:unknown):v is Record<string,unknown>=>!!v&&typeof v==='object'&&!Array.isArray(v);
 const exact=(v:Record<string,unknown>,keys:string[])=>Object.keys(v).length===keys.length&&keys.every(k=>Object.hasOwn(v,k));
@@ -21,13 +22,16 @@ export function validateLiveEvent(v:unknown):{source:LiveSource;event:LiveEvent}
  if(v.source==='contact'&&!['form_opened','step_two','form_cancelled'].includes(v.event))return null;
  return {source:v.source,event:v.event};
 }
-export type LiveEnquiry={requestId:string;name:string;country:string;method:'email'|'phone'|'whatsapp';contact:string;language:string;relationship:'self'|'family'|'other';source:LiveSource;consent:true;consentVersion:typeof consentVersion};
+export type LiveEnquiry={interfaceLanguage?:Locale;requestId:string;name:string;country:string;method:'email'|'phone'|'whatsapp';contact:string;language:string;relationship:'self'|'family'|'other';source:LiveSource;consent:true;consentVersion:typeof consentVersion};
 export function validateLiveEnquiry(v:unknown):LiveEnquiry|null{
- if(!object(v)||!exact(v,['requestId','name','country','method','contact','language','relationship','source','consent','consentVersion'])||!uuid(v.requestId)||typeof v.name!=='string'||v.name.length>100||!oneOf(v.country,liveCountries)||!oneOf(v.language,liveLanguages)||!oneOf(v.method,['email','phone','whatsapp'] as const)||!oneOf(v.relationship,['self','family','other'] as const)||!oneOf(v.source,['chat','contact'] as const)||v.consent!==true||v.consentVersion!==consentVersion||typeof v.contact!=='string'||v.contact.length>254)return null;
+ if(!object(v))return null;
+ const {interfaceLanguage,...fields}=v;
+ if(Object.hasOwn(v,'interfaceLanguage')&&!oneOf(interfaceLanguage,Object.keys(locales) as Locale[]))return null;
+ if(!exact(fields,['requestId','name','country','method','contact','language','relationship','source','consent','consentVersion'])||!uuid(v.requestId)||typeof v.name!=='string'||v.name.length>100||!oneOf(v.country,liveCountries)||!oneOf(v.language,liveLanguages)||!oneOf(v.method,['email','phone','whatsapp'] as const)||!oneOf(v.relationship,['self','family','other'] as const)||!oneOf(v.source,['chat','contact'] as const)||v.consent!==true||v.consentVersion!==consentVersion||typeof v.contact!=='string'||v.contact.length>254)return null;
  const name=v.name.trim().normalize('NFC'),contact=v.contact.trim();
  if(name.length<2||name.length>100||!/^[\p{L}\p{M}][\p{L}\p{M} .’'-]*$/u.test(name))return null;
  if(v.method==='email'?!/^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+$/.test(contact):!validMobile(contact))return null;
- return {requestId:v.requestId,name,country:v.country,method:v.method,contact:v.method==='email'?contact.toLowerCase():contact,language:v.language,relationship:v.relationship,source:v.source,consent:true,consentVersion};
+ return {...(interfaceLanguage?{interfaceLanguage:interfaceLanguage as Locale}:{}),requestId:v.requestId,name,country:v.country,method:v.method,contact:v.method==='email'?contact.toLowerCase():contact,language:v.language,relationship:v.relationship,source:v.source,consent:true,consentVersion};
 }
 export function validateLiveFlag(v:unknown):{flag:LiveFlag;enabled:boolean;revision:number;attested:boolean}|null{
  if(!object(v)||!exact(v,['flag','enabled','revision','attested'])||!oneOf(v.flag,liveFlags)||typeof v.enabled!=='boolean'||typeof v.attested!=='boolean'||typeof v.revision!=='number'||!Number.isSafeInteger(v.revision)||v.revision<0||v.revision>=2147483647||v.flag==='enquiries'&&v.enabled&&!v.attested)return null;

@@ -14,7 +14,9 @@ function forNumber(value:string,prefer:Country=us):Country{
  return matches[0]??prefer;
 }
 const searchKey=(s:string)=>s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();
-export default function CountryPhoneInput({value,onChange,disabled=false,required=false,label='Mobile number',testOnly=false,patient=false,residence}:Props){
+export default function CountryPhoneInput({value,onChange,disabled=false,required=false,label='Mobile number',testOnly=false,patient=false,residence,lang,words:t}:Props&{lang?:string;words?:Record<string,string>}){
+ const regions=lang?new Intl.DisplayNames([lang],{type:'region'}):null;
+ const display=(c:Country)=>!c[0]?t?.countryCode??c[1]:regions&&/^[A-Z]{2}$/.test(c[0])?regions.of(c[0])??c[1]:c[1];
  const [country,setCountry]=useState<Country>(()=>patient&&!value?neutral:forNumber(value));
  useEffect(()=>{
   const next=countryDialCodes.find(c=>c[1]===residence);
@@ -28,7 +30,7 @@ export default function CountryPhoneInput({value,onChange,disabled=false,require
  useEffect(()=>{if(!open)return;function outside(e:PointerEvent){if(e.target instanceof Node&&!rootRef.current?.contains(e.target))setOpen(false)}document.addEventListener('pointerdown',outside);return()=>document.removeEventListener('pointerdown',outside)},[open]);
  const local=!selected[2]?value:value.startsWith(selected[2])?value.slice(selected[2].length):'';
  const q=searchKey(query.trim());
- const matches=countryDialCodes.filter(c=>searchKey(c.join(' ')).includes(q));
+ const matches=open?countryDialCodes.filter(c=>searchKey(c.join(' ')+' '+display(c)).includes(q)):[];
  function choose(c:Country){setCountry(c);if(c[2]!==selected[2])onChange(patient&&local?c[2]+local:'');setOpen(false);setQuery('');phoneRef.current?.focus()}
  function change(raw:string){
   if(patient){
@@ -46,11 +48,11 @@ export default function CountryPhoneInput({value,onChange,disabled=false,require
  const validTest=!testOnly||!value||/^\+120255501\d{2}$/.test(value);
  const validInternational=!value||(patient?validMobile(value):/^\+[1-9]\d{1,14}$/.test(value));
  const [editing,setEditing]=useState(false);
- useEffect(()=>{phoneRef.current?.setCustomValidity(!validInternational?'Enter an international number.':!validTest?'Use a reserved fictional +1 202-555-0100 to 0199 number for this test.':'')},[validTest,validInternational]);
+ useEffect(()=>{phoneRef.current?.setCustomValidity(!validInternational?t?.invalid??'Enter an international number.':!validTest?'Use a reserved fictional +1 202-555-0100 to 0199 number for this test.':'')},[validTest,validInternational,t]);
  return <div className="wphone" ref={rootRef} onKeyDown={e=>{if(e.key==='Escape'&&open){e.preventDefault();e.stopPropagation();setOpen(false);toggleRef.current?.focus()}}}>
   <label htmlFor={inputId}>{label}{required?' *':''}</label>
-  <div className="wphone-row"><button ref={toggleRef} type="button" className="wphone-toggle" disabled={disabled} aria-label={`Country code: ${selected[1]} ${selected[2]}`} aria-expanded={open&&!disabled} aria-controls={panelId} onClick={()=>{setQuery('');setOpen(o=>!o)}}><span>{selected[0]} {selected[2]||'+ Code'}</span><span aria-hidden="true">▾</span></button><input ref={phoneRef} id={inputId} type="tel" dir="ltr" inputMode="tel" autoComplete="tel-national" value={patient&&!editing?nationalDisplay(local,selected[2]):local} onFocus={()=>setEditing(true)} onBlur={()=>setEditing(false)} placeholder={testOnly&&selected[2]==='+1'?'2025550101':'Mobile number'} required={required} disabled={disabled} aria-describedby={testOnly?helpId:undefined} onChange={e=>change(e.target.value)}/></div>
-  {open&&!disabled&&<div id={panelId} className="wphone-panel"><input ref={searchRef} type="search" aria-label="Search countries or calling codes" placeholder="Search country, ISO or +code" value={query} onChange={e=>setQuery(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();if(matches.length===1)choose(matches[0])}}}/><div className="wphone-results" role="group" aria-label="Available countries">{matches.map(c=><button type="button" key={c[0]} aria-pressed={selected[0]===c[0]} onClick={()=>choose(c)}><span>{patient&&<span aria-hidden="true">{flag(c[0])} </span>}{c[1]} <small>({c[0]})</small></span><strong>{c[2]}</strong></button>)}{!matches.length&&<p>No matching countries.</p>}</div></div>}
+  <div className="wphone-row" dir="ltr"><button ref={toggleRef} type="button" className="wphone-toggle" disabled={disabled} aria-label={`${t?.countryCode??'Country code'}: ${display(selected)} ${selected[2]}`} aria-expanded={open&&!disabled} aria-controls={panelId} onClick={()=>{setQuery('');setOpen(o=>!o)}}><span>{selected[0]} {selected[2]||(t?'+':'+ Code')}</span><span aria-hidden="true">▾</span></button><input ref={phoneRef} id={inputId} type="tel" dir="ltr" inputMode="tel" autoComplete="tel-national" value={patient&&!editing?nationalDisplay(local,selected[2]):local} onFocus={()=>setEditing(true)} onBlur={()=>setEditing(false)} placeholder={testOnly&&selected[2]==='+1'?'2025550101':t?.phone??'Mobile number'} required={required} disabled={disabled} aria-describedby={testOnly?helpId:undefined} onChange={e=>change(e.target.value)}/></div>
+  {open&&!disabled&&<div id={panelId} className="wphone-panel"><input ref={searchRef} type="search" aria-label={t?.countrySearch??'Search countries or calling codes'} placeholder={t?.countrySearch??'Search country, ISO or +code'} value={query} onChange={e=>setQuery(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();if(matches.length===1)choose(matches[0])}}}/><div className="wphone-results" role="group" aria-label={t?.country??'Available countries'}>{matches.map(c=><button type="button" key={c[0]} aria-pressed={selected[0]===c[0]} onClick={()=>choose(c)}><span>{patient&&<span aria-hidden="true">{flag(c[0])} </span>}{display(c)} <small dir="ltr">({c[0]})</small></span><strong dir="ltr">{c[2]}</strong></button>)}{!matches.length&&<p>{t?.noCountry??'No matching countries.'}</p>}</div></div>}
   {testOnly&&<small id={helpId} className="wphone-help">Test only: use a fictional US +1 202-555-0100 to 0199 number. Other codes are for UI preview; WhatsApp delivery is disabled.</small>}
  </div>
 }

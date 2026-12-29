@@ -1,5 +1,6 @@
 import {specialties} from './public-catalog';
 import {liveCountries,liveLanguages,uuid} from './amity-live';
+import {enquiryPath} from './locales';
 import {categories,relations,type Service,type WebsiteRequest} from './website-request';
 import {departments,directory,mailbox,partners} from './contacts';
 
@@ -12,7 +13,7 @@ const pages:Record<Service,string[]>={
  consult:['/doctors','/knowledge/prepare-for-specialist-review'],records:['/knowledge/prepare-for-specialist-review'],
  prepare:['/knowledge/questions-before-medical-travel'],recovery:['/knowledge/continuity-of-care'],
  cost:['/cost-planner','/knowledge/understand-written-estimates'],opinion:['/second-opinion','/knowledge/second-opinion-checklist'],
- guidance:['/compare','/knowledge/verify-provider-credentials'],plan:['/plan'],packages:['/packages'],guide:[],speciality:[]
+  guidance:['/compare','/knowledge/verify-provider-credentials'],plan:['/plan','/','/destinations/india'],packages:['/packages'],guide:[],speciality:[]
 };
 const fields=new Set('requestId source page service category department name country phone email language relationship consent consentVersion preferences'.split(' '));
 const common='Preferred contact method|Contact time|Time zone';
@@ -40,9 +41,11 @@ export function validateWebsite(input:Record<string,unknown>):WebsiteRequest|nul
  if(Object.keys(input).length!==fields.size||Object.keys(input).some(k=>!fields.has(k)))return null;
  const r=input as WebsiteRequest;
  if(!uuid(r.requestId)||r.source!=='Website'||r.consent!==true||r.consentVersion!=='website-service-v1'||!text(r.service)||!Object.hasOwn(pages,r.service)||!text(r.page)||!text(r.relationship)||!Object.hasOwn(relations,r.relationship))return null;
- const {service,page,preferences:p}=r;
+ const {service,preferences:p}=r,page=enquiryPath(r.page);
+ if(page!==r.page&&(!r.page.startsWith('/')||p?.['Interface language']?.[0]!==r.page.split('/')[1]||r.page!=='/'+r.page.split('/')[1]+(page==='/'?'':page)))return null;
+ if(service==='plan'&&(page==='/'||page==='/destinations/india')&&(!p?.speciality?.[0]||!p?.assistance?.[0]))return null;
  if(!text(r.name,100)||!/^\p{L}[\p{L}\p{M} .’'-]+$/u.test(r.name.trim())||!text(r.country,80)||!liveCountries.includes(r.country))return null;
- if(!text(r.language)||!(service==='partner'?r.language==='':[...liveLanguages,'Bengali','Russian','Swahili'].includes(r.language)))return null;
+ if(!text(r.language)||!(service==='partner'&&r.language==='')&&!liveLanguages.some(name=>name===r.language))return null;
  if(!text(r.email,254)||!text(r.phone,16)||(!r.email&&!r.phone)||service!=='callback'&&(!r.phone||!r.email))return null;
  if(r.phone&&!validMobile(r.phone)||r.email&&(!/^[\w.!#$%&'*+/=?^`{|}~-]+@[a-z\d-]+(?:\.[a-z\d-]+)+$/i.test(r.email)||r.email.includes('..')))return null;
  if(!p||typeof p!=='object'||Array.isArray(p))return null;

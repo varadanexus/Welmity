@@ -4,13 +4,24 @@ import {specialities,emergency,eligibility} from '../../../lib/specialities';
 import SiteShell from '../../../components/site-chrome';
 import {Lead} from '../../../components/patient-experience';
 type Props={params:Promise<{slug:string}>};
-export function generateStaticParams(){return specialities.map(({slug})=>({slug}))}
+export const dynamic='force-dynamic';
+import {clinicalPage} from '../../../lib/server/clinical-public';
+import {ClinicalPage} from '../../../components/clinical-page';
 async function lookup({params}:Props){const {slug}=await params;return specialities.find(s=>s.slug===slug)??notFound()}
 import {searchMetadata} from '../../../lib/server/search-policy';
 import {SearchGraph,RelatedGuides} from '../../../components/search-graph';
-export async function generateMetadata(props:Props){const area=await lookup(props);return {title:`${area.name} | WELMITY`,...await searchMetadata(`/specialities/${area.slug}`)}}
+export async function generateMetadata(props:Props){
+ const area=await lookup(props),path=`/specialities/${area.slug}`;
+ if(area.urgent)return {title:area.name,robots:{index:false,follow:false}};
+ const edition=await clinicalPage(path);if(edition===null)notFound();
+ return {title:edition?.title??`${area.name} | WELMITY`,description:edition?.summary,...await searchMetadata(path)};
+}
 export default async function Page(props:Props){
  const area=await lookup(props);
+ if(area.urgent)return <Speciality {...props}/>;
+ const path=`/specialities/${area.slug}`,edition=await clinicalPage(path);
+ if(edition===null)notFound();
+ if(edition)return <ClinicalPage path={path} edition={edition}/>;
  return <><Speciality {...props}/><SearchGraph path={`/specialities/${area.slug}`}/></>;
 }
 async function Speciality(props:Props){

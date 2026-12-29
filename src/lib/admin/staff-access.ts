@@ -7,6 +7,9 @@ export {evaluateDelegation} from './authorization-delegation';
 export {exceptionIds as exceptionKeys} from './access-registry';
 const human=(s:string)=>s.replace(/[-_]/g,' ').replace(/^./,c=>c.toUpperCase());
 export function permissionName(p:string){
+ if(p==='translations.languages')return 'Translations · Manage languages';
+ if(p==='clinical-editorial.write')return 'Clinical Editorial · Edit and submit';
+ if(p==='clinical-editorial.withdraw')return 'Clinical Editorial · Withdraw or suspend';
  const [id,act]=p.split('.');if(id.startsWith('page:'))return 'Open '+id.slice(5).split('/').map(human).join(' / ');
  if(p==='pages.explicit')return 'Restrict access to selected pages';if(p==='account.view_own_access')return 'View own effective access';
  if(!act)return 'Existing permission';

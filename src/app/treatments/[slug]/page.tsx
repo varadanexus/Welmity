@@ -6,9 +6,14 @@ import {SearchGraph} from '../../../components/search-graph';
 import {searchMetadata,searchPage,excluded} from '../../../lib/server/search-policy';
 export const dynamic='force-dynamic';
 import GuideDetail from '../../../components/guide-detail';
+import {clinicalPage} from '../../../lib/server/clinical-public';
+import {ClinicalPage} from '../../../components/clinical-page';
 type Props={params:Promise<{slug:string}>};
 export async function generateMetadata({params}:Props):Promise<Metadata>{
  const {slug}=await params;
+ const edition=await clinicalPage(`/treatments/${slug}`);
+ if(edition===null)notFound();
+ if(edition)return {title:edition.title,description:edition.summary,...await searchMetadata(`/treatments/${slug}`)};
  const catalog=await catalogForRequest();
  const x=catalog.rows.find(v=>v.slug===slug)??notFound();
  const policy=catalog.source==='supabase'?await searchMetadata(`/treatments/${x.slug}`):excluded;
@@ -16,6 +21,9 @@ export async function generateMetadata({params}:Props):Promise<Metadata>{
 }
 export default async function TreatmentPage(props:Props){
  const {slug}=await props.params;
+ const path=`/treatments/${slug}`,edition=await clinicalPage(path);
+ if(edition===null)notFound();
+ if(edition)return <ClinicalPage path={path} edition={edition}/>;
  return <><TreatmentGuide {...props}/><SearchGraph path={`/treatments/${slug}`}/></>;
 }
 const links:Record<string,string[]>={

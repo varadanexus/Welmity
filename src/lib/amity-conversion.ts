@@ -2,7 +2,7 @@
 import type {Engagement} from './amity-engagement';
 type ChatLine={role:string;text:string;topic?:string};
 const norm=(s:string)=>s.toLowerCase().replace(/[’']/g,"'");
-export function declinedContact(text:string){return /\b(?:not interested|just browsing|no thanks|no thank you|don't contact|do not contact|don't want to contact|not ready|no calls|no contact|no need to contact)\b/i.test(norm(text));}
+export function declinedContact(text:string){return /عدم الاتصال بي|لا تتصل|لا اريد التواصل|لا أريد التواصل|ne me contactez pas|pas d.appel|যোগাযোগ করবেন না|ফোন করবেন না|не звоните|не связывайтесь|no me llam|no me contact|não me contacte|não me ligue|não entre em contato|usinipigie|usiwasiliane|संपर्क न करें|कॉल न करें|رابطہ نہ کریں|فون نہ کریں/iu.test(text.normalize('NFKC'))||/\b(?:not interested|just browsing|no thanks|no thank you|don't contact|do not contact|don't want to contact|not ready|no calls|no contact|no need to contact)\b/i.test(norm(text));}
 export function clinicalNavigation(text:string){
  const family=/\b(?:my|our)\s+(?:mother|father|mom|mum|dad|parent|wife|husband|partner|child|son|daughter|sister|brother|family member)\b/i.test(text);
  const intro=family?'I’m sorry your loved one is going through this.':'I understand why you’d want some clarity about the next steps.';

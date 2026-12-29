@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 import {headers} from 'next/headers';
 import {localeOf,direction} from '../lib/locales';
-import { origin,releasedLocales } from '../lib/server/search-config.mjs';
+import { origin } from '../lib/server/search-config.mjs';
 import { excluded } from '../lib/server/search-policy';
 import type { ReactNode } from 'react';
 import './globals.css';
@@ -15,7 +15,6 @@ export const metadata: Metadata = {
   openGraph: { title: 'WELMITY — Beyond Borders. Closer to Care.', description: 'International healthcare facilitation · A brand of Varada Nexus Private Limited.', type:'website', siteName:'WELMITY' },
 };
 export default async function RootLayout({children}: {children: ReactNode}) {
-  // Do not opt otherwise static routes into request rendering for an English-only build.
-  const lang=releasedLocales.length?localeOf((await headers()).get('x-welmity-language')||'en'):'en';
+  const lang=localeOf((await headers()).get('x-welmity-language')||'en');
   return <html lang={lang} dir={direction(lang)}><body>{children}</body></html>;
 }

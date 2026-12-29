@@ -1,4 +1,5 @@
 'use client';
+import {useCopy,useEdition} from './edition-context';
 import {useState} from 'react';
 import './patient-sheet.css';
 
@@ -43,24 +44,26 @@ const lists:Record<string,string[]>={
 };
 
 export default function PatientSheet({slug,title}:{slug:string;title:string}){
+ const tr=useCopy(),locale=useEdition()?.lang??'en';
+
  const compare=slug==='understand-written-estimates';
- const rows=compare?estimates:lists[slug];
+ const rows=(compare?estimates:lists[slug])?.map(tr);
  const [entries,set]=useState<Record<string,string>>({});
  if(!rows)return null;
- const columns=compare?['Estimate A','Estimate B']:['Confirmed'];
- const missing=rows.flatMap((row,i)=>columns.filter(c=>!entries[i+c]?.trim()).map(c=>compare?`${c}: ${row}`:row));
- return <section className="wrap section patient-sheet" lang="en" dir="ltr" data-nosnippet="">
-  <p className="eyebrow">WELMITY · International patient resources</p><h2>{title}</h2>
-  <p>{compare?'Use two written proposals for the same care. Note amounts, units and limits, or mark included, excluded or unclear. A blank is not zero. Request missing terms in writing before comparing totals.':'Tick each point as you discuss it. Use the printed copy for notes and contact details.'}</p>
-  <p className="sheet-screen">No sign-in. Entries stay on this page and are not submitted. Omit names and medical details. Keep printed or PDF copies private.</p>
+ const columns=(compare?['Estimate A','Estimate B']:['Confirmed']).map(tr);
+ const missing=rows.flatMap((row,i)=>columns.filter((_,j)=>!entries[i+":"+j]?.trim()).map(c=>compare?`${c}: ${row}`:row));
+ return <section className="wrap section patient-sheet" data-nosnippet="">
+  <p className="eyebrow">{tr("WELMITY · International patient resources")}</p><h2>{title}</h2>
+  <p>{compare?tr("Use two written proposals for the same care. Note amounts, units and limits, or mark included, excluded or unclear. A blank is not zero. Request missing terms in writing before comparing totals."):tr("Tick each point as you discuss it. Use the printed copy for notes and contact details.")}</p>
+  <p className="sheet-screen">{tr("No sign-in. Entries stay on this page and are not submitted. Omit names and medical details. Keep printed or PDF copies private.")}</p>
   <div className="sheet-grid">{rows.map((row,i)=><div key={row} className="sheet-row">
    {compare&&<strong>{row}</strong>}
-   {columns.map(c=>{const key=i+c,value=entries[key]||'';
-    return <label key={key}>{compare?<>{c}<textarea rows={2} maxLength={180} autoComplete="off" spellCheck={false} aria-label={`${c}: ${row}`} value={value} onChange={e=>set({...entries,[key]:e.target.value})}/><span className="sheet-paper">{value}</span></>:<><input type="checkbox" checked={!!value} onChange={e=>set({...entries,[key]:e.target.checked?'yes':''})}/>{row}</>}</label>})}
+   {columns.map((c,j)=>{const key=i+":"+j,value=entries[key]||'';
+    return <label key={key}>{compare?<>{c}<textarea dir="auto" rows={2} maxLength={180} autoComplete="off" spellCheck={false} aria-label={`${c}: ${row}`} value={value} onChange={e=>set({...entries,[key]:e.target.value})}/><span dir="auto" className="sheet-paper">{value}</span></>:<><input type="checkbox" checked={!!value} onChange={e=>set({...entries,[key]:e.target.checked?'yes':''})}/>{row}</>}</label>})}
   </div>)}</div>
-  <p>Planning aid only, not a quotation or medical advice. Do not delay urgent care. In an emergency seek local help immediately.</p>
-  <div className="sheet-screen"><details className="fold"><summary>Still to confirm ({missing.length})</summary><ul>{missing.map(item=><li key={item}>{item}</li>)}</ul></details>
-   <button className="btn btn-primary" type="button" onClick={()=>window.print()}>Print or save as PDF</button>{Object.values(entries).some(Boolean)&&<button className="btn" type="button" onClick={()=>{if(window.confirm('Clear this worksheet?'))set({})}}>Clear entries</button>}
+  <p>{tr("Planning aid only, not a quotation or medical advice. Do not delay urgent care. In an emergency seek local help immediately.")}</p>
+  <div className="sheet-screen"><details className="fold"><summary>{tr("Still to confirm (")}{missing.length.toLocaleString(locale)})</summary><ul>{missing.map(item=><li key={item}>{item}</li>)}</ul></details>
+   <button className="btn btn-primary" type="button" onClick={e=>{const sheet=e.currentTarget.closest('.patient-sheet');sheet?.setAttribute('data-printing','');try{window.print()}finally{sheet?.removeAttribute('data-printing')}}}>{tr("Print or save as PDF")}</button>{Object.values(entries).some(Boolean)&&<button className="btn" type="button" onClick={()=>{if(window.confirm(tr('Clear this worksheet?')))set({})}}>{tr("Clear entries")}</button>}
   </div>
  </section>;
 }

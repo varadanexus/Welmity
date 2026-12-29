@@ -1,0 +1,21 @@
+#edition-picker:empty{display:none}
+#edition-picker .wi-picker{margin:0;font:inherit}
+#edition-picker .wi-picker summary{padding:.3rem .6rem}
+#edition-picker .wi-picker nav a{color:#065850}
+#edition-picker:has(.wi-picker) .language-menu{display:none}
+.signature[data-edition] :is(.chapter,.team,.feature,.patient-sheet,.planner-surface){overflow-wrap:anywhere}
+.signature[data-edition]:dir(rtl) :is(.chapter,.team,.feature,.patient-sheet,.planner-surface){text-align:start;letter-spacing:normal}
+.signature[data-edition] .wi-en{font-size:.78em;white-space:nowrap}
+.signature[data-edition] .ribbon .wi-picker{margin:0;line-height:1.3;font-size:.9rem;z-index:100}
+.signature[data-edition] .wi-picker summary{padding:.35rem .65rem}
+.signature[data-edition] .wi-picker nav a{color:#065850}
+.signature[data-edition]:dir(rtl) :is(.flyout,.folio,.mast,.catalog-intro,.destination-card){text-align:start;letter-spacing:normal}
+.signature[data-edition]:dir(rtl) :is(.fly-link,.editorial-link,.dest-link) svg{transform:scaleX(-1)}
+@media print{.signature[data-edition] :is(.utility,.mast,.amity-dock,.colophon,.skip-link,.filter-row){display:none!important}.signature[data-edition] .destination-card{break-inside:avoid}}
+.wi-page:dir(rtl) :is(h1,h2,h3,p,label,nav,.destination-card){text-align:start;letter-spacing:normal}
+.wi-page:dir(rtl) .dest-link svg,.wt-desk [dir=rtl] .dest-link svg{transform:scaleX(-1)}
+.wi-page :is(input,select,.wphone,.wphone-row){min-width:0;box-sizing:border-box}
+.wi-page .wphone button{background:white;color:#104c4e;border-radius:.5rem;padding:.55rem}
+.wi-page .wphone-panel{inset-inline-start:0;inset-inline-end:auto;max-width:100%}
+.wi-page :is(bdi,time,[dir=ltr]){unicode-bidi:isolate}
+@media print{.wi-page :is(.wi-picker,header,footer,nav,#contact,.filter-row,.skip-link){display:none}.wi-page{color:black;max-width:none;padding:0}.wi-page :is(article,section,aside){background:none;padding:0}.wi-page :is(h1,h2,h3){break-after:avoid}.wi-page :is(.destination-card,.care-card,li){break-inside:avoid}}
