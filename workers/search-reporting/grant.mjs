@@ -4,7 +4,7 @@ import pg from 'pg';
 import { ProviderError,providerJson,fetchSamples } from '../../src/lib/admin/search-providers.ts';
 
 const random=()=>Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64url');
-const scope=p=>p==='Google'?'https://www.googleapis.com/auth/webmasters.readonly':'Webmaster.read';
+const scope=p=>p==='Google'?'https://www.googleapis.com/auth/webmasters.readonly':'webmaster.read';
 const callback=p=>`https://welmity-search-reporting.varadanexus.workers.dev/oauth/${p.toLowerCase()}/callback`;
 function client(env,p){
   const prefix=p==='Google'?'WELMITY_GSC_':'WELMITY_BWT_';
@@ -47,8 +47,9 @@ async function exchange(env,p,fields,stage=()=>{}){
   stage('bearer-token');
   if(typeof r.access_token!=='string'||!r.access_token||typeof r.token_type!=='string'||r.token_type.toLowerCase()!=='bearer')throw new ProviderError('access');
   stage('token-scope');
-  // Bing may label Webmaster.read as Read in the response. Never accept lists or manage access.
-  if(r.scope===undefined ? p==='Google'&&fields.code : r.scope!==scope(p)&&!(p==='Bing'&&r.scope==='Read'))throw new ProviderError('access');
+  // Bing requests use lowercase webmaster.read; tokens can use the short label Read.
+  const bingRead=p==='Bing'&&(r.scope==='Read'||r.scope==='Webmaster.read');
+  if(r.scope===undefined ? p==='Google'&&fields.code : r.scope!==scope(p)&&!bingRead)throw new ProviderError('access');
   stage('refresh-token');
   if((fields.code||r.refresh_token!==undefined)&&(typeof r.refresh_token!=='string'||!r.refresh_token))throw new ProviderError('access');
   return r;
