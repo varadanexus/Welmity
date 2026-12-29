@@ -10,8 +10,10 @@ export const defaults:Fields={freshnessDays:'365',titleLimit:'65',descriptionLim
 export type Finding={path:string;issue:string;fix:string};
 export type SearchRow={path:string;kind:string;name:string;title:string;description:string;socialTitle:string;socialDescription:string;canonical:string;source:string;manual:boolean;published:boolean;eligible:boolean;sitemap:boolean;reason:string;links:string[];inbound:string[];modified:string;expires:string;clinical:string;alternates:Fields;schema?:unknown;types:string[];errors:string[]};
 export type EditionRow={lang:string;path:string;url:string;status:string;enabled:boolean;eligible:boolean;canonical:string;title:string;description:string;missing:number;total:number;live:boolean;alternates:Fields;holds:string[];current:boolean;bundleMissing:number};
-export type Ledger={enabled:boolean;failures:number;pending:number;outcome:number|null;due:string;busy:boolean;queue:{path:string;pending:string|null;claimed:boolean;acknowledged:boolean}[];history:{occurred:string;outcome:number;failures:number;paths:string[]|null}[]};
-export type SearchBoard={rights:string[];rows:SearchRow[];records:Saved[];issues:Finding[];metrics:Fields;policy:Fields;ledger?:Ledger;editions:EditionRow[];languages:Fields;paths:string[];links:Fields;inspected:boolean;opportunities:Fields[]};
+export type Ledger={registered:number;acknowledged:number;checking:number;changed:number;lastSuccess:string|null;enabled:boolean;failures:number;pending:number;outcome:number|null;due:string;busy:boolean;queue:{path:string;pending:string|null;claimed:boolean;acknowledged:boolean}[];history:{occurred:string;outcome:number;failures:number;paths:string[]|null}[]};
+export const stamp=(s?:string|null)=>s&&Number.isFinite(Date.parse(s))?new Date(s).toLocaleString('en-GB',{dateStyle:'medium',timeStyle:'long',timeZone:'UTC'}):'Unavailable';
+export type Pulse={provider:string;state:string;last:string|null;day:string|null;clicks:number|null;impressions:number|null;updated:string|null};
+export type SearchBoard={rights:string[];rows:SearchRow[];records:Saved[];issues:Finding[];metrics:Fields;policy:Fields;ledger?:Ledger;editions:EditionRow[];languages:Fields;paths:string[];links:Fields;inspected:boolean;opportunities:Fields[];pulse?:Pulse[];total?:number;offset?:number;distribution?:Record<string,number>};
 
 // Strict header, quoted commas and doubled quotes. Reject malformed rows rather than shifting columns.
 export function parseKeywords(input:string){return parseRegister(input,keywordFields)}

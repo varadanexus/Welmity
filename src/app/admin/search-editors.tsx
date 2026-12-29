@@ -17,6 +17,7 @@ export function SearchEditors({section,board,filter,run,history}:DeskProps){
  const fields=pages?pageFields:intl?regionalFields:keywords?keywordFields:redirects?redirectFields:settingsFields;
  const scope='search-'+section+(intl?':'+editions[0]?.lang:'')+'/';
  const [selected,select]=useDraft(scope+'selected',settings?'inspection':''),[draft,edit]=useDraft<Fields|undefined>(scope+'data',undefined),[alias,setAlias]=useDraft(scope+'alias','');
+ const [selection,snapshot]=useState<Record<string,{source:string;version:number}>>({});
  const [bulk,pick]=useState<string[]>([]),[shared,change]=useState<Fields>({}),[csv,importText]=useState('');
  const byId=useMemo(()=>new Map(records.map(r=>[r.id,r])),[records]);
  const current=byId.get(selected),edition=editions.find(r=>r.url===selected);
@@ -29,7 +30,7 @@ export function SearchEditors({section,board,filter,run,history}:DeskProps){
  function open(id:string,value?:Fields){if((draft||alias)&&!confirm('Discard the current unsaved changes?'))return;remember(undefined);select(id);edit(value);setAlias('');}
  function update(value:Fields){if(!base)remember({version:current?.version??0,source:row?.source});edit(value)}
  const match=(...values:string[])=>values.join(' ').toLowerCase().includes(filter);
- const show=!!selected||keywords||redirects;
+ const show=(!!selected&&(!pages||!!row))||keywords||redirects;
  const stale=current?.data.source&&current.data.source!==row?.source;
  const manual=pages&&data.mode==='Manual';
  const title=manual&&data.title?data.title+(/\bwelmity\b/i.test(data.title)?'':' | WELMITY'):row?.title;
@@ -42,12 +43,12 @@ export function SearchEditors({section,board,filter,run,history}:DeskProps){
     <textarea aria-label="CSV content" rows={5} value={csv} onChange={e=>importText(e.target.value)}/><button disabled={!csv||csv.length>19500} onClick={()=>run('import',{csv})}>Import as new records</button></details>}
   </article>}
   {redirects&&<article><h2>Canonical aliases</h2><p>Only /legacy-slug or registered retired paths, pointing directly to a released English page. Use 307 for temporary moves and 308 for permanent moves. Confirm retirement before activation. Queries are not forwarded.</p></article>}
-  {pages&&rights.includes('bulk')&&<details><summary>Bulk edit · {bulk.length} selected</summary><p>Only populated planning fields replace saved values. Public metadata is unchanged.</p>{['intent','secondary'].map(k=><label key={k}>{labels[k]}<input value={shared[k]??''} maxLength={300} onChange={e=>change({...shared,[k]:e.target.value})}/></label>)}<button disabled={!bulk.length} onClick={()=>run('bulk',{items:bulk.map(id=>({id,data:shared,source:rows.find(r=>r.path===id)?.source,version:records.find(r=>r.id===id)?.version??0}))})}>Apply to selection</button></details>}
+  {pages&&rights.includes('bulk')&&<details><summary>Bulk edit · {bulk.length} selected</summary><p>Only populated planning fields replace saved values. Public metadata is unchanged.</p>{['intent','secondary'].map(k=><label key={k}>{labels[k]}<input value={shared[k]??''} maxLength={300} onChange={e=>change({...shared,[k]:e.target.value})}/></label>)}<button disabled={!bulk.length} onClick={()=>run('bulk',{items:bulk.map(id=>({id,data:shared,...selection[id]}))})}>Apply to selection</button></details>}
   <div className={settings?'':'ws-split'}>
    {!settings&&<article className="ws-list"><h2>{keywords?'Keyword register':redirects?'Redirects':intl?'Page equivalents':'Registered pages'}</h2>
     {(redirects||keywords)&&rights.includes('write')&&<button onClick={()=>open('')}>+ New record</button>}
     {pages&&<RegisterView title="pages" query="" facet={r=>r.manual?"Manual":"Automatic"} columns={{Path:r=>r.path,Title:r=>r.title,Eligibility:r=>r.reason}} rows={rows.filter(r=>match(r.path,r.name,r.reason,r.title,...Object.values(byId.get(r.path)?.data??{})))} render={r=><div className="ws-pick" key={r.path}>
-     {rights.includes('bulk')&&r.eligible&&paths.includes(r.path)&&<input aria-label={'Select '+r.path} type="checkbox" checked={bulk.includes(r.path)} onChange={e=>pick(e.target.checked?[...bulk,r.path]:bulk.filter(p=>p!==r.path))}/>}
+     {rights.includes('bulk')&&r.eligible&&paths.includes(r.path)&&<input aria-label={'Select '+r.path} type="checkbox" checked={bulk.includes(r.path)} onChange={e=>{if(e.target.checked)snapshot({...selection,[r.path]:{source:r.source,version:byId.get(r.path)?.version??0}});pick(e.target.checked?[...bulk,r.path]:bulk.filter(p=>p!==r.path))}}/>}
      <button aria-pressed={selected===r.path} onClick={()=>open(r.path)}>{r.path}<small>{r.reason} · {r.manual?'Manual':'Automatic'}</small></button></div>}/>}
     {intl&&<RegisterView title="editions" query="" columns={{Path:r=>r.url,Status:r=>r.status,Missing:r=>String(r.missing)}} facet={r=>r.live?"Live":"Not live"} rows={editions.filter(r=>match(r.url,r.title,r.status,r.live?'live':'blocked'))} render={r=><button key={r.url} aria-pressed={selected===r.url} onClick={()=>open(r.url)}>{r.url}<small>{r.status} · {r.live?'Live':'Not live'}<br/>{r.current?'Saved':'Bundle'}: {r.total-r.missing}/{r.total} fields · {r.missing} missing</small></button>}/>}
     {(keywords||redirects)&&<RegisterView title="records" query="" columns={{Name:r=>r.data.keyword||r.id,Status:r=>r.data.status,Changed:r=>r.changed}} facet={r=>r.data.status} rows={records.filter(r=>match(r.id,...Object.values(r.data),keywords?contactLanguages[localeOf(r.data.language)]:''))} render={r=><button key={r.id} aria-pressed={selected===r.id} onClick={()=>open(r.id)}>{keywords?r.data.keyword:r.id}<small>{r.data.status} · {keywords?`${contactLanguages[localeOf(r.data.language)]} · ${r.data.priority} · ${r.data.landing||'Unassigned'}`:`${r.data.code} → ${r.data.destination}`}</small>{keywords&&collision(r,records)&&<strong>Possible cannibalization</strong>}</button>}/>}

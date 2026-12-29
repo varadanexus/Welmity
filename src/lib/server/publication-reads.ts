@@ -4,6 +4,19 @@ import {AsyncLocalStorage} from 'node:async_hooks';
 if(typeof window!=='undefined'||!process.versions.node)throw Error('Server runtime required');
 type Reads={until:number;values:Map<symbol,unknown>};
 const reads=new AsyncLocalStorage<Reads>();
+// Route handlers do not have the React render cache. Never share between requests.
+const desk=new AsyncLocalStorage<Map<symbol,Map<string,unknown>>>();
+export function withDeskReads<T>(work:()=>Promise<T>){return desk.run(new Map(),work)}
+export function deskRead<A extends unknown[],R>(fn:(...args:A)=>R){
+ const id=Symbol();
+ return (...args:A):R=>{
+  const request=desk.getStore();if(!request)return fn(...args);
+  const values=request.get(id)??new Map<string,unknown>();request.set(id,values);
+  const key=JSON.stringify(args);
+  if(!values.has(key))values.set(key,fn(...args));
+  return values.get(key) as R;
+ };
+}
 export function withPublicationReads<T>(until:number,work:()=>Promise<T>){
  if(Date.now()>=until)throw Error('Source deadline');
  return reads.run({until,values:new Map()},work);

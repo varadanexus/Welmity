@@ -1,6 +1,7 @@
 import 'server-only';
 import {randomUUID} from 'node:crypto';
-import {deliveryOutcome} from './search-model';
+import {deliveryOutcome,stamp} from './search-model';
+import {executive,publicRegister} from './search-pulse';
 import type {PoolClient} from 'pg';
 import {modules,searchActions} from './modules';
 import {allowedPage} from './page-policy';
@@ -9,7 +10,7 @@ import {origin,publicPaths,releasedLocales,privateRoots} from '../server/search-
 import {aliasSource} from '../server/search-overrides';
 import {englishEntities} from '../server/search-entities';
 import {resolveSearch} from '../server/search-policy';
-import {inspectSearch} from './search-inspection';
+import {inspectSearch,graphDetail} from './search-inspection';
 import {research} from './search-research';
 import {keywordFields,pageFields,regionalFields,redirectFields,settingsFields,parseKeywords,type SearchBoard,type Fields,type Saved,type Ledger} from './search-model';
 
@@ -41,18 +42,27 @@ export async function searchAction(c:PoolClient,a:Actor,b:Body,fail:(n:number,s:
   const policy:Fields={'Search build':process.env.WELMITY_SEARCH_BUILD??'Not activated',Origin:origin,'Released languages':releasedLocales.join(', ')||'English only','IndexNow runtime':enabled()?'Configured':'Disabled / prerequisites absent'};
   if(['settings','indexing'].includes(section))Object.assign(policy,{'Protected roots':privateRoots.join(', '),'Google HTML token':process.env.WELMITY_GOOGLE_VERIFICATION?'Present':'Not set','Bing HTML token':process.env.WELMITY_BING_VERIFICATION?'Present':'Not set','Provider accounts':'Owner confirmed in release guide · not live checked','Canonical policy':'Self only · HTTPS www','Remote CMS':process.env.WELMITY_USE_REMOTE_CMS==='true'?'Enabled':'Local'});
   const board:SearchBoard={rights,links,policy,rows:[],issues:[],records:[],metrics:{},editions:[],languages:{},paths:publicPaths.slice(),inspected:op==='inspect',opportunities:[]};
-  if(fields)board.records=(await c.query<Saved>('select id,version,data,changed from welmity_admin.search_records where section=$1 order by changed desc',[section])).rows;
+  if(section==='schema'&&b.slice==='graph'){
+   if(typeof b.path!=='string'||b.path.length>243||!/^\/(?:[a-z0-9-]+(?:\/[a-z0-9-]+)*)?$/.test(b.path))return fail(400,'Choose a valid source path.');
+   return await graphDetail(b.path)??fail(404,'No current public graph. Refresh the register.');
+  }
+  if(fields)board.records=(await c.query<Saved>(`select id,version,data,changed from welmity_admin.search_records where section=$1 and ($1<>'international' or id=$2 or starts_with(id,$2||'/')) order by changed desc`,[section,'/'+lang])).rows;
   if(['overview','settings','indexing'].includes(section)){
    const ledger:Ledger=(await c.query('select welmity_admin.search_snapshot() as ledger')).rows[0].ledger;
-   board.metrics.IndexNow=!ledger.enabled?'Suspended':!enabled()?'Runtime blocked':ledger.failures>=5?'Retry paused':ledger.busy?'In progress':ledger.failures?(Date.parse(ledger.due)>Date.now()?'Cooling down':'Retry due'):ledger.pending?'Pending':'Enabled · idle';
+   board.metrics.IndexNow=!ledger.enabled?'Suspended':!enabled()?'Runtime blocked':'Active';
+   Object.assign(board.metrics,{Queue:ledger.failures>=5?'Retry paused':ledger.busy?'Processing':ledger.failures?(Date.parse(ledger.due)>Date.now()?'Cooling down':'Retry due'):ledger.pending?'Awaiting comparison':'Idle',Failures:String(ledger.failures),'Registered paths':String(ledger.registered),Acknowledged:String(ledger.acknowledged)});
    const last=ledger.history.find(h=>h.outcome>=100&&h.outcome!==204);
-   Object.assign(policy,{'Database delivery':ledger.enabled?'Enabled':'Disabled','Dispatch':'Direct · canonical release checked on wake','Recovery schedule':'Every six hours · :17 UTC','Last delivery result':deliveryOutcome(ledger.outcome),'Last provider response (50 batches)':last?`${deliveryOutcome(last.outcome)} · ${last.occurred} · ${last.paths?.length??0} URLs`:'None recorded','Acknowledged fingerprints (first 250)':String(ledger.queue.filter(q=>q.acknowledged).length)});
+   const recovery=new Date();recovery.setUTCHours(Math.floor(recovery.getUTCHours()/6)*6,17,0,0);if(+recovery<=Date.now())recovery.setUTCHours(recovery.getUTCHours()+6);
+   Object.assign(policy,{'Database delivery':ledger.enabled?'Enabled':'Disabled','Dispatch':'Direct · canonical release checked on wake','Recovery schedule':'Every six hours · :17 UTC','Next scheduled recovery':stamp(recovery.toISOString()),'Last successful delivery':stamp(ledger.lastSuccess),'Last delivery result':deliveryOutcome(ledger.outcome),'Last provider response (50 batches)':last?`${deliveryOutcome(last.outcome)} · ${stamp(last.occurred)} · ${last.paths?.length??'Unknown'} URLs`:'None recorded','Acknowledged fingerprints':String(ledger.acknowledged)});
    board.metrics.Pending=String(ledger.pending);
    if(section==='indexing')board.ledger=ledger;
   }
-  if(section==='overview'&&b.slice==='home')return board;
+  if(section==='overview'&&(b.slice==='home'||b.slice==='summary')){
+   await Promise.all([executive(c,board),publicRegister(board)]);
+   return board;
+  }
   if(section==='keywords')board.paths=(await englishEntities()).map(e=>e.path);
-  else if(section!=='settings'&&(section!=='technical'||op==='inspect'))await inspectSearch(c,board,section,lang,!!links.translations);
+  else if(section!=='settings'&&(section!=='technical'||op==='inspect'))await inspectSearch(c,board,section,lang,!!links.translations,b);
   if(['content','international'].includes(section)&&links['search-keywords'])board.opportunities=(await c.query("select data from welmity_admin.search_records where section='keywords' and data->>'status'='Active' and ($1::text='' or data->>'language'=$1)",[section==='international'?lang:''])).rows.map(r=>r.data);
   if(['keywords','content'].includes(section)&&links['search-competitors']){
    const suggestions=await c.query(`select data->>'name' competitor,coalesce(data->>'landing','') landing,data->>'keyword' keyword,data->>'source' attribution,data->>'observed' observed,coalesce(nullif(data->>'action',''),data->>'differentiation') opportunity from welmity_admin.search_records where section='competitors' and data->>'status' in ('Open','In progress') order by changed desc limit 50`);

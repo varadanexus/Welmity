@@ -1,10 +1,22 @@
 import {cache} from 'react';
+import {deskRead} from './server/publication-reads';
 import {publicDatabase} from './server/search-config.mjs';
 import { specialties as editorialGuides } from './public-catalog';
 export type CareGuide = (typeof editorialGuides)[number];
 export type Provider = {slug:string;name:string;kind:'hospital'|'doctor';city:string;description:string;specialty_slugs:string[];website:string|null};
 // Public content only. The publishable key is not a privileged service-role key.
-export async function readPublic<T>(table:string, query:string,range?:{total?:number}):Promise<T[]|null>{
+const metadataRead=deskRead(async(query:string)=>{
+ const count:{total?:number}={};
+ const rows=await fetchPublic<unknown>('welmity_search_copy',query,count);
+ return {rows,total:count.total};
+});
+export async function readPublic<T>(table:string,query:string,range?:{total?:number}):Promise<T[]|null>{
+ if(table==='welmity_search_copy'&&range){
+  const result=await metadataRead(query);range.total=result.total;return result.rows as T[]|null;
+ }
+ return fetchPublic<T>(table,query,range);
+}
+async function fetchPublic<T>(table:string, query:string,range?:{total?:number}):Promise<T[]|null>{
   const url=process.env.NEXT_PUBLIC_SUPABASE_URL;
   const key=process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY;
   if(url?.replace(/\/$/,'')!==publicDatabase||!key?.startsWith('sb_publishable_'))return null;
@@ -25,7 +37,7 @@ export async function readPublic<T>(table:string, query:string,range?:{total?:nu
     return data as T[];
   } catch {return null;}
 }
-export const getCareCatalog=cache(async ():Promise<{source:'local-preview'|'supabase'|'unavailable';rows:CareGuide[]}>=>{
+export const getCareCatalog=deskRead(cache(async ():Promise<{source:'local-preview'|'supabase'|'unavailable';rows:CareGuide[]}>=>{
   // Explicit activation prevents unpublished guides from reappearing during a remote outage.
   if(process.env.WELMITY_USE_REMOTE_CATALOG!=='true')return ['active','suspended'].includes(process.env.WELMITY_SEARCH_BUILD||'')
     ?{source:'unavailable',rows:[]}:{source:'local-preview',rows:editorialGuides};
@@ -47,7 +59,7 @@ export const getCareCatalog=cache(async ():Promise<{source:'local-preview'|'supa
     if(rows.length>total)break;
   }
   return {source:'unavailable',rows:[]};
-});
+}));
 export async function getCareGuides():Promise<CareGuide[]>{return (await getCareCatalog()).rows;}
 export async function getProviders(kind:'hospital'|'doctor'){
   const rows=await readPublic<Provider>('welmity_providers',`select=slug,name,kind,city,description,specialty_slugs,website&kind=eq.${kind}&country=eq.India&published=eq.true&order=name.asc`);

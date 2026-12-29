@@ -20,7 +20,7 @@ export default function Performance({request}:{request:Request}){
  const [saving,save]=useState(''),locked=useRef(false);
  const source={store,period,epoch};
  const {data:b,loading,error:loadError}=useReport<Report>(source,'date');
- useEffect(()=>()=>store.clear(),[store]);
+ useEffect(()=>()=>store.pause(),[store]);
  function refresh(){store.clear(true);bump(n=>n+1)}
  function change(p:Partial<Period>){
   const next={...period,...p};

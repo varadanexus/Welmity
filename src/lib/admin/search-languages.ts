@@ -13,23 +13,25 @@ export async function editionReport(c:PoolClient,board:SearchBoard,entities:Publ
  const inventory=new Map(board.rows.map(r=>[r.path,r]));
  const sources=new Map(entities.map(e=>[e.path,translationSource(e,cms)]));
  const settings=(await c.query<{lang:string;enabled:boolean}>('select lang,enabled from welmity_admin.translation_languages')).rows;
- const languages=Object.keys(locales).filter(k=>k!=='en');
+ const languages=Object.keys(locales).filter(k=>k!=='en'&&(section!=='international'||tables.has(k)));
  const total=languages.length*sources.size;
  let fields=0,bundleMissing=0,complete=0,saves=0,drafts=0,missing=0,stale=0,reviewed=0,approved=0,published=0,live=0,blocked=0;
  for(const code of languages){
   const name=contactLanguages[localeOf(code)],enabled=settings.some(l=>l.lang===code&&l.enabled);
   // Bound private copies to one language at a time. Never send them with the summary.
-  const saved=(await c.query<Saved>('select lang,path,data from welmity_admin.translations where lang=$1',[code])).rows;
+  const saved=(await c.query<Saved>(`select lang,path,jsonb_build_object('source',data->'source','clinical',data->'clinical','digest',data->'digest','status',data->'status','review',data->'review','approval',data->'approval',
+   'copy',case when data->>'dictionary'=data->>'digest' then null else data->'copy' end) data from welmity_admin.translations where lang=$1`,[code])).rows;
   const byPath=new Map(saved.map(r=>[r.path,r.data]));
   const publicRows=enabled?tables.get(code)??await languageRows(code):undefined;
   let current=0,visible=0,checked=0,absent=0;
   for(const r of saved)if(!sources.has(r.path))board.issues.push({path:r.path,issue:name+' · source unavailable',fix:'Check the prior revision in Translation Desk.'});
   for(const [path,s] of sources){
    const row=byPath.get(path),url=localizedPath(path,code);
-   const matches=!!(s&&row&&row.source===s.source&&row.clinical===s.clinical&&validWords(s,row.copy,false)&&fingerprint(s,code,row.copy)===row.digest);
    const bundle:Words=s?draftFor(s,code):{},count=s?Object.keys(s.original).length:0;
+   const savedCopy=row?.copy??bundle;
+   const matches=!!(s&&row&&row.source===s.source&&row.clinical===s.clinical&&validWords(s,savedCopy,false)&&fingerprint(s,code,savedCopy)===row.digest);
    const gaps=s?missingFields(s.original,bundle).length:0;
-   const copy=matches&&row?row.copy:bundle;
+   const copy=matches?savedCopy:bundle;
    const blanks=s&&matches?missingFields(s.original,copy).length:gaps;
    fields+=count;bundleMissing+=gaps;
    if(s&&!gaps)complete++;

@@ -11,16 +11,16 @@ export default function Intelligence({page,request}:{page:string;request:Request
  return page==='search-performance'?<Performance request={request}/>:<ResearchDesk page={page} request={request}/>;
 }
 function ResearchDesk({page,request}:{page:string;request:Request}){
- const [params,configure]=useState<Body>({}),lock=useRef(false);
+ const [params,configure]=useState<Body>({}),lock=useRef(false),background=useRef<AbortController|null>(null);
  const [board,set]=useState<Register>(),[versions,history]=useState<Saved[]>([]),[epoch,refresh]=useState(0);
  const [busy,wait]=useState(true),[error,warn]=useState(''),[notice,tell]=useState('');
  useEffect(()=>{
-  const controller=new AbortController(),signal=controller.signal;
-  request('',{...params,page,action:'search',op:'list'},signal).then(value=>{if(!signal.aborted)set(value as Register)}).catch(e=>{if(!signal.aborted)warn(e.message)}).finally(()=>{if(!signal.aborted)wait(false)});
+  const controller=new AbortController(),signal=controller.signal;background.current=controller;
+  if(!lock.current)request('',{...params,page,action:'search',op:'list'},signal).then(value=>{if(!signal.aborted){set(value as Register);warn('')}}).catch(e=>{if(!signal.aborted)warn(e.message)}).finally(()=>{if(!signal.aborted)wait(false)});
   return ()=>controller.abort();
  },[page,request]);
  async function run(op:string,args:Body={}){
-  if(busy||lock.current)return;lock.current=true;wait(true);warn('');tell('');
+  if(busy||lock.current)return;lock.current=true;background.current?.abort();wait(true);warn('');tell('');
   let saved=false;
   try{
    if(op==='destinations'){

@@ -39,7 +39,14 @@ export default function CommandShell({actor,workspace,page='',children,onLogout,
  const grouped=navItems.filter(i=>i.id!=='command'&&accessible(actor,i.href));
  const searchable=[home,...administrationItems(actor).filter(i=>!i.planned&&available(i)),...visible.flatMap(d=>[{id:d.id,label:d.title,href:departmentHref(d.id),icon:d.icon,group:d.category},...departmentItems(actor,d.id)]),{id:'account',label:'My Account',href:'/admin/account',icon:'AD',group:'Account'},...verified];
  const searchResults=searchable.filter((i,n,a)=>accessible(actor,i.href)&&a.findIndex(x=>x.href===i.href)===n).filter(i=>!query.trim()||(`${i.label} ${i.group}`).toLowerCase().includes(query.trim().toLowerCase())).slice(0,10);
- useEffect(()=>{setMobile(false);setSearchOpen(false);setProfileOpen(false);setHelpOpen(false);if(mainRef.current)mainRef.current.scrollTop=0;},[pathname,workspace,page]);
+ const searchScroll=useRef(new Map<string,number>());
+ useEffect(()=>{setMobile(false);setSearchOpen(false);setProfileOpen(false);setHelpOpen(false);
+  const main=mainRef.current;if(!main)return;
+  if(workspace!=='search'){main.scrollTop=0;return}
+  const key=page||'home';main.scrollTop=searchScroll.current.get(key)??0;
+  const save=()=>searchScroll.current.set(key,main.scrollTop);
+  main.addEventListener('scroll',save);return()=>main.removeEventListener('scroll',save);
+ },[pathname,workspace,page]);
  function searchSubmit(e:FormEvent){e.preventDefault();if(query.trim()&&searchResults[0]){setSearchOpen(false);router.push(searchResults[0].href);}}
  return <div className={'wa-shell wc-shell'+(!showSidebar?' wc-command-home':'')+(showSidebar&&collapsed?' wc-collapsed':'')}>{actor.managedSession&&<SessionTimeoutMonitor/>}
   <header className="wc-header"><div className="wc-header-brand">{showSidebar&&<button ref={navRef} type="button" className="wc-icon-button" aria-label={(narrow?mobile:!collapsed)?'Collapse navigation':'Expand navigation'} aria-expanded={narrow?mobile:!collapsed} aria-controls="wc-sidebar" onClick={()=>narrow?setMobile(v=>!v):setCollapsed(v=>!v)}><CommandIcon name="menu"/></button>}<Link className="wc-brand" href="/admin" aria-label="Welmity Command Centre" prefetch={false}><img src="/brand/Welmity_Logo_Admin_HiRes.png" alt="WELMITY" width={1598} height={424}/></Link></div>

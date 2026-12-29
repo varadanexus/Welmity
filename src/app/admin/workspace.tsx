@@ -242,7 +242,22 @@ export default function AdminConsole({workspaceId="command",initialPage:requeste
  const pathname=usePathname();
  const [actor,setActor]=useState<Actor|null>(null),[loading,setLoading]=useState(true),[notice,setNotice]=useState(''),[changePassword,setChangePassword]=useState(false);
  const [mailRoute,showMail]=useState(requestedPage);
- const initialPage=workspaceId==='email'?mailRoute:requestedPage;
+ const [searchRoute,showSearch]=useState(requestedPage);
+ const initialPage=workspaceId==='email'?mailRoute:workspaceId==='search'?searchRoute:requestedPage;
+ useEffect(()=>{
+  if(workspaceId!=='search'||!actor)return;
+  const sync=()=>showSearch(new URL(location.href).searchParams.get('page')||'');
+  function click(e:MouseEvent){
+   if(e.defaultPrevented||e.button||e.ctrlKey||e.metaKey||e.altKey||e.shiftKey)return;
+   const link=(e.target as Element)?.closest('a');if(!link||link.target||link.hasAttribute('download'))return;
+   const url=new URL(link.href),id=url.searchParams.get('page');
+   if(url.origin!==location.origin||url.pathname!==location.pathname||url.hash||id&&(!actor||departmentFor(id)?.id!=='search'||!canRead(actor,id)))return;
+   e.preventDefault();if(url.href!==location.href)window.history.pushState(null,'',url);sync();
+  }
+  const revoke=()=>{clearWorkspaceCache();showSearch('');window.location.replace('/admin')};
+  sync();window.addEventListener('popstate',sync);document.addEventListener('click',click,true);window.addEventListener('search-access-lost',revoke);
+  return()=>{window.removeEventListener('popstate',sync);document.removeEventListener('click',click,true);window.removeEventListener('search-access-lost',revoke)};
+ },[actor,workspaceId,requestedPage]);
  useEffect(()=>{if(workspaceId!=='email')return;
   let prior=location.href;
   const sync=()=>{const next=new URL(location.href).searchParams.get('page')||'';
@@ -331,7 +346,7 @@ export default function AdminConsole({workspaceId="command",initialPage:requeste
   <LeadTransfer key={actor.leadScope} actor={actor.is_owner?actor.id:''} page={module}>
    {workspaceId==='call-management'&&actor.is_owner&&<CallRecord/>}
    {(cases||workspaceId==='leads')&&canRead(actor,module)?<Leads owner={actor.is_owner&&!actor.qa_account} permissions={actor.permissions} key={contentKey} userId={actor.id} cases={cases} page={module} qa={actor.qa_account} scopedCases={cases&&staff?<CaseQueue permissions={actor.permissions}/>:undefined}/>:
-    workspaceId==='search'&&(!module||canRead(actor,module))?<SearchDesk key={JSON.stringify([actor.id,actor.emsRevision,actor.is_owner,actor.must_change_password,actor.qa_account,actor.leadScope,[...actor.permissions].sort()])} actor={actor} page={module} request={request}/>:
+    workspaceId==='search'&&(!module||canRead(actor,module))?<SearchDesk key={JSON.stringify([actor.id,actor.emsRevision,actor.is_owner,actor.must_change_password,actor.qa_account,actor.leadScope,[...actor.permissions].sort()])} actor={actor} page={module}/>:
     module==='translations'&&canRead(actor,module)?<TranslationDesk key={contentKey} request={request}/>:
     module==='clinical-editorial'&&canRead(actor,module)?<ClinicalDesk key={contentKey} request={request}/>:
     workspaceId==='amity-ai'&&(actor.is_owner||canRead(actor,module))?<AmityCommand key={contentKey} page={module} owner={actor.is_owner} lookupEnabled={actor.permissions.includes('amity-knowledge.lookup')}/>:

@@ -1,4 +1,5 @@
 'use client';
+import {useStoryAlt} from './story-alt';
 import {useCopy,ContentLink} from './edition-context';
 import Image from 'next/image';
 import {Icon} from './public-home';
@@ -23,7 +24,7 @@ return <section className="perspective" id="perspective"><div className="wrap se
 export function HomeStory(){
  const tr=useCopy();
 return <section className="wrap duo" id="our-story"><Photo name="home-about"/><div><p className="eyebrow">{tr("About WELMITY")}</p><h2>{tr("Healthcare beyond borders.")}<br/><em>{tr("Support beyond treatment.")}</em></h2><p>{tr("WELMITY brings together two words — Wellness and Amity — reflecting our belief that healthcare should be guided by compassion, trust and human connection.")}</p><p>{tr("Founded by a doctor, WELMITY connects international patients with healthcare in India, providing personalised support from their first enquiry to their return home.")}</p><ContentLink plain href="/about" className="editorial-link">{tr("Discover WELMITY →")}</ContentLink></div></section>}
-function Photo({name}:{name:string}){return <Image className="cinema" src={`/images/website/${name}.png`} width={1484} height={1060} loading={name==='home-about'?'lazy':'eager'} fetchPriority={name==='home-about'?'auto':'high'} alt="" sizes="(max-width:800px) 100vw, (max-width:2400px) 50vw, 1150px"/>}
+function Photo({name}:{name:string}){return <Image className="cinema" src={`/images/website/${name}.png`} width={1484} height={1060} loading={name==='home-about'?'lazy':'eager'} fetchPriority={name==='home-about'?'auto':'high'} alt={useStoryAlt(name)} sizes="(max-width:800px) 100vw, (max-width:2400px) 50vw, 1150px"/>}
 export function Head({title,body,action,label,href='#request'}:{title:string;body:string;action?:string;label:string;href?:string}){
  const [first,end]=title.split('|');return <section className="ink-band crest"><div className="wrap duo"><div><p className="eyebrow">{label}</p><h1>{first}{end&&<><br/><em>{end}</em></>}</h1></div><div><p>{body}</p>{action&&<ContentLink plain className="btn btn-primary" href={href}>{action} →</ContentLink>}</div></div></section>
 }

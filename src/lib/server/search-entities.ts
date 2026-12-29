@@ -1,6 +1,7 @@
 import 'server-only';
 import {evidence} from './editorial';
-import {clinicalCollection,clinicalPage,hubEditions,hubFor} from './clinical-public';
+import {clinicalCollection as loadClinical,clinicalPage,hubFor} from './clinical-public';
+import {deskRead} from './publication-reads';
 import type {Edition as ClinicalEdition} from '../clinical';
 import {languageRows,navigationRows,variants,type Edition} from './translations';
 import {localeOf} from '../locales';
@@ -49,7 +50,8 @@ const pages: Record<string,[Kind,string,string]> = {
   '/why-india':['page','Why consider India for medical treatment?','Explore healthcare in India and the practical questions international patients should ask before deciding where to seek care.'],
 };
 const slots:Record<string,string> = {'/':'home','/about':'about','/services':'services'};
-export const catalogForRequest=getCareCatalog;
+const clinicalCollection=deskRead(loadClinical);
+export const catalogForRequest=deskRead(getCareCatalog);
 function clinicalAdapter(prefix:string,kind:Kind):PublicAdapter{
  const project=(path:string,e:ClinicalEdition):PublicEntity=>({...publicState,path,kind,clinical:e,name:e.title,summary:e.summary,
   revision:revision(path,e,'clinical-public-1'),related:[hubFor(path),'/second-opinion','/travel-support']});
@@ -118,7 +120,7 @@ const baseEntity=cache(async(path:string,snapshot?:CmsMap):Promise<PublicEntity|
     const sources:Record<string,string>=JSON.parse(process.env.WELMITY_SEARCH_SOURCES||'{}');
     const publishedText=(key:string)=>cms[key]?.trim()?copyText(cms,key).trim():'';
     const intro=slot==='home'?'home.hero.deck':`${slot}.description`;
-    const links=(path==='/knowledge'||catalog)?(await hubEditions(path==='/knowledge'?path:'/treatments')).map(([p,e])=>[p,e?.revision??null,e?.title??null,e?.summary??null]):[];
+    const links=(path==='/knowledge'||catalog)?[...await clinicalCollection()].filter(([p])=>hubFor(p)===(path==='/knowledge'?path:'/treatments')).map(([p,e])=>[p,e?.revision??null,e?.title??null,e?.summary??null]):[];
     if(catalog)links.push(...catalog.rows.map(g=>[g.slug,g.name,g.category,g.description]));
     const clinical=path==='/knowledge'||catalog?await clinicalCollection():null;
     const displayCopy=[...(clinical?[...clinical].flatMap(([p,e])=>e&&hubFor(p)===path?[e.title]:[]):[]),
@@ -208,7 +210,7 @@ export async function publicationEntities(paths:string[],cms:CmsMap,until:number
   }
   return result;
 }
-export const publicEntity=cache(async(path:string):Promise<PublicEntity|undefined>=>{
+export const publicEntity=deskRead(cache(async(path:string):Promise<PublicEntity|undefined>=>{
   const prefix=path.split('/')[1];
   const root=localeOf(prefix)==='en'?path:path.slice(prefix.length+1)||'/';
   if(root===path){
@@ -216,7 +218,7 @@ export const publicEntity=cache(async(path:string):Promise<PublicEntity|undefine
     return base&&validEntity(base)?{...base,locale:'en',translationGroup:root}:undefined;
   }
   return (await siblings(root)).find(item=>item.path===path);
-});
+}));
 export async function englishEntities(snapshot?:CmsMap) {
   const cms=snapshot??await readPublishedCms();
   if(!cms)throw new Error('Public CMS unavailable');

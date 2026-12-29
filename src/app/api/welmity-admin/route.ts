@@ -1174,6 +1174,7 @@ async function employeeMail(r:NextRequest,b:Record<string,unknown>){
 }
 const publicationDeadlines=new WeakMap<NextRequest,number>();
 // The trigger marks material changes inside this transaction. No row data crosses the boundary.
+import {withDeskReads} from '../../../lib/server/publication-reads';
 async function publicationSave<T>(request:NextRequest,module:unknown,work:(c:PoolClient)=>Promise<T>){
  if((module!=='cms'&&module!=='treatments'&&module!=='clinical-editorial'&&module!=='translations'&&module!=='search')||!indexKey(request))return transaction(work);
  const {result,pending}=await transaction(async c=>{
@@ -1220,7 +1221,7 @@ try{
    const a=await actor(c,r,'other',reading?'read':'write');
    const page=String(b.page);
    if(a.qa_account||a.must_change_password||!page.startsWith('search-')||!adminPageAllowed(a,'search/'+page)||!can(a,page+'.read'))fail(403,'Search page unavailable.');
-   return searchAction(c,a,b,fail,(op,key)=>log(c,a.id,op,page,key),!!indexKey(r));
+   return withDeskReads(()=>searchAction(c,a,b,fail,(op,key)=>log(c,a.id,op,page,key),!!indexKey(r)));
   }));
   if(b.action==='translations')return out(await publicationSave(r,'translations',async c=>{
    const reading=b.op==='list'||b.op==='open';

@@ -26,9 +26,12 @@ export function reportCache(request:Request){
   }).finally(()=>{if(pending.get(key)?.controller===controller)pending.delete(key)});
   pending.set(key,{controller,promise});return promise;
  }
- function clear(keep=false){
+ function pause(){
   for(const {controller} of pending.values())controller.abort();
   pending.clear();
+ }
+ function clear(keep=false){
+  pause();
   if(keep)for(const entry of entries.values())entry.time=0;
   else entries.clear();
  }
@@ -44,7 +47,7 @@ export function reportCache(request:Request){
   }
   if(!entries.has(current))entries.set(current,{time:0,data:{...board,queue:'Queued'}});
  }
- return {entries,send,read,clear,queued};
+ return {entries,send,read,clear,queued,pause};
 }
 const reportKey=(p:Period,slice:string)=>JSON.stringify([p.provider,p.channel,p.from,p.to,slice]);
 export type Store=ReturnType<typeof reportCache>;
