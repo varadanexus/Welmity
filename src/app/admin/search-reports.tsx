@@ -1,9 +1,8 @@
 import type {DeskProps} from './search-desk';
-import type {Fields} from '../../lib/admin/search-model';
+import {deliveryOutcome as outcome,type Fields} from '../../lib/admin/search-model';
 import {moduleHref} from './command-navigation';
 
 function Facts({values}:{values:Fields}){return <dl>{Object.entries(values).map(([k,v])=><div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>}
-const outcome=(code:number|null)=>code===null?'No result':code===204?'Unchanged · no submission':code===200||code===202?`Acknowledged · ${code}`:`Failed · ${code||'source / transport'}`;
 const providers=[['Google Search Console · URL inspection','https://search.google.com/search-console?resource_id=sc-domain%3Awelmity.com'],['Bing Webmaster Tools · URL inspection','https://www.bing.com/webmasters/urlinspection?siteUrl=https%3A%2F%2Fwww.welmity.com']];
 export function SearchReports({board,section,filter,run}:DeskProps){
  const {policy,ledger,metrics,rows,issues,rights,links}=board;

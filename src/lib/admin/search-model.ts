@@ -1,4 +1,5 @@
 export type Fields=Record<string,string>;
+export const deliveryOutcome=(code:number|null)=>code===null?'No result':code===204?'Unchanged · no submission':code===200?'200 · received':code===202?'202 · received, key validation pending':code===0?'Deferred or source / transport failure':`Failed · HTTP ${code}`;
 export type Saved={id:string;version:number;data:Fields;changed:string};
 export const keywordFields=['keyword','group','cluster','intent','language','market','priority','landing','competitor','opportunity','attribution','observed','status'];
 export const pageFields=['mode','title','description','socialTitle','socialDescription','canonical','primary','secondary','intent'];

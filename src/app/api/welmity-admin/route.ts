@@ -43,7 +43,7 @@ import {listTestPortals,saveTestPortal} from '../../../lib/admin/test-portals';
 import {normalizeLoginIdentifier,normalizeUsername,normalizeMobile} from '../../../lib/admin/identifiers';
 import {validAdminSessionToken} from '../../../lib/admin/otp-login';
 import {after,NextRequest,NextResponse} from 'next/server';
-import {signalSearch} from '../../../lib/server/search-signal';
+import {dispatchSearch} from '../../../lib/server/search-dispatch';
 import {indexKey} from '../../../lib/server/indexnow-config';
 import type {PoolClient} from 'pg';
 import {directoryModule,canAccessDirectory,canBrowseBusinessLabels,canWriteDirectory,validateDirectoryQuery,validateDirectoryDraft,validateDirectoryRef,validId} from '../../../lib/admin/contact-directory';
@@ -1172,6 +1172,7 @@ async function employeeMail(r:NextRequest,b:Record<string,unknown>){
  if(result.kind==='list'&&q.folder==='inbox')return out({...result,rows:result.rows.map(m=>({...m,replyProof:replyProof(m.id,m.from.replace(/^<|>$/g,''))})),rateNotice:gateway.state.message});
  return out({...result,rateNotice:gateway.state.message});
 }
+const publicationDeadlines=new WeakMap<NextRequest,number>();
 // The trigger marks material changes inside this transaction. No row data crosses the boundary.
 async function publicationSave<T>(request:NextRequest,module:unknown,work:(c:PoolClient)=>Promise<T>){
  if((module!=='cms'&&module!=='treatments'&&module!=='clinical-editorial'&&module!=='translations'&&module!=='search')||!indexKey(request))return transaction(work);
@@ -1182,12 +1183,14 @@ async function publicationSave<T>(request:NextRequest,module:unknown,work:(c:Poo
  });
  // Never turn a committed save into a reported failure. Recovery also covers dropped callbacks.
  if(pending){
-  try{after(async()=>{try{await signalSearch(process.env.WELMITY_OUTBOUND_BUILD!)}catch{console.warn('Search delivery deferred')}})}
+  const deadline=publicationDeadlines.get(request)??0;
+  try{after(async()=>{try{await dispatchSearch(process.env.WELMITY_OUTBOUND_BUILD!,deadline)}catch{console.warn('Search delivery deferred')}})}
   catch{console.warn('Search delivery deferred')}
  }
  return result;
 }
 export async function POST(r:NextRequest){
+ publicationDeadlines.set(r,Date.now()+27000);
  if(adminMaintenanceEnabled())return adminMaintenanceResponse();
 try{
  const profile=runtimeProfile();if(profile==='request')fail(403,'Scoped administration is not released.');

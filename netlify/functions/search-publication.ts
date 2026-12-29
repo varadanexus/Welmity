@@ -1,9 +1,9 @@
-import {signalSearch} from '../../src/lib/server/search-signal';
+import {dispatchSearch} from '../search-runtime/dispatch';
 
-// Send only a deployment signal; never forward the event or accept URLs.
+// Platform-verified event only. No fetch handler or caller-supplied URLs.
 export default {
- async deploySucceeded({deploy}:{deploy:{id:string;siteId:string;context:string;publishedAt:string|null}}){
-  if(deploy.siteId==='02f41e9e-497c-4e0f-ab58-09821a4368ea'&&deploy.context==='production'&&deploy.publishedAt)
-   await signalSearch(deploy.id);
+ async deploySucceeded({deploy,site}:{deploy:{id:string;siteId:string;context:string;branch:string|null;publishedAt:string|null};site:{id:string}}){
+  if(site.id==='02f41e9e-497c-4e0f-ab58-09821a4368ea'&&deploy.siteId===site.id&&deploy.context==='production'&&deploy.branch==='main'&&deploy.publishedAt)
+   await dispatchSearch(deploy.id,Date.now()+27000);
  },
 };

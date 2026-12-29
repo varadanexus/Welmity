@@ -1,4 +1,7 @@
 import 'server-only';
+import {randomUUID} from 'node:crypto';
+import {runtimeKey} from './indexnow-config';
+import {withPublicationReads} from './publication-reads';
 import {publicCopy} from './search-overrides';
 import {transaction} from '../admin/db';
 import {readPublishedCms} from '../cms-server';
@@ -19,17 +22,18 @@ function allowed(path:string,historical:boolean){
  return publicPaths.includes(base)||(historical&&retiredPublicPaths.includes(base))||submissionPrefixes.some(p=>base.startsWith(p+'/')&&!base.slice(p.length+1).includes('/'));
 }
 
-async function changesFor(state:Claim){
+async function changesFor(state:Claim,until:number){
  if(process.env.WELMITY_USE_REMOTE_CATALOG!=='true'||process.env.WELMITY_USE_REMOTE_CMS!=='true'||
     process.env.NEXT_PUBLIC_SUPABASE_URL?.replace(/\/$/,'')!==publicDatabase)throw Error('Public sources not ready');
  const cms=await readPublishedCms();
  if(!cms)throw Error('Public CMS unavailable');
  const copy=await publicCopy();
-  const entries=Object.entries(state.items);
+ const entries=Object.entries(state.items);
  if(!entries.length||entries.length>100)throw Error('Unexpected publication batch');
  const candidates:Record<string,string|null>={};
  const paths:string[]=[];
  for(const [path,sent] of entries){
+  if(Date.now()>=until)throw Error('Source deadline');
   if(!allowed(path,sent!==null))throw Error('Unregistered public path');
   if(!releasedForSearch(path)&&sent===null){candidates[path]=null;continue}
   const entity=retiredPublicPaths.includes(path)?undefined:await publicationEntity(path,cms);
@@ -42,7 +46,10 @@ async function changesFor(state:Claim){
     entity.related,nav,path==='/treatments'?state.cards:null],'public-v2')!;
   }
   candidates[path]=hash;
-  if(sent!==hash)paths.push(path);
+  if(sent!==hash){
+   if(!publicPaths.includes(path))throw Error('Outside English release');
+   paths.push(path);
+  }
  }
  return {paths,candidates};
 }
@@ -54,25 +61,53 @@ function retryDelay(value:string|null,count:number){
  return Number.isNaN(seconds)?minimum:Math.max(minimum,Math.ceil(seconds));
 }
 
-export async function deliver(nonce:string,key:string,build:string,time:string){
- if(!indexingActive)return;
- const state=await transaction(async c=>(await c.query<{claim:Claim|null}>(
-  'select welmity_admin.search_claim($1,$2,$3) as claim',[build,nonce,time])).rows[0].claim);
+// Only a read of the canonical release. No URL, headers or cookies from the initiating request.
+async function current(build:string,key:string){
+ if(runtimeKey(build)!==key)return false;
+ const response=await fetch(origin+'/indexnow.txt',{cache:'no-store',redirect:'error',credentials:'omit',signal:AbortSignal.timeout(2000)});
+ return response.status===200&&response.headers.get('x-welmity-release')===build&&
+  response.headers.get('content-type')?.startsWith('text/plain')&&(await response.text())===key;
+}
+
+// Deadline includes work already performed by the EMS request. Leave three seconds
+// of platform margin, then ten for pool acquisition, baseline, finish and commit.
+export async function dispatchSearch(build:string,deadline:number){
+ const key=runtimeKey(build);
+ if(!indexingActive||!key||!Number.isFinite(deadline))return;
+ const settleBy=Math.min(deadline,Date.now()+27000);
+ const sendBy=settleBy-10000;
+ if(sendBy-Date.now()<9000||!await current(build,key)||sendBy-Date.now()<7000)return;
+ const nonce=randomUUID(),time=String(Date.now());
+ const state=await transaction(async c=>{
+  await c.query("set local statement_timeout = '2000ms'");
+  if(sendBy-Date.now()<7000)return null;
+  return (await c.query<{claim:Claim|null}>(
+   'select welmity_admin.search_claim($1,$2,$3) as claim',[build,nonce,time])).rows[0].claim;
+ });
  if(!state)return;
  let status=0,delay=retryDelay(null,state.failures);
  try{
-  const {paths,candidates}=await changesFor(state);
-  const ready=await transaction(async c=>(await c.query<{ready:boolean}>(
-   'select welmity_admin.search_prepare($1,$2::jsonb) as ready',[nonce,JSON.stringify(candidates)])).rows[0].ready);
+  const until=sendBy-4000;
+  const {paths,candidates}=await withPublicationReads(until,()=>changesFor(state,until));
+  if(Date.now()>=until)throw Error('Preparation deferred');
+  const ready=await transaction(async c=>{
+   await c.query("set local statement_timeout = '2000ms'");
+   if(sendBy-Date.now()<3000)throw Error('Preparation deferred');
+   return (await c.query<{ready:boolean}>(
+    'select welmity_admin.search_prepare($1,$2::jsonb) as ready',[nonce,JSON.stringify(candidates)])).rows[0].ready;
+  });
   if(!ready)return; // Superseded before send; the next wake sees pending edits.
   if(!paths.length)status=204;
   else{
-   const response=await fetch('https://api.indexnow.org/indexnow',{method:'POST',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(6000),
+   if(sendBy-Date.now()<3000||!await current(build,key))throw Error('Release unavailable');
+   const timeout=Math.min(6000,sendBy-Date.now());
+   if(timeout<1000)throw Error('Delivery deferred');
+   const response=await fetch('https://api.indexnow.org/indexnow',{method:'POST',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(timeout),
     headers:{'Content-Type':'application/json; charset=utf-8'},body:JSON.stringify({host:new URL(origin).host,key,keyLocation:origin+'/indexnow.txt',urlList:paths.map(p=>origin+p)})});
    status=response.status===204?0:response.status; // 204 is internal only.
    delay=retryDelay(response.headers.get('retry-after'),state.failures);
   }
  }catch{status=0}
- await transaction(async c=>{await c.query('select welmity_admin.search_finish($1,$2,$3)',
+ await transaction(async c=>{await c.query("set local statement_timeout = '2000ms'");await c.query('select welmity_admin.search_finish($1,$2,$3)',
   [nonce,status,delay>31536000?-1:delay])});
 }

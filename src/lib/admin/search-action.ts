@@ -1,5 +1,6 @@
 import 'server-only';
 import {randomUUID} from 'node:crypto';
+import {deliveryOutcome} from './search-model';
 import type {PoolClient} from 'pg';
 import {modules,searchActions} from './modules';
 import {allowedPage} from './page-policy';
@@ -42,7 +43,9 @@ export async function searchAction(c:PoolClient,a:Actor,b:Body,fail:(n:number,s:
   if(fields)board.records=(await c.query<Saved>('select id,version,data,changed from welmity_admin.search_records where section=$1 order by changed desc',[section])).rows;
   if(['overview','settings','indexing'].includes(section)){
    const ledger:Ledger=(await c.query('select welmity_admin.search_snapshot() as ledger')).rows[0].ledger;
-   board.metrics.IndexNow=!ledger.enabled?'Suspended':!enabled()?'Runtime blocked':ledger.failures>=5?'Retry paused':ledger.failures?'Failed':ledger.busy?'In progress':ledger.pending?'Pending':'Idle';
+   board.metrics.IndexNow=!ledger.enabled?'Suspended':!enabled()?'Runtime blocked':ledger.failures>=5?'Retry paused':ledger.busy?'In progress':ledger.failures?(Date.parse(ledger.due)>Date.now()?'Cooling down':'Retry due'):ledger.pending?'Pending':'Enabled · idle';
+   const last=ledger.history.find(h=>h.outcome>=100&&h.outcome!==204);
+   Object.assign(policy,{'Database delivery':ledger.enabled?'Enabled':'Disabled','Dispatch':'Direct · canonical release checked on wake','Recovery schedule':'Every six hours · :17 UTC','Last delivery result':deliveryOutcome(ledger.outcome),'Last provider response (50 batches)':last?`${deliveryOutcome(last.outcome)} · ${last.occurred} · ${last.paths?.length??0} URLs`:'None recorded','Acknowledged fingerprints (first 250)':String(ledger.queue.filter(q=>q.acknowledged).length)});
    board.metrics.Pending=String(ledger.pending);
    if(section==='indexing')board.ledger=ledger;
   }

@@ -1,9 +1,9 @@
-import {signalSearch} from '../../src/lib/server/search-signal';
+import {dispatchSearch} from '../search-runtime/dispatch';
 
-// Recovery only. Normal publication signals run after commit or successful deploy.
+// Recovery only. No request data is used to authorize delivery.
 export const config={schedule:'17 */6 * * *'};
-export default async function recover(_:Request,context:{deploy?:{context:string;published:boolean;id:string}}){
+export default async function recover(_:Request,context:{site?:{id:string};deploy?:{context:string;published:boolean;id:string}}){
  if(process.env.WELMITY_INDEXNOW!=='enabled')return;
  const deploy=context.deploy;
- if(deploy?.published&&deploy.context==='production')await signalSearch(deploy.id);
+ if(context.site?.id==='02f41e9e-497c-4e0f-ab58-09821a4368ea'&&deploy?.published===true&&deploy.context==='production')await dispatchSearch(deploy.id,Date.now()+27000);
 }

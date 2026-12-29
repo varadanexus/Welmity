@@ -1,5 +1,13 @@
 # WELMITY development roadmap V4.0 — controlling sequence
 
+## M02.14C.1B · 29 December 2026 · local direct execution, NOT released
+
+Owner approved local implementation only. The authorized EMS post-commit callback, verified production deploy event and published six-hour recovery call one private Node dispatcher. No shared signing credential, public delivery handler, new role or migration. Existing transactional queue and the 15 English paths remain authoritative. See release guide §3 for separate release, budget, runtime compatibility, manual acceptance and activation gates. Delivery remains off. No Google integration or M03.
+
+## M02.14C.1 · 29 December 2026 · IndexNow activation blocked
+
+Owner authorized IndexNow for the 15 English URLs only. Migration 171 is installed (177 total). Netlify reports no configurable variable scopes on this account. Production context alone does not meet the Functions-only requirement in the release guide §3. Keep delivery disabled pending a no-cost resolution; no submission, acceptance, Google integration or M03 authorization implied.
+
 ## M02.13 · 29 December 2026 · private search intelligence (local only)
 
 Owner-authorized continuation of M02.12. Thirteen Search & SEO pages: add Search Performance, Backlinks & Outreach and Competitor Intelligence. Migration 176 follows 175; 171–176 remain unapplied. Optional Google/Bing reads disabled, separate CSV reporting, scoped aggregate organic tags, private M02.4 research and manual outreach. No public changes, provider-account checks, automated QA or acceptance. Preserve 15 English indexing-eligible paths, `releasedLocales=[]`, IndexNow off, clinical and consent holds. See the M02.13 release checklist. **Stop before M02.14.**

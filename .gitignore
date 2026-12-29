@@ -22,6 +22,7 @@ supabase/.branches/
 !/docs/WELMITY_INDEXNOW_PROPOSAL.sql
 .mcp.json
 .netlify/
+/netlify/search-runtime/generated/
 node_modules/
 .next/
 out/
