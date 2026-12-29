@@ -73,7 +73,7 @@ export async function performanceAction(r:Request,b:Body,fail:Fail,authorize:(c:
      ${scoped?'and (e.assigned_to is null or welmity_admin.employee_visible(e.assigned_to)) and (pc.coordinator is null or welmity_admin.employee_visible(pc.coordinator))':''}`,
      [from,to,provider.toLowerCase(),a.is_owner||cases&&a.permissions.includes('cases.view_all'),cases&&a.permissions.includes('cases.view_assigned'),a.id])).rows[0].n;
    }
-    const coverage=(await c.query(`select channel,min(day)::text first_day,max(day)::text last_day,count(distinct day)::int days from welmity_admin.search_samples where provider=$1 and channel=$2`,[provider,channel])).rows[0];
+    const coverage=(await c.query(`select channel,min(day)::text first_day,max(day)::text last_day,count(distinct day)::int days from welmity_admin.search_samples where provider=$1 and channel=$2 group by channel`,[provider,channel])).rows[0];
     return {response:{rights,paths,points,details,limited:limited||rows.length===330,organic,updated:rows[0]?.updated??null,configured:ready,enabled:state.enabled,calls:state.used,retention:state.retention,last_ok:state.last_ok,problem:state.problem,next_at:state.next_at,revision:state.revision,coverage}};
   }
   if(op==='connections'){
