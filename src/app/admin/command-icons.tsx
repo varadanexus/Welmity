@@ -3,6 +3,11 @@ import type {SVGProps} from 'react';
 // WELMITY workspace glyphs: consistent 24-unit vector grid, rounded linework.
 // Presentation only. IDs are existing navigation identifiers, not permissions.
 const paths:Record<string,readonly string[]> = {
+ 'cc-pin':['m12 3 9 9-3 1-4 4-1 4L3 11l4-1 4-4zM8 16l-5 5'],
+ 'cc-list':['M8 5h13M8 12h13M8 19h13M3 5h1M3 12h1M3 19h1'],
+ 'cc-board':['M3 3h18v6H3zM3 13h7v8H3zM14 13h7v8h-7z'],
+ 'cc-search':['M18 10a8 8 0 1 1-16 0 8 8 0 1 1 16 0M16 16l6 6'],
+ 'cc-refresh':['M20 10a8 8 0 1 0-1 7M20 4v6h-6'],
  'lead-x':['M18 6 6 18M6 6l12 12'],'lead-plus':['M5 12h14M12 5v14'],'lead-select':['M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h12','m9 11 3 3L22 4'],
  leads:['M5 4h14a2 2 0 0 1 2 2v14H3V6a2 2 0 0 1 2-2ZM8 2v4M16 2v4','M12 8a3 3 0 1 0 0 6 3 3 0 0 0 0-6M7 19a5 4 0 0 1 10 0'],
  'whatsapp-campaigns':['M3 9h5l10-5v16L8 15H3zM8 9v6m-3 0 2 6h4l-2-5M21 9v6'],

@@ -280,8 +280,8 @@ export default function AdminConsole({workspaceId="command",initialPage:requeste
   finally{if(!ac.signal.aborted&&sessionRequest.current===ac)setLoading(false);}
  }
  // One authenticated console for Command Centre and all management routes. The server still authorizes each data request.
- useEffect(()=>{void session();const clear=()=>clearLeadSession();window.addEventListener('pagehide',clear);
-  return()=>{sessionRequest.current?.abort();clear();window.removeEventListener('pagehide',clear)}},[]);
+ useEffect(()=>{let attached=true;queueMicrotask(()=>{if(attached)void session()});const clear=()=>clearLeadSession();window.addEventListener('pagehide',clear);
+  return()=>{attached=false;sessionRequest.current?.abort();clear();window.removeEventListener('pagehide',clear)}},[]);
  useEffect(()=>{
   if(!actor)return;
   const ac=new AbortController();let pending=false;
@@ -319,6 +319,7 @@ export default function AdminConsole({workspaceId="command",initialPage:requeste
     bindLeadSession(v.actor.leadScope);setActor(old=>JSON.stringify(old)===JSON.stringify(v.actor)?old:v.actor);
    }catch(e){if(!mayApply())return;const status=(e as {status?:number}).status;if(status===401||status===403){clearWorkspaceCache();clearLeadSession();clearMailSession();setActor(null);if(status===401)window.location.replace('/admin?sessionExpired=1');else setNotice('Access unavailable. Refresh to check your current permissions.');return;}throw e;}
  },!!actor&&!actor.must_change_password&&!changePassword&&!loading,'actor:'+(actor?.id??''),20000);
+ if(loading&&workspaceId==='command')return <div className="cc-opening" role="status"><div>WELMITY · Central Command Centre</div><p>Verifying access…</p><div aria-hidden="true"><i/><i/><i/><i/></div></div>;
  if(loading)return <div className="wa-splash" role="status"><img src="/brand/Welmity_Logo_Horizontal.webp" alt="Welmity" width={280} style={{display:"block",maxWidth:"75vw",height:"auto",margin:"0 auto 16px"}}/><small>Opening administration…</small></div>;
  if(!actor||actor.must_change_password)return <>{notice&&<div className="wa-global-error" role="alert">{notice}</div>}<AccessForm actor={actor} onDone={()=>{setChangePassword(false);if(workspaceId!=='command')window.location.replace('/admin');else void session()}} onLogout={logout}/></>;
  if(changePassword)return <CommandShell actor={actor} workspace="account" page="password" onLogout={logout}><AccessForm actor={actor} onDone={()=>{setChangePassword(false);window.location.replace('/admin')}} onLogout={logout}/><div className="wc-home"><button className="wa-secondary" onClick={()=>setChangePassword(false)}>Cancel password change</button></div></CommandShell>;
@@ -360,8 +361,8 @@ export default function AdminConsole({workspaceId="command",initialPage:requeste
 }
 function RegisterSkeleton(){return <div className="wa-panel wc-register-skeleton" role="status" aria-live="polite"><div className="wc-register-loading-label"><span className="wc-loading-dot" aria-hidden="true"/>Retrieving records…</div><div className="wc-skeleton-head" aria-hidden="true"><span/><span/><span/><span/></div>{Array.from({length:5},(_,i)=><div className="wc-skeleton-row" key={i} aria-hidden="true"><span/><span/><span/><span/></div>)}</div>}
 function WorkspaceContent({actor,workspaceId,module,onAccessDenied}:{actor:Actor;workspaceId:string;module:string;onAccessDenied:()=>void}){
- const target=module||(workspaceId==='command'&&canRead(actor,'dashboard')?'dashboard':'');
- const [notice,setNotice]=useState(''),[cmsSelected,setCmsSelected]=useState(''),[rows,setRows]=useState<Row[]>([]),[roles,setRoles]=useState<Row[]>([]),[stats,setStats]=useState<Row[]>([]),[search,setSearch]=useState(''),[busy,setBusy]=useState(!!target),[loaded,setLoaded]=useState(false),[editor,setEditor]=useState<Row|null|undefined>(undefined);
+ const target=module;
+ const [notice,setNotice]=useState(''),[cmsSelected,setCmsSelected]=useState(''),[rows,setRows]=useState<Row[]>([]),[roles,setRoles]=useState<Row[]>([]),[search,setSearch]=useState(''),[busy,setBusy]=useState(!!target),[loaded,setLoaded]=useState(false),[editor,setEditor]=useState<Row|null|undefined>(undefined);
  const [qaOnly,setQaOnly]=useState(false);
  const seq=useRef(0),pending=useRef<AbortController|null>(null),mounted=useRef(false);
 const can=(p:string)=>actor.is_owner||actor.permissions.includes(p);const write=permissions.includes(`${module}.write`)&&can(`${module}.write`)&&(!['users','roles'].includes(module)||actor.is_owner);
@@ -369,11 +370,11 @@ const can=(p:string)=>actor.is_owner||actor.permissions.includes(p);const write=
  async function load(m:string,background=false){
   if(!mounted.current||!m||m!==target)return;
   pending.current?.abort();const version=++seq.current;setNotice('');
-  const cached=actor.is_owner&&getWorkspaceCache<{rows?:Row[];roles?:Row[];stats?:Row[]}>(cacheKey);
-  if(cached&&!background){setRows(cached.value.rows??[]);setRoles(cached.value.roles??[]);setStats(cached.value.stats??[]);setLoaded(true);setBusy(false);}
+  const cached=actor.is_owner&&getWorkspaceCache<{rows?:Row[];roles?:Row[]}>(cacheKey);
+  if(cached&&!background){setRows(cached.value.rows??[]);setRoles(cached.value.roles??[]);setLoaded(true);setBusy(false);}
   else if(!cached)setBusy(true);
-  try{const v=actor.is_owner?await loadWorkspaceCache(cacheKey,signal=>request('?module='+encodeURIComponent(m),undefined,signal),background):await request('?module='+encodeURIComponent(m));if(!mounted.current||version!==seq.current)return;setRows(v.rows??[]);setRoles(v.roles??[]);setStats(v.stats??[]);setLoaded(true);}
-  catch(e){if(version!==seq.current||!mounted.current)return;if(m==='dashboard')setStats([]);const status=(e as {status?:number}).status;if(status===401){setRows([]);setRoles([]);setStats([]);setLoaded(false);window.location.replace('/admin?sessionExpired=1');return;}if(status===403||status===404){setRows([]);setRoles([]);setStats([]);setLoaded(false);onAccessDenied();}setNotice((e as Error).message);}
+  try{const v=actor.is_owner?await loadWorkspaceCache(cacheKey,signal=>request('?module='+encodeURIComponent(m),undefined,signal),background):await request('?module='+encodeURIComponent(m));if(!mounted.current||version!==seq.current)return;setRows(v.rows??[]);setRoles(v.roles??[]);setLoaded(true);}
+  catch(e){if(version!==seq.current||!mounted.current)return;const status=(e as {status?:number}).status;if(status===401){setRows([]);setRoles([]);setLoaded(false);window.location.replace('/admin?sessionExpired=1');return;}if(status===403||status===404){setRows([]);setRoles([]);setLoaded(false);onAccessDenied();}setNotice((e as Error).message);}
   finally{if(version===seq.current&&mounted.current)setBusy(false);}
  }
  // New register fetches are scoped to this mounted content instance; an old response cannot replace a new register.
@@ -383,10 +384,10 @@ const can=(p:string)=>actor.is_owner||actor.permissions.includes(p);const write=
   try{const v=await request('?module='+encodeURIComponent(m),undefined,signal);if(!mayApply()||current!==seq.current||!mounted.current)return;
    setRows(old=>JSON.stringify(old)===JSON.stringify(v.rows??[])?old:v.rows??[]);
    setRoles(old=>JSON.stringify(old)===JSON.stringify(v.roles??[])?old:v.roles??[]);
-   setStats(old=>JSON.stringify(old)===JSON.stringify(v.stats??[])?old:v.stats??[]);if(actor.is_owner)setWorkspaceCache(cacheKey,v);setLoaded(true);setNotice('');
-  }catch(e){if(!mayApply()||current!==seq.current||!mounted.current)return;if(m==='dashboard')setStats([]);const status=(e as {status?:number}).status;if(status===401||status===403||status===404){setRows([]);setRoles([]);setStats([]);setLoaded(false);if(status===401){window.location.replace('/admin?sessionExpired=1');return;}setNotice((e as Error).message);onAccessDenied();return;}throw e;}
-  },!busy&&editor===undefined&&!!(module||(workspaceId==='command'&&canRead(actor,'dashboard'))),workspaceId+':'+module+':'+actor.id);
- if(!module)return <>{notice&&<p role="alert" className="wa-error">{notice}</p>}{workspaceId==='command'&&syncState==='stale'&&<p className="wa-small" role="status">Dashboard update unavailable.</p>}<CommandHome actor={actor} workspace={workspaceId} stats={stats}/></>;
+   if(actor.is_owner)setWorkspaceCache(cacheKey,v);setLoaded(true);setNotice('');
+  }catch(e){if(!mayApply()||current!==seq.current||!mounted.current)return;const status=(e as {status?:number}).status;if(status===401||status===403||status===404){setRows([]);setRoles([]);setLoaded(false);if(status===401){window.location.replace('/admin?sessionExpired=1');return;}setNotice((e as Error).message);onAccessDenied();return;}throw e;}
+  },!busy&&editor===undefined&&!!module,workspaceId+':'+module+':'+actor.id);
+ if(!module)return <CommandHome key={JSON.stringify(actor)} actor={actor} workspace={workspaceId}/>;
 const filtered=rows.filter(r=>(!qaOnly||r.qa_account===true)&&Object.values(r).map(String).join(' ').toLowerCase().includes(search.toLowerCase()));const columns=cols[module]??['title','status','detail','updated_at'];const selected=modules.find(m=>m[0]===module);
  if(loaded&&['treatments','media','seo','settings'].includes(module))return <main className="wa-main" data-welmity-sync={syncState}><div className="wa-content">
   {syncState==='stale'&&<p className="wa-small" role="status">Background updates unavailable. Showing last loaded records.</p>}

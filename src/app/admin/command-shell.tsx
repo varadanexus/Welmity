@@ -11,6 +11,7 @@ import './command-centre.css';
 import CommandIcon from './command-icons';
 import SidebarGroup from './sidebar-group';
 import {administrationItems} from './administration-navigation';
+import {remember} from './command-preferences';
 import {resolvePageHelp} from './command-help';
 import {allowedPage} from '../../lib/admin/page-policy';
 const accessible=(a:CommandActor,href:string)=>!/^\/admin\/(security(?:\/|$)|account$|email-verification$|mobile-verification$)/.test(href)||allowedPage(a,href.slice(7));
@@ -24,9 +25,13 @@ function useSpecialLinks(actor:CommandActor,workspace:string){
  return source.filter(i=>(!i.securityCheck||actor.securityPages?.includes(i.href.slice(7)))&&accessible(actor,i.href)&&(!i.ownerOnly||actor.is_owner)&&(!i.probe||allowed.includes(i.id)));
 }
 export default function CommandShell({actor,workspace,page='',children,onLogout,onPassword}:Props){
+ const pathname=usePathname();
+ useEffect(()=>{
+  if(page!=='__unavailable__'&&workspace!=='command')remember(actor,pathname?.startsWith('/admin/security')?'security':workspace);
+ },[actor,workspace,page,pathname]);
  const [expanded,expand]=useState(true);useEffect(()=>{if(groupPage(page)||page==='leads-all')expand(true)},[page]);
  const showSidebar=workspace!=='command';
- const pathname=usePathname(),router=useRouter(),mainRef=useRef<HTMLDivElement>(null);const [collapsed,setCollapsed]=useState(false),[mobile,setMobile]=useState(false),[narrow,setNarrow]=useState(false),[query,setQuery]=useState(''),[searchOpen,setSearchOpen]=useState(false),[profileOpen,setProfileOpen]=useState(false),[helpOpen,setHelpOpen]=useState(false);const navRef=useRef<HTMLButtonElement>(null),searchRef=useRef<HTMLDivElement>(null),profileRef=useRef<HTMLDivElement>(null);
+ const router=useRouter(),mainRef=useRef<HTMLDivElement>(null);const [collapsed,setCollapsed]=useState(false),[mobile,setMobile]=useState(false),[narrow,setNarrow]=useState(false),[query,setQuery]=useState(''),[searchOpen,setSearchOpen]=useState(false),[profileOpen,setProfileOpen]=useState(false),[helpOpen,setHelpOpen]=useState(false);const navRef=useRef<HTMLButtonElement>(null),searchRef=useRef<HTMLDivElement>(null),profileRef=useRef<HTMLDivElement>(null);
  useEffect(()=>{const reload=(e:PageTransitionEvent)=>{if(e.persisted)window.location.reload()};window.addEventListener('pageshow',reload);return()=>window.removeEventListener('pageshow',reload)},[]);
  useEffect(()=>{const m=window.matchMedia('(max-width: 820px)');const sync=()=>{setNarrow(m.matches);setMobile(false)};sync();m.addEventListener('change',sync);return()=>m.removeEventListener('change',sync)},[]);
  useEffect(()=>{function outside(e:PointerEvent){if(e.target instanceof Node){if(!searchRef.current?.contains(e.target))setSearchOpen(false);if(!profileRef.current?.contains(e.target))setProfileOpen(false)}}function esc(e:KeyboardEvent){if(e.key==='Escape'){setSearchOpen(false);setProfileOpen(false);setHelpOpen(false);if(mobile){setMobile(false);navRef.current?.focus()}}}document.addEventListener('pointerdown',outside);document.addEventListener('keydown',esc);return()=>{document.removeEventListener('pointerdown',outside);document.removeEventListener('keydown',esc)}},[mobile]);

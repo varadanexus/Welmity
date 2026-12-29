@@ -1,5 +1,13 @@
 # WELMITY development roadmap V4.0 — controlling sequence
 
+## CC01 · 29 December 2026 · Central Command Centre · Owner acceptance pending
+
+Standalone `/admin` experience upgrade, not M03. The existing department registry and employee permissions drive dashboard, grid, list, quick actions, group filters and navigation. Only display preferences and workspace identifiers are saved locally per employee; reassess them against the visible registry on return. Clear a browser profile before reassigning a shared device.
+
+The authenticated dashboard read separates scoped live lead, callback and follow-up aggregates from account checks, selected audit activity and Owner live WhatsApp status. Account checks cover active non-QA users needing a password change or email verification. Security alerts count selected personal exhaustion or uncertain-notice events over 24 hours, not unread mail. Inbox enablement is configuration, not provider uptime. Zoho page counts and delegated WhatsApp records are not promoted to global totals. No synthetic registers, remote provider refresh, new polling, migration or new task system. Summary failure is not a zero. Performance goals are not measurements.
+
+Owner review: compare Owner and restricted access, verify counts and links against source workspaces, switch views and devices, pin/reorder and revisit, check permission removal, failure isolation, and confirm navigation and load responsiveness. M02 remains closed; M03 remains unstarted.
+
 ## M02.15 · 29 December 2026 · Search & SEO closed
 
 **Completed, published and Owner-accepted.** The Owner passed all 10 manual checks on M02.14J.1 (`ae6a8243`), including all 14 views, initial loading, cached navigation and all 1,300 published URLs across 10 languages. Automatic daily Google and Bing reporting is enabled. [Release record](WELMITY_SEARCH_RELEASE.md) governs M02 status over earlier checkpoints below, including local-only, English-only, CSV-only and acceptance-pending notes. Retain operational safeguards; do not replay historical activation steps.

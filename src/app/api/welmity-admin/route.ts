@@ -37,6 +37,7 @@ import {checkOperationalTemplateApproval} from '../../../lib/server/whatsapp-ope
 import {whatsappReadiness} from '../../../lib/server/whatsapp-readiness';
 import {kpiAuthorized} from '../../../lib/admin/kpi-authorization';
 import {dashboardMetrics,workspaceMetrics} from '../../../lib/admin/dashboard-metrics-db';
+import {commandSummary} from '../../../lib/admin/command-summary';
 import {communicationMetrics} from '../../../lib/admin/communication-metrics-db';
 import {whatsappProviderProbe,whatsappProviderProbeEnabled,whatsappProviderProbeConfigured,whatsappProbeQuota} from '../../../lib/server/whatsapp-provider-probe';
 import {listTestPortals,saveTestPortal} from '../../../lib/admin/test-portals';
@@ -497,6 +498,12 @@ try{
  if(m==='dashboard'){
   if(a.qa_account||a.must_change_password)fail(403,'Dashboard unavailable.');
   requirePermission(a,m);
+  const part=r.headers.get('x-welmity-summary');
+  if(part!==null){
+   if(part!=='work'&&part!=='activity'&&part!=='inbox')return fail(400,'Invalid summary.');
+   if(r.headers.get('x-welmity-scope')!==leadScope(r,a)||part==='inbox'&&!a.is_owner)return fail(403,'Access changed.');
+   return commandSummary(c,a,part);
+  }
   return dashboardMetrics(c,a);
  }
  if(m?.startsWith('overview:')){
