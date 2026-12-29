@@ -10,7 +10,11 @@ keep_vars = true
 enabled = false
 
 [triggers]
-crons = []
+crons = ["*/5 * * * *"]
+
+[[hyperdrive]]
+binding = "REPORT_DB"
+id = "604bb22deda7468e82ae12fd68dd5d24"
 
 [[durable_objects.bindings]]
 name = "GRANTS"

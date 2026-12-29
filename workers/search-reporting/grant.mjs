@@ -13,12 +13,10 @@ function client(env,p){
   return {client_id,client_secret};
 }
 
-// Supavisor transaction pool. One statement per RPC, no connection URI or generic SQL RPC.
+// Worker-local Hyperdrive binding. Origin uses the Supabase CA, verify-full and no query cache.
 async function database(env,sql,params){
-  const host=env.POOL_HOST;
-  if(!/^aws-\d+-[a-z0-9-]+\.pooler\.supabase\.com$/.test(host)||!env.REPORT_DB_PASSWORD)throw Error();
-  const db=new pg.Client({host,port:6543,database:'postgres',user:'welmity_search_worker.gokdkwtgudroxvkmibmn',
-    password:env.REPORT_DB_PASSWORD,ssl:{rejectUnauthorized:true,servername:host},connectionTimeoutMillis:4500,query_timeout:6000});
+  if(!env.REPORT_DB?.connectionString)throw Error('Reporting binding unavailable');
+  const db=new pg.Client({connectionString:env.REPORT_DB.connectionString,connectionTimeoutMillis:4500,query_timeout:6000});
   db.on('error',()=>{});
   try{
     await db.connect();
@@ -61,7 +59,11 @@ export class ReportingGrant extends DurableObject {
   }
   async status(){
     const g=await this.ctx.storage.get('grant');
-    return !g?'Disconnected':g.active?'Grant stored; check EMS for last successful report.':'Inactive grant. Disconnect and reauthorize.';
+    const ready=await database(this.env,`select current_user='welmity_search_worker' and current_database()='postgres'
+      and not has_schema_privilege(current_user,'welmity_admin','usage')
+      and has_function_privilege(current_user,'welmity_reporting.claim(text,uuid)','execute') as result`,[]).catch(()=>false);
+    const state=!g?'Disconnected':g.active?'Grant stored; check EMS for last successful report.':'Inactive grant. Disconnect and reauthorize.';
+    return state+(ready?' Restricted database connected.':' Reporting database unavailable; check binding before authorization.');
   }
   begin(p,session){return this.#exclusive(p,async(s,env)=>{
     if(await s.get('grant'))throw Error();
