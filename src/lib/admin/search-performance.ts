@@ -8,7 +8,7 @@ import {publicEntities} from '../server/search-entities';
 import {origin} from '../server/search-config.mjs';
 import {point,type Sample} from './search-providers';
 import {parseCsvRows,type Fields} from './search-model';
-import {dataHeader,dateOK,day,daysBetween,metrics,type Actor,type Body,type Fail,type Log,type Point} from './intelligence';
+import {addDays,dataHeader,dateOK,day,daysBetween,metrics,type Actor,type Body,type Fail,type Log,type Point} from './intelligence';
 
 export async function store(c:PoolClient,p:string,channel:string,samples:Sample[],retention:number,fail:Fail){
  for(const s of samples){
@@ -36,30 +36,44 @@ export async function performanceAction(r:Request,b:Body,fail:Fail,authorize:(c:
   const {a,log}=await authorize(c);
   const rights=searchActions.filter(k=>k.startsWith('search-performance.')&&(a.is_owner||a.permissions.includes(k))).map(k=>k.split('.')[1]);
   if(a.qa_account||a.must_change_password||!allowedPage(a,'search/search-performance')||!a.is_owner&&!a.permissions.includes('search-performance.read')||op!=='list'&&!(rights.includes(op)||op==='preview'&&rights.includes('import')))return fail(403,'Performance permission required.');
-  if(!(await c.query("select to_regclass('welmity_admin.search_connections') installed")).rows[0].installed)return fail(503,'Migration 176 required.');
+  if(!(await c.query("select to_regprocedure('welmity_reporting.status(text)') installed")).rows[0].installed)return fail(503,'Reporting requires migration 180.');
   return {a,log,rights};
  };
- if(!['Google','Bing'].includes(provider)||!['CSV','API'].includes(channel)||!dateOK(from)||!dateOK(to)||from>to||to>day()||daysBetween(from,to)>31||!Number.isInteger(part)||part<0||part>19)return fail(400,'Choose a provider and 1–31 days ending no later than today.');
- const previous=day(-daysBetween(from,to));
+ const limit=op==='list'||op==='connections'?90:31;
+ if(!['Google','Bing'].includes(provider)||!['CSV','API'].includes(channel)||!dateOK(from)||!dateOK(to)||from>to||to>day()||daysBetween(from,to)>limit||!Number.isInteger(part)||part<0||part>19)return fail(400,`Choose a provider and 1–${limit} days ending no later than today.`);
+ const previous=addDays(from,-daysBetween(from,to));
  const result=await transaction(async c=>{
   const {a,log,rights}=await check(c);
-  const paths=(await publicEntities()).map(e=>e.path);
-  const state=(await c.query(`select *,case when usage_day=(now() at time zone 'UTC')::date then calls else 0 end used,next_at>now() busy from welmity_admin.search_connections where provider=$1 ${op==='list'?'':'for update'}`,[provider])).rows[0];
-  const installed=Object.hasOwn(state,'report_daily');
-  const status=installed?(await c.query('select welmity_reporting.status($1) s',[provider])).rows[0].s:{};
+  const slice=String(b.slice??'date');
+  const catalog=async()=> (await publicEntities()).map(e=>e.path);
+  if(op==='list'&&slice==='paths'){
+   if(!rights.includes('sync')||channel!=='API')return fail(403,'Sync permission required.');
+   return {response:{paths:await catalog()}};
+  }
+  const overview=op==='list'&&slice==='date';
+  const states=(await c.query(`select c.*,welmity_reporting.status(c.provider) status,
+   case when usage_day=(now() at time zone 'UTC')::date then calls else 0 end used,next_at>now() busy
+   from welmity_admin.search_connections c where provider=$1 or $2::boolean ${op==='list'?'':'for update'}`,[provider,overview])).rows;
+  const state=states.find(s=>s.provider===provider),status=state.status;
   const ready=status.ready===true&&process.env.WELMITY_REPORTING_BUILD==='production'&&
    process.env.WELMITY_SEARCH_REPORTING==='enabled'&&process.env.SITE_ID==='02f41e9e-497c-4e0f-ab58-09821a4368ea'&&
    process.env.WELMITY_ADMIN_ORIGIN===origin&&new URL(r.url).origin===origin&&r.headers.get('host')===new URL(origin).host;
   if(op==='list'){
+   if(!metrics.includes(slice)&&slice!=='details')return fail(400,'Unknown report.');
    const points:Point[]=[],details:Fields[]=[];
-    const rows=(await c.query(`select kind,day::text,part,payload,updated from welmity_admin.search_samples where provider=$1 and channel=$2 and day >= $3::date and (case when kind=any($4::text[]) then day between $5::date and $6::date else day<=current_date end) order by updated desc,day desc limit 330`,[provider,channel,day(1-state.retention),metrics,previous,to])).rows;
+    const rows=(await c.query(`select kind,day::text,part,payload,updated from welmity_admin.search_samples where provider=$1 and channel=$2 and day >= $3::date and
+     (case when $4::text='details' then not(kind=any($5::text[])) and day<=current_date else kind=$4 and day between $6::date and $7::date end)
+     order by updated desc,day desc,part limit 330`,[provider,channel,day(1-state.retention),slice,metrics,previous,to])).rows;
+    const registered=slice==='page'&&rows.length?new Set(await catalog()):null;
    let limited=false,bytes=0;
    for(const row of rows){
     bytes+=Buffer.byteLength(JSON.stringify(row.payload));if(bytes>2000000){limited=true;break}
     if(metrics.includes(row.kind)){
-     for(const p of row.payload as Point[]){if(points.length>=10000){limited=true;break}if(p.kind!=='page'||paths.includes(p.label))points.push(p)}
+     for(const p of row.payload){if(points.length>=10000){limited=true;break}if(p.kind!=='page'||registered?.has(p.label))points.push(p)}
     }else for(const d of row.payload){if(details.length>=200){limited=true;break}details.push({...d,report:row.kind,captured:row.day,part:row.part})}
    }
+   const samples={points,details,limited:limited||rows.length===330,updated:rows[0]?.updated??null};
+   if(!overview)return {response:samples};
    const attribution=a.is_owner||allowedPage(a,'leads/leads-reports')&&['leads.view_all','leads.reports'].every(k=>a.permissions.includes(k));
    let organic:number|null=null;
    if(attribution){
@@ -77,11 +91,11 @@ export async function performanceAction(r:Request,b:Body,fail:Fail,authorize:(c:
      [from,to,provider.toLowerCase(),a.is_owner||cases&&a.permissions.includes('cases.view_all'),cases&&a.permissions.includes('cases.view_assigned'),a.id])).rows[0].n;
    }
     const coverage=(await c.query(`select channel,min(day)::text first_day,max(day)::text last_day,count(distinct day)::int days from welmity_admin.search_samples where provider=$1 and channel=$2 group by channel`,[provider,channel])).rows[0];
-    return {response:{rights,paths,points,details,limited:limited||rows.length===330,organic,updated:rows[0]?.updated??null,configured:ready,enabled:state.enabled,calls:state.used,retention:state.retention,last_ok:state.last_ok,problem:state.problem,next_at:state.next_at,revision:state.revision,coverage,owner:a.is_owner,daily:!!state.report_daily,grantReady:!!status.granted,workerSeen:status.seen??null,queue:status.queue??'Idle',outcome:status.outcome??null}};
+    const connections=Object.fromEntries(states.map(s=>[s.provider,!s.status.granted?'Not registered':!s.status.ready?'Check Worker':s.enabled?'Enabled':'Disabled']));
+    return {response:{...samples,connections,rights,organic,configured:ready,enabled:state.enabled,calls:state.used,retention:state.retention,last_ok:state.last_ok,problem:state.problem,next_at:state.next_at,revision:state.revision,coverage,owner:a.is_owner,daily:!!state.report_daily,grantReady:!!status.granted,workerSeen:status.seen??null,queue:status.queue??'Idle',outcome:status.outcome??null}};
   }
   if(op==='connections'){
    const retention=Number(b.retention);
-   if(!installed)return fail(503,'Reporting settings require migration 180.');
    if(!a.is_owner&&(b.daily!==undefined||b.enabled&&!state.enabled))return fail(403,'Owner activation required.');
    if(typeof b.enabled!=='boolean'||b.enabled&&!ready||!Number.isInteger(retention)||retention<7||retention>180||b.revision!==state.revision)return fail(409,'Check Worker, authorization, revision and retention (7–180 days).');
    const daily=b.enabled&&(a.is_owner?b.daily===true:state.report_daily);
@@ -90,12 +104,13 @@ export async function performanceAction(r:Request,b:Body,fail:Fail,authorize:(c:
   }
   if(op==='import'||op==='preview'){
    if(channel!=='CSV')return fail(400,'Select the CSV source.');
-   const parsed=parsePerformanceCsv(String(b.csv),paths,from,to,provider,fail);
+   const parsed=parsePerformanceCsv(String(b.csv),await catalog(),from,to,provider,fail);
    if(op==='preview'||b.preview===true)return {response:{notice:'CSV validated; no data was written.',preview:{rows:parsed.rows,days:new Set([...parsed.groups.values()].map(s=>s.day)).size,first:parsed.first,last:parsed.last}}};
    const groups=parsed.groups;
    await store(c,provider,'CSV',[...groups.values()],state.retention,fail);await log('report_import',provider);return {response:{notice:'CSV snapshots saved.'}};
   }
   const path=['inbound','inspection'].includes(kind)?String(b.path):'';
+  const paths=op==='sync'&&['page','inbound','inspection'].includes(kind)?await catalog():[];
   const allowed=provider==='Google'?[...metrics,'sitemap','inspection']:['date','page','query','sitemap','crawl','inbound'];
   if(op!=='sync'||!ready||!state.enabled||channel!=='API'||!allowed.includes(kind)||(['inbound','inspection'].includes(kind)&&(!paths.includes(path)||path.length>280))||kind!=='inbound'&&part!==0||from<day(1-state.retention))return fail(409,'Check connection, authorized report, retention and registered URL.');
   let start=from;
