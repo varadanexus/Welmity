@@ -42,11 +42,14 @@ export default {
     try{
       if(req.method==='GET'&&u.pathname==='/failed')return page('Authorization incomplete. Check redirect, read-only consent, Access session and database registration. If a grant exists, disconnect and revoke it before retrying. <a href="/">Status</a>',400);
       if(req.method==='GET'&&u.pathname==='/'){
-        const sections=await Promise.all(providers.map(async p=>{
-          const state=await stub(env,p).status();
+        // Both objects share REPORT_DB. Probe it once, from the first provider object.
+        const states=await Promise.all(providers.map((p,i)=>stub(env,p).status(i===0)));
+        const connection=states[0].ready?'Restricted database connected.':'Reporting database unavailable; check binding before authorization.';
+        const sections=providers.map((p,i)=>{
+          const state=states[i].state+' '+connection;
           return `<h2>${p}</h2><p>${state}</p><form method="post" action="/${p.toLowerCase()}/connect"><button>Authorize</button></form>
             <form method="post" action="/${p.toLowerCase()}/disconnect"><button>Disconnect and remove grant</button></form>`;
-        }));
+        });
         const dashboard=page('<title>WELMITY Search Reporting</title><h1>WELMITY Search Reporting</h1>Disconnect and revoke the old grant at the provider before reconnecting. EMS activation is separate.'+sections.join(''));
         // no-referrer would serialize the form POST Origin as null, failing the strict CSRF check.
         dashboard.headers.set('Referrer-Policy','same-origin');

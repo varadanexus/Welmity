@@ -57,13 +57,13 @@ export class ReportingGrant extends DurableObject {
     try{return await fn(this.ctx.storage,this.env)}catch{throw Error('Reporting operation unavailable')}
     finally{this.#busy=false}
   }
-  async status(){
+  async status(checkDatabase=false){
     const g=await this.ctx.storage.get('grant');
-    const ready=await database(this.env,`select current_user='welmity_search_worker' and current_database()='postgres'
+    const ready=checkDatabase?await database(this.env,`select current_user='welmity_search_worker' and current_database()='postgres'
       and not has_schema_privilege(current_user,'welmity_admin','usage')
-      and has_function_privilege(current_user,'welmity_reporting.claim(text,uuid)','execute') as result`,[]).catch(()=>false);
+      and has_function_privilege(current_user,'welmity_reporting.claim(text,uuid)','execute') as result`,[]).catch(()=>false):null;
     const state=!g?'Disconnected':g.active?'Grant stored; check EMS for last successful report.':'Inactive grant. Disconnect and reauthorize.';
-    return state+(ready?' Restricted database connected.':' Reporting database unavailable; check binding before authorization.');
+    return {state,ready};
   }
   begin(p,session){return this.#exclusive(p,async(s,env)=>{
     if(await s.get('grant'))throw Error();
