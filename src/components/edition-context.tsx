@@ -15,9 +15,9 @@ export function editionHref(e:EditionShell|null,href:string){
  const [path,hash]=href.split('#');
  return (e.routes[path]??path)+(hash?'#'+hash:'');
 }
-export function ContentLink({href,children,prefetch,plain,...props}:Omit<ComponentProps<'a'>,'href'>&{href:string;plain?:boolean;prefetch?:boolean}){
+export function ContentLink({href,children,prefetch,plain,onNavigate,...props}:Omit<ComponentProps<'a'>,'href'>&{href:string;plain?:boolean;prefetch?:boolean;onNavigate?:ComponentProps<typeof Link>['onNavigate']}){
  const e=useEdition();
- if(!e)return plain?<a {...props} href={href}>{children}</a>:<Link {...props} prefetch={prefetch} href={href}>{children}</Link>;
+ if(!e)return plain?<a {...props} href={href}>{children}</a>:<Link {...props} prefetch={prefetch} onNavigate={onNavigate} href={href}>{children}</Link>;
  const path=href.split('#')[0];
  if(e.hidden.includes(path))return null;
  const english=href.startsWith('/')&&!e.routes[path];
