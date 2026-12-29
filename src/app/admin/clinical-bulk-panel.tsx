@@ -2,7 +2,7 @@ import {useState} from 'react';
 import {manifest,type BulkRow} from '../../lib/clinical-bulk';
 import {fields,type Register} from '../../lib/clinical';
 
-const stages={assign:'Assign team',prepare:'Fill missing fields',submit:'Submit for review',start:'Begin review',verify:'Bind signed declaration',approve:'Approve revisions',publish:'Publish editions',category:'Set category'};
+const stages={inform:'Publish as information',assign:'Assign team',prepare:'Fill missing fields',submit:'Submit for review',start:'Begin review',verify:'Bind signed declaration',approve:'Approve revisions',publish:'Publish reviewed editions',category:'Set category'};
 type Stage=keyof typeof stages;
 type Props={data:Register;rows:BulkRow[];save:(op:string,payload:Record<string,unknown>)=>Promise<void>;task:(work:()=>Promise<void>)=>Promise<void>};
 const shared=['scope','disclosure','sources'] as const;
@@ -30,6 +30,7 @@ export default function BulkPanel({data,rows,save,task}:Props){
  }
  const ready=candidates.filter(complete);
  const statements:Partial<Record<Stage,string>>={
+  inform:'I authorize public release of the original guides or saved headline, summary and body if edited, without credits or review fields. Emergency pages retain fixed warnings only.',
   verify:'I verified the authentic signed document lists every included path and exact revision below. I checked each author, consent, reviewer identity, qualification and competence for that scope.',
   approve:'I personally reviewed every included revision and its references within my professional competence and confirm the expiry dates.',
   publish:'I authorize public release of each included edition and its credits and confirm each genuine original publication date.',
@@ -52,7 +53,7 @@ export default function BulkPanel({data,rows,save,task}:Props){
    await save(op,payload);
   });
  }
- return <section className="ce-panel ce-bulk"><h2>Bulk clinical review · {rows.length} selected</h2>
+ return <section className="ce-panel ce-bulk"><h2>Bulk publication & optional review · {rows.length} selected</h2>
   <div>{options.map(k=><button key={k} aria-pressed={stage===k} onClick={()=>{choose(k);set({});date({});attach(undefined);exclude([])}}>{stages[k]} ({rows.filter(r=>r.actions.includes(k)).length})</button>)}</div>
   {!options.length&&<p>No available action for your role and these records.</p>}
   <h3>{stages[stage]} · readiness before confirmation</h3>
@@ -67,8 +68,8 @@ export default function BulkPanel({data,rows,save,task}:Props){
   <div className="ce-bulk-grid">{rows.map(r=><div className="ce-row" key={r.path}>
    <div style={{flex:'1 1 420px'}}><label><input type="checkbox" disabled={!can(r)} checked={targets.includes(r)} onChange={e=>{attach(undefined);exclude(e.target.checked?skip.filter(p=>p!==r.path):[...skip,r.path])}}/> {r.title} · {r.status}</label>
     <small>{r.path} · v{r.version} · {r.revision||'No current revision'}</small>
-    <small>Author: {r.credit.author||'—'} · Reviewer: {r.credit.reviewer||'—'} · {r.credit.speciality} {r.credit.qualification} · Evidence: {r.verified?'bound':'missing'} · Expiry: {r.expires||'—'}</small>
-    <small className="ce-blocked">{r.requirements.join(' · ')}</small>
+    {stage!=='inform'&&<small>Author: {r.credit.author||'—'} · Reviewer: {r.credit.reviewer||'—'} · {r.credit.speciality} {r.credit.qualification} · Evidence: {r.verified?'bound':'missing'} · Expiry: {r.expires||'—'}</small>}
+    <small className="ce-blocked">{stage==='inform'?(can(r)?(r.urgent?'Fixed safety page':'Ready for publication'):r.blocked?r.requirements[0]:'Complete headline, summary and body'):r.requirements.join(' · ')}</small>
     {targets.includes(r)&&!complete(r)&&<small>Complete the {dated?'UTC date':'shared details'} before confirming.</small>}
     <details><summary>Inspect saved copy and references</summary>{(Object.keys(fields) as (keyof typeof fields)[]).map(k=><p key={k} style={{whiteSpace:'pre-wrap'}}>{fields[k]}: {r.copy[k]||(stage==='prepare'&&values[k]?`Proposed: ${values[k]}`:'—')}</p>)}</details>
    </div>

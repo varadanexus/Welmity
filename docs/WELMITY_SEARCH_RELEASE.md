@@ -1,5 +1,13 @@
 # WELMITY · M02 release and Owner checklist (not authorization)
 
+## M02.14E.2 — current English informational policy (supersedes conflicting historical gates below)
+
+Deploy the compatible reader first. Apply guarded migration 178 only to the identified production project after READY. Release 113 existing public originals and two fixed warning pages; do not publish private review drafts. Append system history and audit entries for this explicitly Owner-authorized migration, not invented employee activity. Existing 15 fixed URLs remain separately governed.
+
+EMS → Clinical editorial → open a guide or select candidates → Review selected readiness → Publish as information (Owner only). Original copy uses full page tools. Edited releases show only saved title, summary and body plus safety notices and disclaimer. No dates, evidence, signatures, approvals or reviewers required. Optional reviewed publication retains its own verification requirements. Edits, source changes, suspension or withdrawal suppress managed pages; reopen and reconcile as necessary before republishing. Never roll back to a reader that ignores tombstones.
+
+Owner acceptance pending: inspect both safety pages, edited and original layouts, worksheets, permissions, withdrawal, audit, sitemap, metadata, discovery and delivery ledger. Retain private route exclusions, locale holds, trusted dispatch, budgets and duplicate suppression. Neither eligibility nor submission establishes search-engine indexing.
+
 ## M02.14C.2D · 29 December 2026 · Google reporting finalization
 
 Current reporting path is native Google Search Console plus EMS CSV import. Open the Search Performance dashboard link for `sc-domain:welmity.com`, export a Performance report, or use the downloadable normalized header `day,kind,label,clicks,impressions,position`. Preview validates dates, dimensions, registered paths, numeric values and duplicates without writing; import then replaces only the included bounded snapshots. The workspace shows imported coverage, last observation, stale/partial/incomplete labels and date-range comparisons. Calendar dates are America/Los_Angeles, including DST transitions.

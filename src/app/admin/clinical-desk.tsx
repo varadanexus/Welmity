@@ -8,7 +8,7 @@ import './clinical-desk.css';
 
 type Payload=Record<string,unknown>;
 type Props={request:(path:string,body:Payload,signal?:AbortSignal)=>Promise<unknown>};
-const labels:Record<string,string>={edit:'Save clinical revision',reconcile:'Replace with current source',submit:'Submit for review',start:'Begin review',correct:'Request corrections',approve:'Approve exact revision',publish:'Publish edition',withdraw:'Withdraw',archive:'Archive',reopen:'Reopen as draft',suspend:'Emergency suspension',note:'Add note',verify:'Verify signed evidence'};
+const labels:Record<string,string>={inform:'Publish as information',edit:'Save clinical revision',reconcile:'Replace with current source',submit:'Submit for review',start:'Begin review',correct:'Request corrections',approve:'Approve exact revision',publish:'Publish reviewed edition',withdraw:'Withdraw',archive:'Archive',reopen:'Reopen as draft',suspend:'Emergency suspension',note:'Add note',verify:'Verify signed evidence'};
 const keyOf=({path,source,version}:Card)=>({path,source,version});
 const keys=Object.keys(fields) as (keyof Copy)[];
 const size=12;
@@ -83,7 +83,7 @@ export default function ClinicalDesk({request}:Props){
    <label>Speciality<input required name="speciality" maxLength={120} defaultValue={entry?.credit.speciality}/></label><button>Assign team</button>
   </form></details>;
  return <main className="wa-main"><div className="wa-content ce" aria-busy={busy}>
-  <header><div><small>WEBSITE MANAGEMENT / CLINICAL GOVERNANCE</small><h1>Clinical editorial</h1><p>Patient guides · English originals · Review dates in UTC</p></div>
+  <header><div><small>WEBSITE MANAGEMENT / CLINICAL GOVERNANCE</small><h1>Clinical editorial</h1><p>English guides · Owner publication does not require review, evidence or expiry. Clinical review is optional.</p></div>
    <button disabled={busy} onClick={()=>navigate('',true)}>Refresh register</button></header>
   <p role="status">{busy?'Retrieving secure records…':msg}</p>
   <fieldset disabled={busy}>
@@ -94,7 +94,7 @@ export default function ClinicalDesk({request}:Props){
     <label><input type="checkbox" checked={mine} onChange={e=>{only(e.target.checked);go(0)}}/> My assignments</label>
     </div><p>{filtered.length} results · {picked.length}/130 selected across all pages</p>
     <button onClick={()=>select(filtered.map(r=>r.path))}>Select filtered</button>
-    <button onClick={()=>select(rows.filter(r=>!r.urgent&&r.source&&r.match!=='Reconcile'&&!['Published','Suspended','Withdrawn','Archived'].includes(r.status)).map(r=>r.path))}>Select all eligible candidates</button>
+    <button onClick={()=>select(rows.filter(r=>(data.owner||!r.urgent)&&r.source&&r.match!=='Reconcile'&&!['Published','Suspended','Withdrawn','Archived'].includes(r.status)).map(r=>r.path))}>Select all eligible candidates</button>
     {picked.length>0&&<><button onClick={()=>select([])}>Clear selection</button><button onClick={()=>void task(readiness)}>Review selected readiness</button></>}
     {bulk&&data&&<BulkPanel key={bulk.map(r=>r.path+':'+r.version).join('|')} rows={bulk} data={data} task={task} save={saveBatch}/>}
     {shown.map((r,i)=><div key={r.path}>{shown[i-1]?.category!==r.category&&<h3>{r.category} <button onClick={()=>select(rows.filter(x=>x.category===r.category&&x.path.split('/')[1]===r.path.split('/')[1]).map(x=>x.path))}>Select entire group · {r.path.split('/')[1]}</button></h3>}
@@ -105,18 +105,19 @@ export default function ClinicalDesk({request}:Props){
   </>}
   {entry&&draft&&<div key={entry.path+':'+entry.version}>
    <button onClick={()=>navigate()}>← Register</button><h2>{entry.title}</h2><p>{entry.path} · v{entry.version} · {entry.match} · <b>{entry.status}</b></p>
-   {entry.urgent&&<p>Emergency guidance is protected. This resource cannot be published as a clinical guide.</p>}
-   <div className="ce-grid"><section className="ce-panel"><h3>Clinical edition</h3>
+   {entry.urgent&&<p>Only the fixed emergency warning and safety information can be published. No appointments or referrals.</p>}
+   <div className="ce-grid"><section className="ce-panel"><h3>Guide</h3>
+    {allow('inform')&&<><p>Publish the original page or the saved headline, summary and body if edited. No review fields or credits will be displayed.</p><button disabled={dirty} onClick={()=>act('inform',{attest:true})}>Publish as information</button></>}
     {keys.map(k=><label key={k}>{fields[k]}<textarea readOnly={!allow('edit')} rows={k==='body'?12:k==='title'?2:4} maxLength={({title:160,body:10000,summary:480,sources:3000,scope:500,disclosure:500})[k]} value={draft[k]} onChange={e=>edit({...draft,[k]:e.target.value})}/></label>)}
     {allow('edit')&&<button disabled={!dirty} onClick={()=>act('edit',{copy:draft})}>Save clinical revision</button>}
     <details><summary>Preview {dirty?'· unsaved':''}</summary><ClinicalCopy copy={draft} restricted={entry.restricted}/></details>
-   </section><aside><section className="ce-panel"><h3>Review record</h3>
+   </section><aside><section className="ce-panel"><h3>Optional review record</h3>
     <p>Author · {entry.credit.author||'Unassigned'}</p><p>Reviewer · {entry.credit.reviewer||'Unassigned'}<br/>{entry.credit.qualification} {entry.credit.speciality}</p>
-    <p>{entry.verified?'Evidence bound':'Evidence required'} · Reviewed {entry.reviewedOn||'—'} · Due {entry.expires||'—'}</p>
+    <p>{entry.verified?'Evidence bound':'No evidence bound'} · Reviewed {entry.reviewedOn||'—'} · Due {entry.expires||'—'}</p>
     <small>{dirty?'Save to calculate the new SHA-256':entry.revision||'Source unavailable'}</small>
     <label>Private note / correction reason<textarea rows={4} maxLength={1200} value={note} placeholder="No patient data" onChange={e=>annotate(e.target.value)}/></label>
     <fieldset disabled={dirty}>{assignments}
-    {entry.allowed.filter(op=>!['category','assign','edit','verify','approve','publish'].includes(op)).map(op=><button key={op} data-state={op==='suspend'?'Suspended':''} onClick={()=>act(op)}>{labels[op]}</button>)}
+    {entry.allowed.filter(op=>!['inform','category','assign','edit','verify','approve','publish'].includes(op)).map(op=><button key={op} data-state={op==='suspend'?'Suspended':''} onClick={()=>act(op)}>{labels[op]}</button>)}
     {['verify','approve','publish'].filter(allow).map(op=><form key={op} onSubmit={e=>{e.preventDefault();act(op,{...Object.fromEntries(new FormData(e.currentTarget)),attest:true})}}>
      {op==='verify'&&<label>Signed evidence · select the current registered file<input required name="evidence" type="file" accept="application/pdf,image/png,image/jpeg"/><small>Only its SHA-256 is sent. Use an authorized, non-confidential attestation. Never select patient records.</small></label>}
      {op==='approve'&&<label>Review expires (UTC)<input required type="date" name="expires"/></label>}

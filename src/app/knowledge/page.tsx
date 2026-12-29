@@ -7,7 +7,7 @@ import {ReviewedLinks} from '../../components/clinical-page';
 export const dynamic='force-dynamic';
 import {hubEditions} from '../../lib/server/clinical-public';
 export default async function SearchPage(){
- const managed=(await hubEditions('/knowledge')).map(([path])=>path.split('/')[2]);
+ const managed=(await hubEditions('/knowledge')).filter(([,e])=>e?.information!=='original').map(([path])=>path.split('/')[2]);
  const printable=[['understand-written-estimates','Compare two hospital estimates'],['prepare-for-specialist-review','Prepare for a specialist review'],['continuity-of-care','Print a discharge checklist']];
  return <><PublicPage eyebrow="INFORMED CHOICES" title="Knowledge centre" description="Planning treatment abroad? Compare hospital estimates, prepare for a second opinion and organise follow-up at home. Print your own copy without registering.">
   <ReviewedLinks hub="/knowledge"/><section className="wrap section"><nav aria-label="Printable patient resources">

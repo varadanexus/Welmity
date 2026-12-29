@@ -264,6 +264,8 @@ Total indicative effort: 61–100 working days. Re-estimate as scope evolves.
 Executive overview, organization/branches/departments/designations, users, granular roles and permissions, approvals, security, master data, workflows, tasks, notifications, portal administration, integrations, configuration, audit, governance, infrastructure monitoring, budgets, system health, SOPs and authorized import/export. Audit existing features before extending.
 
 ### M02 — Website & SEO
+
+**M02.14E.2 · Owner-authorized English informational release.** Supersedes mandatory clinical review for general English guides. Owner may release one or many saved guides without assignments, documents, expiry or endorsement. Retain optional reviewed publication, staff permissions, history, withdrawal and source invalidation. Target: 15 fixed + 97 specialities (including two fixed safety notices) + 12 treatments + 6 knowledge pages. No locale expansion or M03 work. Owner manual acceptance pending.
 **Owner-directed revision · 28 December 2026.** Email Campaigns and M02.1 assessment accepted. M02.8 accepted and corporate indexing active (15 URLs). Owner confirms Google and Bing connections, sitemap submissions and homepage indexing requests. Complete all deferred M02 phases before starting M03. M02.9 is local development only; IndexNow remains disabled. Preserve the premium identity, accepted EMS and worldwide enquiries for care in India.
 
 1. M02.1 — Assessment and defect register (accepted).

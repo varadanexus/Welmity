@@ -18,9 +18,7 @@ export type SearchRecord = {
 
 // Overrides may narrow eligibility but cannot publish a record.
 const overrides = new Map<string, Partial<SearchRecord>>();
-// Fixed public pages remain explicitly released. Managed English clinical pages are
-// admitted by route only so the existing public projection and revision-specific
-// clinical gates can decide eligibility; this is not a publication or approval bypass.
+// Route admission still requires a current public edition, informational or reviewed.
 const releasePaths=new Set<string>(publicPaths);
 for(const lang of releasedLocales)for(const path of publicPaths)releasePaths.add(localizedPath(path,lang));
 const clinicalPath=/^\/(?:specialities|treatments|knowledge)\/[a-z0-9]+(?:-[a-z0-9]+)*$/;

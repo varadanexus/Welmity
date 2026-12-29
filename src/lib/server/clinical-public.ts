@@ -14,6 +14,21 @@ export function verified(s:Source|undefined,e:Edition|null):e is Edition{
  if(![publishedOn,reviewedOn,expires].every(day=>/^\d{4}-\d{2}-\d{2}$/.test(day)&&Number.isFinite(Date.parse(day))&&new Date(day).toISOString().startsWith(day))||publishedOn>today||reviewedOn>today||expires<=today)return false;
  return [...Object.values(copy),...Object.values(credit)].every(v=>typeof v==='string'&&v.trim())&&citations(sources).length>0&&citations(sources).every(Boolean)&&clinicalDigest(s,copy,credit)===e.revision;
 }
+import {revision} from './revision.mjs';
+import {emergency} from '../specialities';
+const templates:Record<string,string>=JSON.parse(process.env.WELMITY_CLINICAL_TEMPLATES||'{}');
+function published(s:Source|undefined,e:Edition|null):Edition|null{
+ if(!e?.information)return verified(s,e)?e:null;
+ if(!s?.source||s.source!==e.source)return null;
+ const original=e.information==='original';
+ if(!original&&(e.information!=='edited'||s.urgent))return null;
+ const {title,summary,body}=original?s.copy:e;
+ if(![title,summary,body].every(t=>typeof t==='string'&&t.trim()))return null;
+ const digest=revision(s.path,[s.source,e.information,title,summary,body],templates[s.path.split('/')[1]]);
+ if(!digest)return null;
+ return {information:e.information,title,summary:s.urgent?emergency:summary,body:s.urgent?emergency:body,
+  source:s.source,revision:digest,author:'',reviewer:'',qualification:'',speciality:'',reviewedOn:'',expires:'',publishedOn:'',sources:'',scope:'',disclosure:''};
+}
 const byPath=new Map(bundled.map(s=>[s.path,s]));
 const connected=()=>process.env.WELMITY_USE_REMOTE_CATALOG==='true'&&process.env.WELMITY_USE_REMOTE_CMS==='true';
 // Undefined: untouched legacy page. Null: managed but no longer safe to serve.
@@ -33,7 +48,7 @@ export const clinicalPage=cache(async(path:string):Promise<Edition|null|undefine
   if(!guides||guides.length>1)throw Error('Guide unavailable');
   if(guides.length)s=treatment(guides[0]);
  }
- return verified(s,e)?e:null;
+ return published(s,e);
 });
 export const clinicalCollection=cache(async()=>{
  const result=new Map<string,Edition|null>();
@@ -54,7 +69,7 @@ export const clinicalCollection=cache(async()=>{
     const catalog=await getCareCatalog();if(catalog.source!=='supabase')throw Error('Incomplete clinical catalogue');
     const g=catalog.rows.find(g=>'/treatments/'+g.slug===row.path);if(g)s=treatment(g);
    }
-   result.set(row.path,verified(s,row.edition)?row.edition:null);
+   result.set(row.path,published(s,row.edition));
   }
   if(result.size===total)return result;
   if(!batch.length)break;

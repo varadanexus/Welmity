@@ -23,7 +23,7 @@ export default async function TreatmentPage(props:Props){
  const {slug}=await props.params;
  const path=`/treatments/${slug}`,edition=await clinicalPage(path);
  if(edition===null)notFound();
- if(edition)return <ClinicalPage path={path} edition={edition}/>;
+ if(edition&&edition.information!=='original')return <ClinicalPage path={path} edition={edition}/>;
  return <><TreatmentGuide {...props}/><SearchGraph path={`/treatments/${slug}`}/></>;
 }
 const links:Record<string,string[]>={

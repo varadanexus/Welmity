@@ -79,11 +79,11 @@ export async function inspectSearch(c:PoolClient,board:SearchBoard,section:strin
   const e=publicMap.get(path),s=candidates.get(path),review=reviews.get(path);
   const page=e?await resolveSearch(e,copy):null;
   const expired=!!review?.expires&&review.expires<=today;
-  const clinical=e?.clinical?'Verified public':expired?'Expired':review&&review.source!==s?.source?'Source changed':review?.status??(s?'Unreviewed':'');
+  const clinical=e?.clinical?.information?'Informational':e?.clinical?'Verified public':expired?'Expired':review&&review.source!==s?.source?'Source changed':review?.status??(s?'Unpublished':'');
   const graph=page?.primary&&['overview','technical','schema'].includes(section)?await searchSchema(page):undefined;
   const entry=urls.get(origin+path);
   const row:SearchRow={path,name:e?.name??s?.copy.title??path,kind:s?.category??e?.kind??'Removed',source:e?.revision??'',published:!!e,manual:!!page?.manual,
-   eligible:!!page?.primary,reason:page?.primary?'Eligible':!e?clinical?'No verified public projection · '+clinical:'No public record':!releasedForSearch(path)?'Outside release set':page?'Canonical points elsewhere':'Excluded by policy',
+   eligible:!!page?.primary,reason:page?.primary?'Eligible':!e?clinical?'No current public projection · '+clinical:'No public record':!releasedForSearch(path)?'Outside release set':page?'Canonical points elsewhere':'Excluded by policy',
    title:page?.title??'',description:page?.description??'',socialTitle:page?.socialTitle??'',socialDescription:page?.socialDescription??'',canonical:page?.url??'',sitemap:!!entry,
    alternates:entry?.alternates?.languages??{},modified:e?.modified?.toISOString()??'',clinical,expires:review?.expires??e?.clinical?.expires??'',links:[],inbound:[...(incoming.get(path)??[])],schema:section==='schema'?graph:undefined,...graphReport(graph)};
   rows.push(row);
@@ -117,7 +117,7 @@ export async function inspectSearch(c:PoolClient,board:SearchBoard,section:strin
  }
  const eligible=rows.filter(r=>r.eligible),published=rows.filter(r=>r.published);
  const coverage=(check:(r:SearchRow)=>boolean)=>`${eligible.filter(check).length}/${eligible.length}`;
- Object.assign(metrics,{'Registered paths':String(rows.length),'Published projection':String(published.length),'Index eligible':String(eligible.length),'Excluded':String(rows.length-eligible.length),'Restricted / unavailable':String(rows.length-published.length),'Metadata complete':coverage(r=>!!r.title&&!!r.description),'Self canonical':coverage(r=>r.canonical===origin+r.path),'Schema complete':coverage(r=>!!r.types.length&&!r.errors.length),'Clinical verified':`${published.filter(r=>r.clinical==='Verified public').length}/${rows.filter(r=>r.clinical).length}`,'Sitemap candidates':String(entries.length),'Active sitemap on canonical host':String(indexingActive?entries.length:0)});
+ Object.assign(metrics,{'Registered paths':String(rows.length),'Published projection':String(published.length),'Index eligible':String(eligible.length),'Excluded':String(rows.length-eligible.length),'Restricted / unavailable':String(rows.length-published.length),'Metadata complete':coverage(r=>!!r.title&&!!r.description),'Self canonical':coverage(r=>r.canonical===origin+r.path),'Schema complete':coverage(r=>!!r.types.length&&!r.errors.length),'Informational guides':String(published.filter(r=>r.clinical==='Informational').length),'Clinical verified':`${published.filter(r=>r.clinical==='Verified public').length}/${rows.filter(r=>r.clinical).length}`,'Sitemap candidates':String(entries.length),'Active sitemap on canonical host':String(indexingActive?entries.length:0)});
  if(['overview','technical','international','content'].includes(section))await editionReport(c,board,entities.filter(e=>e.locale==='en'),cms,section,lang,translations);
  metrics['Source findings']=String(issues.length);
 }

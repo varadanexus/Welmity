@@ -72,7 +72,8 @@ export function validEntity(e:PublicEntity) {
   const parts=e.path.split('/');
   const translated=!!e.locale && e.locale!=='en';
   if(e.clinical){
-    if(e.clinical.expires<=new Date().toISOString().slice(0,10)||(translated?!e.translation:e.revision!==revision(e.path,e.clinical,'clinical-public-1')))return false;
+    if(e.clinical.information?translated:e.clinical.expires<=new Date().toISOString().slice(0,10))return false;
+    if(translated?!e.translation:e.revision!==revision(e.path,e.clinical,'clinical-public-1'))return false;
   }else if(['article','speciality','treatment','condition','disease','procedure'].includes(e.kind)&&!evidence(e.path,e.revision))return false;
   return e.audience==='public' && e.published===true && e.verified===true &&
     safePath.test(e.path) && !privateRoots.includes(parts[1]) &&

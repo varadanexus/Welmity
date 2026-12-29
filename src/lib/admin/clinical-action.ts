@@ -8,7 +8,7 @@ import {allowedPage} from './page-policy';
 import {effectiveGrants} from './staff-access-db';
 
 type Data={status:State;source:string;category:string;copy:Copy;credit:Credit;revision:string;author:string;reviewer:string;
- managed?:boolean;document?:string;proof?:string;verifiedFor?:string;approved?:string;signedBy?:string;reviewedOn?:string;expires?:string;publishedOn?:string};
+ information?:'original'|'edited';managed?:boolean;document?:string;proof?:string;verifiedFor?:string;approved?:string;signedBy?:string;reviewedOn?:string;expires?:string;publishedOn?:string};
 type Row={path:string;version:number;data:Data};
 type Actor={id:string;permissions:string[];is_owner:boolean};
 type Failure=(code:number,message:string)=>never;
@@ -16,13 +16,14 @@ const prefix='clinical-editorial.';
 const rights=['write','assign','review','approve','publish','withdraw','archive'];
 const blank:Credit={author:'',reviewer:'',speciality:'',qualification:''};
 function invalidate(d:Data){
+ delete d.information;
  delete d.document;delete d.proof;delete d.verifiedFor;delete d.approved;delete d.signedBy;delete d.reviewedOn;delete d.expires;
  d.status='Draft';
 }
 function permitted(d:Data,s:Source,a:Actor,has:(k:string)=>boolean){
  const list:string[]=[];
  const stage=d.status,active=!['Archived','Suspended','Withdrawn'].includes(stage);
- if(s.urgent)return has('review')?['note']:[];
+ if(s.urgent&&!a.is_owner)return has('review')?['note']:[];
  if(has('archive')&&stage!=='Archived'&&stage!=='Suspended')list.push('archive');
  if(has('withdraw')&&stage!=='Archived'&&stage!=='Suspended')list.push('suspend');
  if(has('withdraw')&&stage==='Published')list.push('withdraw');
@@ -31,6 +32,9 @@ function permitted(d:Data,s:Source,a:Actor,has:(k:string)=>boolean){
   return list;
  }
  if(has('write')||has('review'))list.push('note');
+ if(a.is_owner&&s.source&&s.source===d.source&&stage!=='Published'&&
+    [d.copy.title,d.copy.summary,d.copy.body].every(t=>t.trim()))list.push('inform');
+ if(s.urgent){if(s.source&&d.source!==s.source)list.push('reconcile');return list}
  if(has('assign'))list.push('category','assign');
  if(!s.source||s.urgent)return list;
  if(d.source!==s.source){if(has('write'))list.push('reconcile');return list}
@@ -51,7 +55,8 @@ function permitted(d:Data,s:Source,a:Actor,has:(k:string)=>boolean){
 export async function clinicalAction(c:PoolClient,a:Actor,b:Record<string,unknown>,fail:Failure,log:(action:string,path:string)=>Promise<void>){
  const request=typeof b.op==='string'?b.op:'';
  const batch=request.startsWith('bulk-'),op=batch?request.slice(5):request;
- if(batch&&(!Array.isArray(b.items)||!['readiness','prepare','assign','category','submit','start','verify','approve','publish'].includes(op)))fail(400,'Invalid clinical batch.');
+ if(op==='inform'&&!a.is_owner)return fail(403,'Owner publication only.');
+ if(batch&&(!Array.isArray(b.items)||!['inform','readiness','prepare','assign','category','submit','start','verify','approve','publish'].includes(op)))fail(400,'Invalid clinical batch.');
  const has=(k:string)=>a.is_owner||a.permissions.includes(prefix+k);
  const text=(x:unknown,max:number,required=true)=>{
   if(typeof x!=='string'||x.length>max||x.includes('\0')||required&&!x.trim())return fail(400,'Complete the required fields within the displayed limits.');
@@ -82,7 +87,7 @@ export async function clinicalAction(c:PoolClient,a:Actor,b:Record<string,unknow
  const saved=new Map(rows.map(row=>[row.path,row]));
  for(const {path,data} of rows)if(!all.has(path))all.set(path,{path,copy:data.copy,source:'',category:data.category,urgent:false,restricted:false,match:'Removed'});
  const today=new Date().toISOString().slice(0,10);
- const staff=(batch||has('assign')&&op==='list'||['assign','submit','verify','approve','publish'].includes(op))?
+ const staff=(batch&&op!=='inform'||has('assign')&&op==='list'||['assign','submit','verify','approve','publish'].includes(op))?
   (await c.query<Actor&{name:string}>(`select u.id,u.display_name as name,r.is_owner,${effectiveGrants} as permissions
    from welmity_admin.users u join welmity_admin.roles r on r.id=u.role_id where u.active and not u.qa_account and not u.must_change_password order by u.display_name`)).rows:[];
  const people=staff.filter(u=>u.is_owner||allowedPage(u,'website/clinical-editorial')&&u.permissions.includes(prefix+'read'));
@@ -93,7 +98,7 @@ export async function clinicalAction(c:PoolClient,a:Actor,b:Record<string,unknow
   if(typeof b.proof!=='string'||!/^[a-f0-9]{64}$/.test(b.proof))return fail(400,'Invalid signed file digest.');
   proofs.add(b.proof);
  }
- const documents=batch&&proofs.size?(await c.query<{id:string;sha256:string}>(
+ const documents=batch&&['verify','approve','publish'].includes(op)&&proofs.size?(await c.query<{id:string;sha256:string}>(
   `select id,sha256 from welmity_admin.drive_document_registry where status='ready' and sha256=any($1::text[]) order by id ${read?'':'for share'}`,[[...proofs]])).rows:[];
  const cards:Card[]=[];
  for(const path of op==='list'?all.keys():paths){
@@ -103,7 +108,7 @@ export async function clinicalAction(c:PoolClient,a:Actor,b:Record<string,unknow
   const current=clinicalDigest(s,d.copy,d.credit);
   const stale=d.source!==s.source||current!==d.revision;
   if(stale&&!['Archived','Withdrawn','Suspended'].includes(d.status)){invalidate(d);d.source=''}
-  if(['Approved','Published'].includes(d.status)&&(!d.expires||d.expires<=today))d.status='Expired';
+  if(!d.information&&['Approved','Published'].includes(d.status)&&(!d.expires||d.expires<=today))d.status='Expired';
   const card:Card={path,title:d.copy.title,source:s.source,version,status:d.status,category:d.category,urgent:s.urgent,match:stale&&s.source?'Reconcile':s.match,
    expires:d.expires??'',author:d.author,reviewer:d.reviewer};
   if(op==='list'){cards.push(card);continue}
@@ -113,17 +118,18 @@ export async function clinicalAction(c:PoolClient,a:Actor,b:Record<string,unknow
   if(batch){
    const author=people.find(p=>p.id===d.author),reviewer=people.find(p=>p.id===d.reviewer);
    const refs=citations(d.copy.sources),requirements:string[]=[];
-   const blocked=stale||!current||s.urgent||['Archived','Suspended','Withdrawn','Published'].includes(d.status);
+   const blocked=stale||!current||s.urgent&&!allowed.includes('inform')||['Archived','Suspended','Withdrawn','Published'].includes(d.status);
    if(blocked)requirements.push(s.urgent?'Emergency only':stale?'Reconcile source':!current?'Source unavailable':d.status);
    if(!author||!reviewer||author.name!==d.credit.author||reviewer.name!==d.credit.reviewer||
       !reviewer.is_owner&&!reviewer.permissions.includes(prefix+'review')||!d.credit.qualification.trim()||!d.credit.speciality.trim())requirements.push('Assign active author and qualified reviewer with speciality');
    for(const k of Object.keys(fields) as (keyof Copy)[])if(!d.copy[k]?.trim())requirements.push(fields[k]);
    if(!refs.length||refs.some(r=>!r))requirements.push('Named HTTPS references required');
    const complete=!requirements.length;
-   const verified=!!d.document&&!!d.proof&&d.verifiedFor===current&&documents.some(doc=>doc.id===d.document&&doc.sha256===d.proof);
+   const verified=!!d.document&&!!d.proof&&d.verifiedFor===current&&(read||documents.some(doc=>doc.id===d.document&&doc.sha256===d.proof));
    const approved=verified&&d.approved===current&&d.signedBy===d.reviewer&&!!d.expires&&d.expires>today&&!!d.reviewedOn&&d.reviewedOn<=today;
    const actions=blocked?[]:allowed.filter(k=>['assign','category'].includes(k)||complete&&(
     ['submit','start'].includes(k)||k==='verify'&&!verified||k==='approve'&&verified||k==='publish'&&approved));
+   if(!blocked&&allowed.includes('inform'))actions.push('inform');
    if(!blocked&&allowed.includes('edit')&&['Draft','Corrections Required','Expired'].includes(d.status))actions.push('prepare');
    if(!blocked){
     if(['Draft','Corrections Required','Expired'].includes(d.status))requirements.push('Submit for review');
@@ -140,6 +146,12 @@ export async function clinicalAction(c:PoolClient,a:Actor,b:Record<string,unknow
   const target=targets.get(path)!;
   if(version!==target.version||!batch&&s.source!==target.source)fail(409,'Resource changed. Refresh before continuing.');
   const note=text(b.note??'',1200,['correct','withdraw','suspend','archive','note','reopen','reconcile'].includes(op));
+  if(op==='inform'){
+   if(stale||!current||b.attest!==true||!batch&&b.revision!==current)return fail(409,'Confirm the current saved revision.');
+   const original=s.urgent||(['title','summary','body'] as const).every(k=>s.copy[k]===d.copy[k]);
+   invalidate(d);
+   d.information=original?'original':'edited';d.status='Published';d.managed=true;
+  }
   const author=people.find(p=>p.id===(op==='assign'&&(!batch||b.author)?b.author:d.author));
   const reviewer=people.find(p=>p.id===(op==='assign'?b.reviewer:d.reviewer));
   if(['assign','submit','verify','approve','publish'].includes(op)){

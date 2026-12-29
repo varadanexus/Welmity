@@ -7,7 +7,7 @@ export const editionData=cache(async(root:string)=>{
  const clinical=await clinicalCollection();
  const managed:string[]=[],reviewed:{path:string;title:string}[]=[];
  for(const [path,e] of clinical){
-  if(hubFor(path)!==root)continue;
+  if(hubFor(path)!==root||e?.information)continue;
   managed.push(path);
   if(e)reviewed.push({path,title:e.title});
  }

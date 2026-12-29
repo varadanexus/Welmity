@@ -32,7 +32,7 @@ export function Directory({home=false,hidden=[]}:{home?:boolean;hidden?:string[]
  const edition=useEdition();
  const blocked=edition?.hidden??hidden;
  const normalize=edition?(value:string)=>value.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}\p{M}]/gu,''):normal;
- const filtered=specialities.filter(s=>(s.urgent||!blocked.includes('/specialities/'+s.slug))&&(!dept||s.department===dept)&&normalize([s.name,s.department,s.areas,tr(s.name),tr(s.department),tr(s.areas)].join(' ')).includes(normalize(query)));
+ const filtered=specialities.filter(s=>!blocked.includes('/specialities/'+s.slug)&&(!dept||s.department===dept)&&normalize([s.name,s.department,s.areas,tr(s.name),tr(s.department),tr(s.areas)].join(' ')).includes(normalize(query)));
  const featured=home&&!query&&!dept;
  const items=featured?['cardiology','medical-oncology','orthopaedics-joint-replacement','neurology','gastroenterology','nephrology','robotic-surgery','fertility-ivf-reproductive-medicine','paediatrics','dermatology','dentistry','physical-medicine-rehabilitation'].map(slug=>filtered.find(s=>s.slug===slug)).filter((s):s is typeof specialities[number]=>!!s):filtered.slice(0,home?limit:undefined);
  return <section className="wrap section" id="treatments">

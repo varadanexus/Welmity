@@ -1,6 +1,10 @@
 # WELMITY public SEO integration
 
-## M02.8A release gates
+## M02.14E.2 — current English guide policy
+
+Owner publication of informational pages does not require clinical review, credits, evidence, documents or expiry. This supersedes contrary instructions below for these three English families only. Keep the current-source check, public projection, withdrawal, privacy and separate language gates. Retain the evidence rules only for editions claiming review. Safety-only pages must not solicit urgent enquiries.
+
+## Historical M02.8A release gates
 
 `releasedLocales` in `src/lib/server/search-config.mjs` stays empty during the English-only search release. M02.11 separates database language availability from this reviewed search release. Root language uses request headers, not publication authority. Reassess rendering costs, proxy and host redirects before deployment. See release guide §§3–5.
 

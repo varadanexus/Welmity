@@ -46,7 +46,7 @@ export default async function Page(props:Props){
  const {slug}=await props.params;
  const path=`/knowledge/${slug}`,edition=await clinicalPage(path);
  if(edition===null)notFound();
- if(edition)return <ClinicalPage path={path} edition={edition}/>;
+ if(edition&&edition.information!=='original')return <ClinicalPage path={path} edition={edition}/>;
  return <><Article {...props}/><SearchGraph path={`/knowledge/${slug}`}/></>;
 }
 async function Article({params}:Props){const {slug}=await params;const x=articles.find(a=>a.slug===slug);if(!x)notFound();
