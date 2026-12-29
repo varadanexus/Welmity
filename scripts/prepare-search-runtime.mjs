@@ -9,7 +9,7 @@ const lib=fileURLToPath(new URL('../src/lib/',import.meta.url));
 const out=fileURLToPath(new URL('../netlify/search-runtime/generated/',import.meta.url));
 const files=new Set(['cms-server','catalog-server',...[
  'indexnow','indexnow-config','search-entities','search-policy','search-overrides','clinical-public',
- 'clinical-source','editorial','translations','translation-source','language-packs','edition-fields',
+ 'knowledge-copy','guide-copy','guide-words','clinical-source','editorial','translations','translation-source','language-packs','edition-fields',
  'shell-words','page-fields','page-drafts','cms-drafts'
 ].map(name=>'server/'+name)]);
 const pathTo=(dir,target)=>'./'+relative(dir,target).split(sep).join('/');

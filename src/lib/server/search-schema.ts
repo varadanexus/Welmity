@@ -6,7 +6,8 @@ export async function searchSchema(page:NonNullable<Awaited<ReturnType<typeof se
   const {entity:e,url,description,title,lastModified}=page;
   const org={'@id':origin+'/#organization'};
   const site={'@id':origin+'/#website'};
-  const trail=path==='/'?[]:[{name:'WELMITY',item:origin+'/'}];
+  const root=e.translationGroup??path;
+  const trail=root==='/'?[]:[{name:e.translation?.home??'WELMITY',item:origin+(e.translation?`/${e.locale}`:'/')}];
   const parent=path.slice(0,path.lastIndexOf('/'));
   const hub=parent&&parent!==`/${e.locale}`?await searchPage(parent):null;
   if(hub?.primary)trail.push({name:hub.entity.name,item:hub.url});
@@ -22,7 +23,7 @@ export async function searchSchema(page:NonNullable<Awaited<ReturnType<typeof se
   const graph={'@context':'https://schema.org','@graph':[
     {...org,'@type':'Organization',name:'WELMITY',url:origin+'/',logo:origin+'/brand/welmity-776.webp',description:e.translation?.role??'International patient coordination for planned care in India. WELMITY is a facilitator, not a hospital.'},
     {...site,'@type':'WebSite',name:'WELMITY',url:origin+'/',publisher:org},
-    {'@type':review?'MedicalWebPage':e.kind==='collection'?'CollectionPage':path==='/about'?'AboutPage':path==='/contact'?'ContactPage':'WebPage',
+    {'@type':review?'MedicalWebPage':e.kind==='collection'?'CollectionPage':root==='/about'?'AboutPage':root==='/contact'?'ContactPage':'WebPage',
       '@id':url+'#page',url,name:title,description,isPartOf:site,inLanguage:e.locale||'en',
       ...credit,reviewedBy:review?{'@type':'Person',name:review.reviewer}:undefined,lastReviewed:review?.reviewedOn,
       dateModified,breadcrumb:breadcrumbs,mainEntity},

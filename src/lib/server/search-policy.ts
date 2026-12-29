@@ -22,10 +22,11 @@ const overrides = new Map<string, Partial<SearchRecord>>();
 const releasePaths=new Set<string>(publicPaths);
 for(const lang of releasedLocales)for(const path of publicPaths)releasePaths.add(localizedPath(path,lang));
 const clinicalPath=/^\/(?:specialities|treatments|knowledge)\/[a-z0-9]+(?:-[a-z0-9]+)*$/;
-export const releasedForSearch=(path:string)=>releasePaths.has(path)||clinicalPath.test(path);
+export const releasedForSearch=(path:string)=>releasePaths.has(path)||clinicalPath.test(path)||
+ releasedLocales.some(lang=>path.startsWith('/'+lang+'/')&&clinicalPath.test(path.slice(lang.length+1)));
 const clean=(text:string)=>text.replace(/\s+/g,' ').trim();
 function eligible(e:PublicEntity) {
-  if(!releasedForSearch(e.path)||e.locale!=='en')return false;
+  if(!releasedForSearch(e.path)||!e.locale||e.locale!=='en'&&!releasedLocales.includes(e.locale))return false;
   const rule=overrides.get(e.path);
   const base=e.translationGroup&&overrides.get(e.translationGroup);
   if(base&&(base.index===false||base.published===false||base.canonicalPath&&base.canonicalPath!==e.translationGroup))return false;
@@ -95,7 +96,7 @@ export async function relatedPages(path:string){
   const page=await searchPage(path);
   if(!page?.primary)return [];
   const paths=[...new Set(page.entity.related)].filter(p=>p!==path);
-  const targets=await Promise.all(paths.map(async p=>await searchPage(localizedPath(p,page.entity.locale||'en'))??searchPage(p)));
+  const targets=await Promise.all(paths.map(async p=>await searchPage(localizedPath(p,page.entity.locale||'en'))));
   return targets.flatMap(t=>t?.primary?[{href:t.entity.path,label:t.entity.name}]:[]).slice(0,3);
 }
 

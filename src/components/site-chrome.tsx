@@ -4,7 +4,7 @@ import {preload} from 'react-dom';
 const WelmityConcierge=dynamic(()=>import('./welmity-concierge'));
 import AmityPublicLauncher from './amity-public-launcher';
 import './signature.css';
-import {LanguageMenu,useLanguage} from './public-language';
+import {useLanguage} from './public-language';
 import './experience.css';
 import './atelier.css';
 import {policies} from '../lib/contacts';
@@ -25,7 +25,7 @@ function Link({href,children,prefetch,...props}:Omit<ComponentProps<'a'>,'href'>
  if(!edition)return <NextLink {...props} href={href} prefetch={prefetch}>{children}</NextLink>;
  const [path,fragment]=href.split('#');
  if(edition.hidden.includes(path))return null;
- const target=edition.routes[path];
+ const target=edition.routes[path]??(path==='/plan'&&edition.routes['/']?edition.routes['/']+'#planner':undefined);
  const url=target?target+(fragment?'#'+fragment:''):href;
  return <a {...props} href={edition.preview?undefined:url} hrefLang={target?edition.lang:'en'}>{children}{!target&&<bdi className="wi-en" lang="en"> (EN)</bdi>}</a>;
 }
@@ -82,7 +82,7 @@ export function SiteHeader(){
  <div className={longLabels?"utility compact-nav":"utility"}>
  <div className="ribbon" role="region" aria-label={text(4,'Site utilities')}><div className="wrap">
    <span><Link className="india-link" aria-current={path==="/why-india"?"page":undefined} href="/why-india"><Icon name="globe" size={15}/>{t('Care in India')}</Link></span>
-  {edition?(!edition.preview&&<EditionMenu links={edition.links} lang={edition.lang} label={edition.words.language}/>):<span id="edition-picker"><LanguageMenu/></span>}<Link className="contact-mobile" href="/contact">{w?.contact??'Contact'}</Link>
+  <Link className="contact-mobile" href="/contact">{w?.contact??'Contact'}</Link>
   <Utilities/>
  </div></div>
  {label('nav.announcement')&&<div className="bulletin" role="status">{label('nav.announcement')}</div>}
@@ -106,6 +106,7 @@ export function SiteHeader(){
  </div>
  </div>)}</nav>
   <Link className="btn btn-primary" href="/plan"><span className="long-plan">{label('nav.cta')}</span><span className="short-plan">{text(8,'Plan')}</span> <Icon name="arrow" size={18}/></Link>
+  {edition?(!edition.preview&&<EditionMenu links={edition.links} lang={edition.lang} label={edition.words.language}/>):<span id="edition-picker"/>}
   <button ref={trigger} className="drawer-trigger" aria-label={t("Open navigation")} aria-controls="mobile-nav" aria-expanded={expanded} aria-haspopup="dialog" onClick={()=>{drawer.current?.showModal();expand(true)}}><Icon name="menu" size={26}/></button></div>
   <dialog id="mobile-nav" ref={drawer} aria-label={w?.menu??'Site navigation'} onClose={()=>{expand(false);if(document.activeElement===document.body)trigger.current?.focus({preventScroll:true})}}>
     <button onClick={()=>drawer.current?.close()}>{text(3,'Close')} ×</button>
@@ -145,12 +146,13 @@ function ChapterMotion(){
 }
 export default function SiteShell({children,edition}:{children:ReactNode;edition?:EditionShell}){
  const parent=useContext(EditionContext);
+ const emergency=edition?.root==='/specialities/emergency-medicine'||edition?.root==='/specialities/critical-care-medicine';
  const {locale}=useLanguage(),lang=edition?.lang??locale,w=edition?.words;
  if(parent&&!edition)return <>{children}</>;
  return <EditionContext.Provider value={edition??null}><div className="signature" data-edition={edition?.lang} lang={lang} dir={direction(lang)}>
   <SiteHeader/>{!edition?.preview&&<ChapterMotion/>}
   <main id="main" tabIndex={-1}>{!edition&&locale!=='en'&&<p className="wrap" lang="en" dir="ltr">Some sections, including medical information and consent, are in English.</p>}{children}</main>
-  {!edition?.preview&&<div className="amity-dock"><nav aria-label={w?.['shell.label.7']??'Quick access'}>
+  {!emergency&&!edition?.preview&&<div className="amity-dock"><nav aria-label={w?.['shell.label.7']??'Quick access'}>
    <Link href="/"><Icon name="home" size={19}/>{w?.home??'Home'}</Link>
    {w?<a href="#contact"><Icon name="message" size={19}/>{w.contact}</a>:<Link href="/contact#callback"><Icon name="message" size={19}/>Contact us</Link>}
   </nav>{process.env.NODE_ENV==='development'?<WelmityConcierge/>:<AmityPublicLauncher/>}</div>}

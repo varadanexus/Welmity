@@ -1,5 +1,9 @@
 # WELMITY public SEO integration
 
+## M02.14F — international publication (supersedes English-only gates below)
+
+English remains unprefixed and x-default. ar/fr/bn/ru/es/pt/sw/hi/ur are admitted only for current, complete, explicitly published equivalents. Owner publication is not a linguistic or medical endorsement. Keep the separate staff approval path. Never infer release from the language switch, populated fields, or a historical translation. Unknown component families require a renderer and source inventory before publication. Keep `scripts/prepare-search-runtime.mjs` aligned with public reads. See `docs/WELMITY_SEARCH_RELEASE.md` for release constraints.
+
 ## M02.14E.2 — current English guide policy
 
 Owner publication of informational pages does not require clinical review, credits, evidence, documents or expiry. This supersedes contrary instructions below for these three English families only. Keep the current-source check, public projection, withdrawal, privacy and separate language gates. Retain the evidence rules only for editions claiming review. Safety-only pages must not solicit urgent enquiries.

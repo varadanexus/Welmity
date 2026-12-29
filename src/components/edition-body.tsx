@@ -5,7 +5,16 @@ import {DestinationDirectory} from './destination-directory';
 import type {CareGuide} from '../lib/catalog-server';
 import {Email} from './email';
 import Photograph from './photograph';
-import {Directory,Planner} from './patient-experience';
+import {useState} from 'react';
+import {Choice} from './choice';
+import {Pick} from './preferences';
+import {choices,eligibility} from '../lib/specialities';
+import {Converter} from './converter';
+import Enquiry from './amity-live-enquiry';
+import {actions} from '../lib/website-request';
+import {specialities} from '../lib/specialities';
+import {guideArea} from '../lib/care-links';
+import {Directory,Planner,Lead} from './patient-experience';
 import ReadingIndex from './reading-index';
 import CatalogExplorer from './catalog-explorer';
 import PatientSheet from './patient-sheet';
@@ -59,22 +68,48 @@ export default function EditionBody({guides=[],reviewed=[],managed=[]}:{guides?:
  default:return null;
  }
 }
+function LocalConsultation({follow}:{follow:boolean}){
+ const [method,set]=useState(''),[area,choose]=useState(''),tr=useCopy(),edition=useEdition();
+ return <div className="request-area"><h2>{tr('Consultation preference')}</h2><p>{edition?.words.warning}</p>
+ <div className="tiles">{['Online consultation','In-person consultation','Second opinion'].map(x=><button className="choice" aria-pressed={method===x} onClick={()=>set(x)} key={x}>{tr(x)}</button>)}</div>
+ <Enquiry service={follow?'recovery':'consult'} source="contact" custom context={method?{consultation:[method]}:{}}>
+ <label>{tr('Medical speciality')}<Choice label="Medical speciality" name="speciality" required value={area} onChange={choose} options={choices}/></label>
+ {specialities.find(x=>x.name===area)?.restricted&&<p>{tr(eligibility)}</p>}
+ <label>{tr('Preferred date')}<input type="date" name="date"/></label><Pick label="Interpreter required" values={['Yes','No','Unsure']}/></Enquiry></div>;
+}
 // The desk and the public route render the same public-only snapshot.
 export function EditionPage({data,fixed}:{data:PreviewData;fixed:boolean}){
  const e=useEdition(),tr=useCopy();
  if(!e)return null;
  const {words:t,root,lang,preview}=e,c=data.clinical;
+ const safety=root==='/specialities/emergency-medicine'||root==='/specialities/critical-care-medicine';
+ const slug=root.split('/')[2],area=specialities.find(x=>x.slug===slug);
+ const knowledge=root.startsWith('/knowledge/'),travel=slug==='questions-before-medical-travel',verify=slug==='verify-provider-credentials',cost=slug==='understand-written-estimates',review=slug==='prepare-for-specialist-review',follow=slug==='continuity-of-care';
+ const service=travel?'prepare':verify?'guidance':cost?'cost':review?'consult':follow?'recovery':'opinion';
  return <>{fixed?<EditionBody {...data}/>:<article className="wi-page">
- <h1>{t.title}</h1><p>{t.summary}</p><strong>{t.urgent}</strong>{t.restriction&&<p>{t.restriction}</p>}
- <p style={{whiteSpace:'pre-line'}}>{t.body}</p>
- {c&&<><p>{t.scope}</p><p>{t.disclosure}</p>
+ <h1>{t.title}</h1>{!safety&&<p>{t.summary}</p>}<strong>{t.urgent}</strong>{t.restriction&&<p>{t.restriction}</p>}
+ {(!t.speciality||t.summary!==t.body)&&<p style={{whiteSpace:'pre-line'}}>{t.body}</p>}
+ {t.visit&&<><h2>{t.visit}</h2><p>{t.speciality||t.treatment}</p>{t.specific&&<p>{t.specific}</p>}<p>{t.department||t.recovery}</p><p>{t.costs}</p></>}
+ {c?.information&&!safety&&<><ContentLink className="line" href="/contact">{tr('Report a correction without personal medical details')}</ContentLink>
+ <a className="line" href="https://www.cdc.gov/yellow-book/hcp/health-care-abroad/medical-tourism.html">CDC · {t.resources} ↗</a>
+ {(follow||t.treatment)&&<a className="line" href="https://medlineplus.gov/aftersurgery.html">MedlinePlus · {t.resources} ↗</a>}
+ {/opinion|specialist-review|cancer-care/.test(root)&&<a className="line" href="https://www.cancer.gov/about-cancer/diagnosis-staging/diagnosis/pathology-reports-fact-sheet">NCI · {t.resources} ↗</a>}
+ {travel&&<a href="https://indianvisaonline.gov.in/" className="line">{tr('Government of India visa information')} ↗</a>}</>}
+ {c&&!c.information&&<><p>{t.scope}</p><p>{t.disclosure}</p>
  <p lang="en" dir="ltr">English source: {c.author} · {c.publishedOn}. Medically reviewed by {c.reviewer}, {c.qualification}, {c.speciality} · {c.reviewedOn} · Review due {c.expires}</p>
  <ol>{citations(c.sources).map((r,i)=>r&&<li key={i}><ContentLink plain href={r.href} rel="noreferrer">{r.name}</ContentLink></li>)}</ol>
  <ContentLink href="/contact">{tr('Report a correction without personal medical details')}</ContentLink></>}
  <p>{t.role}</p></article>}
- <div className="wi-page"><aside id="resources"><h2>{t.resources}</h2>
- {data.related.map(r=><ContentLink className="line" key={r.path} href={r.path}><bdi lang="en">{r.title}</bdi></ContentLink>)}
+ {c?.information==='original'&&!safety&&(area?<section id="request" className="wrap section"><Lead service="speciality" initial={area.name}/></section>:root.startsWith('/treatments/')?<><section id="request" className="wrap section"><Lead service="guide" guide={slug} initial={guideArea[slug]}/></section><Planner initial={guideArea[slug]}/></>:<PatientSheet slug={slug} title={t.title}/>)}
+ {knowledge&&c?.information==='original'&&<section className="wrap section" id="request">
+ {(cost||travel)&&<Converter/>}
+ {(travel||verify)&&<div className="patient-sheet">{t.body.split('\n\n').map((item,i)=><label className="line" key={i}><input type="checkbox"/> {item}</label>)}</div>}
+ {review&&<details className="fold"><summary>{tr(actions.records)}</summary><Enquiry service="records" source="contact"/></details>}
+ {review||follow?<LocalConsultation follow={follow}/>:<div className="request-area"><Enquiry service={service} source="contact" custom={travel||verify}>{travel&&<label>{tr('Assistance required')}<input name="assistance" maxLength={120}/></label>}</Enquiry></div>}
+ </section>}
+ <div className="wi-page"><p className="guide-notice">{t.disclaimer}</p><aside id="resources"><h2>{t.resources}</h2>
+ {data.related.map(r=><ContentLink className="line" key={r.path} href={r.path}><bdi>{r.title}</bdi></ContentLink>)}
  <a href={preview?undefined:root} lang="en">English · WELMITY</a>
  {root==='/partners'&&<p><a dir="ltr" href={preview?undefined:'mailto:partnerships@welmity.com'}>partnerships@welmity.com</a></p>}</aside>
- <Callback t={t} lang={lang} preview={preview}/></div></>;
+ {!safety&&<Callback t={t} lang={lang} preview={preview}/>}</div></>;
 }

@@ -15,25 +15,19 @@ import {bundled} from './clinical-source';
 
 // Future public adapters supply a complete plain-text projection alongside their revision.
 const categories:Partial<Record<Kind,string>>={hospital:'Hospitals',doctor:'Doctors',procedure:'Procedures',treatment:'Treatments',speciality:'Specialities',article:'Knowledge','public-price':'Pricing',package:'Packages','public-plan':'Plans',destination:'Destinations',service:'Services'};
-// Missing component adapters cannot be satisfied by typing arbitrary text into a draft.
-const outstanding:Record<string,string[]>={
- '/':['Home sections, featured care and journey tools'], '/about':['Story, mission, values and team'],
- '/contact':['Department directory and enquiry form'], '/faq':['Question bank, topics and enquiry'],
- '/how-it-works':['Journey milestones and planning resources'], '/our-approach':['Milestones, features and FAQs'],
- '/partners':['Partner cards, proposals and business intake'], '/services':['Service cards and specialist intake'],
- '/second-opinion':['Specialist checklist and opinion request'], '/travel-support':['Travel, accommodation and recovery tools'],
- '/treatments':['Specialities, catalogue and clinical links'], '/knowledge':['Reading index and printable worksheets'],
- '/destinations':[], '/why-india':['India story, sources, questions and speciality links'],
- '/destinations/india':['Provider, visa, continuity and journey sections']
-};
+import {knowledgeCopy} from './knowledge-copy';
+import {guideWords} from './guide-words';
+import {guideCopy} from './guide-copy';
+import {draftRows} from './page-drafts';
+import {publicPaths} from './search-config.mjs';
 export function translationSource(e:PublicEntity,cms:Words){
  const c=e.clinical,seed=starter('en',e.path),ui=starter('en','/');
  const shared=Object.fromEntries(uiKeys.map(k=>[k,ui[k]]));
  const restricted=e.path==='/treatments/fertility-care'||bundled.some(s=>s.path===e.path&&s.restricted);
- const original:Words=c?{title:c.title,summary:c.summary,body:c.body,scope:c.scope,disclosure:c.disclosure,...(restricted?{restriction:eligibility}:{}),...shared}:
+ const original:Words=c?{title:c.title,summary:c.summary,body:c.body,...(c.information?{}:{scope:c.scope,disclosure:c.disclosure}),...(restricted?{restriction:eligibility}:{}),...shared}:
   e.translationBody?{title:e.name,summary:e.summary,body:e.translationBody,...shared}:seed;
  if(!original.body||!e.revision||!c&&['treatment','speciality','procedure','article','condition','disease'].includes(e.kind))return;
- Object.assign(original,editionFields('en',e.path),cmsOriginal(e.path,cms),shellWords('en'),pageFields(e.path));
+ Object.assign(original,editionFields('en',e.path),cmsOriginal(e.path,cms),shellWords('en'),pageFields(e.path),guideWords('en',e.path));
  for(const value of e.displayCopy??[]){
   const text=value.trim().replace(/\s+/gu,' ');
   if(!text)continue;
@@ -41,14 +35,20 @@ export function translationSource(e:PublicEntity,cms:Words){
   if(original[key]&&original[key]!==text)throw Error('Conflicting public catalogue text');
   original[key]=text;
  }
- const gaps=['Shared navigation and footer: manual acceptance pending',...(outstanding[e.path]??[c?'Clinical credits, correction and related links':'Page component adapter'])];
- const source=revision(e.path,[e.revision,e.name,e.title,e.summary,original,gaps,groups,e.related??[]],'international-5')!;
- return {path:e.path,source,original,gaps,medical:!!c,clinical:c?.revision??'',category:categories[e.kind]??(e.kind==='collection'?'Discovery':'Corporate')};
+ const gaps:string[]=publicPaths.includes(e.path)||c?.information?[]:['Page component adapter'];
+ const source=revision(e.path,[c?JSON.parse(process.env.WELMITY_SEARCH_SOURCES||'{}')['/knowledge']:null,e.revision,e.name,e.title,e.summary,original,gaps,groups,e.related??[]],'international-6')!;
+ return {path:e.path,source,original,gaps,medical:!!c&&!c.information,originalGuide:c?.information==='original',clinical:c?.revision??'',category:categories[e.kind]??(e.kind==='collection'?'Discovery':'Corporate')};
 }
 export type Source=NonNullable<ReturnType<typeof translationSource>>;
 export function draftFor(s:Source,lang:string,previous?:Words):Words{
  const defaults:Words={...starter(lang,'/'),title:'',summary:'',body:'',...starter(lang,s.path),...editionFields(lang,s.path),...cmsDraft(lang,s.original),...shellWords(lang)};
  pageDraft(lang,s.original,defaults);
+ if(s.clinical){
+  const memory=draftRows(lang);
+  for(const key of ['title','summary','body','restriction'])if(s.original[key])defaults[key]=guideCopy(lang,s.original[key])??memory.get(s.original[key])??'';
+ }
+ if(s.originalGuide&&s.path.startsWith('/knowledge/'))defaults.body=knowledgeCopy(lang,s.path)??'';
+ Object.assign(defaults,guideWords(lang,s.path));
  return Object.fromEntries(Object.keys(s.original).map(k=>[k,previous?(previous[k]??''):(defaults[k]??'')]));
 }
 export function validWords(s:Source,x:unknown,complete:boolean):x is Words{

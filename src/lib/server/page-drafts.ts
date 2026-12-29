@@ -51,10 +51,29 @@ Medical|طبي|Médical|চিকিৎসা|Терапия|Médico|Médico|Tib
 Surgical|جراحي|Chirurgical|শল্যচিকিৎসা|Хирургия|Quirúrgico|Cirúrgico|Upasuaji|शल्य चिकित्सा|جراحی
 Wellness|العافية|Bien-être|সুস্থতা|Оздоровление|Bienestar|Bem-estar|Ustawi|स्वास्थ्य कल्याण|تندرستی
 Read guide|قراءة الدليل|Lire le guide|নির্দেশিকা পড়ুন|Читать руководство|Leer guía|Ler guia|Soma mwongozo|मार्गदर्शिका पढ़ें|رہنمائی پڑھیں`;
+const dictionaries=new Map<string,Map<string,string>>();
 export function draftRows(lang:string){
+ const saved=dictionaries.get(lang);if(saved)return saved;
  const index=languages.indexOf(lang),result=new Map<string,string>();
  if(index<0)return result;
- for(const row of [rows,content,passages].join('\n').split('\n')){
+ const forms=`Request a treatment plan|طلب خطة علاج|Demander un plan de traitement|চিকিৎসা পরিকল্পনা চাই|Запросить план лечения|Solicitar un plan de tratamiento|Pedir um plano de tratamento|Omba mpango wa matibabu|उपचार योजना माँगें|علاج کا منصوبہ مانگیں
+Request a consultation|طلب استشارة|Demander une consultation|পরামর্শ চাই|Запросить консультацию|Solicitar una consulta|Pedir uma consulta|Omba ushauri|परामर्श माँगें|مشاورت کی درخواست کریں
+Request a personalised estimate|طلب تقدير شخصي|Demander un devis personnalisé|ব্যক্তিগত খরচের হিসাব চাই|Запросить индивидуальную смету|Solicitar un presupuesto personalizado|Pedir um orçamento personalizado|Omba makadirio yanayokuhusu|व्यक्तिगत अनुमान माँगें|ذاتی تخمینہ مانگیں
+Enquire about treatment|استفسر عن العلاج|Se renseigner sur un traitement|চিকিৎসা সম্পর্কে জানুন|Узнать о лечении|Consultar sobre un tratamiento|Perguntar sobre tratamento|Uliza kuhusu matibabu|इलाज के बारे में पूछें|علاج کے بارے میں پوچھیں`;
+ const requests=`Request a medical review|طلب تقييم طبي|Demander une évaluation médicale|চিকিৎসা পর্যালোচনা চাই|Запросить медицинское заключение|Solicitar una valoración médica|Pedir uma avaliação médica|Omba tathmini ya kitabibu|चिकित्सा समीक्षा माँगें|طبی جائزہ مانگیں
+Request personalised guidance|طلب إرشادات شخصية|Demander des conseils personnalisés|ব্যক্তিগত নির্দেশনা চাই|Запросить индивидуальную помощь|Pedir orientación personalizada|Pedir orientação personalizada|Omba mwongozo binafsi|व्यक्तिगत मार्गदर्शन माँगें|ذاتی رہنمائی مانگیں
+Help me prepare for my journey|ساعدني في الاستعداد للسفر|M’aider à préparer mon voyage|সফরের প্রস্তুতিতে সাহায্য চাই|Помогите подготовиться к поездке|Ayúdenme a preparar el viaje|Ajudem-me a preparar a viagem|Nisaidie kujiandaa kwa safari|यात्रा की तैयारी में मदद करें|سفر کی تیاری میں مدد کریں
+Request follow-up assistance|طلب مساعدة في المتابعة|Demander de l’aide pour le suivi|ফলোআপে সাহায্য চাই|Запросить помощь с наблюдением|Pedir ayuda con el seguimiento|Pedir ajuda com o acompanhamento|Omba msaada wa ufuatiliaji|फ़ॉलोअप के लिए मदद माँगें|بعد کی نگرانی میں مدد مانگیں
+Consultation preference|تفضيل الاستشارة|Préférence de consultation|পরামর্শের পছন্দ|Формат консультации|Preferencia de consulta|Preferência de consulta|Aina ya mashauriano|परामर्श की पसंद|مشاورت کی ترجیح
+Online consultation|استشارة عبر الإنترنت|Consultation en ligne|অনলাইন পরামর্শ|Онлайн-консультация|Consulta en línea|Consulta online|Ushauri mtandaoni|ऑनलाइन परामर्श|آن لائن مشاورت
+In-person consultation|استشارة حضورية|Consultation sur place|সরাসরি পরামর্শ|Очная консультация|Consulta presencial|Consulta presencial|Ushauri ana kwa ana|प्रत्यक्ष परामर्श|بالمشافہ مشاورت
+Preferred date|التاريخ المفضل|Date souhaitée|পছন্দের তারিখ|Желаемая дата|Fecha preferida|Data preferida|Tarehe unayopendelea|पसंदीदा तारीख|پسندیدہ تاریخ
+Interpreter required|هل تحتاج إلى مترجم؟|Interprète nécessaire|দোভাষী দরকার|Нужен переводчик|Necesita intérprete|Precisa de intérprete|Mkalimani anahitajika|दुभाषिया चाहिए|ترجمان درکار ہے
+Unsure|غير متأكد|Je ne sais pas|নিশ্চিত নই|Не знаю|No sé|Não sei|Sina hakika|निश्चित नहीं|یقین نہیں
+Yes|نعم|Oui|হ্যাঁ|Да|Sí|Sim|Ndiyo|हाँ|ہاں
+No|لا|Non|না|Нет|No|Não|Hapana|नहीं|نہیں
+Second opinion|رأي ثانٍ|Deuxième avis|দ্বিতীয় মতামত|Второе мнение|Segunda opinión|Segunda opinião|Maoni ya pili|दूसरी राय|دوسری رائے`;
+ for(const row of [requests,rows,content,passages,forms].join('\n').split('\n')){
   const [source,...values]=row.split('|');
   if(values.length===languages.length&&values[index])result.set(source,values[index]);
  }
@@ -63,7 +82,7 @@ export function draftRows(lang:string){
   const column=values[lang];
   if(column?.length===batch.source.length)batch.source.forEach((key,i)=>{if(column[i]?.trim())result.set(key,column[i])});
  }
- return result;
+ dictionaries.set(lang,result);return result;
 }
 const passages=`Doctor-founded coordination for care in India. Enquiries welcome worldwide.|تنسيق للرعاية في الهند بمبادرة طبيب. نرحب بالاستفسارات من جميع دول العالم.|Coordination des soins en Inde fondée par un médecin. Nous répondons aux demandes du monde entier.|চিকিৎসকের প্রতিষ্ঠিত উদ্যোগে ভারতে সেবা সমন্বয়। সব দেশ থেকে প্রশ্ন করতে পারেন।|Служба координации лечения в Индии основана врачом. Принимаем обращения со всего мира.|Coordinación de atención en la India fundada por un médico. Recibimos consultas de todo el mundo.|Coordenação de cuidados na Índia fundada por um médico. Aceitamos pedidos de todo o mundo.|Huduma ya kuratibu matibabu India iliyoanzishwa na daktari. Tunakaribisha maswali kutoka kila nchi.|डॉक्टर द्वारा शुरू की गई भारत में देखभाल समन्वय सेवा। सभी देशों से पूछताछ का स्वागत है।|بھارت میں نگہداشت کے لیے ڈاکٹر کی قائم کردہ رابطہ خدمت۔ دنیا بھر سے سوالات کا خیرمقدم ہے۔
 WELMITY brings together two words — Wellness and Amity — reflecting our belief that healthcare should be guided by compassion, trust and human connection.|يجمع اسم WELMITY بين العافية والمودة لأننا نؤمن بأن الرعاية تقوم على الرحمة والثقة والتواصل الإنساني.|WELMITY associe bien-être et amitié. Nous pensons que la compassion, la confiance et les liens humains doivent guider les soins.|WELMITY নামটি সুস্থতা ও বন্ধুত্বের সমন্বয়। আমাদের বিশ্বাস, সহানুভূতি, আস্থা ও মানবিক সম্পর্ক স্বাস্থ্যসেবার ভিত্তি।|Название WELMITY объединяет благополучие и дружбу. Мы считаем, что в основе помощи должны лежать сострадание, доверие и человеческая связь.|WELMITY une bienestar y amistad. Creemos que la compasión, la confianza y los vínculos humanos deben guiar la atención sanitaria.|WELMITY une bem-estar e amizade. Acreditamos que a compaixão, a confiança e os laços humanos devem orientar os cuidados.|WELMITY inaunganisha ustawi na urafiki. Tunaamini huruma, uaminifu na uhusiano wa kibinadamu vinapaswa kuongoza huduma za afya.|WELMITY नाम में खुशहाली और मित्रता जुड़े हैं। हमारा मानना है कि करुणा, विश्वास और मानवीय जुड़ाव से स्वास्थ्य सेवा को दिशा मिलनी चाहिए।|WELMITY کے نام میں تندرستی اور دوستی یکجا ہیں۔ ہمارا یقین ہے کہ ہمدردی، اعتماد اور انسانی رشتے نگہداشت کی بنیاد ہوں۔

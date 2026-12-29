@@ -3,7 +3,8 @@ import {localeOf,localizedPath,type Locale} from '../locales';
 import {readPublic} from '../catalog-server';
 import {readPublishedCms} from '../cms-server';
 import {cache} from 'react';
-import {translationSource,fingerprint,validWords} from './translation-source';
+import {translationSource,fingerprint,validWords,draftFor} from './translation-source';
+import {releasedLocales} from './search-config.mjs';
 import type {Words} from '../translation';
 import type {PublicEntity} from './search-entities';
 
@@ -26,14 +27,31 @@ export async function navigationRows(lang:string,paths:string[]){
  if(!rows||rows.length!==count.total||new Set(rows.map(r=>r.path)).size!==rows.length||rows.some(r=>r.lang!==lang||!paths.includes(r.path)))throw Error('Incomplete navigation projection');
  return rows;
 }
+export const languageRows=cache(async(lang:string)=>{
+ const result=new Map<string,Live>();
+ if(process.env.WELMITY_USE_REMOTE_CMS!=='true')return result;
+ let total:number|undefined;
+ for(let n=0;n<100;n++){
+  const range:{total?:number}={};
+  const batch=await readPublic<Live>('welmity_translations',`select=lang,path,source,clinical,digest,copy&lang=eq.${lang}&order=path&limit=200&offset=${result.size}`,range);
+  if(!batch||range.total===undefined||total!==undefined&&total!==range.total)throw Error('Incomplete language');
+  total=range.total;
+  for(const row of batch){if(row.lang!==lang||result.has(row.path))throw Error('Ambiguous translation');result.set(row.path,row)}
+  if(result.size===total)return result;
+  if(!batch.length)break;
+ }
+ throw Error('Truncated language');
+});
 export async function variants(base:PublicEntity,batch?:Live[]):Promise<PublicEntity[]>{
+ const rows=batch??await live(base.path);if(!rows.length)return [];
  const cms=await readPublishedCms();if(!cms)throw Error('Translation source unavailable');
  const s=translationSource(base,cms);if(!s||s.gaps.length)return [];
- const rows=batch??await live(base.path);
  return rows.flatMap((item):PublicEntity[]=>{
-  const lang=localeOf(item.lang),copy=item.copy;
+  const lang=localeOf(item.lang);
+  if(!releasedLocales.includes(lang))return [];
+  const copy=item.copy?.['@format']==='delta-1'?{...draftFor(s,lang),...Object.fromEntries(Object.entries(item.copy).filter(([key])=>key!=='@format'))}:item.copy;
   if(lang==='en'||item.path!==base.path||item.source!==s.source||item.clinical!==s.clinical||!validWords(s,copy,true)||fingerprint(s,lang,copy)!==item.digest)return [];
-  return [{kind:base.kind,path:localizedPath(base.path,lang),locale:lang,translationGroup:base.path,translationReviewed:true,
+  return [{kind:base.kind,path:localizedPath(base.path,lang),locale:lang,translationGroup:base.path,translationPublished:true,
    audience:'public',published:true,verified:true,name:copy.title,summary:copy.summary,translation:copy,clinical:base.clinical,revision:item.digest,
    related:base.related}];
  });

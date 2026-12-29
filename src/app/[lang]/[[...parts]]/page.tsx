@@ -23,7 +23,7 @@ export default async function Localized(props:Props){
  const {entity:e,t,root,lang}=await lookup(props),c=e.clinical;
  const links=Object.fromEntries((await siblings(root)).map(x=>[x.locale!,x.path]));
  const {routes,hidden}=await editionNavigation(lang);
- const related=(await Promise.all((e.related??[]).map(p=>publicEntity(p)))).flatMap(item=>item?[{path:item.path,title:item.name}]:[]);
+ const related=(await Promise.all((e.related??[]).map(p=>routes[p]?publicEntity(routes[p]):undefined))).flatMap(item=>item?[{path:item.translationGroup!,title:item.name}]:[]);
  const data={...await editionData(root),clinical:c,related,routes};
  return <SiteShell edition={{lang,root,words:t,links,routes,hidden}}>
  <EditionPage data={data} fixed={publicPaths.includes(root)}/>

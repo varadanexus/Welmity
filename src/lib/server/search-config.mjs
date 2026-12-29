@@ -1,8 +1,8 @@
 // Shared with next.config.mjs. Never read request headers to grant activation.
 export const origin = 'https://www.welmity.com';
-// No reviewed locale releases yet. Open each locale only after document-level acceptance.
+// Route admission only. The current published projection controls each edition.
 /** @type {string[]} */
-export const releasedLocales=[];
+export const releasedLocales=['ar','fr','bn','ru','es','pt','sw','hi','ur'];
 export const publicDatabase='https://gokdkwtgudroxvkmibmn.supabase.co';
 /** @type {string[]} Former fixed public paths, never private routes. */
 export const retiredPublicPaths=[];

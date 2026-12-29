@@ -32,7 +32,8 @@ const sourceGroups:Record<string,string[]>=inventory;
 const welcome='Hello, I’m AMITY AI. I can help you explore WELMITY services and plan your visit. Replies may be in English. Do not share medical records.';
 export function pageFields(path:string):Words{
  const fixed=Object.hasOwn(sections,path);
- const entries=[...shared,...sourceGroups.choice,...(sections[path]??'').split(' ').filter(Boolean).flatMap(k=>sourceGroups[k]),actions.callback];
+ const section=sections[path]??(path.startsWith('/knowledge/')?'patient-sheet converter preferences':path.startsWith('/treatments/')||path.startsWith('/specialities/')?'patient-experience preferences':'');
+ const entries=[...shared,...sourceGroups.choice,...section.split(' ').filter(Boolean).flatMap(k=>sourceGroups[k]),actions.callback];
  const requests:Record<string,string[]>={
   '/':[actions.plan],'/about':[actions.about],'/our-approach':[actions.about],'/contact':[actions.contact],'/partners':[actions.partner],
   '/why-india':[actions.india,'Assistance required','Medical speciality','Preferred destination'],
@@ -52,8 +53,10 @@ export function pageFields(path:string):Words{
  'Published examples, not personal recommendations.','Listings are not clinical recommendations or confirmation of availability. Results reflect the latest catalog check.',
  'General guidance','Copy','Copied','Select the address to copy','Check the request context.',
  'Please do not contact me.','No contact will be requested.','Thank you. Choose a topic to continue.');
+ if(path.startsWith('/knowledge/'))entries.push(actions.records,actions.guidance,actions.prepare,actions.recovery,'Government of India visa information','Assistance required','Consultation preference','Online consultation','In-person consultation','Second opinion','Preferred date','Interpreter required','Yes','No','Unsure');
+ if(!fixed&&section.includes('preferences'))entries.push(actions.speciality,actions.consult,actions.cost,actions.opinion,actions.guide,actions.plan);
  if(!fixed)entries.push('Report a correction without personal medical details');
- if(/builder|converter|preferences/.test(sections[path]??''))entries.push('Preferred currency','Display currency','Quote currency','Rate unavailable. Original amount retained.','Last available','Indicative exchange rate updated');
+ if(/builder|converter|preferences/.test(section))entries.push('Preferred currency','Display currency','Quote currency','Rate unavailable. Original amount retained.','Last available','Indicative exchange rate updated');
  if(/builder/.test(sections[path]??''))entries.push('Departure','India','Currency','Travellers','Assistance','Plan','Expected duration in nights',emergency,...cities.map(x=>x[2]));
  if(path==='/travel-support')entries.push('Choose a travel service in the planner.','Check your accommodation selection.','Check interpreter assistance.','Check transportation assistance.','Check your travel dates.','Choose both stay dates, with check-out after check-in.','Check the patient and companion counts in the planner.','Check the number of rooms and guests.');
  if(path==='/travel-support'||path==='/second-opinion')entries.push('Enter a positive whole number.');
@@ -65,7 +68,7 @@ export function pageFields(path:string):Words{
  if(path==='/destinations/india')entries.push(...india,...destinations.filter(x=>x.slug==='india').map(x=>x.note));
  if(path==='/knowledge')entries.push('Medically reviewed guides','Compare two hospital estimates','Prepare for a specialist review','Second opinion checklist','Print a discharge checklist',...articles.flatMap(a=>[a.title,a.summary,a.category]));
  if(path==='/treatments')entries.push('Medically reviewed guides','Medical','Surgical','Wellness','Read guide',...specialties.flatMap(g=>[g.name,g.description]));
- if(/patient-experience|preferences|why-india/.test(sections[path]))entries.push(eligibility,...specialities.flatMap(s=>[s.name,s.department,s.areas]));
+ if(/patient-experience|preferences|why-india/.test(section))entries.push(eligibility,...specialities.flatMap(s=>[s.name,s.department,s.areas]));
  const result:Words={'amity.welcome':welcome};
  for(const text of entries){
   if(!text?.trim())continue;

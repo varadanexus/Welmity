@@ -51,7 +51,7 @@ export function Lead({service,initial='',guide='',context}:{service:Service;init
 
  const [current,set]=useState(service);
  return <div className="service-lead">
- {service==='speciality'&&<div className="chapter-links" role="group" aria-label={tr("Choose your request")}>{(['speciality','consult','cost','opinion'] as const).map(k=><button className={current===k?'btn btn-primary':'btn btn-outline'} key={k} aria-pressed={current===k} onClick={()=>set(k)}>{k==='cost'?tr("Request a cost estimate"):actions[k]}</button>)}</div>}
+ {service==='speciality'&&<div className="chapter-links" role="group" aria-label={tr("Choose your request")}>{(['speciality','consult','cost','opinion'] as const).map(k=><button className={current===k?'btn btn-primary':'btn btn-outline'} key={k} aria-pressed={current===k} onClick={()=>set(k)}>{k==='cost'?tr("Request a cost estimate"):tr(actions[k])}</button>)}</div>}
  <div className="request-area"><AmityLiveEnquiry source="contact" service={current} initial={initial} context={guide?{guide:[guide]}:context}/></div></div>;
 }
 const advice=['Compare the scope of each consultation and ask what could change the proposed plan.','Confirm who will attend, what to prepare and how to arrange an interpreter.','Ask for an itemised estimate, exclusions and the cost of additional nights.','Check entry requirements, accessible accommodation and transfers before booking.','Identify a local clinician and agree how follow-up information will be shared.'];

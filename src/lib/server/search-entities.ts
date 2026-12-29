@@ -2,7 +2,7 @@ import 'server-only';
 import {evidence} from './editorial';
 import {clinicalCollection,clinicalPage,hubEditions,hubFor} from './clinical-public';
 import type {Edition as ClinicalEdition} from '../clinical';
-import {navigationRows,variants,type Edition} from './translations';
+import {languageRows,variants,type Edition} from './translations';
 import {localeOf} from '../locales';
 import {cache} from 'react';
 import {getCareCatalog} from '../catalog-server';
@@ -19,7 +19,7 @@ export type PublicEntity = {
   kind: Kind; path: string; name: string; summary: string; title?: string;
   audience: 'public'; published: boolean; verified: boolean;
   modified?: Date; related?: string[]; locale?: string; translationGroup?: string;
-  translationReviewed?: boolean; revision?:string; editions?:readonly Edition[];
+  translationPublished?: boolean; revision?:string; editions?:readonly Edition[];
   sections?:Edition['sections'];
   clinical?:ClinicalEdition;
 };
@@ -72,14 +72,14 @@ export function validEntity(e:PublicEntity) {
   const parts=e.path.split('/');
   const translated=!!e.locale && e.locale!=='en';
   if(e.clinical){
-    if(e.clinical.information?translated:e.clinical.expires<=new Date().toISOString().slice(0,10))return false;
+    if(!e.clinical.information&&e.clinical.expires<=new Date().toISOString().slice(0,10))return false;
     if(translated?!e.translation:e.revision!==revision(e.path,e.clinical,'clinical-public-1'))return false;
   }else if(['article','speciality','treatment','condition','disease','procedure'].includes(e.kind)&&!evidence(e.path,e.revision))return false;
   return e.audience==='public' && e.published===true && e.verified===true &&
     safePath.test(e.path) && !privateRoots.includes(parts[1]) &&
     !(translated && privateRoots.includes(parts[2])) &&
     [e.name,e.summary].every(t=>typeof t==='string' && t.trim()) &&
-    (!e.locale || e.locale==='en' || (e.translationReviewed===true && !!e.translationGroup &&
+    (!e.locale || e.locale==='en' || (e.translationPublished===true&&!!e.translation && !!e.translationGroup &&
       localeOf(e.locale)===e.locale && (e.path===`/${e.locale}`||e.path.startsWith(`/${e.locale}/`))));
 }
 
@@ -141,11 +141,10 @@ async function family(base:PublicEntity|undefined):Promise<PublicEntity[]>{
 }
 export const siblings=cache(async(path:string)=>family(await baseEntity(path)));
 export const editionNavigation=cache(async(lang:string)=>{
-  const [rows,clinical]=await Promise.all([navigationRows(lang,publicPaths.slice()),clinicalCollection()]);
+  const [rows,clinical,bases]=await Promise.all([languageRows(lang),clinicalCollection(),englishEntities()]);
   const routes:Record<string,string>={};
-  await Promise.all(rows.map(async row=>{
-    const base=await baseEntity(row.path);
-    if(!base||!validEntity(base))return;
+  await Promise.all(bases.map(async base=>{
+    const row=rows.get(base.path);if(!row)return;
     const translated=(await variants(base,[row])).find(validEntity);
     if(translated)routes[row.path]=translated.path;
   }));
@@ -190,7 +189,11 @@ export async function englishEntities(snapshot?:CmsMap) {
 export async function publicEntities(snapshot?:CmsMap){
   const bases=await englishEntities(snapshot);
   if(!releasedLocales.length)return bases.map(english);
+  const tables=await Promise.all(releasedLocales.map(lang=>languageRows(lang)));
   const result:PublicEntity[]=[];
-  for(let i=0;i<bases.length;i+=6)result.push(...(await Promise.all(bases.slice(i,i+6).map(family))).flat());
+  for(const base of bases){
+    const rows=tables.flatMap(table=>{const row=table.get(base.path);return row?[row]:[]});
+    result.push(english(base),...(await variants(base,rows)).filter(validEntity));
+  }
   return result;
 }

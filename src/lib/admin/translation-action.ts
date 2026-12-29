@@ -11,7 +11,7 @@ import {allowedPage} from './page-policy';
 import {effectiveGrants} from './staff-access-db';
 
 type Actor={id:string;permissions:string[];is_owner:boolean};
-type Data={source:string;clinical:string;translator:string;reviewer:string;copy:Words;status:string;digest:string;submitted?:string;review?:string;approval?:string;medicine?:string;doctor?:string};
+type Data={source:string;clinical:string;translator:string;reviewer:string;copy:Words;status:string;digest:string;ownerPublication?:string;submitted?:string;review?:string;approval?:string;medicine?:string;doctor?:string};
 type Row={path:string;version:number;data:Data};
 type Fail=(status:number,message:string)=>never;
 const rights=['write','assign','review','approve','publish','withdraw','languages'];
@@ -69,7 +69,7 @@ export async function translationAction(c:PoolClient,a:Actor,b:Record<string,unk
   let d:Data=old??{source,clinical:s?.clinical??'',translator:'',reviewer:'',copy,status:'Draft',digest:''};
   if(op==='withdraw'){
    if(!old)return fail(409,'No saved translation.');
-   d={...d,status:'Withdrawn',approval:undefined,review:undefined,medicine:undefined};
+   d={...d,status:'Withdrawn',ownerPublication:undefined,approval:undefined,review:undefined,medicine:undefined};
   }else if(s){
    if(['write','assign'].includes(op)){
     if(d.status==='Published'&&status!=='Outdated')return fail(409,'Withdraw before editing or reassigning.');
@@ -77,8 +77,11 @@ export async function translationAction(c:PoolClient,a:Actor,b:Record<string,unk
     if(op==='write'&&d.translator&&d.translator!==a.id&&!a.is_owner)return fail(403,'Assigned translator required.');
     const next=op==='write'?b.copy:copy;
     if(!validWords(s,next,false))return fail(400,'Invalid fields or text length.');
-    d={source,clinical:s.clinical,translator:op==='assign'?String(b.translator):d.translator||a.id,reviewer:op==='assign'?String(b.reviewer):d.reviewer,copy:next,status:'Draft',digest:fingerprint(s,lang,next)};
+    d={source,clinical:s.clinical,translator:op==='assign'?String(b.translator):d.translator||(a.is_owner?'':a.id),reviewer:op==='assign'?String(b.reviewer):d.reviewer,copy:next,status:'Draft',digest:fingerprint(s,lang,next)};
     if(op==='write'&&d.translator===a.id)d.submitted=d.digest;
+   }else if(op==='publish'&&a.is_owner){
+    if(!current.enabled||!currentCopy||!['Draft','Reviewed','Clinically reviewed','Approved'].includes(status)||b.attest!==true||!validWords(s,copy,true))return fail(409,'Save a complete current edition in an enabled language first.');
+    d={...d,status:'Published',ownerPublication:d.digest};
    }else{
     if(status==='Outdated'||d.submitted!==d.digest||!validWords(s,copy,true)||d.digest!==fingerprint(s,lang,copy)||!eligible(d.translator,'write')||!eligible(d.reviewer,'review')||d.translator===d.reviewer||b.attest!==true)return fail(409,'The assigned translator must save a complete current translation after assignment.');
     const doctor=doctors.find(x=>x.path===path&&x.revision===s.clinical)?.doctor;

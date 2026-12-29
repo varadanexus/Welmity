@@ -1,3 +1,9 @@
+## M02.14F — multilingual release policy
+
+Migration 179 enables the nine additional languages. A language switch does not publish a draft. Owner may save and directly publish current complete translations in Website Management → Translations, individually or in groups of 25. Staff permissions and optional review stages remain separate. Withdraw before editing a live translation. A source change removes stale language versions from current discovery; open the new edition, compare history and save before republishing. New eligible public entities enter the register through English enumeration. Register new route families, display fields, controls and revision dependencies before release.
+
+The one-time `scripts/release-editions.mjs` prepares transactional data from production public sources, not a migration or recurring automatic publisher. Never commit its output. Keep full private snapshots. A dictionary marker in the public projection requires exact dictionary reconstruction and the original fingerprint. EMS edits use full current copies instead. Keep rendered translations in sync with source inputs, and do not claim clinical or linguistic review. IndexNow remains governed by the existing delivery budgets and events. Sitemap and delivery are not proof of indexing. Owner manual acceptance pending.
+
 # WELMITY · M02 release and Owner checklist (not authorization)
 
 ## M02.14E.2 — current English informational policy (supersedes conflicting historical gates below)
