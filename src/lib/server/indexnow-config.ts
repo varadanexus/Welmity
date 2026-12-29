@@ -10,7 +10,7 @@ export function runtimeKey(build:string){
    process.env.WELMITY_USE_REMOTE_CATALOG!=='true'||process.env.WELMITY_USE_REMOTE_CMS!=='true'||
    process.env.NEXT_PUBLIC_SUPABASE_URL?.replace(/\/$/,'')!==publicDatabase||
    !process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY?.startsWith('sb_publishable_')||
-   publicPaths.length!==15||releasedLocales.length||adminMaintenanceEnabled()||!key||!/^[a-f0-9]{32}$/.test(key))return;
+   releasedLocales.length||adminMaintenanceEnabled()||!key||!/^[a-f0-9]{32}$/.test(key))return;
  return key;
 }
 

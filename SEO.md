@@ -4,9 +4,11 @@
 
 `releasedLocales` in `src/lib/server/search-config.mjs` stays empty during the English-only search release. M02.11 separates database language availability from this reviewed search release. Root language uses request headers, not publication authority. Reassess rendering costs, proxy and host redirects before deployment. See release guide §§3–5.
 
-The first indexing wave is limited by `releasePaths` in `src/lib/server/search-policy.ts` to the fixed `publicPaths` list. Narrow with overrides before authorization. Require a separate reviewed release to expand that set to other adapters or locale paths; keep all evidence checks. Include equivalent English and translated paths together.
+Fixed public pages remain in `releasePaths` in `src/lib/server/search-policy.ts`. Managed English clinical paths under `/specialities/`, `/treatments/` and `/knowledge/` are now admitted by a narrow English-only route rule, but only `validEntity()` and the public clinical projection can make them eligible. This does not publish, approve or attest any page. Keep overrides, revision-specific evidence, expiry, withdrawal and source invalidation checks. `releasedLocales=[]` continues to keep all additional language editions closed.
 
 ## M02.9 continuous discovery
+
+M02.14C.1B (local only): no public submission handler. Only authorized post-commit callbacks and trusted Netlify deployment/recovery events call the private dispatcher. The canonical key response is a read-only release check, never a wake. Maintain the explicit Node adapter list in scripts/prepare-search-runtime.mjs when adding resolver dependencies. Never edit or publish generated modules. English clinical delivery is route-admitted but remains gated by the published clinical projection and exact revision checks; additional language delivery remains closed. See release guide §3 before activation.
 
 M02.10: see release guide §4. For managed English guides, the private editorial register and public `welmity_clinical` view supersede the legacy static approvals workflow below. Do not copy workspace approvals into source. `clinical-source.ts` binds authoritative input, shared safety copy, credits, scope, disclosures and references to the edition. `clinical-public.ts` rechecks it on reads. Keep private document IDs, notes and staff IDs out of the projection. Update the managed template digest when changing clinical dependencies. Migration 172 extends delivery, not `releasePaths`; no automatic indexing wave expansion.
 

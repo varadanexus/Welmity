@@ -46,10 +46,7 @@ async function changesFor(state:Claim,until:number){
     entity.related,nav,path==='/treatments'?state.cards:null],'public-v2')!;
   }
   candidates[path]=hash;
-  if(sent!==hash){
-   if(!publicPaths.includes(path))throw Error('Outside English release');
-   paths.push(path);
-  }
+   if(sent!==hash)paths.push(path);
  }
  return {paths,candidates};
 }

@@ -18,13 +18,16 @@ export type SearchRecord = {
 
 // Overrides may narrow eligibility but cannot publish a record.
 const overrides = new Map<string, Partial<SearchRecord>>();
-// M02 first wave. Expand only in a separately reviewed release, never on evidence alone.
+// Fixed public pages remain explicitly released. Managed English clinical pages are
+// admitted by route only so the existing public projection and revision-specific
+// clinical gates can decide eligibility; this is not a publication or approval bypass.
 const releasePaths=new Set<string>(publicPaths);
 for(const lang of releasedLocales)for(const path of publicPaths)releasePaths.add(localizedPath(path,lang));
-export const releasedForSearch=(path:string)=>releasePaths.has(path);
+const clinicalPath=/^\/(?:specialities|treatments|knowledge)\/[a-z0-9]+(?:-[a-z0-9]+)*$/;
+export const releasedForSearch=(path:string)=>releasePaths.has(path)||clinicalPath.test(path);
 const clean=(text:string)=>text.replace(/\s+/g,' ').trim();
 function eligible(e:PublicEntity) {
-  if(!releasePaths.has(e.path))return false;
+  if(!releasedForSearch(e.path)||e.locale!=='en')return false;
   const rule=overrides.get(e.path);
   const base=e.translationGroup&&overrides.get(e.translationGroup);
   if(base&&(base.index===false||base.published===false||base.canonicalPath&&base.canonicalPath!==e.translationGroup))return false;
