@@ -1,8 +1,8 @@
 # WELMITY development roadmap V4.0 — controlling sequence
 
-## M02.14C.1B · 29 December 2026 · local direct execution, NOT released
+## M02.14C.1C · 29 December 2026 · released and conditionally activated
 
-Owner approved local implementation only. The authorized EMS post-commit callback, verified production deploy event and published six-hour recovery call one private Node dispatcher. No shared signing credential, public delivery handler, new role or migration. Existing transactional queue and the 15 English paths remain authoritative. See release guide §3 for separate release, budget, runtime compatibility, manual acceptance and activation gates. Delivery remains off. No Google integration or M03.
+Production commit `c89207bf74cb5f7e6c1b3b22c37e5c19d9313238` is published as Netlify deployment `6b337fdb75c248ab4b8269ba`. The event-triggered `search-publication` function and scheduled `search-recovery` function are present in the production manifest. The public key endpoint returns 200 with the published deployment ID; the sitemap contains exactly 15 English release URLs; the retired public delivery route returns 404; the preview deploy URL rejects the key endpoint. The existing database delivery switch was enabled only after these gates passed. No shared signing credential, public delivery handler, new role or migration. No Google integration or M03.
 
 ## M02.14C.1 · 29 December 2026 · IndexNow activation blocked
 
