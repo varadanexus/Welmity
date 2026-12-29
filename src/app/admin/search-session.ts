@@ -35,7 +35,8 @@ export function searchSession(request:Request,drafts:Map<string,unknown>){
     return value;
    }finally{writing=undefined}
   }
-  const key=JSON.stringify(args),ticket=generation;
+  // Manual refresh and Activity reactivation construct the same read in different orders.
+  const key=JSON.stringify([path,Object.keys(args).sort().map(k=>[k,args[k]])]),ticket=generation;
   let entry=reads.get(key);
   if(!entry||entry.until!==Infinity&&(fresh||entry.until<=Date.now())){
    const controller=new AbortController();
@@ -45,7 +46,9 @@ export function searchSession(request:Request,drafts:Map<string,unknown>){
    entry.task.then(()=>{current.until=Date.now()+30000},()=>{if(reads.get(key)===current)reads.delete(key)});
   }
   const current=entry;current.users++;
-  const leave=()=>{if(--current.users===0&&current.until===Infinity){current.controller.abort();if(reads.get(key)===current)reads.delete(key)}};
+  const leave=()=>{if(--current.users===0&&current.until===Infinity)queueMicrotask(()=>{
+   if(!current.users&&current.until===Infinity){current.controller.abort();if(reads.get(key)===current)reads.delete(key)}
+  })};
   signal?.addEventListener('abort',leave,{once:true});
   const value=await current.task.finally(()=>{signal?.removeEventListener('abort',leave);if(!signal?.aborted)leave()});
   if(signal?.aborted)throw Error('Navigation cancelled.');

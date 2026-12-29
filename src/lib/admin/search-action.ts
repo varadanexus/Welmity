@@ -1,7 +1,7 @@
 import 'server-only';
 import {randomUUID} from 'node:crypto';
 import {deliveryOutcome,stamp} from './search-model';
-import {executive,publicRegister} from './search-pulse';
+import {dashboardPart,executive,publicRegister} from './search-pulse';
 import type {PoolClient} from 'pg';
 import {modules,searchActions} from './modules';
 import {allowedPage} from './page-policy';
@@ -58,7 +58,9 @@ export async function searchAction(c:PoolClient,a:Actor,b:Body,fail:(n:number,s:
    if(section==='indexing')board.ledger=ledger;
   }
   if(section==='overview'&&(b.slice==='home'||b.slice==='summary')){
-   await Promise.all([executive(c,board),publicRegister(board)]);
+   await dashboardPart(c,board,'Publication register',()=>publicRegister(c,board));
+   await dashboardPart(c,board,'Reporting and research',()=>executive(c,board));
+   if(board.issues.length===2)return fail(503,'Dashboard sources unavailable.');
    return board;
   }
   if(section==='keywords')board.paths=(await englishEntities()).map(e=>e.path);

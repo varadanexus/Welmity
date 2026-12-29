@@ -36,14 +36,15 @@ function Home({actor,request}:{actor:CommandActor;request:Request}){
  },[allowed,request,refresh]);
  return <section className="ws-search si"><header><div><small>DIGITAL EXPERIENCE</small><h1>Search &amp; SEO Overview</h1>Publication, discovery and private research</div>{allowed&&<button disabled={busy} onClick={()=>{wait(true);warn('');reload(v=>v+1)}}>{busy?'Updating…':'Refresh'}</button>}</header>
  {error&&<p role="alert">{error}</p>}{busy&&!board&&<Loading/>}
- {board&&<Executive board={board}/>}
+ {board&&<>{board.issues.map(i=><p key={i.issue} role="status">{i.issue}. {i.fix}</p>)}<Executive board={board}/></>}
  <details open={!allowed}><summary>Quick navigation</summary><div className="si-home">{['Strategy','Discovery','Governance'].map(group=>{const pages=items.filter(i=>i.group===group);return pages.length?<article key={group}><h2>{group}</h2>{pages.map(i=><Link key={i.id} prefetch={false} href={i.href}>{i.label}<span>→</span></Link>)}</article>:null})}</div></details></section>;
 }
 function CoreDesk({page,request}:{page:string;request:(path:string,body:Payload,signal?:AbortSignal)=>Promise<unknown>}){
  const section=page.slice(7),title=modules.find(m=>m[0]===page)?.[1];
  const [board,set]=useState<SearchBoard>(),[busy,wait]=useState(true),[error,warn]=useState(''),[message,notify]=useState('');
  const [history,versions]=useState<Saved[]>([]),[language,choose]=useState('ar'),[query,filter]=useState(''),[epoch,reset]=useState(0);
- const lock=useRef(false),flight=useRef<AbortController|null>(null);
+ const lock=useRef(false),flight=useRef<AbortController|null>(null),active=useRef(false);
+ useEffect(()=>{active.current=true;return()=>{active.current=false;flight.current?.abort()}},[]);
  const paged=['schema','pages','indexing','content'].includes(section);
  const [range,move]=useState({offset:0,term:''}),[deep,details]=useState(false),[retry,again]=useState(0);
  const [updating,loading]=useState(false);
@@ -59,14 +60,19 @@ function CoreDesk({page,request}:{page:string;request:(path:string,body:Payload,
  async function run(op:string,body:Payload={}){
   if(busy||lock.current)return;lock.current=true;flight.current?.abort();loading(false);
   wait(true);warn('');notify('');
-  const call=(operation:string,args:Payload={})=>request('',{...args,action:'search',op:operation,page,lang:language});
+  const call=(operation:string,args:Payload={})=>{
+   const read=['list','history','inspect'].includes(operation);
+   if(read&&!active.current)throw new DOMException('Cancelled','AbortError');
+   const signal=read?(flight.current=new AbortController()).signal:undefined;
+   return request('',{...args,action:'search',op:operation,page,lang:language},signal);
+  };
   let committed=false;
   try{
    if(op==='history'){versions((await call(op,body) as {rows:Saved[]}).rows);return;}
-   if(!['list','inspect'].includes(op)){await call(op,body);committed=true;}
+   if(!['list','inspect'].includes(op)){await call(op,body);committed=true;if(!active.current){set(undefined);versions([]);reset(v=>v+1);return}}
    set(await call(op==='inspect'?'inspect':'list',{fresh:true,slice,...range}) as SearchBoard);versions([]);if(committed)reset(v=>v+1);
    notify(committed?'Change recorded.':op==='inspect'?'Inspection complete.':'Updated.');
-  }catch(e){if(committed||[401,403].includes((e as {status:number}).status))set(undefined);warn((committed?'Saved. Refresh before continuing. ':'')+(e instanceof Error?e.message:'Request unavailable.'))}finally{lock.current=false;wait(false)}
+  }catch(e){if(committed||[401,403].includes((e as {status:number}).status))set(undefined);if((e as Error).name!=='AbortError')warn((committed?'Saved. Refresh before continuing. ':'')+(e instanceof Error?e.message:'Request unavailable.'))}finally{lock.current=false;wait(false)}
  }
  const props=board&&{section,board,request,filter:paged?range.term.toLowerCase():query.trim().toLowerCase(),run,history};
  return <section className="ws-search si" aria-busy={busy}>
@@ -74,6 +80,7 @@ function CoreDesk({page,request}:{page:string;request:(path:string,body:Payload,
    <button disabled={busy} onClick={()=>run(section==='technical'&&board?.inspected?'inspect':'list')}>Refresh</button></header>
   {error&&<p role="alert">{error} <button onClick={()=>board?.inspected?run('inspect'):again(n=>n+1)}>Retry read</button></p>}<div className="si-notice" aria-live="polite">{busy?'Updating workspace…':updating?'Refreshing…':message}</div>{busy&&!board&&<Loading/>}
   {props&&board&&<fieldset disabled={busy}>
+   {section==='overview'&&!board.metrics['Source findings']&&board.issues.map(i=><p key={i.issue} role="status">{i.issue}. {i.fix}</p>)}
     {!['settings','overview'].includes(section)&&<div className="ws-tools">
     {section==='international'&&<label>Edition<select value={language} onChange={e=>{set(undefined);versions([]);wait(true);warn('');choose(e.target.value)}}>{Object.entries(locales).filter(([k])=>k!=='en').map(([k,v])=><option key={k} value={k}>{contactLanguages[localeOf(k)]} · {v}</option>)}</select></label>}
     {(section!=='technical'||board.inspected)&&<label>Filter inventory<input type="search" value={query} onChange={e=>filter(e.target.value)} placeholder={paged?"Search all · press Enter":"Search records"} onKeyDown={e=>{if(paged&&e.key==="Enter"){e.preventDefault();move({term:query.trim(),offset:0})}}}/></label>}

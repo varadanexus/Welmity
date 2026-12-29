@@ -17,20 +17,35 @@ async function projection<T>(table:string,select:string,order:string){
  }
  throw Error('Publication register truncated');
 }
-export async function publicRegister(board:SearchBoard){
- const [clinical,translations]=await Promise.all([
-  projection<{path:string}>('welmity_clinical','path','path&edition=not.is.null'),
-  projection<{path:string;lang:string}>('welmity_translations','path,lang','lang,path')
- ]);
- const roots=new Set([...publicPaths,...clinical.map(r=>r.path)]);
- const paths=new Map<string,string>();for(const p of roots)paths.set(p,'en');
- for(const r of translations)if(roots.has(r.path)&&releasedLocales.includes(r.lang))paths.set(localizedPath(r.path,r.lang),r.lang);
- const distribution:Record<string,number>={};let eligible=0;
- for(const [path,code] of paths){distribution[code]=(distribution[code]??0)+1;if(releasedForSearch(path))eligible++}
+type Register={counts:Record<string,number>;families:Record<string,number>;items:{lang:string;path:string}[]};
+export async function publicRegister(c:PoolClient,board:SearchBoard,english?:string[],offset=0){
+ const roots=english??[...new Set([...publicPaths,...(await projection<{path:string}>('welmity_clinical','path','path&edition=not.is.null')).map(r=>r.path)])];
+ const first=english?Math.max(0,offset-roots.length):-1;
+ const {rows:[{register}]}=await c.query<{register:Register}>('select welmity_admin.search_register($1::text[],$2::text[],$3::int) register',[roots,releasedLocales,first]);
+ const distribution={en:roots.length,...register.counts};
+ const total=Object.values(distribution).reduce((a,b)=>a+b,0);
+ const outside=roots.filter(p=>!releasedForSearch(p)).length;
+ const eligible=total-outside;
  board.distribution=distribution;
- Object.assign(board.metrics,{'Published projection':String(paths.size),'Index eligible':String(eligible),'Sitemap candidates':String(eligible),'Active sitemap on canonical host':indexingActive?String(eligible):'0','Outside release':String(paths.size-eligible)});
- board.metrics['Registered paths']??=String(new Set([...paths.keys(),...clinical.map(r=>r.path)]).size);
- return {paths,clinical};
+ Object.assign(board.metrics,{'Published projection':String(total),'Index eligible':String(eligible),'Sitemap candidates':String(eligible),'Active sitemap on canonical host':indexingActive?String(eligible):'0','Outside release':String(outside)});
+ board.metrics['Registered paths']??=String(total);
+ const keys=english?roots.slice(offset,offset+60):[];
+ const items=register.items.slice(0,60-keys.length);
+ keys.push(...items.map(r=>localizedPath(r.path,r.lang)));
+ if(english&&keys.length!==Math.max(0,Math.min(60,total-offset)))throw Error('Incomplete register window');
+ return {keys,items,total,eligible,families:register.families};
+}
+// A PostgreSQL error aborts the transaction unless the failed section is rolled back.
+export async function dashboardPart(c:PoolClient,board:SearchBoard,name:string,work:()=>Promise<unknown>){
+ await c.query('savepoint search_part');
+ try{await work()}catch(error){
+  await c.query('rollback to savepoint search_part');
+  const code=String((error as {code?:string}).code??'');
+  if(code==='42501'||code.startsWith('28'))throw error;
+  console.error('Search dashboard section unavailable',name,/^[A-Z0-9]{5}$/.test(code)?code:'projection');
+  board.issues.push({path:'/',issue:name+' unavailable',fix:'Refresh to request a current snapshot.'});
+ }
+ await c.query('release savepoint search_part');
 }
 export async function executive(c:PoolClient,board:SearchBoard){
  const {links,metrics}=board;

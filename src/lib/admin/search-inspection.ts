@@ -7,7 +7,7 @@ import {articles} from '../knowledge';
 import {specialities} from '../specialities';
 import {inventory} from '../server/clinical-source';
 import {catalogForRequest as getCareCatalog,englishEntities,validEntity,type PublicEntity} from '../server/search-entities';
-import {languageRows,variants} from '../server/translations';
+import {languageRows,navigationRows,variants} from '../server/translations';
 import {origin,privateRoots,publicPaths,releasedLocales} from '../server/search-config.mjs';
 import {indexingActive,resolveSearch,sitemapInventory,releasedForSearch,searchPage} from '../server/search-policy';
 import {publicCopy,aliasSource,type Presentation} from '../server/search-overrides';
@@ -47,20 +47,28 @@ export async function inspectSearch(c:PoolClient,board:SearchBoard,section:strin
  const cms=await readPublishedCms();if(!cms)throw Error('CMS unavailable');
  const term=String(args.term??'').trim().toLowerCase().slice(0,300),offset=Number(args.offset??0);
  const windowed=!term&&args.slice!=='details'&&['schema','indexing','pages','content'].includes(section);
- const [bases,catalog,projection]=await Promise.all([englishEntities(cms),getCareCatalog(),windowed?publicRegister(board):undefined]);
- const entriesByPath=projection?[...projection.paths.keys()]:[];
- const start=Number.isSafeInteger(offset)&&offset>=0&&offset<entriesByPath.length?offset:0;
- const selected=new Set(entriesByPath.slice(start,start+60));
+ const [bases,catalog]=await Promise.all([englishEntities(cms),getCareCatalog()]);
+ const start=Number.isSafeInteger(offset)&&offset>=0&&offset<2147483647?offset:0;
+ const roots=bases.map(b=>b.path);
+ const projection=windowed?await publicRegister(c,board,roots,start):undefined;
+ const selected=new Set(projection?.keys);
  // Keep the validated public projections for readiness checks in this request only.
  const tables=new Map<string,Awaited<ReturnType<typeof languageRows>>>();
- const codes=section==='redirects'?[]:section==='international'&&args.slice!=='details'?[lang]:projection?releasedLocales.filter(code=>[...selected].some(path=>projection.paths.get(path)===code)):releasedLocales;
+ const codes=section==='redirects'?[]:section==='international'&&args.slice!=='details'?[lang]:projection?[...new Set(projection.items.map(r=>r.lang))]:releasedLocales;
  for(let i=0;i<codes.length;i+=3){
-  await Promise.all(codes.slice(i,i+3).map(async code=>{tables.set(code,await languageRows(code))}));
+  await Promise.all(codes.slice(i,i+3).map(async code=>{
+   if(!projection){tables.set(code,await languageRows(code));return}
+   const wanted=projection.items.filter(r=>r.lang===code).map(r=>r.path);
+   const table:Awaited<ReturnType<typeof languageRows>>=new Map();
+   for(let j=0;j<wanted.length;j+=16)for(const row of await navigationRows(code,wanted.slice(j,j+16)))table.set(row.path,row);
+   tables.set(code,table);
+  }));
  }
  const entities:PublicEntity[]=[];
  for(const base of bases){
   const batch=codes.flatMap(code=>{if(projection&&!selected.has(localizedPath(base.path,code)))return [];const item=tables.get(code)?.get(base.path);return item?[item]:[]});
-  entities.push({...base,locale:'en',translationGroup:base.path},...(await variants(base,batch,cms)).filter(validEntity));
+  if(!projection||selected.has(base.path))entities.push({...base,locale:'en',translationGroup:base.path});
+  if(batch.length)entities.push(...(await variants(base,batch,cms)).filter(validEntity));
  }
  if(catalog.source==='unavailable')throw Error('Catalogue unavailable');
  board.policy.Catalogue=catalog.source;
@@ -68,7 +76,14 @@ export async function inspectSearch(c:PoolClient,board:SearchBoard,section:strin
  const clinical=(await c.query<{path:string;status:string;expires:string;source:string}>(`select path,data->>'status' status,data->>'expires' expires,data->>'source' source from welmity_admin.clinical_register`)).rows;
  const reviews=new Map(clinical.map(r=>[r.path,r]));
  const publicMap=new Map(entities.map(e=>[e.path,e]));
- const paths=new Set([...publicPaths,...publicMap.keys(),...candidates.keys(),...reviews.keys()]);
+ const registered=new Set([...publicPaths,...roots,...candidates.keys(),...reviews.keys()]);
+ const extra:string[]=[];
+ if(projection){
+  const live=new Set(roots);for(const p of registered)if(!live.has(p))extra.push(p);
+  const begin=Math.max(0,start-projection.total);
+  for(const p of extra.slice(begin,begin+60-selected.size))selected.add(p);
+ }
+ const paths=projection?selected:new Set([...registered,...publicMap.keys()]);
  const today=new Date().toISOString().slice(0,10);
  let copy=new Map<string,Presentation>();
  try{copy=await publicCopy()}catch{report('/','Metadata projection unavailable','Check migration 175 and the public view. Automatic fallback shown.')}
@@ -120,9 +135,12 @@ export async function inspectSearch(c:PoolClient,board:SearchBoard,section:strin
  const findings=['overview','technical'].includes(section)||section==='content'&&args.slice==='details';
  const limits:Fields=findings?{...defaults,...(await c.query("select data from welmity_admin.search_records where section='settings' and id='inspection'")).rows[0]?.data}:defaults;
  const related=new Map<string,string[]>(),kind=new Map<string,string[]>();
- const rank=new Map(entities.map((e,index)=>[e.path,index]));
- if(section==='pages'||section==='content')for(const e of entities){
-  if(!urls.has(origin+e.path))continue;
+ const targets=projection?bases:entities;
+ const rank=new Map(targets.map((e,index)=>[e.path,index]));
+ const linked=new Set<string>();
+ if(section==='pages'||section==='content')for(const e of targets){
+  if(projection?!releasedForSearch(e.path):!urls.has(origin+e.path))continue;
+  linked.add(e.path);
   const group=kind.get(e.kind)??[];if(group.length<5)group.push(e.path);kind.set(e.kind,group);
   for(const ref of e.related??[]){const list=related.get(ref)??[];if(list.length<5)list.push(e.path);related.set(ref,list)}
  }
@@ -141,7 +159,7 @@ export async function inspectSearch(c:PoolClient,board:SearchBoard,section:strin
   rows.push(row);
   if(e&&kind.size){
    const suggestions=[...(kind.get(e.kind)??[]),...(related.get(path)??[])].sort((a,b)=>rank.get(a)!-rank.get(b)!);
-   row.links=[...new Set([...(e.related??[]),...suggestions,'/services','/knowledge'])].filter(t=>t!==path&&urls.has(origin+t)).slice(0,4);
+   row.links=[...new Set([...(e.related??[]),...suggestions,'/services','/knowledge'])].filter(t=>t!==path&&linked.has(t)).slice(0,4);
   }
   if(!findings)continue;
   if(expired)report(path,'Clinical review expired','Reassess evidence in Clinical Editorial. Do not reinstate via SEO.');
@@ -189,19 +207,14 @@ export async function inspectSearch(c:PoolClient,board:SearchBoard,section:strin
   board.total=matched.length;board.offset=Number.isSafeInteger(offset)&&offset>=0&&offset<matched.length?offset:0;
   board.rows=matched.slice(board.offset,board.offset+60);
   if(projection){
-   const all=new Map(rows.map(r=>[r.path,r]));
-   const extra=rows.filter(r=>!projection.paths.has(r.path));
-   const keys=[...entriesByPath,...extra.map(r=>r.path)];
-   board.total=keys.length;board.offset=Number.isSafeInteger(offset)&&offset>=0&&offset<keys.length?offset:0;
-   board.rows=keys.slice(board.offset,board.offset+60).map(path=>{
-    const row=all.get(path);if(!row)throw Error('Publication changed while reading inventory');return row;
-   });
-   const total=entriesByPath.length,admitted=entriesByPath.filter(releasedForSearch).length;
-   Object.assign(metrics,{'Registered paths':String(keys.length),'Published projection':String(total),'Index eligible':String(admitted),'Sitemap candidates':String(admitted),'Active sitemap on canonical host':String(indexingActive?admitted:0)});
+   const {total,eligible:admitted}=projection;
+   board.total=total+extra.length;board.offset=start;board.rows=rows;
+   Object.assign(metrics,{'Registered paths':String(board.total),'Published projection':String(total),'Index eligible':String(admitted),'Sitemap candidates':String(admitted),'Active sitemap on canonical host':String(indexingActive?admitted:0)});
    if(section==='content'){
     board.languages=Object.fromEntries(Object.entries(board.distribution??{}).map(([k,v])=>[k,String(v)+' projected']));
     const kinds:Record<string,number>={};
-    for(const path of keys){const code=projection.paths.get(path);const root=code&&code!=='en'?path.slice(code.length+1)||'/':path;const label=all.get(root)?.kind??'Unclassified';kinds[label]=(kinds[label]??0)+1}
+    const byRoot=new Map(bases.map(e=>[e.path,e.kind]));
+    for(const root of registered){const label=candidates.get(root)?.category??byRoot.get(root)??'Removed';kinds[label]=(kinds[label]??0)+1+(projection.families[root]??0)}
     board.distribution=kinds;
    }
   }
