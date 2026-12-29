@@ -11,8 +11,8 @@ M02 closed on 29 December 2026. These are requirements for successor modules, no
 
 | Family | Required source and dependency checks |
 |---|---|
-| Hospital | Verified organization and eligible branch, active partnership and approved listing; use only approved locations, facilities, specialties and public contact data. |
-| Doctor | Verified identity, current credentials, publication consent and eligible affiliations; consolidate the profile and update reciprocal hospital links when affiliations change. |
+| Hospital | Verified organization and eligible branch, approved listing and public facts only. Partnership is a distinct, evidenced label, not a listing prerequisite (M03.2). |
+| Doctor | Verified identity, current registration, publication consent and at least one current confirmed eligible hospital affiliation. Update reciprocal links on changes. Partnership is not required. |
 | Treatment | Approved clinical description, applicable evidence rules and valid provider relationships; do not imply unverified treatment availability. |
 | Package | Approved treatment and provider, current validity, inclusions and exclusions; display offer details only with approved public price, currency and terms. |
 | Destination | Approved location information and current catalogue links; avoid empty location permutations and duplicate filter pages. |

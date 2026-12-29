@@ -177,7 +177,15 @@ export async function emsPolicy(c:PoolClient,a:Actor){
   }
  }
  const revision=Object.values(state).filter(s=>s.active).map(s=>s.generation).sort().join(':');
- return {allows,ids,project,write,transition,revision};
+ // A technical parent label needs no extra page grant, but an explicit
+ // assigned/denied resource ceiling still applies to that projection.
+ function lookupCeiling(m:'doctors'|'hospitals'){
+  const s=state[m];
+  if(a.is_owner||!s)return null;
+  if(!s.active||s.mode==='none'||(s.ends!==null&&!(Date.parse(s.ends)>Date.now())))return [];
+  return s.mode==='full'?null:s.resources;
+ }
+ return {allows,ids,project,write,transition,revision,lookupCeiling};
 }
 
 export async function emsNavigation(c:PoolClient,a:Actor){

@@ -1,8 +1,8 @@
 # WELMITY development roadmap V4.0 — controlling sequence
 
-## M03.1 · 29 December 2026 · Hospital & Doctor Management · Blueprint ready for review
+## M03.2 · 29 December 2026 · Healthcare network foundations
 
-M03 has begun with architecture only. The [M03.1 development blueprint](WELMITY_M03_BLUEPRINT.md) controls provider scope, reuse, sequencing and release gates over earlier proposals. **Stop before M03.2** pending Owner review and authorization. No application change, data import, migration, production portal activation or catalogue release in this phase. M02 and CC01 remain closed.
+The [M03 blueprint](WELMITY_M03_BLUEPRINT.md) controls scope and release gates. Migration 183 is the private foundation; no website deployment, registration, portal login or provider release authorized here. M02 and CC01 remain closed. Stop before M03.3. Combine compatible stages later with approval.
 
 ## CC01 · 29 December 2026 · Central Command Centre · Closed
 
@@ -259,7 +259,7 @@ The first ten phases follow the owner's requested order. Remaining phases are pr
 |---|---|---|---|
 | M01 | Advanced Administration Workspace | See L13D gate; L13E–L13P paused | 4–6 |
 | M02 | Public Website Optimization & SEO | Closed · Owner accepted | 3–5 |
-| M03 | Hospital & Doctor Management + Hospital Portal | M03.1 blueprint awaiting review · M03.2 held | Re-estimate after review |
+| M03 | Healthcare network and both Connect portals | M03.2 foundations · M03.3 held | Re-estimate before rollout |
 | M04 | Procedures, Packages & Pricing | Planned | 4–6 |
 | M05 | Travel & Concierge | Planned | 3–5 |
 | M06 | Referral Partner Management + Portal | Planned | 4–6 |
@@ -305,24 +305,31 @@ Executive overview, organization/branches/departments/designations, users, granu
 Preserve the production indexing policy, applicable clinical evidence gates, approved L14 design, accessibility, patient rights, privacy and consent. Provider onboarding remains M03; procedures, packages and pricing remain M04.
 
 ### M03 — Hospitals & doctors
-**M03.1 drafted; subsequent phases proposed only.** See [blueprint and review decisions](WELMITY_M03_BLUEPRINT.md). Employee Access remains User → Workspace → Page → Full / Custom / No Access → permitted actions within scope. No portal access, data import or publication is authorized by this plan.
 
-| Step | Deliverable | Exit condition for future review |
-|---|---|---|
-| M03.1 · Discovery | Map CRM, contacts, documents, EMS permissions, current public routes and data owners. Define hospital group, branch, doctor, affiliation and agreement identifiers. | Owner approves lifecycle, duplicate resolution, field visibility, migration and rollback plan. |
-| M03.2 · Employee access | Define organization, branch and assigned-record scopes for intake, relationship, verification, contract and publishing teams. Separate read, edit, approve, export, suspend and portal administration. | Server enforces least privilege, separation of duties, revocation and attributable audit history, including direct requests. |
-| M03.3 · Hospital onboarding | Convert a lead or register directly; deduplicate, assign a manager, capture sites, contacts, facilities, specialties, accreditation and private evidence. Track missing items, return for correction, verify or reject. | A verified branch has dated evidence and renewal ownership; verification alone cannot publish it. |
-| M03.4 · Partnerships | Record empanelment, agreement versions, confidential terms, signatories, service scope, renewal, suspension and termination. | Only approved, active relationships qualify; expiry triggers review and withdrawal of ineligible access and listings. |
-| M03.5 · Doctors | Maintain one clinician identity with credentials, specialties, languages, availability, approved biography and dated affiliations across branches. | Verify credentials and publication consent; ending one affiliation preserves other valid links and history. |
-| M03.6 · Hospital portal | Invite verified organization users, enforce MFA and tenant scope, manage users and submit document, profile and roster revisions for EMS review. | No cross-hospital access, self-approval or direct publication; offboarding revokes sessions and document access. |
-| M03.7 · Public catalogue | Project approved fields to accessible hospital and doctor directories and detail pages with location, specialty, affiliation filters, reciprocal links and enquiry routing. | Preview matches approved revision; no private contacts, evidence or contract terms leak. Preserve existing URLs. |
-| M03.8 · Automatic SEO | Integrate both families with [SEO.md](../SEO.md), Clinical Editorial where applicable, Translation Desk, search inventory and delivery recovery. | Review create, update, translation invalidation, slug change, suspension, withdrawal and reinstatement across public and EMS surfaces. |
-| M03.9 · Handoffs | Define M04 treatment/package references and M07 assignment, consent, case and document boundaries. Plan operational queues, quality indicators and partner reporting. | No independent pricing engine or live patient access. Gate case functions below on approved dependencies and explicit consent. |
-| M03.10 · Release and closure | Reconcile records and permissions, review rollback, obtain separate production approval, then Owner manual acceptance. | Demonstrate isolated portal use, onboarding through withdrawal, public SEO parity and preserved M02 behavior before closure. |
+**Owner decisions, 29 December 2026.** Both portals belong to M03. Registration is free; no registration or membership payments. Hospitals register publicly (applicant only) or through EMS. Doctors register publicly, by hospital invitation or through EMS and may finish registration while awaiting affiliation. Only WELMITY creates and provisions operational hospital accounts; hospitals can request users, never grant privileges. Applicants cannot self-promote or claim existing access by matching a name.
 
-**Longer-term scope and dependencies:**
-Internal workspace: lead conversion, directory, onboarding, empanelment, verification, accreditation, doctors, specialties, facilities, relationship managers, agreements, availability, quality, publishing, communication and analytics.
-Hospital portal (proposed Provider Connect): organization registration/profile, documents, users, doctor profiles, incoming assigned cases, consent-scoped records, signed medical opinions, consultations, acceptance/decline, visa letters, arrival, admission, progress, discharge, follow-up and analytics.
+All eligible verified providers may be listed, with partnership distinctly labeled, never required for listing. Portal edits require WELMITY publication; authorized EMS staff edit, verify and publish directly within scope. Doctors require at least one current confirmed eligible hospital affiliation for operations and listing. Require both parties or an authorized, justified, evidenced and audited EMS exception. Suspend portal access, partnership, publication or an affiliation separately; retain history and revisions.
+
+Website profiles only, no generated PDF brochures. Support flexible commercial models, electronic execution and manually signed uploads behind approved document security. Secure messaging, Zoho email and WhatsApp reuse existing permissions. Proposed defaults: factual comparisons without invented rankings or public stars, primary and additional relationship managers, configurable renewal conditions and independently scoped doctor agreements.
+
+| Phase | Scope and boundary |
+|---|---|
+| M03.1 | Architecture and initial blueprint (`a1020428`). |
+| M03.2 | Network identity, private database extensions, permissions and reconciliation. Stop before M03.3. |
+| M03.3 | Advanced Hospital Management workspace; scoped lists, aggregates and details. |
+| M03.4 | Hospital registration and onboarding; applicant and EMS intake, verification and evidence. |
+| M03.5 | Groups, branches and clinical infrastructure; demonstrate standalone and multi-site operation. |
+| M03.6 | Partnerships and commercial arrangements; managers, scope and renewal. |
+| M03.7 | Agreements, confidential document security and signature workflows. |
+| M03.8 | Advanced Doctor Management workspace; one clinician across sites. |
+| M03.9 | Doctor onboarding, registration matching, claims, affiliations and schedules. |
+| M03.10 | WELMITY Partner Connect; isolated applicant and representative access. |
+| M03.11 | WELMITY Doctor Connect; isolated applicant and professional access. |
+| M03.12 | Portal communications and notifications; consent and recipient controls. |
+| M03.13 | Public hospital and doctor directories; approved revisions, factual comparison and withdrawal. |
+| M03.14 | Automatic M02 SEO and multilingual integration; eligibility, inventory, sitemap and recovery parity. |
+| M03.15 | AMITY AI and enterprise integrations; authorized projections only, no M04–M10 implementation. |
+| M03.16 | Consolidated production release, rollback review, Owner manual acceptance and closure. |
 
 ### M04 — Procedures, packages & pricing
 Specialty/procedure/treatment masters, hospital rate cards, care packages, inclusions/exclusions, pricing and margins, currencies, estimates, quotations, revisions, discount approvals, validity, comparisons, public publishing, cost planner integration and profitability.
