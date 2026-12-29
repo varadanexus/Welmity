@@ -47,7 +47,10 @@ export default {
           return `<h2>${p}</h2><p>${state}</p><form method="post" action="/${p.toLowerCase()}/connect"><button>Authorize</button></form>
             <form method="post" action="/${p.toLowerCase()}/disconnect"><button>Disconnect and remove grant</button></form>`;
         }));
-        return page('<title>WELMITY Search Reporting</title><h1>WELMITY Search Reporting</h1>Disconnect and revoke the old grant at the provider before reconnecting. EMS activation is separate.'+sections.join(''));
+        const dashboard=page('<title>WELMITY Search Reporting</title><h1>WELMITY Search Reporting</h1>Disconnect and revoke the old grant at the provider before reconnecting. EMS activation is separate.'+sections.join(''));
+        // no-referrer would serialize the form POST Origin as null, failing the strict CSRF check.
+        dashboard.headers.set('Referrer-Policy','same-origin');
+        return dashboard;
       }
       const cb=u.pathname.match(/^\/oauth\/(google|bing)\/callback$/);
       const op=u.pathname.match(/^\/(google|bing)\/(connect|disconnect)$/);
