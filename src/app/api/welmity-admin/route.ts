@@ -1230,7 +1230,7 @@ try{
    return translationAction(c,a,b,fail,(action,path)=>log(c,a.id,action,'translations',path));
   }));
   if(b.action==='clinical-editorial')return out(await publicationSave(r,'clinical-editorial',async c=>{
-   const reading=b.op==='open'||b.op==='list'||b.op==='history';
+    const reading=b.op==='open'||b.op==='list'||b.op==='history'||b.op==='bulk-readiness';
    if(!reading)await lock(c);
    const a=await actor(c,r,'other',reading?'read':'write');
    if(a.qa_account||a.must_change_password||!adminPageAllowed(a,'website/clinical-editorial')||!can(a,'clinical-editorial.read'))fail(403,'Editorial workspace unavailable.');

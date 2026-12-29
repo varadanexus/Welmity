@@ -1,6 +1,8 @@
 'use client';
 import {useEffect,useState} from 'react';
 import {fields,states,type Card,type Copy,type Entry,type EventRow,type Register} from '../../lib/clinical';
+import BulkPanel from './clinical-bulk-panel';
+import type {BulkRow} from '../../lib/clinical-bulk';
 import ClinicalCopy from '../../components/clinical-copy';
 import './clinical-desk.css';
 
@@ -15,9 +17,10 @@ export default function ClinicalDesk({request}:Props){
  const [history,events]=useState<EventRow[]>([]),[picked,pick]=useState<string[]>([]),[page,go]=useState(0);
  const [query,find]=useState(''),[family,filter]=useState(''),[status,stage]=useState(''),[category,group]=useState(''),[mine,only]=useState(false);
  const [draft,edit]=useState<Copy>(),[note,annotate]=useState(''),[compare,choose]=useState(-1);
+ const [bulk,report]=useState<BulkRow[]>();
  const call=(op:string,args:Payload={},signal?:AbortSignal)=>request('',{...args,action:'clinical-editorial',op},signal);
  function error(e:unknown){
-  if([401,403].includes((e as {status?:number}).status??0)){set(undefined);open(undefined);events([]);edit(undefined)}
+  if([401,403].includes((e as {status?:number}).status??0)){report(undefined);set(undefined);open(undefined);events([]);edit(undefined)}
   tell(e instanceof Error?e.message:'Request failed. Refresh the register.');
  }
  useEffect(()=>{
@@ -27,8 +30,8 @@ export default function ClinicalDesk({request}:Props){
  },[request]);
  const dirty=!!entry&&keys.some(k=>entry.copy[k]!==draft?.[k]);
  async function load(path='',refresh=false){
-  if(refresh){set(await call('list') as Register);pick([]);go(0)}
-  if(path){
+  if(refresh){report(undefined);set(await call('list') as Register);pick([]);go(0)}
+  if(path){report(undefined);
    const item=await call('open',{path}) as Entry;
    const revisions=await call('history',{path}) as EventRow[];
    open(item);edit(item.copy);events(revisions);choose(-1);annotate('');
@@ -47,12 +50,27 @@ export default function ClinicalDesk({request}:Props){
     const bytes=await crypto.subtle.digest('SHA-256',await file.arrayBuffer());
     extra={attest:true,proof:Array.from(new Uint8Array(bytes),n=>n.toString(16).padStart(2,'0')).join('')};
    }
-   await call(op,{...(entry?{...keyOf(entry),revision:entry.revision}:{items:selection}),note:entry?note:'',...extra});
-   const path=entry?.path;open(undefined);edit(undefined);pick([]);
-   tell('Saved. Refreshing…');await load(path,true);tell('Change recorded in revision history.');
-  });
- }
+    await call(op,{...(entry?{...keyOf(entry),revision:entry.revision}:{items:selection}),note:entry?note:'',...extra});
+    const path=entry?.path;open(undefined);edit(undefined);pick([]);
+    tell('Saved. Refreshing…');await load(path,true);tell('Change recorded in revision history.');
+   });
+  }
  const rows=data?.rows??[],selected=entry?[entry]:rows.filter(r=>picked.includes(r.path));
+ function select(paths:string[]){
+  if(paths.length>130){tell('Narrow the selection to 130 resources or fewer.');return}
+  report(undefined);pick(paths);tell('');
+ }
+ async function readiness(){
+  report(undefined);
+  report(await call('bulk-readiness',{items:picked.map(path=>({path}))}) as BulkRow[]);
+ }
+ async function saveBatch(op:string,payload:Payload){
+  const result=await call(op,payload) as {processed:number};
+  report(undefined);
+  const message=`Saved ${result.processed} records. `;
+  try{set(await call('list') as Register);await readiness();tell(message+'Readiness refreshed.')}
+  catch(e){error(e);tell(message+'Refresh the register before continuing.')}
+ }
  const filtered=rows.filter(r=>(!status||r.status===status)&&(!family||r.path.split('/')[1]===family)&&(!category||r.category===category)&&(!mine||r.author===data?.me||r.reviewer===data?.me)&&[r.title,r.path,r.match,r.category].join(' ').toLowerCase().includes(query.toLowerCase())).sort((a,b)=>a.category.localeCompare(b.category)||a.title.localeCompare(b.title));
  const shown=filtered.slice(page*size,page*size+size),total=Math.max(1,Math.ceil(filtered.length/size));
  const allow=(op:string)=>entry?.allowed.includes(op);
@@ -74,10 +92,13 @@ export default function ClinicalDesk({request}:Props){
    <div className="ce-panel"><div className="ce-bar"><label>Find a guide<input type="search" placeholder="Title, path or source" value={query} onChange={e=>{find(e.target.value);go(0)}}/></label>
     {([['Family',family,filter,['knowledge','treatments','specialities']],['Status',status,stage,states],['Category',category,group,[...new Set(rows.map(r=>r.category))].sort()]] as const).map(([name,value,update,options])=><label key={name}>{name}<select value={value} onChange={e=>{update(e.target.value);go(0)}}><option value="">All</option>{options.map(x=><option key={x}>{x}</option>)}</select></label>)}
     <label><input type="checkbox" checked={mine} onChange={e=>{only(e.target.checked);go(0)}}/> My assignments</label>
-   </div><p>{filtered.length} results · {picked.length}/25 selected {picked.length>0&&<button onClick={()=>pick([])}>Clear selection</button>}</p>
-   {assignments}
-   {shown.map((r,i)=><div key={r.path}>{shown[i-1]?.category!==r.category&&<h3>{r.category}</h3>}
-    <div className="ce-row">{data.rights.includes('assign')&&<input aria-label={'Select '+r.title} type="checkbox" checked={picked.includes(r.path)} disabled={!picked.includes(r.path)&&picked.length>=25} onChange={e=>pick(e.target.checked?[...picked,r.path]:picked.filter(p=>p!==r.path))}/>}
+    </div><p>{filtered.length} results · {picked.length}/130 selected across all pages</p>
+    <button onClick={()=>select(filtered.map(r=>r.path))}>Select filtered</button>
+    <button onClick={()=>select(rows.filter(r=>!r.urgent&&r.source&&r.match!=='Reconcile'&&!['Published','Suspended','Withdrawn','Archived'].includes(r.status)).map(r=>r.path))}>Select all eligible candidates</button>
+    {picked.length>0&&<><button onClick={()=>select([])}>Clear selection</button><button onClick={()=>void task(readiness)}>Review selected readiness</button></>}
+    {bulk&&data&&<BulkPanel key={bulk.map(r=>r.path+':'+r.version).join('|')} rows={bulk} data={data} task={task} save={saveBatch}/>}
+    {shown.map((r,i)=><div key={r.path}>{shown[i-1]?.category!==r.category&&<h3>{r.category} <button onClick={()=>select(rows.filter(x=>x.category===r.category&&x.path.split('/')[1]===r.path.split('/')[1]).map(x=>x.path))}>Select entire group · {r.path.split('/')[1]}</button></h3>}
+     <div className="ce-row"><input aria-label={'Select '+r.title} type="checkbox" checked={picked.includes(r.path)} disabled={!picked.includes(r.path)&&picked.length>=130} onChange={e=>select(e.target.checked?[...picked,r.path]:picked.filter(p=>p!==r.path))}/>
      <button onClick={()=>navigate(r.path)}>{r.title}<small>{r.path}</small></button><span>{r.urgent?'Emergency only':r.match}</span><b data-state={r.status}>{r.status}</b><span>{r.expires||'—'}</span>
     </div></div>)}
    <div className="ce-bar"><button disabled={!page} onClick={()=>go(page-1)}>Previous</button> Page {page+1} / {total} <button disabled={page+1>=total} onClick={()=>go(page+1)}>Next</button></div></div>

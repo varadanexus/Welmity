@@ -152,6 +152,17 @@ The Owner selects an authorized non-confidential signed attestation already stor
 - With authorized evidence only, check wrong reviewer, wrong hash, changed document, clinical vs presentation edits, expiry, archive, suspension and reopening; verify audit and no private data in public output.
 - Inspect eligible and withheld HTML, disclaimers, emergency and restricted guidance, links, canonicals, JSON-LD and sitemap. Confirm that only genuinely published English clinical editions enter the pipeline, that additional languages and private families remain excluded, and that withdrawals/expiry are removed. Check outages, retries, disabled-period backfill and deduplicated withdrawals with §3 controls.
 
+### M02.14E.1 — Bulk Clinical Review and Publication Workspace
+
+The Clinical Editorial workspace supports bounded selection of individual records, filtered records, speciality groups or the complete English register. Bulk actions are staged and never replace per-page governance:
+
+1. **Review selected readiness** shows each saved revision and its requirements. Choose a category group or filtered subset for each specialist. Assign team (keep valid authors), fill only missing scope, disclosure and applicable named HTTPS references, and handle exceptions individually. Submit completed drafts; assigned reviewers begin review. Confirm only checked rows. Readiness refreshes after each save.
+2. **Evidence binding** is Owner-only and accepts only the SHA-256 of one current ready Document Management record. The declaration manifest must contain an exact `path|revision` line for every selected record. It does not attest competence, credentials or references.
+3. Compare the signed file manually with the exact displayed lines and check competence and consent before binding. EMS checks a digest of the sorted manifest against current revisions and a separate file digest against the registry; it cannot authenticate signatures. **Approval** requires review and approval permissions and the signed-in assigned reviewer. Set a future UTC expiry and override exceptions individually.
+4. **Publication** requires each record to be independently current and approved, and requires a genuine original publication date per record. Every mutation writes its own clinical history snapshot and audit event; the existing source/evidence invalidation triggers remain authoritative.
+
+Bulk category and assignment selection may cover the bounded 130-record register. No migration is required: the existing clinical register, append-only history, ready-document registry, row locks, permissions and publication trigger provide the persistence and delivery queue behavior. Approved publications continue to enter the existing sitemap/SEO/IndexNow pipeline; unpublished, expired, withdrawn, private and additional-language records remain excluded.
+
 ## M02 commit manifest · suspended production release
 
 Base `defb9c3b617e325d8b030d354410753a45251e75`. Each literal path below is relative to `D:\welmity`. **Partial file only:** in `docs/WELMITY_MASTER_PLAN.md` include just the `### M02 — Website & SEO` hunk, not the opening EMS changes. No blanket staging. Exclude `scripts/qa/whatsapp-acceptance.mjs`, `scripts/test-email-workspace.mjs`, `scripts/test-whatsapp-staff-read.mjs`, migrations, environments, credentials, diagnostics, generated build output and all unlisted paths. Inspect the proposed diff again before any authorized commit. SQL here is documentation only.
