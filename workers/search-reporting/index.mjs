@@ -4,6 +4,9 @@ export { ReportingGrant };
 
 const base='https://welmity-search-reporting.varadanexus.workers.dev';
 const providers=['Google','Bing'];
+const failureStages=new Set(['provider-error','callback-code','pending-state','state','expired','session','existing-grant',
+  'client-config','token-exchange','token-rejected','bearer-token','token-scope','refresh-token','encryption','grant-storage','registration','activation']);
+const failed=stage=>redirect('/failed?stage='+(failureStages.has(stage)?stage:'callback'));
 const headers={'Cache-Control':'no-store','Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff',
   'Content-Security-Policy':"default-src 'none'; frame-ancestors 'none'; base-uri 'none'"};
 const page=(message,status=200)=>new Response(message,{status,headers:{...headers,'Content-Type':'text/html; charset=utf-8'}});
@@ -40,7 +43,10 @@ export default {
     let session;
     try{session=await owner(req,env)}catch{return page('Owner Access session required.',403)}
     try{
-      if(req.method==='GET'&&u.pathname==='/failed')return page('Authorization incomplete. Check redirect, read-only consent, Access session and database registration. If a grant exists, disconnect and revoke it before retrying. <a href="/">Status</a>',400);
+      if(req.method==='GET'&&u.pathname==='/failed'){
+        const stage=u.searchParams.get('stage');
+        return page(`Authorization incomplete. Stage: ${failureStages.has(stage)?stage:'callback'}. Check <a href="/">Status</a> before retrying. Do not replace an existing grant.`,400);
+      }
       if(req.method==='GET'&&u.pathname==='/'){
         // Both objects share REPORT_DB. Probe it once, from the first provider object.
         const states=await Promise.all(providers.map((p,i)=>stub(env,p).status(i===0)));
@@ -61,9 +67,11 @@ export default {
       if(!p)return page('Not found',404);
       const service=stub(env,p);
       if(cb&&req.method==='GET'){
-        if(u.searchParams.getAll('state').length!==1||u.searchParams.getAll('code').length!==1||u.searchParams.has('error'))return redirect('/failed');
-        await service.complete(p,session,u.searchParams.get('state'),u.searchParams.get('code'));
-        return redirect('/');
+        if(u.searchParams.has('error'))return failed('provider-error');
+        if(u.searchParams.getAll('state').length!==1)return failed('state');
+        if(u.searchParams.getAll('code').length!==1)return failed('callback-code');
+        const stage=await service.complete(p,session,u.searchParams.get('state'),u.searchParams.get('code'));
+        return stage===null?redirect('/'):failed(stage);
       }
       if(!op||req.method!=='POST'||req.headers.get('origin')!==base||req.headers.get('sec-fetch-site')!=='same-origin'||u.search)return page('Invalid action',403);
       if(op[2]==='connect')return redirect(await service.begin(p,session));

@@ -39,12 +39,18 @@ async function open(env,p,{id,iv,data}){
   try{return Buffer.from(await crypto.subtle.decrypt(params(p,id,iv),await key(env),data)).toString()}
   catch{throw new ProviderError('configuration')}
 }
-async function exchange(env,p,fields){
+async function exchange(env,p,fields,stage=()=>{}){
   const url=p==='Google'?'https://oauth2.googleapis.com/token':'https://www.bing.com/webmasters/oauth/token';
-  const r=await providerJson(url,{method:'POST',body:new URLSearchParams({...client(env,p),...fields})},32768);
-  if(typeof r.access_token!=='string'||!r.access_token||String(r.token_type).toLowerCase()!=='bearer'||
-    (r.scope!==undefined&&r.scope!==scope(p))||(p==='Google'&&fields.code&&!r.scope)||
-    (r.refresh_token!==undefined&&(typeof r.refresh_token!=='string'||!r.refresh_token)))throw new ProviderError('access');
+  const body=new URLSearchParams({...client(env,p),...fields});
+  stage('token-exchange');
+  const r=await providerJson(url,{method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded'},body},32768);
+  stage('bearer-token');
+  if(typeof r.access_token!=='string'||!r.access_token||typeof r.token_type!=='string'||r.token_type.toLowerCase()!=='bearer')throw new ProviderError('access');
+  stage('token-scope');
+  // Bing may label Webmaster.read as Read in the response. Never accept lists or manage access.
+  if(r.scope===undefined ? p==='Google'&&fields.code : r.scope!==scope(p)&&!(p==='Bing'&&r.scope==='Read'))throw new ProviderError('access');
+  stage('refresh-token');
+  if((fields.code||r.refresh_token!==undefined)&&(typeof r.refresh_token!=='string'||!r.refresh_token))throw new ProviderError('access');
   return r;
 }
 
@@ -78,15 +84,28 @@ export class ReportingGrant extends DurableObject {
     return (google?'https://accounts.google.com/o/oauth2/v2/auth?':'https://www.bing.com/webmasters/oauth/authorize?')+q;
   })}
   complete(p,session,state,code){return this.#exclusive(p,async(s,env)=>{
-    const tx=await s.get('pending');
-    if(!tx||tx.expires<=Date.now()||tx.session!==session||tx.state!==state||!code||code.length>4096||await s.get('grant'))throw Error();
-    await s.delete('pending');
-    const r=await exchange(env,p,{grant_type:'authorization_code',code,redirect_uri:callback(p),...(p==='Google'?{code_verifier:tx.verifier}:{})});
-    if(!r.refresh_token)throw Error();
-    const g=await seal(env,p,crypto.randomUUID(),r.refresh_token);
-    await s.put('grant',g);
-    await register(env,p,g.id);
-    await s.put('grant',{...g,active:true});
+    // Only fixed stage names cross the RPC boundary, never exception or provider text.
+    let stage='pending-state';
+    try{
+      const tx=await s.get('pending');
+      if(!tx||tx.state!==state)return 'state';
+      if(tx.expires<=Date.now())return 'expired';
+      if(tx.session!==session)return 'session';
+      if(!code||code.length>4096)return 'callback-code';
+      if(await s.get('grant'))return 'existing-grant';
+      await s.delete('pending');
+      stage='client-config';
+      const r=await exchange(env,p,{grant_type:'authorization_code',code,redirect_uri:callback(p),...(p==='Google'?{code_verifier:tx.verifier}:{})},value=>{stage=value});
+      stage='encryption';
+      const g=await seal(env,p,crypto.randomUUID(),r.refresh_token);
+      stage='grant-storage';
+      await s.put('grant',g);
+      stage='registration';
+      await register(env,p,g.id);
+      stage='activation';
+      await s.put('grant',{...g,active:true});
+      return null;
+    }catch(e){return stage==='token-exchange'&&e instanceof ProviderError&&e.message==='access'?'token-rejected':stage}
   })}
   disconnect(p){return this.#exclusive(p,async(s,env)=>{
     await s.delete('pending');
