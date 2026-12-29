@@ -1,31 +1,28 @@
-import 'server-only';
+// Shared by the reporting Worker and the server-side CSV parser. No environment access.
+import {Buffer} from 'node:buffer';
 import {origin} from '../server/search-config.mjs';
 import {dateOK,day,metrics,type Point,type Body} from './intelligence';
 import type {Fields} from './search-model';
 
-export type Job={provider:string;kind:string;from:string;to:string;path:string;part:number;paths:string[];key:string;nonce:string;actor:string};
+export type Job={provider:string;kind:string;from:string;to:string;path:string;part:number;paths:string[]};
 export type Sample={kind:string;day:string;part:string;payload:(Point|Fields)[]};
 export class ProviderError extends Error{constructor(message:string,readonly wait=300){super(message)}}
-const env=(provider:string)=>{
- const p=provider==='Google'?'WELMITY_GSC_':'WELMITY_BWT_';
- return {client_id:process.env[p+'CLIENT_ID']??'',client_secret:process.env[p+'CLIENT_SECRET']??'',refresh_token:process.env[p+'REFRESH_TOKEN']??''};
-};
-export const configured=(p:string)=>Object.values(env(p)).every(v=>!!v.trim())&&process.env.WELMITY_SEARCH_REPORTING==='enabled'&&process.env.CONTEXT==='production'&&process.env.NETLIFY==='true'&&process.env.SITE_ID==='02f41e9e-497c-4e0f-ab58-09821a4368ea'&&process.env.WELMITY_ADMIN_ORIGIN===origin;
 const object=(x:unknown):x is Body=>!!x&&typeof x==='object'&&!Array.isArray(x);
 const malformed=()=>new ProviderError('Unexpected provider data. Check API version and property.');
 function array(x:unknown):Body[]{if(!Array.isArray(x)||!x.every(object))throw malformed();return x;}
-async function json(url:string,options:RequestInit):Promise<Body>{
- const response=await fetch(url,{...options,signal:AbortSignal.timeout(6000),cache:'no-store',redirect:'error'});
+export async function providerJson(url:string,options:RequestInit,limit=2097152):Promise<Body>{
+ const response=await fetch(url,{...options,signal:AbortSignal.timeout(6000),redirect:'error'});
  if(!response.ok){
   const retry=response.headers.get('retry-after')??'';
   const delay=/^\d+$/.test(retry)?Number(retry):Math.ceil((Date.parse(retry)-Date.now())/1000);
   const wait=Math.min(31536000,Math.max(response.status===429?3600:response.status===403?900:300,delay||0));
-  throw new ProviderError(response.status===429?'Quota limited. Wait until the next eligible time.':[400,401,403].includes(response.status)?'Access rejected. Check read scope, refresh grant, quota and verified property.':'Provider unavailable. Retry after cooldown.',wait);
+  await response.body?.cancel();
+  throw new ProviderError(response.status===429?'quota':[400,401,403].includes(response.status)?'access':response.status>=500?'temporary':'invalid',wait);
  }
  const reader=response.body?.getReader();if(!reader)throw malformed();
  const chunks:Buffer[]=[];let size=0;
  while(true){const {done,value}=await reader.read();if(done)break;
-  size+=value.length;if(size>2097152){await reader.cancel();throw new ProviderError('Response exceeds 2 MiB. Use a filtered CSV instead.')}
+  size+=value.length;if(size>limit){await reader.cancel();throw new ProviderError('oversize')}
   chunks.push(Buffer.from(value));
  }
  const result:unknown=JSON.parse(Buffer.concat(chunks).toString());if(!object(result))throw malformed();return result;
@@ -48,16 +45,13 @@ function pick(row:Body,keys:string[]){
  const data:Fields={};for(const key of keys){const v=row[key];if(['string','number','boolean'].includes(typeof v))data[key]=String(v).split(/[?#]/)[0].slice(0,300)}
  return data;
 }
-export async function fetchSamples(job:Job):Promise<{samples:Sample[];notice:string}>{
+export async function fetchSamples(job:Job,accessToken:string):Promise<{samples:Sample[];notice:string}>{
  const {provider,kind,from,to,path,part,paths}=job,google=provider==='Google';
- if(!configured(provider))throw new ProviderError('Reporting disabled by server policy.');
- const auth=await json(google?'https://oauth2.googleapis.com/token':'https://www.bing.com/webmasters/oauth/token',{method:'POST',body:new URLSearchParams({...env(provider),grant_type:'refresh_token'})});
- const scope=google?'https://www.googleapis.com/auth/webmasters.readonly':'Webmaster.read';
- const scopes=[scope.toLowerCase()];
- if(typeof auth.access_token!=='string'||!auth.access_token||auth.scope!=null&&!scopes.includes(String(auth.scope).toLowerCase()))throw new ProviderError('Reauthorize with only the required read scope.');
- const headers={Authorization:`Bearer ${auth.access_token}`,'Content-Type':'application/json'};
+  if(!accessToken||!['Google','Bing'].includes(provider)||!(google?[...metrics,'inspection','sitemap']:['date','page','query','sitemap','crawl','inbound']).includes(kind))throw malformed();
+  if(['inspection','inbound'].includes(kind)&&(!paths.includes(path)||!path.startsWith('/')||new URL(origin+path).href!==origin+path||/[?#\\]/.test(path)))throw malformed();
+  const headers={Authorization:`Bearer ${accessToken}`,'Content-Type':'application/json'};
  const siteUrl='sc-domain:welmity.com',root='https://www.googleapis.com/webmasters/v3/sites/'+encodeURIComponent(siteUrl);
- const get=(url:string,data?:Body)=>json(url,{headers,...(data?{method:'POST',body:JSON.stringify(data)}:{})});
+  const get=(url:string,data?:Body)=>providerJson(url,{headers,...(data?{method:'POST',body:JSON.stringify(data)}:{})});
  let notice='';const groups=new Map<string,Point[]>();
  const add=(p:Point|null)=>{if(!p||p.day<from||p.day>to)return;const rows=groups.get(p.day)??[];if(rows.length<500)rows.push(p);else notice='Top 500 rows per date retained.';groups.set(p.day,rows)};
  const detail=(payload:Fields[])=>({samples:[{kind,day:day(),part:path?`${path}:${part}`:'0',payload:payload.slice(0,100)}],notice:payload.length>100?'First 100 observations only.':notice});
@@ -79,13 +73,13 @@ export async function fetchSamples(job:Job):Promise<{samples:Sample[];notice:str
   const params=new URLSearchParams({siteUrl:origin});if(kind==='inbound'){params.set('link',JSON.stringify(origin+path));params.set('page',String(part))}
   const {d}=await get('https://www.bing.com/webmaster/api.svc/json/'+methods[kind]+'?'+params);
   if(kind==='inbound'){
-   if(!object(d))throw malformed();notice=`Bing page ${part+1} of ${Number(d.TotalPages)||0}.`;
+   if(!object(d))throw malformed();if(typeof d.TotalPages!=='number'||d.TotalPages>1)notice='Single inbound link page only.';
    return detail(array(d.Details).map(r=>({path,...pick(r,['Url','AnchorText'])})));
   }
   const rows=array(d);
   if(kind==='sitemap')return detail(rows.map(r=>pick(r,['Url','Status','UrlCount','LastCrawled','Submitted'])));
   if(kind==='crawl')return {samples:rows.map(r=>({kind,day:bingDate(r.Date),part:'0',payload:[{day:bingDate(r.Date),...pick(r,['CrawledPages','CrawlErrors','InLinks','InIndex','Code4xx','Code5xx'])}]})).filter(r=>dateOK(r.day)&&r.day>=from&&r.day<=to).slice(0,31),notice};
-  for(const r of rows){const date=bingDate(r.Date);add(point(kind,date,kind==='date'?date:r.Query,r.Clicks,r.Impressions,r.AvgImpressionPosition,paths))}
+    for(const r of rows){const date=bingDate(r.Date);add(point(kind,date,kind==='date'?date:r.Query,r.Clicks,r.Impressions,kind==='date'?null:r.AvgImpressionPosition,paths))}
  }
  if(!metrics.includes(kind))throw malformed();
  return {samples:[...groups].map(([date,payload])=>({kind,day:date,part:'0',payload})),notice:notice||(!groups.size?'No matching observations. Existing cache unchanged.':'')};

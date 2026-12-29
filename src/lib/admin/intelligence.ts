@@ -9,7 +9,7 @@ export type Body=Record<string,unknown>;
 export type Staff={id:string;name:string};
 export type Register={records:Saved[];people:Staff[];compose:boolean;rights:string[];paths:string[];total:number;due:number};
 export type Point={day:string;kind:string;label:string;clicks:number;impressions:number;position:number|null};
-export type Report={rights:string[];configured:boolean;enabled:boolean;calls:number;problem:string|null;last_ok:string|null;next_at:string;retention:number;revision:number;points:Point[];details:Fields[];paths:string[];organic:number|null;updated:string|null;limited:boolean;coverage?:{first_day:string|null;last_day:string|null;days:number}};
+export type Report={rights:string[];configured:boolean;enabled:boolean;calls:number;problem:string|null;last_ok:string|null;next_at:string;retention:number;revision:number;points:Point[];details:Fields[];paths:string[];organic:number|null;updated:string|null;limited:boolean;coverage?:{first_day:string|null;last_day:string|null;days:number};owner:boolean;daily:boolean;grantReady:boolean;workerSeen:string|null;queue:string;outcome:string|null};
 export type Request=(path:string,body:Body,signal?:AbortSignal)=>Promise<unknown>;
 const pacificDate=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'America/Los_Angeles',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
 export function addDays(value:string,offset:number){const [year,month,date]=value.split('-').map(Number);return new Date(Date.UTC(year,month-1,date+offset)).toISOString().slice(0,10)}

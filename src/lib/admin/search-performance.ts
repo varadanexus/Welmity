@@ -1,5 +1,4 @@
 import 'server-only';
-import {randomUUID} from 'node:crypto';
 import type {PoolClient} from 'pg';
 import {transaction} from './db';
 import {allowedPage} from './page-policy';
@@ -7,7 +6,7 @@ import {employeeProjection} from './employee-projection';
 import {searchActions} from './modules';
 import {publicEntities} from '../server/search-entities';
 import {origin} from '../server/search-config.mjs';
-import {configured,fetchSamples,point,ProviderError,type Job,type Sample} from './search-providers';
+import {point,type Sample} from './search-providers';
 import {parseCsvRows,type Fields} from './search-model';
 import {dataHeader,dateOK,day,daysBetween,metrics,type Actor,type Body,type Fail,type Log,type Point} from './intelligence';
 
@@ -45,8 +44,10 @@ export async function performanceAction(r:Request,b:Body,fail:Fail,authorize:(c:
  const result=await transaction(async c=>{
   const {a,log,rights}=await check(c);
   const paths=(await publicEntities()).map(e=>e.path);
-  const state=(await c.query(`select *,case when usage_day=$2::date then calls else 0 end used,next_at>now() busy from welmity_admin.search_connections where provider=$1 ${op==='list'?'':'for update'}`,[provider,day()])).rows[0];
-  const ready=configured(provider)&&new URL(r.url).origin===origin&&r.headers.get('host')===new URL(origin).host;
+  const state=(await c.query(`select *,case when usage_day=(now() at time zone 'UTC')::date then calls else 0 end used,next_at>now() busy from welmity_admin.search_connections where provider=$1 ${op==='list'?'':'for update'}`,[provider])).rows[0];
+  const installed=Object.hasOwn(state,'report_daily');
+  const status=installed?(await c.query('select welmity_reporting.status($1) s',[provider])).rows[0].s:{};
+  const ready=!!status.ready&&process.env.WELMITY_SEARCH_REPORTING==='enabled'&&process.env.CONTEXT==='production'&&process.env.NETLIFY==='true'&&process.env.SITE_ID==='02f41e9e-497c-4e0f-ab58-09821a4368ea'&&process.env.WELMITY_ADMIN_ORIGIN===origin&&new URL(r.url).origin===origin&&r.headers.get('host')===new URL(origin).host;
   if(op==='list'){
    const points:Point[]=[],details:Fields[]=[];
     const rows=(await c.query(`select kind,day::text,part,payload,updated from welmity_admin.search_samples where provider=$1 and channel=$2 and day >= $3::date and (case when kind=any($4::text[]) then day between $5::date and $6::date else day<=current_date end) order by updated desc,day desc limit 330`,[provider,channel,day(1-state.retention),metrics,previous,to])).rows;
@@ -74,12 +75,15 @@ export async function performanceAction(r:Request,b:Body,fail:Fail,authorize:(c:
      [from,to,provider.toLowerCase(),a.is_owner||cases&&a.permissions.includes('cases.view_all'),cases&&a.permissions.includes('cases.view_assigned'),a.id])).rows[0].n;
    }
     const coverage=(await c.query(`select channel,min(day)::text first_day,max(day)::text last_day,count(distinct day)::int days from welmity_admin.search_samples where provider=$1 and channel=$2 group by channel`,[provider,channel])).rows[0];
-    return {response:{rights,paths,points,details,limited:limited||rows.length===330,organic,updated:rows[0]?.updated??null,configured:ready,enabled:state.enabled,calls:state.used,retention:state.retention,last_ok:state.last_ok,problem:state.problem,next_at:state.next_at,revision:state.revision,coverage}};
+    return {response:{rights,paths,points,details,limited:limited||rows.length===330,organic,updated:rows[0]?.updated??null,configured:ready,enabled:state.enabled,calls:state.used,retention:state.retention,last_ok:state.last_ok,problem:state.problem,next_at:state.next_at,revision:state.revision,coverage,owner:a.is_owner,daily:!!state.report_daily,grantReady:!!status.granted,workerSeen:status.seen??null,queue:status.queue??'Idle',outcome:status.outcome??null}};
   }
   if(op==='connections'){
    const retention=Number(b.retention);
-   if(typeof b.enabled!=='boolean'||b.enabled&&!ready||!Number.isInteger(retention)||retention<7||retention>180||b.revision!==state.revision)return fail(409,'Check server configuration, revision and retention (7–180 days).');
-   await c.query('update welmity_admin.search_connections set enabled=$2,retention=$3,revision=revision+1,lease=null where provider=$1',[provider,b.enabled,retention]);
+   if(!installed)return fail(503,'Reporting settings require migration 180.');
+   if(!a.is_owner&&(b.daily!==undefined||b.enabled&&!state.enabled))return fail(403,'Owner activation required.');
+   if(typeof b.enabled!=='boolean'||b.enabled&&!ready||!Number.isInteger(retention)||retention<7||retention>180||b.revision!==state.revision)return fail(409,'Check Worker, authorization, revision and retention (7–180 days).');
+   const daily=b.enabled&&(a.is_owner?b.daily===true:state.report_daily);
+   await c.query('select welmity_reporting.settings($1,$2,$3,$4,$5)',[provider,b.enabled,daily,retention,state.revision]);
    await store(c,provider,'API',[],retention,fail);await log('report_settings',provider);return {response:{notice:'Provider settings saved.'}};
   }
   if(op==='import'||op==='preview'){
@@ -100,22 +104,10 @@ export async function performanceAction(r:Request,b:Body,fail:Fail,authorize:(c:
   const key=JSON.stringify([kind,...(provider==='Google'&&metrics.includes(kind)?[start,to]:[path,part])]);
   const recent=state.recent as Record<string,number>;
   if(state.busy||state.used>=24||recent[key]>Date.now()-900000)return fail(429,'Cooldown, duplicate within 15 minutes or daily budget reached. Use cached data.');
-  const nonce=randomUUID();
-  await c.query(`update welmity_admin.search_connections set lease=$2,usage_day=$3,calls=$4,next_at=now()+interval '60 seconds' where provider=$1`,[provider,nonce,day(),state.used+1]);
-  await log('report_start',provider+':'+kind);
-  return {job:{provider,kind,from:start,to,path,part,paths,key,nonce,actor:a.id} satisfies Job};
+  if(status.queue!=='Idle')return fail(409,'A request is already outstanding. Refresh the cache view.');
+  await c.query('select welmity_reporting.enqueue($1,$2,$3,$4,$5,$6,$7::jsonb)',[provider,kind,start,to,path,part,JSON.stringify(kind==='page'?paths:path?[path]:[])]);
+  await log('report_queued',provider+':'+kind);
+  return {response:{notice:'Queued for Worker pickup. Keep this session active and refresh the cache view after the next five-minute interval.'}};
  });
- if(!result.job)return result.response;
- const job=result.job;
- let samples:Sample[]=[],notice='',problem='',wait=30;
- try{({samples,notice}=await fetchSamples(job))}catch(e){problem=e instanceof ProviderError?e.message:'Connection timed out or response invalid. Check provider and retry later.';wait=e instanceof ProviderError?e.wait:300}
- return transaction(async c=>{
-  const {a,log}=await check(c);
-  const state=(await c.query('select retention,recent from welmity_admin.search_connections where provider=$1 and enabled and lease=$2 for update',[provider,job.nonce])).rows[0];
-  if(!state||a.id!==job.actor)return fail(409,'Sync superseded. Refresh.');
-  const recent=Object.fromEntries(Object.entries(state.recent as Record<string,number>).filter(([,time])=>time>Date.now()-900000));
-  if(!problem){await store(c,provider,'API',samples,state.retention,fail);recent[job.key]=Date.now()}
-  await c.query(`update welmity_admin.search_connections set lease=null,next_at=now()+make_interval(secs=>$2),problem=$3,last_ok=case when $3::text is null then now() else last_ok end,recent=$4 where provider=$1`,[provider,wait,problem||null,recent]);
-  await log(problem?'report_failed':'report_synced',provider+':'+kind);return {notice:problem||notice||'Provider snapshot saved.'};
- });
+ return result.response;
 }

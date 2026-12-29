@@ -1,0 +1,21 @@
+name = "welmity-search-reporting"
+main = "index.mjs"
+compatibility_date = "2026-01-15"
+compatibility_flags = ["nodejs_compat"]
+workers_dev = true
+preview_urls = false
+keep_vars = true
+
+[observability]
+enabled = false
+
+[triggers]
+crons = []
+
+[[durable_objects.bindings]]
+name = "GRANTS"
+class_name = "ReportingGrant"
+
+[[migrations]]
+tag = "search-v1"
+new_sqlite_classes = ["ReportingGrant"]
