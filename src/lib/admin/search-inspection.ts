@@ -4,7 +4,8 @@ import {readPublishedCms} from '../cms-server';
 import {getCareCatalog} from '../catalog-server';
 import {groups} from '../site-navigation';
 import {inventory} from '../server/clinical-source';
-import {publicEntities,type PublicEntity} from '../server/search-entities';
+import {englishEntities,validEntity,type PublicEntity} from '../server/search-entities';
+import {languageRows,variants} from '../server/translations';
 import {origin,privateRoots,publicPaths,releasedLocales} from '../server/search-config.mjs';
 import {indexingActive,resolveSearch,sitemapInventory,releasedForSearch} from '../server/search-policy';
 import {publicCopy,aliasSource,type Presentation} from '../server/search-overrides';
@@ -36,7 +37,17 @@ export async function inspectSearch(c:PoolClient,board:SearchBoard,section:strin
  const {rows,issues,metrics}=board;
  const report=(path:string,issue:string,fix:string)=>issues.push({path,issue,fix});
  const cms=await readPublishedCms();if(!cms)throw Error('CMS unavailable');
- const [entities,catalog]=await Promise.all([publicEntities(cms),getCareCatalog()]);
+ const [bases,catalog]=await Promise.all([englishEntities(cms),getCareCatalog()]);
+ // Keep the validated public projections for readiness checks in this request only.
+ const tables=new Map<string,Awaited<ReturnType<typeof languageRows>>>();
+ for(let i=0;i<releasedLocales.length;i+=2){
+  await Promise.all(releasedLocales.slice(i,i+2).map(async code=>{tables.set(code,await languageRows(code))}));
+ }
+ const entities:PublicEntity[]=[];
+ for(const base of bases){
+  const batch=releasedLocales.flatMap(code=>{const item=tables.get(code)?.get(base.path);return item?[item]:[]});
+  entities.push({...base,locale:'en',translationGroup:base.path},...(await variants(base,batch,cms)).filter(validEntity));
+ }
  if(catalog.source==='unavailable')throw Error('Catalogue unavailable');
  board.policy.Catalogue=catalog.source;
  const candidates=inventory(catalog.rows);
@@ -73,7 +84,15 @@ export async function inspectSearch(c:PoolClient,board:SearchBoard,section:strin
   // GuideDetail renders both a parent breadcrumb and a View all guides link.
   if(e.kind==='destination'&&e.path.startsWith('/destinations/'))link(e.path,e.path.slice(0,e.path.lastIndexOf('/')));
  }
- const limits:Fields={...defaults,...(await c.query("select data from welmity_admin.search_records where section='settings' and id='inspection'")).rows[0]?.data};
+ const findings=['overview','technical','content','redirects'].includes(section);
+ const limits:Fields=findings?{...defaults,...(await c.query("select data from welmity_admin.search_records where section='settings' and id='inspection'")).rows[0]?.data}:defaults;
+ const related=new Map<string,string[]>(),kind=new Map<string,string[]>();
+ const rank=new Map(entities.map((e,index)=>[e.path,index]));
+ if(section==='pages'||section==='content')for(const e of entities){
+  if(!urls.has(origin+e.path))continue;
+  const group=kind.get(e.kind)??[];if(group.length<5)group.push(e.path);kind.set(e.kind,group);
+  for(const ref of e.related??[]){const list=related.get(ref)??[];if(list.length<5)list.push(e.path);related.set(ref,list)}
+ }
  const seen=new Map<string,string>();
  for(const path of paths){
   const e=publicMap.get(path),s=candidates.get(path),review=reviews.get(path);
@@ -87,6 +106,11 @@ export async function inspectSearch(c:PoolClient,board:SearchBoard,section:strin
    title:page?.title??'',description:page?.description??'',socialTitle:page?.socialTitle??'',socialDescription:page?.socialDescription??'',canonical:page?.url??'',sitemap:!!entry,
    alternates:entry?.alternates?.languages??{},modified:e?.modified?.toISOString()??'',clinical,expires:review?.expires??e?.clinical?.expires??'',links:[],inbound:[...(incoming.get(path)??[])],schema:section==='schema'?graph:undefined,...graphReport(graph)};
   rows.push(row);
+  if(e&&kind.size){
+   const suggestions=[...(kind.get(e.kind)??[]),...(related.get(path)??[])].sort((a,b)=>rank.get(a)!-rank.get(b)!);
+   row.links=[...new Set([...(e.related??[]),...suggestions,'/services','/knowledge'])].filter(t=>t!==path&&urls.has(origin+t)).slice(0,4);
+  }
+  if(!findings)continue;
   if(expired)report(path,'Clinical review expired','Reassess evidence in Clinical Editorial. Do not reinstate via SEO.');
   if(review?.status==='Published'&&!e)report(path,'Clinical publication not visible','Check withdrawal, expiry and authoritative source revision.');
   if(publicPaths.includes(path)&&!page?.primary)report(path,'Released path unavailable','Check publication, source and canonical policy.');
@@ -94,8 +118,6 @@ export async function inspectSearch(c:PoolClient,board:SearchBoard,section:strin
   if(copy.has(path)&&!page?.manual)report(path,'Manual revision superseded','Compare the current source and re-save or restore automatic mode.');
   if(!incoming.has(path))report(path,'No registered inbound reference','Check navigation and contextual links before adding a related resource.');
   for(const ref of e.related??[])if(!publicMap.has(ref))report(path,'Unavailable reference '+ref,'Replace or remove the registered relation.');
-  const targets=new Set([...(e.related??[]),...entities.filter(x=>x.kind===e.kind||x.related?.includes(path)).map(x=>x.path),'/services','/knowledge']);
-  row.links=[...targets].filter(t=>t!==path&&urls.has(origin+t)).slice(0,4);
   if(row.sitemap!==row.eligible)report(path,'Sitemap / eligibility mismatch','Inspect the primary URL and sitemap override.');
   if(row.eligible&&privateRoots.includes(path.split('/')[1]))report(path,'Conflicting robots exclusion','Keep private prefixes blocked. Remove the public registration.');
   if(row.eligible&&row.canonical!==origin+path)report(path,'Canonical mismatch','Restore the canonical HTTPS self URL.');
@@ -118,6 +140,16 @@ export async function inspectSearch(c:PoolClient,board:SearchBoard,section:strin
  const eligible=rows.filter(r=>r.eligible),published=rows.filter(r=>r.published);
  const coverage=(check:(r:SearchRow)=>boolean)=>`${eligible.filter(check).length}/${eligible.length}`;
  Object.assign(metrics,{'Registered paths':String(rows.length),'Published projection':String(published.length),'Index eligible':String(eligible.length),'Excluded':String(rows.length-eligible.length),'Restricted / unavailable':String(rows.length-published.length),'Metadata complete':coverage(r=>!!r.title&&!!r.description),'Self canonical':coverage(r=>r.canonical===origin+r.path),'Schema complete':coverage(r=>!!r.types.length&&!r.errors.length),'Informational guides':String(published.filter(r=>r.clinical==='Informational').length),'Clinical verified':`${published.filter(r=>r.clinical==='Verified public').length}/${rows.filter(r=>r.clinical).length}`,'Sitemap candidates':String(entries.length),'Active sitemap on canonical host':String(indexingActive?entries.length:0)});
- if(['overview','technical','international','content'].includes(section))await editionReport(c,board,entities.filter(e=>e.locale==='en'),cms,section,lang,translations);
+ if(['overview','technical','international','content'].includes(section))await editionReport(c,board,entities.filter(e=>e.locale==='en'),cms,section,lang,translations,tables);
  metrics['Source findings']=String(issues.length);
+ if(section==='overview')board.rows=[];
+ if(section==='international'){
+  const english=new Set(bases.map(base=>base.path));board.rows=rows.filter(r=>english.has(r.path));
+ }
+ if(section==='redirects')board.rows=rows.filter(r=>publicPaths.includes(r.path));
+ if(!findings)board.issues=[];
+ if(section!=='overview')for(const row of board.rows){
+  row.alternates={};if(section!=='technical')row.inbound=[];
+  if(section!=='pages')row.socialTitle=row.socialDescription=row.description='';
+ }
 }

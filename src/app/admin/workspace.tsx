@@ -314,7 +314,7 @@ export default function AdminConsole({workspaceId="command",initialPage:requeste
  if(!validWorkspace||!validPage)return <CommandShell actor={actor} workspace="command" page="__unavailable__" onLogout={logout} onPassword={()=>setChangePassword(true)}><section className="wc-home"><div className="wc-empty"><h1>Workspace not available</h1><p>This page is not assigned to your account.</p><Link href="/admin" prefetch={false}>Return to Command Centre →</Link></div></section></CommandShell>;
  const firstCommunicationPage=!actor.is_owner&&(workspaceId==='whatsapp'||workspaceId==='email')?departments.find(d=>d.id===workspaceId)?.pages.find(p=>canRead(actor,p)):undefined;
  const mailSummary=workspaceId==='email'&&actor.permissions.includes('workspace_summary.mail_counts')&&allowsSummaryPage(actor,summaryPages.email);
- const module=initialPage||(workspaceId==='search'?departments.find(d=>d.id==='search')?.pages.find(p=>canRead(actor,p)):undefined)||(mailSummary?'':firstCommunicationPage)||'';
+ const module=initialPage||(mailSummary?'':firstCommunicationPage)||'';
  const organization=organizationPages.find(p=>p.id===module);
  const view=organization?.sections.map(t=>t.replace(/^org_/,'')).find(t=>orgAllows(actor,t));
  // Key only the content by route and authorization, never the console/shell. Old private rows and drafts are never shown on a different register.
@@ -331,7 +331,7 @@ export default function AdminConsole({workspaceId="command",initialPage:requeste
   <LeadTransfer key={actor.leadScope} actor={actor.is_owner?actor.id:''} page={module}>
    {workspaceId==='call-management'&&actor.is_owner&&<CallRecord/>}
    {(cases||workspaceId==='leads')&&canRead(actor,module)?<Leads owner={actor.is_owner&&!actor.qa_account} permissions={actor.permissions} key={contentKey} userId={actor.id} cases={cases} page={module} qa={actor.qa_account} scopedCases={cases&&staff?<CaseQueue permissions={actor.permissions}/>:undefined}/>:
-    workspaceId==='search'&&canRead(actor,module)?<SearchDesk key={contentKey} page={module} request={request}/>:
+    workspaceId==='search'&&(!module||canRead(actor,module))?<SearchDesk key={JSON.stringify([actor.id,actor.emsRevision,actor.is_owner,actor.must_change_password,actor.qa_account,actor.leadScope,[...actor.permissions].sort()])} actor={actor} page={module} request={request}/>:
     module==='translations'&&canRead(actor,module)?<TranslationDesk key={contentKey} request={request}/>:
     module==='clinical-editorial'&&canRead(actor,module)?<ClinicalDesk key={contentKey} request={request}/>:
     workspaceId==='amity-ai'&&(actor.is_owner||canRead(actor,module))?<AmityCommand key={contentKey} page={module} owner={actor.is_owner} lookupEnabled={actor.permissions.includes('amity-knowledge.lookup')}/>:

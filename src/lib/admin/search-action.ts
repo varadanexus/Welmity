@@ -27,9 +27,10 @@ export async function searchAction(c:PoolClient,a:Actor,b:Body,fail:(n:number,s:
  if(section==='performance')return fail(400,'Use the performance handler.');
  const rights=searchActions.filter(k=>k.startsWith(page+'.')&&has(k)).map(k=>k.split('.')[1]).filter(k=>!['bulk','import'].includes(k)||has(page+'.write'));
  if(!['list','history'].includes(op)&&!rights.includes(op))return fail(403,'Action unavailable.');
- if(!(await c.query("select to_regclass('welmity_admin.search_records') is not null installed")).rows[0].installed)return fail(503,'Search workspace requires migration 175. No changes made.');
+ const installation=(await c.query("select to_regclass('welmity_admin.search_records') is not null installed,to_regclass('welmity_admin.search_connections') connections")).rows[0];
+ if(!installation.installed)return fail(503,'Search workspace requires migration 175. No changes made.');
  if(['backlinks','competitors'].includes(section)){
-  if(!(await c.query("select to_regclass('welmity_admin.search_connections') installed")).rows[0].installed)return fail(503,'Migration 176 required.');
+  if(!installation.connections)return fail(503,'Migration 176 required.');
   return research(c,a,b,fail,log,rights);
  }
  const fields=columns.get(section);
@@ -49,6 +50,7 @@ export async function searchAction(c:PoolClient,a:Actor,b:Body,fail:(n:number,s:
    board.metrics.Pending=String(ledger.pending);
    if(section==='indexing')board.ledger=ledger;
   }
+  if(section==='overview'&&b.slice==='home')return board;
   if(section==='keywords')board.paths=(await englishEntities()).map(e=>e.path);
   else if(section!=='settings'&&(section!=='technical'||op==='inspect'))await inspectSearch(c,board,section,lang,!!links.translations);
   if(['content','international'].includes(section)&&links['search-keywords'])board.opportunities=(await c.query("select data from welmity_admin.search_records where section='keywords' and data->>'status'='Active' and ($1::text='' or data->>'language'=$1)",[section==='international'?lang:''])).rows.map(r=>r.data);

@@ -4,7 +4,7 @@ export const modules = [
  ['search-performance','Search Performance','Search & SEO','analytics'],
  ['search-backlinks','Backlinks & Outreach','Search & SEO','analytics'],
  ['search-competitors','Competitor Intelligence','Search & SEO','analytics'],
- ['search-overview','Overview','Search & SEO','analytics'],
+ ['search-overview','Strategy Overview','Search & SEO','analytics'],
  ['search-pages','Page SEO Manager','Search & SEO','analytics'],
  ['search-keywords','Keywords & Opportunities','Search & SEO','analytics'],
  ['search-technical','Technical SEO','Search & SEO','analytics'],

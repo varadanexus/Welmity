@@ -1,5 +1,6 @@
 'use client';
-import {useState,useEffect} from 'react';
+import {useState,useEffect,useRef} from 'react';
+import {Loading} from './search-kit';
 import type {Body,Register,Request} from '../../lib/admin/intelligence';
 import {modules} from '../../lib/admin/modules';
 import type {Saved} from '../../lib/admin/search-model';
@@ -10,28 +11,37 @@ export default function Intelligence({page,request}:{page:string;request:Request
  return page==='search-performance'?<Performance request={request}/>:<ResearchDesk page={page} request={request}/>;
 }
 function ResearchDesk({page,request}:{page:string;request:Request}){
- const [params,configure]=useState<Body>({});
+ const [params,configure]=useState<Body>({}),lock=useRef(false);
  const [board,set]=useState<Register>(),[versions,history]=useState<Saved[]>([]),[epoch,refresh]=useState(0);
  const [busy,wait]=useState(true),[error,warn]=useState(''),[notice,tell]=useState('');
  useEffect(()=>{
   const controller=new AbortController(),signal=controller.signal;
   request('',{...params,page,action:'search',op:'list'},signal).then(value=>{if(!signal.aborted)set(value as Register)}).catch(e=>{if(!signal.aborted)warn(e.message)}).finally(()=>{if(!signal.aborted)wait(false)});
   return ()=>controller.abort();
- },[page,params,request,epoch]);
+ },[page,request]);
  async function run(op:string,args:Body={}){
-  if(busy)return;wait(true);warn('');tell('');
+  if(busy||lock.current)return;lock.current=true;wait(true);warn('');tell('');
+  let saved=false;
   try{
-   if(op==='list'){configure({...params,...args});set(undefined);history([]);return;}
+   if(op==='destinations'){
+    const {paths}=await request('',{page,action:'search',op:'list',slice:'destinations'}) as {paths:string[]};
+    set(prev=>prev&&{...prev,paths});return;
+   }
+   if(op!=='list'){
     const response=await request('',{...params,...args,page,action:'search',op}) as {csv:string;notice:string;versions:Saved[];preview?:{rows:number;days:number;first:string;last:string}};
    if(op==='history'){history(response.versions);wait(false);return;}
    if(op==='export'){
     const el=document.createElement('a');el.download='welmity-backlinks.csv';el.href=URL.createObjectURL(new Blob([response.csv],{type:'text/csv;charset=utf-8'}));el.click();setTimeout(()=>URL.revokeObjectURL(el.href),1000);wait(false);return;
    }
-    tell(response.preview?`${response.notice} ${response.preview.rows} rows across ${response.preview.days} dates (${response.preview.first} – ${response.preview.last}).`:response.notice||'Changes saved.');set(undefined);history([]);refresh(n=>n+1);
-  }catch(e){warn(e instanceof Error?e.message:'Request failed.');wait(false)}
+    saved=true;tell(response.notice||'Changes saved.');history([]);refresh(n=>n+1);
+   }
+   const next=op==='list'?{...params,...args}:params;
+   const result=await request('',{...next,page,action:'search',op:'list',fresh:saved||!Object.keys(args).length}) as Register;
+   configure(next);set(result);
+  }catch(e){if(saved||[401,403].includes((e as {status:number}).status))set(undefined);warn((saved?'Saved. Refresh before continuing. ':'')+(e instanceof Error?e.message:'Request failed.'))}finally{lock.current=false;wait(false)}
  }
- return <section className="ws-search" aria-busy={busy}><header><div><small>SEARCH & SEO　/　PRIVATE</small><h1>{modules.find(m=>m[0]===page)?.[1]}</h1></div><button disabled={busy} onClick={()=>run('list')}>Refresh cache view</button></header>
+ return <section className="ws-search si" aria-busy={busy}><header><div><small>SEARCH & SEO　/　PRIVATE</small><h1>{modules.find(m=>m[0]===page)?.[1]}</h1></div><button disabled={busy} onClick={()=>run('list')}>Refresh</button></header>
   {error&&<p role="alert">{error}</p>}<div aria-live="polite">{busy?'Working…':notice}</div>
-  {board&&<fieldset disabled={busy}><Research back={page==='search-backlinks'} board={board} params={params} run={run} versions={versions}/></fieldset>}
+  {busy&&!board&&<Loading/>}{board&&<fieldset disabled={busy}><Research key={epoch} back={page==='search-backlinks'} board={board} params={params} run={run} versions={versions}/></fieldset>}
  </section>;
 }
