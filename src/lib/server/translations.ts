@@ -33,8 +33,9 @@ export const languageRows=cache(async(lang:string)=>{
  let total:number|undefined;
  for(let n=0;n<100;n++){
   const range:{total?:number}={};
-  const batch=await readPublic<Live>('welmity_translations',`select=lang,path,source,clinical,digest,copy&lang=eq.${lang}&order=path&limit=200&offset=${result.size}`,range);
-  if(!batch||range.total===undefined||total!==undefined&&total!==range.total)throw Error('Incomplete language');
+  const query=`select=lang,path,source,clinical,digest,copy&lang=eq.${lang}&order=path.asc&limit=150&offset=${result.size}`;
+  const batch=await readPublic<Live>('welmity_translations',query,range)??await readPublic<Live>('welmity_translations',query,range);
+  if(!batch||range.total===undefined||total!==undefined&&total!==range.total)throw Error('Incomplete language: '+lang);
   total=range.total;
   for(const row of batch){if(row.lang!==lang||result.has(row.path))throw Error('Ambiguous translation');result.set(row.path,row)}
   if(result.size===total)return result;
@@ -42,9 +43,9 @@ export const languageRows=cache(async(lang:string)=>{
  }
  throw Error('Truncated language');
 });
-export async function variants(base:PublicEntity,batch?:Live[]):Promise<PublicEntity[]>{
+export async function variants(base:PublicEntity,batch?:Live[],snapshot?:Words):Promise<PublicEntity[]>{
  const rows=batch??await live(base.path);if(!rows.length)return [];
- const cms=await readPublishedCms();if(!cms)throw Error('Translation source unavailable');
+ const cms=snapshot??await readPublishedCms();if(!cms)throw Error('Translation source unavailable');
  const s=translationSource(base,cms);if(!s||s.gaps.length)return [];
  return rows.flatMap((item):PublicEntity[]=>{
   const lang=localeOf(item.lang);

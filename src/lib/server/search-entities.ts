@@ -187,13 +187,17 @@ export async function englishEntities(snapshot?:CmsMap) {
   return [...fixed,...groups.flatMap(group=>[...group.values()])].filter((e):e is PublicEntity=>!!e&&validEntity(e));
 }
 export async function publicEntities(snapshot?:CmsMap){
-  const bases=await englishEntities(snapshot);
+  const cms=snapshot??await readPublishedCms();if(!cms)throw Error('Public CMS unavailable');
+  const bases=await englishEntities(cms);
   if(!releasedLocales.length)return bases.map(english);
-  const tables=await Promise.all(releasedLocales.map(lang=>languageRows(lang)));
+  const tables:Awaited<ReturnType<typeof languageRows>>[]=[];
+  for(let i=0;i<releasedLocales.length;i+=2){
+    tables.push(...await Promise.all(releasedLocales.slice(i,i+2).map(lang=>languageRows(lang))));
+  }
   const result:PublicEntity[]=[];
   for(const base of bases){
     const rows=tables.flatMap(table=>{const row=table.get(base.path);return row?[row]:[]});
-    result.push(english(base),...(await variants(base,rows)).filter(validEntity));
+    result.push(english(base),...(await variants(base,rows,cms)).filter(validEntity));
   }
   return result;
 }

@@ -59,21 +59,25 @@ export const searchPage=cache(async(path:string)=>{
 export async function sitemapInventory(records:PublicEntity[],copy?:Map<string,Presentation>){
  const seen=new Set<string>();
  const entries:{url:string;alternates?:{languages:Record<string,string>};lastModified?:Date}[]=[];
- const families=new Map<string,PublicEntity[]>();
- for(const entity of records){
-  const key=entity.translationGroup??entity.path;
-  const family=families.get(key)??[];
-  family.push(entity);families.set(key,family);
- }
+ const families=new Map<string,Record<string,string>|null>();
+ const included:PublicEntity[]=[];
  const saved=copy??await publicCopy().catch(()=>new Map<string,Presentation>());
  for(const entity of records){
   const page=await resolveSearch(entity,saved);
   if(!page?.primary||!page.sitemap||seen.has(page.url))continue;
   seen.add(page.url);
-  const family=families.get(entity.translationGroup??entity.path);
-  const languages=family&&family.length>1?await alternates(entity,family):undefined;
-  entries.push({url:page.url,...(languages?{alternates:{languages}}:{}),...(page.lastModified?{lastModified:page.lastModified}:{})});
+  included.push(entity);
+  entries.push({url:page.url,...(page.lastModified?{lastModified:page.lastModified}:{})});
+  if(!entity.translationGroup)continue;
+  const key=entity.kind+':'+entity.translationGroup,locale=entity.locale||'en';
+  const family=families.get(key);
+  if(family===null||family?.[locale])families.set(key,null);
+  else families.set(key,{...family,[locale]:page.url});
  }
+ included.forEach((entity,index)=>{
+  const family=families.get(entity.kind+':'+entity.translationGroup);
+  if(family?.en&&Object.keys(family).length>1)entries[index].alternates={languages:{...family,'x-default':family.en}};
+ });
  return entries;
 }
 
