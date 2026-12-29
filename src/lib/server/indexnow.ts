@@ -8,7 +8,7 @@ import {readPublishedCms} from '../cms-server';
 import {copyText,cmsFields} from '../cms-fields';
 import {localeOf} from '../locales';
 import {origin,privateRoots,publicPaths,retiredPublicPaths,publicDatabase} from './search-config.mjs';
-import {publicationEntity,submissionPrefixes} from './search-entities';
+import {publicationEntities,submissionPrefixes} from './search-entities';
 import {indexingActive,resolveSearch,releasedForSearch} from './search-policy';
 import {revision} from './revision.mjs';
 
@@ -25,18 +25,20 @@ function allowed(path:string,historical:boolean){
 async function changesFor(state:Claim,until:number){
  if(process.env.WELMITY_USE_REMOTE_CATALOG!=='true'||process.env.WELMITY_USE_REMOTE_CMS!=='true'||
     process.env.NEXT_PUBLIC_SUPABASE_URL?.replace(/\/$/,'')!==publicDatabase)throw Error('Public sources not ready');
- const cms=await readPublishedCms();
- if(!cms)throw Error('Public CMS unavailable');
- const copy=await publicCopy();
  const entries=Object.entries(state.items);
  if(!entries.length||entries.length>100)throw Error('Unexpected publication batch');
+ const requested=entries.flatMap(([path,sent])=>{
+  if(!allowed(path,sent!==null))throw Error('Unregistered public path');
+  return !retiredPublicPaths.includes(path)&&(sent!==null||releasedForSearch(path))?[path]:[];
+ });
+ const [cms,copy]=await Promise.all([readPublishedCms(),publicCopy()]);
+ if(!cms)throw Error('Public CMS unavailable');
+ const entities=await publicationEntities(requested,cms,until);
  const candidates:Record<string,string|null>={};
  const paths:string[]=[];
  for(const [path,sent] of entries){
   if(Date.now()>=until)throw Error('Source deadline');
-  if(!allowed(path,sent!==null))throw Error('Unregistered public path');
-  if(!releasedForSearch(path)&&sent===null){candidates[path]=null;continue}
-  const entity=retiredPublicPaths.includes(path)?undefined:await publicationEntity(path,cms);
+  const entity=entities.get(path);
   const page=entity?await resolveSearch(entity,copy):null;
   let hash:string|null=null;
   if(page?.primary&&page.sitemap&&entity){
@@ -71,7 +73,7 @@ async function current(build:string,key:string){
 export async function dispatchSearch(build:string,deadline:number){
  const key=runtimeKey(build);
  if(!indexingActive||!key||!Number.isFinite(deadline))return;
- const settleBy=Math.min(deadline,Date.now()+27000);
+ const started=Date.now(),settleBy=Math.min(deadline,started+27000);
  const sendBy=settleBy-10000;
  if(sendBy-Date.now()<9000||!await current(build,key)||sendBy-Date.now()<7000)return;
  const nonce=randomUUID(),time=String(Date.now());
@@ -83,10 +85,12 @@ export async function dispatchSearch(build:string,deadline:number){
  });
  if(!state)return;
  let status=0,delay=retryDelay(null,state.failures);
+ const until=sendBy-4000;
+ let stage='sources';
  try{
-  const until=sendBy-4000;
   const {paths,candidates}=await withPublicationReads(until,()=>changesFor(state,until));
   if(Date.now()>=until)throw Error('Preparation deferred');
+  stage='prepare';
   const ready=await transaction(async c=>{
    await c.query("set local statement_timeout = '2000ms'");
    if(sendBy-Date.now()<3000)throw Error('Preparation deferred');
@@ -96,15 +100,21 @@ export async function dispatchSearch(build:string,deadline:number){
   if(!ready)return; // Superseded before send; the next wake sees pending edits.
   if(!paths.length)status=204;
   else{
+   stage='release';
    if(sendBy-Date.now()<3000||!await current(build,key))throw Error('Release unavailable');
    const timeout=Math.min(6000,sendBy-Date.now());
    if(timeout<1000)throw Error('Delivery deferred');
+   stage='provider';
    const response=await fetch('https://api.indexnow.org/indexnow',{method:'POST',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(timeout),
     headers:{'Content-Type':'application/json; charset=utf-8'},body:JSON.stringify({host:new URL(origin).host,key,keyLocation:origin+'/indexnow.txt',urlList:paths.map(p=>origin+p)})});
    status=response.status===204?0:response.status; // 204 is internal only.
    delay=retryDelay(response.headers.get('retry-after'),state.failures);
   }
- }catch{status=0}
+ }catch{
+  status=0;
+  // No exception text, URLs, credentials, lease tokens or provider bodies.
+  console.warn('Search delivery deferred',{stage,elapsedMs:Date.now()-started,sourceDeadline:Date.now()>=until,claimed:Object.keys(state.items).length});
+ }
  await transaction(async c=>{await c.query("set local statement_timeout = '2000ms'");await c.query('select welmity_admin.search_finish($1,$2,$3)',
   [nonce,status,delay>31536000?-1:delay])});
 }

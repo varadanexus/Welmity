@@ -2,7 +2,7 @@ import 'server-only';
 import {evidence} from './editorial';
 import {clinicalCollection,clinicalPage,hubEditions,hubFor} from './clinical-public';
 import type {Edition as ClinicalEdition} from '../clinical';
-import {languageRows,variants,type Edition} from './translations';
+import {languageRows,navigationRows,variants,type Edition} from './translations';
 import {localeOf} from '../locales';
 import {cache} from 'react';
 import {getCareCatalog} from '../catalog-server';
@@ -29,6 +29,7 @@ export interface PublicAdapter {
   list: () => Promise<PublicEntity[]>;
   // Undefined means authoritative absence only. Throw on partial/ambiguous reads.
   lookup?: (path:string) => Promise<PublicEntity|undefined>;
+  fromClinical?: (path:string,edition:ClinicalEdition) => PublicEntity;
 }
 const publicState = {audience:'public', published:true, verified:true} as const;
 const pages: Record<string,[Kind,string,string]> = {
@@ -52,7 +53,7 @@ export const catalogForRequest=getCareCatalog;
 function clinicalAdapter(prefix:string,kind:Kind):PublicAdapter{
  const project=(path:string,e:ClinicalEdition):PublicEntity=>({...publicState,path,kind,clinical:e,name:e.title,summary:e.summary,
   revision:revision(path,e,'clinical-public-1'),related:[hubFor(path),'/second-opinion','/travel-support']});
- return {prefix,list:async()=>[...await clinicalCollection()].flatMap(([path,e])=>e&&path.startsWith(prefix+'/')?[project(path,e)]:[]),
+ return {prefix,fromClinical:project,list:async()=>[...await clinicalCollection()].flatMap(([path,e])=>e&&path.startsWith(prefix+'/')?[project(path,e)]:[]),
   lookup:async path=>{const e=await clinicalPage(path);return e?project(path,e):undefined}};
 }
 
@@ -150,23 +151,62 @@ export const editionNavigation=cache(async(lang:string)=>{
   }));
   return {routes,hidden:[...clinical].filter(([,edition])=>!edition).map(([path])=>path)};
 });
-// Delivery reads only claimed paths. A failed source read must never look like a deletion.
-export async function publicationEntity(path:string,cms:CmsMap){
-  const prefix=path.split('/')[1];
-  const root=localeOf(prefix)==='en'?path:path.slice(prefix.length+1)||'/';
-  if(publicPaths.includes(root)){
-    const base=await baseEntity(root,cms);
-    if(!base?.revision)throw Error('Incomplete public revision');
-    if(root===path&&validEntity(base))return english(base);
-    return (await family(base)).find(item=>item.path===path);
+// Only resolve claimed paths. No partial result can reach search_prepare.
+export async function publicationEntities(paths:string[],cms:CmsMap,until:number){
+  const check=()=>{if(Date.now()>=until)throw Error('Source deadline')};
+  const roots=new Set<string>(),groups=new Map<string,string[]>();
+  for(const path of paths){
+    const lang=localeOf(path.split('/')[1]);
+    const root=lang==='en'?path:path.slice(lang.length+1)||'/';
+    roots.add(root);
+    if(lang!=='en'){
+      const group=groups.get(lang)??[];
+      group.push(root);groups.set(lang,group);
+    }
   }
-  // Large future adapters must provide a unique indexed public lookup, never list().
-  const adapter=adapters.find(a=>root.startsWith(a.prefix+'/'));
-  if(!adapter?.lookup)throw Error('Publication lookup not registered');
-  const base=await adapter.lookup(root);
-  if(base&&(base.path!==root||!base.revision))throw Error('Ambiguous public revision');
-  if(root===path&&base&&validEntity(base))return english(base);
-  return (await family(base)).find(item=>item.path===path);
+  const bases=new Map<string,PublicEntity>(),result=new Map<string,PublicEntity>();
+  // These hubs already require the complete, count-checked clinical projection.
+  // Reuse it only within this wake; other claims keep indexed point lookups.
+  check();
+  const clinical=['/knowledge','/treatments','/second-opinion'].some(p=>roots.has(p))?await clinicalCollection():undefined;
+  async function resolveBase(root:string){
+    check();
+    let base:PublicEntity|undefined;
+    if(publicPaths.includes(root)){
+      base=await baseEntity(root,cms);
+      if(!base?.revision)throw Error('Incomplete public revision');
+    }else{
+      const adapter=adapters.find(a=>root.startsWith(a.prefix+'/'));
+      if(!adapter?.lookup)throw Error('Publication lookup not registered');
+      if(clinical&&adapter.fromClinical){
+        const edition=clinical.get(root);
+        if(edition)base=adapter.fromClinical(root,edition);
+      }else base=await adapter.lookup(root);
+    }
+    if(base&&(base.path!==root||!base.revision))throw Error('Ambiguous public revision');
+    if(base&&validEntity(base))bases.set(root,base);
+  }
+  const unique=[...roots];
+  for(let i=0;i<unique.length;i+=5)await Promise.all(unique.slice(i,i+5).map(resolveBase));
+  for(const path of paths){const base=bases.get(path);if(base)result.set(path,english(base))}
+  // Bound query length even for 243-character slugs. Avoid reconstructing all
+  // nine siblings for each localized URL; variants still checks every digest.
+  const chunks=[...groups].flatMap(([lang,group])=>{
+    const work:{lang:string;batch:string[]}[]=[];
+    for(let i=0;i<group.length;i+=16)work.push({lang,batch:group.slice(i,i+16)});
+    return work;
+  });
+  for(let i=0;i<chunks.length;i+=2){
+    check();
+    const rows=await Promise.all(chunks.slice(i,i+2).map(({lang,batch})=>navigationRows(lang,batch)));
+    for(const row of rows.flat()){
+      check();
+      const base=bases.get(row.path);if(!base)continue;
+      const [entity]=await variants(base,[row],cms);
+      if(entity&&validEntity(entity))result.set(entity.path,entity);
+    }
+  }
+  return result;
 }
 export const publicEntity=cache(async(path:string):Promise<PublicEntity|undefined>=>{
   const prefix=path.split('/')[1];
