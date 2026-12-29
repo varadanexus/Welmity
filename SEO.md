@@ -1,5 +1,24 @@
 # WELMITY public SEO integration
 
+## M02.15 · Required integration for future catalogue records
+
+M02 closed on 29 December 2026. These are requirements for successor modules, not a claim that new catalogue families have shipped. **Automate SEO from approved publication, never publication from record creation.**
+
+1. Register each family with a stable entity ID, canonical route, public field allowlist, source revision, renderer, metadata and structured-data mapping, language inventory and withdrawal policy. Use one eligibility decision for catalogue links, detail pages, SEO inventory, sitemap and delivery events.
+2. Derive titles, descriptions, canonical and social metadata, breadcrumbs and appropriate structured data from visible, current facts. Respect approved overrides. Never infer ratings, credentials, endorsements, results, availability or prices. Exclude private documents, agreements, margins, patient data and unpublished drafts from every output.
+3. On approval, enumerate the English source and expose translatable fields and dependencies to Translation Desk. Include only complete, current, separately published equivalents in reciprocal hreflang clusters and localized sitemaps. Invalidate stale translations on material source changes. Do not generate empty or fallback language URLs. Azure Translator is not required.
+4. On publish, revision, slug change, expiry, suspension, withdrawal or restoration, refresh affected pages, links, caches, inventory and sitemap. Preserve legitimate URL moves with permanent redirects; remove withdrawn content without redirecting to unrelated pages. Feed eligible changes and removals through the existing incremental IndexNow queue, deduplication, audit and recovery controls, not a full resubmission.
+
+| Family | Required source and dependency checks |
+|---|---|
+| Hospital | Verified organization and eligible branch, active partnership and approved listing; use only approved locations, facilities, specialties and public contact data. |
+| Doctor | Verified identity, current credentials, publication consent and eligible affiliations; consolidate the profile and update reciprocal hospital links when affiliations change. |
+| Treatment | Approved clinical description, applicable evidence rules and valid provider relationships; do not imply unverified treatment availability. |
+| Package | Approved treatment and provider, current validity, inclusions and exclusions; display offer details only with approved public price, currency and terms. |
+| Destination | Approved location information and current catalogue links; avoid empty location permutations and duplicate filter pages. |
+
+Before each family release, include public/private separation, canonical uniqueness, rendered metadata and graph, language parity, sitemap and inventory reconciliation, redirects, withdrawal and recovery in Owner manual review. The accepted 1,300 URLs are a baseline, not a fixed limit or proof of external indexing.
+
 ## M02.14F — international publication (supersedes English-only gates below)
 
 English remains unprefixed and x-default. ar/fr/bn/ru/es/pt/sw/hi/ur are admitted only for current, complete, explicitly published equivalents. Owner publication is not a linguistic or medical endorsement. Keep the separate staff approval path. Never infer release from the language switch, populated fields, or a historical translation. Unknown component families require a renderer and source inventory before publication. Keep `scripts/prepare-search-runtime.mjs` aligned with public reads. See `docs/WELMITY_SEARCH_RELEASE.md` for release constraints.

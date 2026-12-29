@@ -1,5 +1,11 @@
 # WELMITY development roadmap V4.0 — controlling sequence
 
+## M02.15 · 29 December 2026 · Search & SEO closed
+
+**Completed, published and Owner-accepted.** The Owner passed all 10 manual checks on M02.14J.1 (`ae6a8243`), including all 14 views, initial loading, cached navigation and all 1,300 published URLs across 10 languages. Automatic daily Google and Bing reporting is enabled. [Release record](WELMITY_SEARCH_RELEASE.md) governs M02 status over earlier checkpoints below, including local-only, English-only, CSV-only and acceptance-pending notes. Retain operational safeguards; do not replay historical activation steps.
+
+Microsoft Azure Translator is explicitly deferred, not a closure blocker. Search-engine inclusion, rankings, traffic and earned links remain ongoing outcomes. **M03 is next for planning only**, subject to separate Owner authorization and existing administration gates. No M03 implementation has started.
+
 ## M02.14C.2D · 29 December 2026 · Google reporting finalization
 
 Owner-approved reporting architecture: native Google Search Console access plus EMS CSV import. Search Performance now links directly to the exact `sc-domain:welmity.com` dashboard, explains native export and normalized-template handoff, previews and validates bounded imports before writing, reports imported coverage and incomplete-result labels, and uses America/Los_Angeles calendar dates across daylight-saving transitions. The existing Google API adapter remains server-only and disabled; automated synchronization is explicitly deferred because no suitable credential-isolation boundary is available. Existing permissions, retention, storage bounds, duplicate upserts and audit events remain unchanged. No new credentials, privileges, migration, Cloudflare Worker, paid service, IndexNow change or Bing integration. Production publication and manual Owner acceptance are required for this scoped workspace update.
@@ -239,9 +245,9 @@ The first ten phases follow the owner's requested order. Remaining phases are pr
 
 | Phase | Module | Status | Days |
 |---|---|---|---|
-| M01 | Advanced Administration Workspace | Next | 4–6 |
-| M02 | Public Website Optimization & SEO | Planned | 3–5 |
-| M03 | Hospital & Doctor Management + Hospital Portal | Planned | 5–8 |
+| M01 | Advanced Administration Workspace | See L13D gate; L13E–L13P paused | 4–6 |
+| M02 | Public Website Optimization & SEO | Closed · Owner accepted | 3–5 |
+| M03 | Hospital & Doctor Management + Hospital Portal | Next proposed · not started | 5–8 |
 | M04 | Procedures, Packages & Pricing | Planned | 4–6 |
 | M05 | Travel & Concierge | Planned | 3–5 |
 | M06 | Referral Partner Management + Portal | Planned | 4–6 |
@@ -265,6 +271,8 @@ Executive overview, organization/branches/departments/designations, users, granu
 
 ### M02 — Website & SEO
 
+**Closed at M02.15.** See the release record for the final scope and [automatic catalogue integration requirements](../SEO.md) for successor modules. The following M02 sequence is historical.
+
 **M02.14E.2 · Owner-authorized English informational release.** Supersedes mandatory clinical review for general English guides. Owner may release one or many saved guides without assignments, documents, expiry or endorsement. Retain optional reviewed publication, staff permissions, history, withdrawal and source invalidation. Target: 15 fixed + 97 specialities (including two fixed safety notices) + 12 treatments + 6 knowledge pages. No locale expansion or M03 work. Owner manual acceptance pending.
 **Owner-directed revision · 28 December 2026.** Email Campaigns and M02.1 assessment accepted. M02.8 accepted and corporate indexing active (15 URLs). Owner confirms Google and Bing connections, sitemap submissions and homepage indexing requests. Complete all deferred M02 phases before starting M03. M02.9 is local development only; IndexNow remains disabled. Preserve the premium identity, accepted EMS and worldwide enquiries for care in India.
 
@@ -282,9 +290,25 @@ Executive overview, organization/branches/departments/designations, users, granu
 11. M02.11 — Website Management → Translations. Local register, migration 173, nine disabled languages and 135 condensed page drafts. Full English content and tool parity, language and clinical approvals, runtime and release acceptance pending (§5). No new search wave. Stop before M02.12.
     M02.11A — Partial only. Shared SiteShell wired into locale route and Desk preview; nine shell dictionaries, CMS-aware fields, destination directory, callback language and phone improvements. Shared shell acceptance pending; fourteen page adapters outstanding. 0/135 accepted. Keep locale publication blocked. See §5 for manual acceptance.
 
-Keep the existing production indexing policy and clinical evidence gates. Complete deferred M02 SEO work including the Advanced SEO Intelligence Workspace before M03, in separately instructed phases. Preserve approved L14 design, accessibility, patient rights, privacy and consent. Provider onboarding remains M03; procedures, packages and pricing remain M04.
+Preserve the production indexing policy, applicable clinical evidence gates, approved L14 design, accessibility, patient rights, privacy and consent. Provider onboarding remains M03; procedures, packages and pricing remain M04.
 
 ### M03 — Hospitals & doctors
+**Proposed sequence only.** Re-estimate after discovery. Each step depends on the preceding controls; no portal access, data import or publication is authorized by this plan.
+
+| Step | Deliverable | Exit condition for future review |
+|---|---|---|
+| M03.1 · Discovery | Map CRM, contacts, documents, EMS permissions, current public routes and data owners. Define hospital group, branch, doctor, affiliation and agreement identifiers. | Owner approves lifecycle, duplicate resolution, field visibility, migration and rollback plan. |
+| M03.2 · Employee access | Define organization, branch and assigned-record scopes for intake, relationship, verification, contract and publishing teams. Separate read, edit, approve, export, suspend and portal administration. | Server enforces least privilege, separation of duties, revocation and attributable audit history, including direct requests. |
+| M03.3 · Hospital onboarding | Convert a lead or register directly; deduplicate, assign a manager, capture sites, contacts, facilities, specialties, accreditation and private evidence. Track missing items, return for correction, verify or reject. | A verified branch has dated evidence and renewal ownership; verification alone cannot publish it. |
+| M03.4 · Partnerships | Record empanelment, agreement versions, confidential terms, signatories, service scope, renewal, suspension and termination. | Only approved, active relationships qualify; expiry triggers review and withdrawal of ineligible access and listings. |
+| M03.5 · Doctors | Maintain one clinician identity with credentials, specialties, languages, availability, approved biography and dated affiliations across branches. | Verify credentials and publication consent; ending one affiliation preserves other valid links and history. |
+| M03.6 · Hospital portal | Invite verified organization users, enforce MFA and tenant scope, manage users and submit document, profile and roster revisions for EMS review. | No cross-hospital access, self-approval or direct publication; offboarding revokes sessions and document access. |
+| M03.7 · Public catalogue | Project approved fields to accessible hospital and doctor directories and detail pages with location, specialty, affiliation filters, reciprocal links and enquiry routing. | Preview matches approved revision; no private contacts, evidence or contract terms leak. Preserve existing URLs. |
+| M03.8 · Automatic SEO | Integrate both families with [SEO.md](../SEO.md), Clinical Editorial where applicable, Translation Desk, search inventory and delivery recovery. | Review create, update, translation invalidation, slug change, suspension, withdrawal and reinstatement across public and EMS surfaces. |
+| M03.9 · Handoffs | Define M04 treatment/package references and M07 assignment, consent, case and document boundaries. Plan operational queues, quality indicators and partner reporting. | No independent pricing engine or live patient access. Gate case functions below on approved dependencies and explicit consent. |
+| M03.10 · Release and closure | Reconcile records and permissions, review rollback, obtain separate production approval, then Owner manual acceptance. | Demonstrate isolated portal use, onboarding through withdrawal, public SEO parity and preserved M02 behavior before closure. |
+
+**Longer-term scope and dependencies:**
 Internal workspace: lead conversion, directory, onboarding, empanelment, verification, accreditation, doctors, specialties, facilities, relationship managers, agreements, availability, quality, publishing, communication and analytics.
 Hospital portal (proposed Provider Connect): organization registration/profile, documents, users, doctor profiles, incoming assigned cases, consent-scoped records, signed medical opinions, consultations, acceptance/decline, visa letters, arrival, admission, progress, discharge, follow-up and analytics.
 

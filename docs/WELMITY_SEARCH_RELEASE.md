@@ -1,10 +1,38 @@
+# WELMITY · M02 Search & SEO release record
+
+## M02.15 · 29 December 2026 · Closed by Owner acceptance
+
+The Owner confirmed **10/10 manual checks passed** on the published M02.14J.1 correction, including initial loading, cached navigation, all 14 views and the complete 1,300-URL inventory. This is manual acceptance, not a latency benchmark or a new production test. M02.15 records closure only. This status supersedes conflicting historical checklists below; they are not instructions to repeat migrations, activation or publication.
+
+### Production history
+
+- M02.14C.1C activated incremental IndexNow delivery and recovery for the initial English scope. M02.14E.2 and F expanded publication to 130 English URLs and nine additional languages. M02.14H.4 established isolated reporting infrastructure (migration 180). Google Search Console and Bing Webmaster Tools now use read-only OAuth with automatic daily reporting enabled; CSV remains available.
+- M02.14I (`69632533`) updated navigation and reporting. M02.14J (`75942a63`, deployment `6b3404b8388d696495efc96a`) shipped with snapshot totals (181) but failed acceptance: six views returned HTTP 503 when the cross-language translation query timed out (PostgreSQL `57014`).
+- M02.14J.1 (`ae6a824367d353f75d77270e492b3b9349c882ac`) was published to www.welmity.com, Netlify `6b340a898bda02952481e5b1`, ready with exact commit confirmed. Migration 182 (`20261229090000`) added the restricted register with function-local query planning. Migration 181 was retained. Aggregate reads, isolated dashboard failures, explicit unavailable states, 60-record windows and selected translation batches of up to 16 replaced the failing ordinary read path. Retained views, request sharing and hidden-view cancellation reduced redundant work.
+
+### Accepted scope
+
+| Area | Delivered capability |
+|---|---|
+| Technical and dynamic SEO | Public eligibility, automatic metadata and structured data, canonical URLs, redirects, sitemap, crawler controls and private-route exclusions. |
+| International and editorial | English plus Arabic, French, Bengali, Russian, Spanish, Portuguese, Swahili, Hindi and Urdu. Clinical Editorial and Translation Desk support revision history, controlled publication and withdrawal. Publication does not certify clinical or linguistic review. |
+| Reporting and delivery | Cached daily performance trends and on-demand breakdowns, incremental IndexNow notifications, acknowledgement history, queue reconciliation and scheduled recovery. |
+| Research | Keyword opportunities, backlink and outreach records, competitor intelligence and content analysis. Research records do not establish acquired links. |
+| Security | Employee permissions, server-side authorization, audited changes, restricted database roles, isolated reporting Worker, Cloudflare Access and MFA. Reporting access does not confer publishing rights. |
+
+**Six corrected views:** Search & SEO Overview, Strategy Overview, Page SEO Manager, Content Intelligence, Search Indexing and Structured Data.
+
+**Eight retained views:** Search Performance, Keywords & Opportunities, Technical SEO, International SEO, Redirect Management, Backlinks & Outreach, Competitor Intelligence and Settings.
+
+**Operating boundary:** Monitor reporting freshness, delivery failures and external search observations separately. Published URLs, sitemap inclusion and IndexNow acknowledgements do not establish indexing, rankings, organic traffic or backlink acquisition. Microsoft Azure Translator remains explicitly deferred and does not block closure. Future catalogue modules must follow [SEO.md](../SEO.md).
+
 ## M02.14F — multilingual release policy
 
 Migration 179 enables the nine additional languages. A language switch does not publish a draft. Owner may save and directly publish current complete translations in Website Management → Translations, individually or in groups of 25. Staff permissions and optional review stages remain separate. Withdraw before editing a live translation. A source change removes stale language versions from current discovery; open the new edition, compare history and save before republishing. New eligible public entities enter the register through English enumeration. Register new route families, display fields, controls and revision dependencies before release.
 
 The one-time `scripts/release-editions.mjs` prepares transactional data from production public sources, not a migration or recurring automatic publisher. Never commit its output. Keep full private snapshots. A dictionary marker in the public projection requires exact dictionary reconstruction and the original fingerprint. EMS edits use full current copies instead. Keep rendered translations in sync with source inputs, and do not claim clinical or linguistic review. IndexNow remains governed by the existing delivery budgets and events. Sitemap and delivery are not proof of indexing. Owner manual acceptance pending.
 
-# WELMITY · M02 release and Owner checklist (not authorization)
+## Historical release and Owner checklist (not authorization)
 
 ## M02.14E.2 — current English informational policy (supersedes conflicting historical gates below)
 
