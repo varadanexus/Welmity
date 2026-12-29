@@ -49,8 +49,30 @@ export async function inspectSearch(c:PoolClient,board:SearchBoard,section:strin
  try{copy=await publicCopy()}catch{report('/','Metadata projection unavailable','Check migration 175 and the public view. Automatic fallback shown.')}
  const entries=await sitemapInventory(entities,copy);
  const urls=new Map(entries.map(entry=>[entry.url,entry]));
- const incoming=new Set<string>(['/',...groups.flatMap(g=>g.links.map(link=>link[1].split('#')[0]))]);
- for(const e of entities)for(const target of e.related??[])if(target!==e.path)incoming.add(target);
+ // Count source placements, not suggested targets. Keep the referring surface for inspection.
+ const incoming=new Map<string,Set<string>>();
+ function link(from:string,href:string){
+  const target=href.split(/[?#]/)[0];
+  if(!target||target===from)return;
+  const refs=incoming.get(target)??new Set<string>();
+  refs.add(from);incoming.set(target,refs);
+ }
+ link('Header','/');
+ for(const group of groups)for(const [,href] of group.links)link('Navigation',href);
+ // SiteChrome utility links and the separate Company column in SiteFooter.
+ for(const href of ['/partners','/contact'])link('Header',href);
+ for(const href of ['/about','/destinations/india','/partner-planner','/partners','/contact'])link('Footer',href);
+ for(const group of groups.slice(0,3))for(const [,href] of group.links)link('Footer',href);
+ // English ContentLink views and DestinationDirectory. Only count available referrers.
+ const contextual:Record<string,string[]>={
+  '/services':['/contact','/destinations/india'], '/why-india':['/destinations/india'],
+  '/travel-support':['/destinations/india'], '/destinations':['/destinations/india']
+ };
+ for(const e of entities){
+  for(const target of [...(e.related??[]),...(contextual[e.path]??[])])link(e.path,target);
+  // GuideDetail renders both a parent breadcrumb and a View all guides link.
+  if(e.kind==='destination'&&e.path.startsWith('/destinations/'))link(e.path,e.path.slice(0,e.path.lastIndexOf('/')));
+ }
  const limits:Fields={...defaults,...(await c.query("select data from welmity_admin.search_records where section='settings' and id='inspection'")).rows[0]?.data};
  const seen=new Map<string,string>();
  for(const path of paths){
@@ -63,7 +85,7 @@ export async function inspectSearch(c:PoolClient,board:SearchBoard,section:strin
   const row:SearchRow={path,name:e?.name??s?.copy.title??path,kind:s?.category??e?.kind??'Removed',source:e?.revision??'',published:!!e,manual:!!page?.manual,
    eligible:!!page?.primary,reason:page?.primary?'Eligible':!e?clinical?'No verified public projection · '+clinical:'No public record':!releasedForSearch(path)?'Outside release set':page?'Canonical points elsewhere':'Excluded by policy',
    title:page?.title??'',description:page?.description??'',socialTitle:page?.socialTitle??'',socialDescription:page?.socialDescription??'',canonical:page?.url??'',sitemap:!!entry,
-   alternates:entry?.alternates?.languages??{},modified:e?.modified?.toISOString()??'',clinical,expires:review?.expires??e?.clinical?.expires??'',links:[],schema:section==='schema'?graph:undefined,...graphReport(graph)};
+   alternates:entry?.alternates?.languages??{},modified:e?.modified?.toISOString()??'',clinical,expires:review?.expires??e?.clinical?.expires??'',links:[],inbound:[...(incoming.get(path)??[])],schema:section==='schema'?graph:undefined,...graphReport(graph)};
   rows.push(row);
   if(expired)report(path,'Clinical review expired','Reassess evidence in Clinical Editorial. Do not reinstate via SEO.');
   if(review?.status==='Published'&&!e)report(path,'Clinical publication not visible','Check withdrawal, expiry and authoritative source revision.');
@@ -88,7 +110,7 @@ export async function inspectSearch(c:PoolClient,board:SearchBoard,section:strin
    if(field!=='content'&&value.length>Number(limits[field+'Limit']))report(path,field+' above editorial target','Review the preview; this is not a provider limit.');
   }
  }
- for(const path of incoming)if(!paths.has(path)&&!privateRoots.includes(path.split('/')[1])&&path!=='/privacy')report(path,'Unregistered navigation target','Check route existence and registration.');
+ for(const path of incoming.keys())if(!paths.has(path)&&!privateRoots.includes(path.split('/')[1])&&path!=='/privacy')report(path,'Unregistered navigation target','Check route existence and registration.');
  if(['overview','technical','redirects'].includes(section)){
   const rules=await c.query("select id,data->>'destination' target from welmity_admin.search_records where section='redirects' and data->>'status'='Active'");
   for(const {id,target} of rules.rows)if(!aliasSource(id)||paths.has(id)||!publicPaths.includes(target)||!urls.has(origin+target))report(id,'Redirect conflict','Suspend the alias and choose a live self-canonical destination.');

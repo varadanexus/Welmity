@@ -1,5 +1,5 @@
 import {useState} from 'react';
-import {locales} from '../../lib/locales';
+import {locales,contactLanguages,localeOf} from '../../lib/locales';
 import {defaults,keywordFields,pageFields,redirectFields,regionalFields,settingsFields,type Fields,type Saved} from '../../lib/admin/search-model';
 import type {DeskProps} from './search-desk';
 
@@ -43,8 +43,8 @@ export function SearchEditors({section,board,filter,run,history}:DeskProps){
     {pages&&rows.filter(r=>match(r.path,r.name,r.reason,r.title,...Object.values(records.find(x=>x.id===r.path)?.data??{}))).map(r=><div className="ws-pick" key={r.path}>
      {rights.includes('bulk')&&r.eligible&&paths.includes(r.path)&&<input aria-label={'Select '+r.path} type="checkbox" checked={bulk.includes(r.path)} onChange={e=>pick(e.target.checked?[...bulk,r.path]:bulk.filter(p=>p!==r.path))}/>}
      <button aria-pressed={selected===r.path} onClick={()=>open(r.path)}>{r.path}<small>{r.reason} · {r.manual?'Manual':'Automatic'}</small></button></div>)}
-    {intl&&editions.filter(r=>match(r.path,r.title,r.status)).map(r=><button key={r.url} aria-pressed={selected===r.url} onClick={()=>open(r.url)}>{r.url}<small>{r.status} · {r.live?'Public':'No public equivalent'} · {r.missing}/{r.total} gaps</small></button>)}
-    {(keywords||redirects)&&records.filter(r=>match(r.id,...Object.values(r.data))).map(r=><button key={r.id} aria-pressed={selected===r.id} onClick={()=>open(r.id)}>{keywords?r.data.keyword:r.id}<small>{r.data.status} · {keywords?`${r.data.language} · ${r.data.market} · ${r.data.landing||'Unassigned'}`:`${r.data.code} → ${r.data.destination}`}</small>{keywords&&collision(r,records)&&<strong>Possible cannibalization</strong>}</button>)}
+    {intl&&editions.filter(r=>match(r.url,r.title,r.status,r.live?'live':'blocked')).map(r=><button key={r.url} aria-pressed={selected===r.url} onClick={()=>open(r.url)}>{r.url}<small>{r.status} · {r.live?'Live':'Not live'}<br/>{r.current?'Saved':'Bundle'}: {r.total-r.missing}/{r.total} fields · {r.missing} missing</small></button>)}
+    {(keywords||redirects)&&records.filter(r=>match(r.id,...Object.values(r.data),keywords?contactLanguages[localeOf(r.data.language)]:'')).map(r=><button key={r.id} aria-pressed={selected===r.id} onClick={()=>open(r.id)}>{keywords?r.data.keyword:r.id}<small>{r.data.status} · {keywords?`${contactLanguages[localeOf(r.data.language)]} · ${r.data.priority} · ${r.data.landing||'Unassigned'}`:`${r.data.code} → ${r.data.destination}`}</small>{keywords&&collision(r,records)&&<strong>Possible cannibalization</strong>}</button>)}
    </article>}
    <article>{!show?<p>Select a record to inspect its eligibility and details.</p>:<>
     <h2>{settings?'Inspection preferences':selected&&keywords?current?.data.keyword:selected||'New record'}</h2>
@@ -53,7 +53,10 @@ export function SearchEditors({section,board,filter,run,history}:DeskProps){
      <div className="ws-preview"><small>Search preview · illustrative</small><span>{row.canonical||'No canonical emitted'}</span><strong>{title||row.name}</strong>{manual?data.description:row.description}</div>
      <p>Social · {manual?data.socialTitle||title:row.socialTitle} — {manual?data.socialDescription||data.description:row.socialDescription}</p><p>Related links to consider: {row.links.join(' · ')||'Review manually'}</p>
      {writable&&<p>Manual mode applies public title, description and social copy to this revision only. Do not add medical claims, private information or targeting. Blank social fields inherit search copy.</p>}</>}
-    {edition&&<><p>{edition.live?'Public':'Not publicly available'} · {edition.eligible?'Eligible':'Indexing blocked'} · {edition.status}</p><p dir="auto">{edition.title} — {edition.description}</p><p>Canonical: {edition.canonical||'None'} · hreflang: {Object.entries(edition.alternates).map(([k,v])=>k+': '+v).join(' · ')||'None'}</p><p>Private regional brief only. Apply localized copy through Translation Desk, including all review gates.</p></>}
+    {edition&&<><p>{contactLanguages[localeOf(edition.lang)]} · {edition.status} · {edition.live?'Live':'Not live'} · {edition.eligible?'Eligible':'Indexing blocked'}</p>
+     <p>Bundled: {edition.total-edition.bundleMissing}/{edition.total} fields · {edition.current?`Saved: ${edition.total-edition.missing}/${edition.total} fields`:'No current save'}</p>
+     {!edition.enabled&&<p>Language publication disabled.</p>}{edition.holds.length>0&&<><b>Publication holds</b><ul>{edition.holds.map(h=><li key={h}>{h}</li>)}</ul></>}
+     <p dir="auto">{edition.title} {edition.description}</p><p>Canonical: {edition.canonical||'None'} · hreflang: {Object.entries(edition.alternates).map(([k,v])=>k+': '+v).join(' · ')||'None'}</p><p>Private regional brief only. Apply localized copy through Translation Desk, including all review gates.</p></>}
     {stale&&<p role="alert">Source changed. Reconcile this revision before saving.</p>}
     {(!pages||row?.eligible)&&<form onSubmit={e=>{
      e.preventDefault();if(!writable)return;
@@ -62,7 +65,7 @@ export function SearchEditors({section,board,filter,run,history}:DeskProps){
     }}><fieldset disabled={!writable}>
      {redirects&&!selected&&<label>Source path<input required placeholder="/legacy-slug" value={alias} onChange={e=>setAlias(e.target.value)}/></label>}
      <div className="ws-fields">{fields.map(k=><label key={k}>{labels[k]??k[0].toUpperCase()+k.slice(1)}
-      {choices[k]?<select value={data[k]??''} onChange={e=>edit({...data,[k]:e.target.value})}>{choices[k].map(v=><option key={v} value={v}>{v||'—'}</option>)}</select>:
+      {choices[k]?<select value={data[k]??''} onChange={e=>edit({...data,[k]:e.target.value})}>{choices[k].map(v=><option key={v} value={v}>{k==='language'?contactLanguages[localeOf(v)]:v||'—'}</option>)}</select>:
        <input dir="auto" type={k==='observed'?'date':settings?'number':'text'} placeholder={k==='canonical'?row?.canonical:undefined} maxLength={300} value={data[k]??''} onChange={e=>edit({...data,[k]:e.target.value})}/>}
      </label>)}</div>{writable&&<button type="submit">{manual?'Apply manual metadata':'Save revision'}</button>}
     </fieldset></form>}

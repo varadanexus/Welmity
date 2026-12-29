@@ -12,8 +12,14 @@ export function SearchReports({board,section,filter,run}:DeskProps){
  const findings=issues.filter(i=>Object.values(i).join(' ').toLowerCase().includes(filter));
  const topics:Fields={};for(const r of rows)topics[r.kind]=String(Number(topics[r.kind]??0)+1);
  return <>
-  {section==='overview'&&<><p>Source inventory · not a crawl, traffic report or confirmation of indexing. Saved translations count source matches, not linguistic acceptance.</p>
-   <div className="ws-stats">{Object.entries(metrics).map(([key,value])=>{
+  {['overview','international'].includes(section)&&<article><h2>Translation readiness</h2>
+   <p>Bundled text is a starting point. Current saves match the English source and the saved text fingerprint. Filled fields do not clear review or publication holds.</p>
+   <div className="ws-stats">{Object.entries(metrics).filter(([key])=>key.startsWith('Translation: ')).map(([key,value])=><div key={key}><strong>{value}</strong><span>{key.slice(13)}</span></div>)}</div>
+   <p>Check page and shared controls before review. Only verified public equivalents count as live.</p>
+   <div className="ws-tools">{section==='overview'&&links['search-international']&&<a href={moduleHref('search-international')}>Inspect language editions →</a>}{links.translations&&<a href={moduleHref('translations')}>Open Translation Desk →</a>}</div>
+  </article>}
+  {section==='overview'&&<><h2>English release and search inventory</h2><p>Source inventory · not a crawl, traffic report or confirmation of indexing.</p>
+   <div className="ws-stats">{Object.entries(metrics).filter(([key])=>!key.startsWith('Translation: ')).map(([key,value])=>{
     const target='search-'+(/translation|saved|published$/i.test(key)&&key!=='Published projection'?'international':/Clinical/.test(key)?'content':/Schema/.test(key)?'schema':/findings/.test(key)?'technical':/Index|sitemap|Pending/i.test(key)?'indexing':'pages');
     const body=<><strong>{value}</strong><span>{key}</span></>;
     return links[target]?<a href={moduleHref(target)} key={key}>{body}</a>:<div key={key}>{body}</div>;
@@ -31,7 +37,8 @@ export function SearchReports({board,section,filter,run}:DeskProps){
     {visible.filter(r=>!r.published).map(r=><p key={r.path}>{r.path} · {r.reason}</p>)}
     <p>Review source gaps with the relevant editorial team. No automatic publication.</p></article>
    {visible.map(r=><article key={r.path}><small>{r.kind} · {r.path}</small><h3>{r.name}</h3><p>{r.reason} · Modified: {r.modified||'Not supplied'} · Clinical: {r.clinical||'Not applicable'} {r.expires&&' · Expires '+r.expires}</p><p>Consider linking to: {r.links.join(' · ')||'Review manually'}</p></article>)}</>}
-  {section==='international'&&<><Facts values={board.languages}/><p>Saved counts compare source revisions. Selected language checks draft fields and digest separately. Neither permits publication.</p>{board.opportunities.map((k,i)=><p key={i}>{k.keyword} · {k.market} → {k.landing||'Unassigned'}</p>)}</>}
+  {section==='international'&&<><details><summary>Compare all languages</summary><Facts values={board.languages}/></details>{board.opportunities.length>0&&<details><summary>Private keyword assignments</summary>{board.opportunities.map((k,i)=><p key={i}>{k.keyword} · {k.market} → {k.landing||'Unassigned'}</p>)}</details>}</>}
+  {section==='technical'&&board.inspected&&<details><summary>Registered inbound references</summary>{visible.filter(r=>r.published).map(r=><p key={r.path}>{r.path} ← {r.inbound.join(' · ')||'None registered'}</p>)}</details>}
   {section==='schema'&&<><p>Generated from the same WELMITY facilitator graph as public pages. Property checks are local, not provider certification.</p>
    {visible.map(r=><details key={r.path}><summary>{r.path} · {r.types.join(' / ')||r.reason}</summary>
     {r.schema!=null&&<><p>{r.errors.join(' · ')||'No missing local properties detected.'}</p><p>Page → WebSite → WELMITY (Organization). Inspect @id references below.</p>

@@ -1,48 +1,62 @@
 import 'server-only';
 import type {PoolClient} from 'pg';
 import type {CmsMap} from '../cms-fields';
-import {locales,localizedPath} from '../locales';
+import {contactLanguages,locales,localeOf,localizedPath} from '../locales';
 import {missingFields,type Words} from '../translation';
 import {translationSource,draftFor,fingerprint,validWords} from '../server/translation-source';
 import {navigationRows} from '../server/translations';
 import type {PublicEntity} from '../server/search-entities';
 import type {SearchBoard} from './search-model';
 
+type Saved={path:string;lang:string;data:{source:string;clinical:string;digest:string;status:string;copy:Words;review?:string;approval?:string}};
 export async function editionReport(c:PoolClient,board:SearchBoard,entities:PublicEntity[],cms:CmsMap,section:string,lang:string,translations:boolean){
  const sources=new Map(entities.map(e=>[e.path,translationSource(e,cms)]));
- const detail=section==='international';
  const settings=(await c.query<{lang:string;enabled:boolean}>('select lang,enabled from welmity_admin.translation_languages')).rows;
- const saved=(await c.query<{path:string;lang:string;status:string;source:string;clinical:string;digest:string;copy:Words}>(`select path,lang,data->>'status' status,data->>'source' source,data->>'clinical' clinical,data->>'digest' digest,case when lang=$1 then data->'copy' end as copy from welmity_admin.translations`,[detail?lang:''])).rows;
- const byKey=new Map(saved.map(r=>[r.lang+':'+r.path,r]));
- const stale=new Set<string>();
- for(const r of saved){
-  const s=sources.get(r.path);
-  if(!s||s.source!==r.source||s.clinical!==r.clinical||detail&&r.lang===lang&&(!validWords(s,r.copy,false)||fingerprint(s,r.lang,r.copy)!==r.digest)){
-   stale.add(r.lang+':'+r.path);
-   board.issues.push({path:r.path,issue:r.lang+' · outdated translation',fix:'Refresh the source in Translation Desk and repeat review.'});
-  }
- }
  const languages=Object.keys(locales).filter(k=>k!=='en');
- const available=saved.filter(r=>!stale.has(r.lang+':'+r.path));
- const total=languages.length*entities.length;
- board.metrics['Current saved sources']=`${available.length}/${total}`;
- board.metrics['Translation gaps']=String(total-available.length);
- board.metrics['Enabled · marked published']=String(available.filter(r=>r.status==='Published'&&settings.some(l=>l.lang===r.lang&&l.enabled)).length);
+ const total=languages.length*sources.size;
+ let fields=0,bundleMissing=0,complete=0,saves=0,drafts=0,missing=0,stale=0,reviewed=0,approved=0,published=0,live=0,blocked=0;
  for(const code of languages){
-  const enabled=!!settings.find(l=>l.lang===code)?.enabled;
-  const current=available.filter(r=>r.lang===code);
-  board.languages[code]=`${enabled?'Enabled':'Blocked'} · ${current.length}/${entities.length} saved · ${current.filter(r=>r.status==='Published').length} marked published`;
+  const name=contactLanguages[localeOf(code)],enabled=settings.some(l=>l.lang===code&&l.enabled);
+  // Bound private copies to one language at a time. Never send them with the summary.
+  const saved=(await c.query<Saved>('select lang,path,data from welmity_admin.translations where lang=$1',[code])).rows;
+  const byPath=new Map(saved.map(r=>[r.path,r.data]));
+  const publicRows=enabled?await navigationRows(code,[...sources.keys()]):[];
+  let current=0,visible=0,checked=0,absent=0;
+  for(const r of saved)if(!sources.has(r.path))board.issues.push({path:r.path,issue:name+' · source unavailable',fix:'Check the prior revision in Translation Desk.'});
+  for(const [path,s] of sources){
+   const row=byPath.get(path),url=localizedPath(path,code);
+   const matches=!!(s&&row&&row.source===s.source&&row.clinical===s.clinical&&validWords(s,row.copy,false)&&fingerprint(s,code,row.copy)===row.digest);
+   const bundle:Words=s?draftFor(s,code):{},count=s?Object.keys(s.original).length:0;
+   const gaps=s?missingFields(s.original,bundle).length:0;
+   const copy=matches&&row?row.copy:bundle;
+   const blanks=s&&matches?missingFields(s.original,copy).length:gaps;
+   fields+=count;bundleMissing+=gaps;
+   if(s&&!gaps)complete++;
+   if(!s||s.gaps.length||!enabled)blocked++;
+   if(!s||row&&!matches){
+    if(row)stale++;
+    board.issues.push({path,issue:name+(!s?' · adapter missing':' · outdated translation'),fix:'Compare source and history in Translation Desk before saving.'});
+   }
+   if(matches&&row){
+    saves++;current++;missing+=blanks;absent+=blanks;
+    if(row.status==='Draft')drafts++;
+    if(row.review===row.digest){reviewed++;checked++}
+    if(row.approval===row.digest)approved++;
+    if(row.status==='Published')published++;
+   }
+   const pub=publicRows.find(r=>r.path===path);
+   const isLive=!!(matches&&s&&pub&&pub.digest===row?.digest&&pub.source===s.source&&pub.clinical===s.clinical&&validWords(s,pub.copy,true)&&fingerprint(s,code,pub.copy)===pub.digest);
+   if(isLive){visible++;live++}
+   if(section!=='international'||lang!==code)continue;
+   const preview=isLive?pub?.copy:translations?copy:undefined,search=board.rows.find(r=>r.path===url);
+   board.editions.push({path,url,lang,enabled,current:matches,status:!s?'Adapter missing':!row?'Bundle only':!matches?'Outdated':row.status==='Draft'?'Saved draft':row.status,
+    title:preview?.title??'',description:preview?.summary??'',missing:blanks,total:count,bundleMissing:gaps,holds:s?.gaps??['Missing source adapter'],
+    live:isLive,eligible:isLive&&!!search?.eligible,canonical:search?.canonical??'',alternates:search?.alternates??{}});
+  }
+  board.languages[name]=`${enabled?'Enabled':'Blocked'} · ${current}/${sources.size} current · ${absent} missing fields in saves · ${checked} reviewed · ${visible} live`;
  }
- if(!detail)return;
- const live=await navigationRows(lang,[...sources.keys()]);
- const enabled=!!settings.find(l=>l.lang===lang)?.enabled;
- for(const [path,s] of sources){
-  const row=byKey.get(lang+':'+path),outdated=stale.has(lang+':'+path);
-  const copy=s?draftFor(s,lang,outdated?undefined:row?.copy):{} as Words;
-  const publicRow=live.find(r=>r.path===path);
-  const visible=!!(enabled&&publicRow&&s&&publicRow.source===s.source&&publicRow.clinical===s.clinical&&validWords(s,publicRow.copy,true)&&fingerprint(s,lang,publicRow.copy)===publicRow.digest);
-  const url=localizedPath(path,lang),search=board.rows.find(r=>r.path===url);
-  const preview=visible?publicRow?.copy:translations?copy:undefined;
-  board.editions.push({path,url,lang,enabled,status:!s?'Adapter missing':outdated?'Outdated':row?.status??'Bundled draft',title:preview?.title??'',description:preview?.summary??'',missing:s?missingFields(s.original,copy).length+s.gaps.length:0,total:s?Object.keys(s.original).length+s.gaps.length:0,live:visible,eligible:!!search?.eligible&&visible,canonical:search?.canonical??'',alternates:search?.alternates??{}});
- }
+ const summary={ 'Bundled editions filled':`${complete}/${total}`,'Bundled fields filled':`${fields-bundleMissing}/${fields}`,
+  'Current saves':`${saves}/${total}`,'Drafts awaiting review':drafts,'Missing fields in current saves':missing,'Outdated saves':stale,
+  'Reviewed (including approved)':reviewed,'Approved (including published)':approved,'Marked published':published,'Language or component holds':`${blocked}/${total}`,'Live editions':live};
+ for(const [key,value] of Object.entries(summary))board.metrics['Translation: '+key]=String(value);
 }

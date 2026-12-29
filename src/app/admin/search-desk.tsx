@@ -1,7 +1,7 @@
 'use client';
 import {useEffect,useState} from 'react';
 import {modules} from '../../lib/admin/modules';
-import {locales} from '../../lib/locales';
+import {locales,contactLanguages,localeOf} from '../../lib/locales';
 import type {Saved,SearchBoard} from '../../lib/admin/search-model';
 import {SearchEditors} from './search-editors';
 import {SearchReports} from './search-reports';
@@ -43,8 +43,8 @@ function CoreDesk({page,request}:{page:string;request:(path:string,body:Payload,
   {error&&<p role="alert">{error}</p>}<div aria-live="polite">{busy?'Reading workspace…':message}</div>
   {props&&board&&<fieldset disabled={busy}>
    {!['settings','overview'].includes(section)&&<div className="ws-tools">
-    {section==='international'&&<label>Edition<select value={language} onChange={e=>{set(undefined);versions([]);wait(true);warn('');choose(e.target.value)}}>{Object.entries(locales).filter(([k])=>k!=='en').map(([k,v])=><option key={k} value={k}>{v} · {k}</option>)}</select></label>}
-    <label>Filter inventory<input type="search" value={query} onChange={e=>filter(e.target.value)} placeholder="Path, topic, keyword or status"/></label>
+    {section==='international'&&<label>Edition<select value={language} onChange={e=>{set(undefined);versions([]);wait(true);warn('');choose(e.target.value)}}>{Object.entries(locales).filter(([k])=>k!=='en').map(([k,v])=><option key={k} value={k}>{contactLanguages[localeOf(k)]} · {v}</option>)}</select></label>}
+    <label>Filter inventory<input type="search" value={query} onChange={e=>filter(e.target.value)} placeholder="Search records"/></label>
     {['content','international','technical'].includes(section)&&['clinical-editorial','translations','search-keywords'].map(id=>board.links[id]&&<a key={id} href={moduleHref(id)}>{board.links[id]} ↗</a>)}
    </div>}
    <SearchReports {...props}/>

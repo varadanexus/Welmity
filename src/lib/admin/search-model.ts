@@ -7,8 +7,8 @@ export const redirectFields=['destination','code','status','reason'];
 export const settingsFields=['freshnessDays','titleLimit','descriptionLimit'];
 export const defaults:Fields={freshnessDays:'365',titleLimit:'65',descriptionLimit:'160'};
 export type Finding={path:string;issue:string;fix:string};
-export type SearchRow={path:string;kind:string;name:string;title:string;description:string;socialTitle:string;socialDescription:string;canonical:string;source:string;manual:boolean;published:boolean;eligible:boolean;sitemap:boolean;reason:string;links:string[];modified:string;expires:string;clinical:string;alternates:Fields;schema?:unknown;types:string[];errors:string[]};
-export type EditionRow={lang:string;path:string;url:string;status:string;enabled:boolean;eligible:boolean;canonical:string;title:string;description:string;missing:number;total:number;live:boolean;alternates:Fields};
+export type SearchRow={path:string;kind:string;name:string;title:string;description:string;socialTitle:string;socialDescription:string;canonical:string;source:string;manual:boolean;published:boolean;eligible:boolean;sitemap:boolean;reason:string;links:string[];inbound:string[];modified:string;expires:string;clinical:string;alternates:Fields;schema?:unknown;types:string[];errors:string[]};
+export type EditionRow={lang:string;path:string;url:string;status:string;enabled:boolean;eligible:boolean;canonical:string;title:string;description:string;missing:number;total:number;live:boolean;alternates:Fields;holds:string[];current:boolean;bundleMissing:number};
 export type Ledger={enabled:boolean;failures:number;pending:number;outcome:number|null;due:string;busy:boolean;queue:{path:string;pending:string|null;claimed:boolean;acknowledged:boolean}[];history:{occurred:string;outcome:number;failures:number;paths:string[]|null}[]};
 export type SearchBoard={rights:string[];rows:SearchRow[];records:Saved[];issues:Finding[];metrics:Fields;policy:Fields;ledger?:Ledger;editions:EditionRow[];languages:Fields;paths:string[];links:Fields;inspected:boolean;opportunities:Fields[]};
 

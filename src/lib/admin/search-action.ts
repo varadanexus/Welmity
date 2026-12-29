@@ -71,6 +71,13 @@ export async function searchAction(c:PoolClient,a:Actor,b:Body,fail:(n:number,s:
   items.push(...b.items);
  }else items.push(b);
  const entities=section==='settings'?[]:await englishEntities();
+ const keywordKey=(d:Fields)=>JSON.stringify(['language','market','keyword','intent','landing'].map(k=>(d[k]??'').normalize('NFKC').trim().replace(/\s+/gu,' ').toLowerCase()));
+ const registered=new Map<string,string>();
+ if(section==='keywords'){
+  await c.query('select pg_advisory_xact_lock(784392636)');
+  const rows=await c.query<Saved>("select id,data from welmity_admin.search_records where section='keywords'");
+  for(const r of rows.rows)registered.set(keywordKey(r.data),r.id);
+ }
  const ids=items.map(item=>item.id).filter((id):id is string=>typeof id==='string'&&!!id);
  const existing=(await c.query<Saved>('select id,version,data from welmity_admin.search_records where section=$1 and id=any($2::text[]) order by id for update',[section,ids])).rows;
  const seen=new Set<string>();
@@ -103,6 +110,9 @@ export async function searchAction(c:PoolClient,a:Actor,b:Body,fail:(n:number,s:
    if(item.id&&!old||!data.keyword||!data.intent||!data.attribution||!Object.hasOwn(locales,data.language)||!['Low','Normal','High'].includes(data.priority)||!['Active','Archived'].includes(data.status))return fail(400,'Provide keyword, intent, language, attribution, priority and status.');
    if(!/^\d{4}-\d{2}-\d{2}$/.test(data.observed)||!Number.isFinite(Date.parse(data.observed))||!new Date(data.observed).toISOString().startsWith(data.observed)||Date.parse(data.observed)>Date.now())return fail(400,'Use a valid observation date, not a future date.');
    if(data.status==='Active'&&data.landing&&!entities.some(e=>e.path===data.landing))return fail(400,'Choose an existing English landing page or leave unassigned.');
+   const key=keywordKey(data);
+   if(registered.has(key)&&registered.get(key)!==id)return fail(409,'Keyword already registered for this language, market, intent and page. Edit the existing record.');
+   registered.set(key,id);
   }
   if(section==='redirects'){
    const target=entities.find(e=>e.path===data.destination);
