@@ -1,5 +1,9 @@
 # WELMITY development roadmap V4.0 — controlling sequence
 
+## M02.14C.2D · 29 December 2026 · Google reporting finalization
+
+Owner-approved reporting architecture: native Google Search Console access plus EMS CSV import. Search Performance now links directly to the exact `sc-domain:welmity.com` dashboard, explains native export and normalized-template handoff, previews and validates bounded imports before writing, reports imported coverage and incomplete-result labels, and uses America/Los_Angeles calendar dates across daylight-saving transitions. The existing Google API adapter remains server-only and disabled; automated synchronization is explicitly deferred because no suitable credential-isolation boundary is available. Existing permissions, retention, storage bounds, duplicate upserts and audit events remain unchanged. No new credentials, privileges, migration, Cloudflare Worker, paid service, IndexNow change or Bing integration. Production publication and manual Owner acceptance are required for this scoped workspace update.
+
 ## M02.14C.1C · 29 December 2026 · released and conditionally activated
 
 Production commit `c89207bf74cb5f7e6c1b3b22c37e5c19d9313238` is published as Netlify deployment `6b337fdb75c248ab4b8269ba`. The event-triggered `search-publication` function and scheduled `search-recovery` function are present in the production manifest. The public key endpoint returns 200 with the published deployment ID; the sitemap contains exactly 15 English release URLs; the retired public delivery route returns 404; the preview deploy URL rejects the key endpoint. The existing database delivery switch was enabled only after these gates passed. No shared signing credential, public delivery handler, new role or migration. No Google integration or M03.

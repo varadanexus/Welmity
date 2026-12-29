@@ -16,6 +16,11 @@ export type SearchBoard={rights:string[];rows:SearchRow[];records:Saved[];issues
 // Strict header, quoted commas and doubled quotes. Reject malformed rows rather than shifting columns.
 export function parseKeywords(input:string){return parseRegister(input,keywordFields)}
 export function parseRegister(input:string,keywordFields:string[]){
+ const rows=parseCsvRows(input),header=rows.shift();
+ if(!header||header.length!==keywordFields.length||header.some((v,i)=>v!==keywordFields[i])||!rows.length||rows.length>25||rows.some(r=>r.length!==keywordFields.length))throw Error('Use the exact CSV header and 1–25 complete rows.');
+ return rows.map(r=>Object.fromEntries(keywordFields.map((key,i)=>[key,r[i]])) as Fields);
+}
+export function parseCsvRows(input:string){
  const rows:string[][]=[];let row:string[]=[],cell='',quoted=false,closed=false;
  const text=input.replace(/^\uFEFF/,'').replace(/\r\n?/g,'\n');
  for(let i=0;i<=text.length;i++){
@@ -31,7 +36,6 @@ export function parseRegister(input:string,keywordFields:string[]){
   else if(ch==='"'||closed)throw Error('Unexpected CSV quote.');
   else cell+=ch;
  }
- const header=rows.shift();
- if(quoted||!header||header.length!==keywordFields.length||header.some((v,i)=>v!==keywordFields[i])||!rows.length||rows.length>25||rows.some(r=>r.length!==keywordFields.length))throw Error('Use the exact CSV header and 1–25 complete rows.');
- return rows.map(r=>Object.fromEntries(keywordFields.map((key,i)=>[key,r[i]])) as Fields);
+ if(quoted)throw Error('Unclosed CSV quote.');
+ return rows;
 }

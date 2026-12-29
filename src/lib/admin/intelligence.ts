@@ -4,14 +4,18 @@ export const profiles=['name','source','observed','coverage','services','keyword
 export const stages=['Prospect','Contacted','Negotiation','Acquired','Rejected','Lost','Archived'];
 export const metrics=['date','page','query','country','device'];
 export const dataHeader=['day','kind','label','clicks','impressions','position'];
+export const googleCsvHeaders={date:'Date',page:'Top pages',query:'Top queries',country:'Country',device:'Device'} as const;
 export type Body=Record<string,unknown>;
 export type Staff={id:string;name:string};
 export type Register={records:Saved[];people:Staff[];compose:boolean;rights:string[];paths:string[];total:number;due:number};
 export type Point={day:string;kind:string;label:string;clicks:number;impressions:number;position:number|null};
-export type Report={rights:string[];configured:boolean;enabled:boolean;calls:number;problem:string|null;last_ok:string|null;next_at:string;retention:number;revision:number;points:Point[];details:Fields[];paths:string[];organic:number|null;updated:string|null;limited:boolean};
+export type Report={rights:string[];configured:boolean;enabled:boolean;calls:number;problem:string|null;last_ok:string|null;next_at:string;retention:number;revision:number;points:Point[];details:Fields[];paths:string[];organic:number|null;updated:string|null;limited:boolean;coverage?:{first_day:string|null;last_day:string|null;days:number}};
 export type Request=(path:string,body:Body,signal?:AbortSignal)=>Promise<unknown>;
-export const day=(offset=0)=>new Date(Date.now()+offset*86400000).toISOString().slice(0,10);
-export const dateOK=(v:string)=>/^\d{4}-\d\d-\d\d$/.test(v)&&Number.isFinite(Date.parse(v))&&new Date(v).toISOString().startsWith(v);
+const pacificDate=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'America/Los_Angeles',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+export function addDays(value:string,offset:number){const [year,month,date]=value.split('-').map(Number);return new Date(Date.UTC(year,month-1,date+offset)).toISOString().slice(0,10)}
+export const day=(offset=0)=>addDays(pacificDate(),offset);
+export const dateOK=(v:string)=>/^\d{4}-\d\d-\d\d$/.test(v)&&(()=>{const [year,month,date]=v.split('-').map(Number),d=new Date(Date.UTC(year,month-1,date));return d.getUTCFullYear()===year&&d.getUTCMonth()===month-1&&d.getUTCDate()===date})();
+export const daysBetween=(from:string,to:string)=>Math.round((Date.UTC(Number(to.slice(0,4)),Number(to.slice(5,7))-1,Number(to.slice(8,10)))-Date.UTC(Number(from.slice(0,4)),Number(from.slice(5,7))-1,Number(from.slice(8,10))))/86400000)+1;
 export type Actor={id:string;is_owner:boolean;permissions:string[];qa_account?:boolean;must_change_password:boolean};
 export type Fail=(code:number,message:string)=>never;
 export type Log=(op:string,key:string)=>Promise<void>;

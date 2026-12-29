@@ -1,7 +1,7 @@
 'use client';
 import {useState} from 'react';
 import {localeOf} from '../../lib/locales';
-import {dataHeader,day,metrics,type Point,type Report,type Body} from '../../lib/admin/intelligence';
+import {addDays,dataHeader,day,daysBetween,metrics,type Point,type Report,type Body} from '../../lib/admin/intelligence';
 import type {Task} from './search-research';
 
 function summarize(points:Point[]){
@@ -21,8 +21,8 @@ function group(rows:Point[],kind:string){
 export default function Performance({board:b,run,params}:{board:Report;run:Task;params:Body}){
  const [kind,choose]=useState('date'),[csv,set]=useState(''),[view,show]=useState('All');
  const from=String(params.from),to=String(params.to),google=params.provider==='Google',api=params.channel==='API';
- const duration=(Date.parse(to)-Date.parse(from))/86400000+1;
- const before=new Date(Date.parse(from)-duration*86400000).toISOString().slice(0,10),until=new Date(Date.parse(from)-86400000).toISOString().slice(0,10);
+ const duration=daysBetween(from,to);
+ const before=addDays(from,-daysBetween(from,to)),until=addDays(from,-1);
  const current=b.points.filter(p=>p.day>=from),prior=b.points.filter(p=>p.day<from);
  const now=summarize(current.filter(p=>p.kind==='date')),then=summarize(prior.filter(p=>p.kind==='date'));
  const dashboard=google?'https://search.google.com/search-console?resource_id=sc-domain%3Awelmity.com':'https://www.bing.com/webmasters/';
@@ -33,30 +33,30 @@ export default function Performance({board:b,run,params}:{board:Report;run:Task;
   <label>Source<select name="channel" defaultValue={String(params.channel)}><option>API</option><option>CSV</option></select></label>
   <label>From<input required type="date" name="from" defaultValue={from} max={day()}/></label><label>Through<input required type="date" name="to" defaultValue={to} max={day()}/></label><button>View cached period</button></form>
   <article><h2>{String(params.provider)} · {api?'Provider observations':'Imported observations'} · {from} – {to}</h2>
-   <p>Prior period: {before} – {until}. Site totals cover {now.dates}/{duration} and {then.dates}/{duration} dates. Missing dates are not zero. Top rows may be incomplete. Latest observation: {latest??'Unavailable'}.</p>
+    <p>Prior period: {before} – {until} (America/Los_Angeles calendar dates). Site totals cover {now.dates}/{duration} and {then.dates}/{duration} dates. Missing dates are not zero. Top rows may be incomplete. Latest observation: {latest??'Unavailable'}.</p>
    <a href={dashboard} target="_blank" rel="noreferrer">Open provider dashboard ↗</a>
     {b.limited&&<p role="alert">Partial cache view. Shorten the range before comparing.</p>}
     {latest&&latest<to&&<p role="status">Coverage ends before the selected end date. Missing observations are unavailable.</p>}
     {b.updated&&Date.parse(b.updated)<Date.now()-7*86400000&&<p role="status">Stale cache · no updates to this view for seven days.</p>}
    {!google&&api&&<p>Bing: all-vertical totals; total position, country and device are unavailable here. Page and query reports update weekly.</p>}
-   <dl>{Object.entries({'Server configuration':b.configured?'Ready':'Not configured / production blocked','EMS connection':!b.enabled?'Disabled':b.problem?'Check access':b.last_ok?'Enabled · previously synced':'Enabled · not yet verified','Last successful sync':b.last_ok,'Newest cache write':b.updated,'Daily sync budget':`${b.calls} / 24 UTC`,'Next eligible after':b.next_at,'Retention':b.retention+' days'}).map(([k,v])=><div key={k}><dt>{k}</dt><dd>{v??'None'}</dd></div>)}</dl>
+    <dl>{Object.entries({'Automated API synchronization': 'Deferred · secure credential isolation is not available','Server configuration':b.configured?'Ready':'Not configured / API deferred','EMS connection':!b.enabled?'Disabled':b.problem?'Check access':b.last_ok?'Enabled · previously synced':'Disabled · manual CSV reporting','Last imported/synced date':latest??'None','Coverage retained':b.coverage?.first_day&&b.coverage.last_day?`${b.coverage.first_day} – ${b.coverage.last_day} · ${b.coverage.days} dates`:'None','Newest cache write':b.updated,'Daily sync budget':`${b.calls} / 24 UTC`,'Next eligible after':b.next_at,'Retention':b.retention+' days'}).map(([k,v])=><div key={k}><dt>{k}</dt><dd>{v??'None'}</dd></div>)}</dl>
    {b.problem&&<p role="alert">{b.problem}</p>}
    {b.rights.includes('connections')&&<details><summary>Manage connection and retention</summary><form onSubmit={e=>{e.preventDefault();const f=new FormData(e.currentTarget);void run('connections',{enabled:f.has('enabled'),retention:f.get('days'),revision:b.revision})}}><label><input type="checkbox" name="enabled" defaultChecked={b.enabled}/> Allow on-demand reads within production policy</label><label>Days · reducing removes older samples<input name="days" type="number" min={7} max={180} required defaultValue={b.retention}/></label><button>Save settings</button></form></details>}
-   {api&&b.rights.includes('sync')&&<form className="ws-tools" onSubmit={e=>{e.preventDefault();const f=new FormData(e.currentTarget);void run('sync',{kind,incremental:f.has('incremental'),path:f.get('path'),part:Number(f.get('part')??1)-1,...(f.has('previous')?{from:before,to:until}:{})})}}>
+   {api&&b.configured&&b.enabled&&b.rights.includes('sync')&&<form className="ws-tools" onSubmit={e=>{e.preventDefault();const f=new FormData(e.currentTarget);void run('sync',{kind,incremental:f.has('incremental'),path:f.get('path'),part:Number(f.get('part')??1)-1,...(f.has('previous')?{from:before,to:until}:{})})}}>
     <label>Report<select value={kind} onChange={e=>choose(e.target.value)}>{reports.map(k=><option key={k}>{k}</option>)}</select></label>
     {['inspection','inbound'].includes(kind)&&<label>Public path<select required name="path">{b.paths.map(p=><option key={p}>{p}</option>)}</select></label>}
     {kind==='inbound'&&<label>Link page<input type="number" name="part" required min={1} max={20} defaultValue={1}/></label>}
     {metrics.includes(kind)&&<label><input type="checkbox" name="previous"/> Sync prior period instead</label>}
     {metrics.includes(kind)&&<label><input type="checkbox" name="incremental" defaultChecked/> Resume from last cached date (uncheck for backfill)</label>}
     <button disabled={!b.configured||!b.enabled||b.calls>=24}>Sync selected report</button></form>}
-   {!api&&b.rights.includes('import')&&<details><summary>Import normalized CSV</summary><p>Up to 25 rows. Replaces each included day and dimension. Use ISO dates in this period; date, page, query, country or device; label is optional for date. Blank position means unavailable.</p><pre>{dataHeader.join(',')}</pre><input type="file" aria-label="Performance CSV" accept=".csv" onChange={async e=>{const f=e.target.files?.[0];if(f)set(f.size>75000?'File too large':await f.text())}}/><textarea aria-label="Performance CSV preview" value={csv} onChange={e=>set(e.target.value)}/><button disabled={!csv||csv.length>19000} onClick={()=>run('import',{csv})}>Replace included snapshots</button></details>}
+   {!api&&b.rights.includes('import')&&<details><summary>Import Google Search Console CSV</summary><p>Export a Performance report from the native Google Search Console dashboard, or use the normalized template below. Native exports must include Date, Clicks, Impressions and Position; dimension exports should be converted to the template so every row retains its Pacific calendar date. Imported data is bounded and may be incomplete; missing dates are not zero.</p><a href={`data:text/csv;charset=utf-8,${encodeURIComponent(dataHeader.join(',')+'\n')}`} download="welmity-search-performance-template.csv">Download normalized CSV template</a><pre>{dataHeader.join(',')}</pre><input type="file" aria-label="Performance CSV" accept=".csv" onChange={async e=>{const f=e.target.files?.[0];if(f)set(f.size>75000?'File too large':await f.text())}}/><textarea aria-label="Performance CSV preview" value={csv} onChange={e=>set(e.target.value)}/><button disabled={!csv||csv.length>19000} onClick={()=>run('preview',{csv,preview:true})}>Preview and validate</button><button disabled={!csv||csv.length>19000} onClick={()=>run('import',{csv})}>Import validated snapshots</button></details>}
   </article>
   <div className="ws-stats">{(['clicks','impressions','ctr','position'] as const).map(k=><div key={k}>{k==='position'?'Average position':k.toUpperCase()}<strong>{now.dates?now[k]:'Unavailable'}</strong><small>Prior: {then.dates?then[k]:'Unavailable'}</small></div>)}</div>
   <p>Derived: CTR = clicks ÷ impressions; position weighted by impressions. Brand matches “welmity”; language follows the registered page URL, not user identity. Only compare periods with comparable coverage.</p>
   <article><b>First-party organic tags · {b.organic??'Unavailable'}</b><p>Unexpired website enquiries with matching source and organic medium, UTC. Not a conversion rate or proof of causation.</p></article>
   {['date','page','query','brand','country','device','language'].map(k=>{
    const old=group(prior,k),values=[...group(current,k)].map(([label,v])=>{
-    const p=old.get(k==='date'?new Date(Date.parse(label)-duration*86400000).toISOString().slice(0,10):label),delta=!b.limited&&p&&p.dates===v.dates?v.clicks-p.clicks:null;
+     const p=old.get(k==='date'?addDays(label,-duration):label),delta=!b.limited&&p&&p.dates===v.dates?v.clicks-p.clicks:null;
     const opportunity=v.impressions>=100&&v.clicks/v.impressions<0.02;
     return {label,...v,delta,opportunity};
    }).sort((a,b)=>k==='date'?a.label.localeCompare(b.label):b.clicks-a.clicks);

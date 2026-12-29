@@ -20,12 +20,12 @@ export default function Intelligence({page,request}:{page:string;request:Request
   if(busy)return;wait(true);warn('');tell('');
   try{
    if(op==='list'){configure({...params,...args});set(undefined);history([]);return;}
-   const response=await request('',{...params,...args,page,action:'search',op}) as {csv:string;notice:string;versions:Saved[]};
+    const response=await request('',{...params,...args,page,action:'search',op}) as {csv:string;notice:string;versions:Saved[];preview?:{rows:number;days:number;first:string;last:string}};
    if(op==='history'){history(response.versions);wait(false);return;}
    if(op==='export'){
     const el=document.createElement('a');el.download='welmity-backlinks.csv';el.href=URL.createObjectURL(new Blob([response.csv],{type:'text/csv;charset=utf-8'}));el.click();setTimeout(()=>URL.revokeObjectURL(el.href),1000);wait(false);return;
    }
-   tell(response.notice||'Changes saved.');set(undefined);history([]);refresh(n=>n+1);
+    tell(response.preview?`${response.notice} ${response.preview.rows} rows across ${response.preview.days} dates (${response.preview.first} – ${response.preview.last}).`:response.notice||'Changes saved.');set(undefined);history([]);refresh(n=>n+1);
   }catch(e){warn(e instanceof Error?e.message:'Request failed.');wait(false)}
  }
  return <section className="ws-search" aria-busy={busy}><header><div><small>SEARCH & SEO　/　PRIVATE</small><h1>{modules.find(m=>m[0]===page)?.[1]}</h1></div><button disabled={busy} onClick={()=>run('list',!board&&performance?{from:day(-9),to:day(-3)}:{})}>Refresh cache view</button></header>

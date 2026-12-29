@@ -1,5 +1,11 @@
 # WELMITY · M02 release and Owner checklist (not authorization)
 
+## M02.14C.2D · 29 December 2026 · Google reporting finalization
+
+Current reporting path is native Google Search Console plus EMS CSV import. Open the Search Performance dashboard link for `sc-domain:welmity.com`, export a Performance report, or use the downloadable normalized header `day,kind,label,clicks,impressions,position`. Preview validates dates, dimensions, registered paths, numeric values and duplicates without writing; import then replaces only the included bounded snapshots. The workspace shows imported coverage, last observation, stale/partial/incomplete labels and date-range comparisons. Calendar dates are America/Los_Angeles, including DST transitions.
+
+Automated API synchronization is **deferred**, not failed: the existing read-only Google adapter remains disabled until a suitable credential-isolation boundary is approved. Do not add credentials, Vault accessors, Workers, paid services, privileges or migrations. Preserve the existing retention, 600-snapshot/8 MiB bounds, 24-attempt budget, duplicate protection, EMS permissions and `report_import` audit event. Stop before Bing Webmaster integration. Manual Owner acceptance remains required after production publication.
+
 ## M02.14C.1C · 29 December 2026 · released and conditionally activated
 
 Direct execution supersedes signed HTTP signalling. Production commit `c89207bf74cb5f7e6c1b3b22c37e5c19d9313238` is published as deployment `6b337fdb75c248ab4b8269ba`. The public key is configured only in production, no signing secret exists, and the existing database delivery switch was enabled after the mandatory release gates passed. Manual acceptance remains pending; no Google integration or M03.
