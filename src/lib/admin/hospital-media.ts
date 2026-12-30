@@ -21,8 +21,9 @@ function content(input:unknown,category:string){
 }
 
 export async function hospitalMedia(b:Input,run:Run,fail:Fail){
- const {site,op,id,category}=b;
- if(typeof site!=='string'||!site||site.length>100||typeof op!=='string'||!['list','upload','replace','remove','preview','download'].includes(op))return fail(400,'Invalid hospital file request.');
+ const {op,id,category}=b;
+ const site=typeof b.site==='string'?b.site:'';
+ if(!site||site.length>100||typeof op!=='string'||!['list','upload','replace','remove','preview','download'].includes(op))return fail(400,'Invalid hospital file request.');
  const write=op==='upload'||op==='replace';
  if(op==='list'||op==='upload'){if(id!=null)return fail(400,'Unexpected file selection.')}
  else if(typeof id!=='string'||!/^([a-f0-9]{8}-)([a-f0-9]{4}-){3}[a-f0-9]{12}$/i.test(id))return fail(400,'Select a hospital file.');
