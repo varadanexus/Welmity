@@ -1,5 +1,14 @@
 # WELMITY · M03 — Hospital & Doctor Management
 
+## M03.5.4 · Permanent deletion exception (Owner acceptance pending)
+
+Migration 187 keeps revision checks on inserts and updates. Only an exact operational before-image recorded in the private immutable deletion ledger in the same transaction can pass a deletion guard. Journal, audit, retired UUIDs, slugs and hospital numbers survive. Never reset sequences or restore an identifier on rollback. Freeze the new endpoint if needed.
+
+The Primary Owner and active appointed Administrators with full applicable register scope can review 1–25 rows from one register. Employee Full Access alone never qualifies. Confirm the listed names, dependency counts, reason and typed count. A changed snapshot requires new review. Pricing, hospital links to other doctors, claims, portal links, holds, public projections and pending transfers require separate resolution. No public release or M03.6 work.
+
+Only current registered hospital logos, photographs and media qualify for verified Drive trash after commit. Keep folders, archived files and general documents. Retry committed work from the hospital register after interruption. Never infer ownership from a filename. The one-time Owner instruction uses the same private batch routine under the migration role with exact identifiers, versions and zero dependent records. It records its own authority without impersonating an EMS login.
+
+
 **29 December 2026 · M03.3–M03.5 consolidated EMS release · Owner acceptance pending.** [Master plan](WELMITY_MASTER_PLAN.md) · [Publication contract](../SEO.md). See §11 for implementation limits. Later portal descriptions are requirements, not live capabilities.
 
 **Decision:** Extend the two existing EMS workspaces. A hospital listing represents one operating site, not a group. One clinician can serve many sites. A partnership determines service eligibility; it is neither permission to log in nor consent to publish. India is the first treatment market, not a database constraint. Do not build a second CRM, file store, inbox, permission editor or SEO engine.

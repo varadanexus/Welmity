@@ -106,6 +106,7 @@ import {isPricingModule} from '../../../lib/admin/pricing-fields';
 import {listDoctors,changeDoctor} from '../../../lib/admin/doctors';
 import {isDoctorModule} from '../../../lib/admin/doctor-fields';
 import {changeHospital} from '../../../lib/admin/hospitals';
+import {hospitalTransfer} from '../../../lib/admin/drive-documents';
 import {hospitalDesk} from '../../../lib/admin/site-operations';
 import {hospitalMedia} from '../../../lib/admin/hospital-media';
 import {readOps as siteReads} from '../../../lib/admin/site-fields';
@@ -196,6 +197,11 @@ function optional(v:unknown,max=2000){return str(v??'',max,0)}
 function integer(v:unknown){if(typeof v!=='number'||!Number.isInteger(v)||v<0||v>100000)fail(400,'Invalid sort order.');return v}
 function leadScope(r:NextRequest,a:Actor){
  return sha(JSON.stringify(['lead-cache-v2',r.cookies.get(cookieName)?.value,a.id,a.role_id,a.is_owner,a.qa_account,'administratorRevision' in a?a.administratorRevision:null,[...a.permissions].sort()]));
+}
+function removalPages(a:Actor & {administratorRevision?:string;administratorResources?:ReadonlySet<string>}){
+ if(a.qa_account||a.must_change_password)return [];
+ return ['hospitals','doctors'].filter(page=>a.is_owner||!!a.administratorRevision&&a.administratorResources?.has(page)&&
+  ['read','write','edit','verify'].every(k=>a.permissions.includes(page+'.'+k)));
 }
 function jsonActor(a:Actor){return {...a,permissions:a.is_owner?permissions:a.permissions};}
 import {touchSession} from '../../../lib/admin/session-centre';
@@ -528,7 +534,7 @@ try{
    if(m==='amity-analytics')return listAmityAnalytics(c);
    if(m==='amity-conversion')return listAmityConversion(c);
  }
- if(!m)return {actor:{...await securityAccess(c,a,r.cookies.get(cookieName)!.value),...jsonActor({...a,...await emsNavigation(c,a)}),leadScope:leadScope(r,a),document_read:await delegatedNavigation(c,a),whatsapp_staff_read:await staffWhatsAppNavigation(c,a)}};if(a.must_change_password)fail(403,'Change your temporary password first.');if(m==='security-activity')return {rows:(await c.query(`select id,action,created_at,case when action like 'security_notice_%' then target else '' end as target from ${S}audit where actor_id=$1 and module='users' and action=any($2::text[]) order by created_at desc limit 100`,[a.id,["login","login_otp_success_email","login_otp_success_whatsapp","password_changed","password_recovered_email","password_recovered_whatsapp","recovery_otp_requested_email","recovery_otp_requested_whatsapp","recovery_otp_provider_accepted","recovery_otp_delivery_failed","recovery_otp_invalid","recovery_otp_attempts_exhausted","login_otp_attempts_exhausted","security_notice_prepared","security_notice_claimed","security_notice_provider_accepted","security_notice_unknown","mfa_trial_started","mfa_trial_verified","mfa_trial_exhausted","mfa_activated","mfa_deactivated","mfa_settings_invalid","mfa_challenge_started","mfa_challenge_invalid","mfa_challenge_exhausted","mfa_login_success_password","mfa_login_success_email","mfa_login_success_whatsapp","mfa_recovery_codes_generated","mfa_recovery_codes_invalid","mfa_recovery_code_used_password","mfa_recovery_code_used_email","mfa_recovery_code_used_whatsapp","mfa_contact_requested_email","mfa_contact_requested_whatsapp","mfa_contact_provider_accepted","mfa_contact_delivery_failed","mfa_contact_login_email_after_password","mfa_contact_login_whatsapp_after_password","mfa_contact_login_email_after_whatsapp","mfa_contact_login_whatsapp_after_email","session_revoked_other","session_revoked_others","device_registered","device_renamed","device_removed","device_recognized_login","device_unrecognized_login","device_registration_invalid"]])).rows};const directory=directoryModule(m);if(!a.is_owner&&directory!==null){const access=await emsPolicy(c,a);if(!access.allows('directory-business')||!canAccessDirectory(a,directory)||directory!=='overview'&&!adminPageAllowed(a,'contact-directory/'+m))fail(403,'Directory unavailable.');return listContactDirectory(c,directory,false,'',0,access.ids('directory-business'))}if(!a.is_owner&&scopedRegister(m)){const policy=await emsPolicy(c,a);if(!policy.allows(m)||m==='directory-business')fail(403,'Register unavailable.');return policy.project(m,await list(c,a,m) as {rows:Record<string,unknown>[];roles?:Record<string,unknown>[]})}return list(c,a,m)}))}catch(e){return error(e)}}
+ if(!m)return {actor:{...await securityAccess(c,a,r.cookies.get(cookieName)!.value),...jsonActor({...a,...await emsNavigation(c,a)}),removalPages:removalPages(a),leadScope:leadScope(r,a),document_read:await delegatedNavigation(c,a),whatsapp_staff_read:await staffWhatsAppNavigation(c,a)}};if(a.must_change_password)fail(403,'Change your temporary password first.');if(m==='security-activity')return {rows:(await c.query(`select id,action,created_at,case when action like 'security_notice_%' then target else '' end as target from ${S}audit where actor_id=$1 and module='users' and action=any($2::text[]) order by created_at desc limit 100`,[a.id,["login","login_otp_success_email","login_otp_success_whatsapp","password_changed","password_recovered_email","password_recovered_whatsapp","recovery_otp_requested_email","recovery_otp_requested_whatsapp","recovery_otp_provider_accepted","recovery_otp_delivery_failed","recovery_otp_invalid","recovery_otp_attempts_exhausted","login_otp_attempts_exhausted","security_notice_prepared","security_notice_claimed","security_notice_provider_accepted","security_notice_unknown","mfa_trial_started","mfa_trial_verified","mfa_trial_exhausted","mfa_activated","mfa_deactivated","mfa_settings_invalid","mfa_challenge_started","mfa_challenge_invalid","mfa_challenge_exhausted","mfa_login_success_password","mfa_login_success_email","mfa_login_success_whatsapp","mfa_recovery_codes_generated","mfa_recovery_codes_invalid","mfa_recovery_code_used_password","mfa_recovery_code_used_email","mfa_recovery_code_used_whatsapp","mfa_contact_requested_email","mfa_contact_requested_whatsapp","mfa_contact_provider_accepted","mfa_contact_delivery_failed","mfa_contact_login_email_after_password","mfa_contact_login_whatsapp_after_password","mfa_contact_login_email_after_whatsapp","mfa_contact_login_whatsapp_after_email","session_revoked_other","session_revoked_others","device_registered","device_renamed","device_removed","device_recognized_login","device_unrecognized_login","device_registration_invalid"]])).rows};const directory=directoryModule(m);if(!a.is_owner&&directory!==null){const access=await emsPolicy(c,a);if(!access.allows('directory-business')||!canAccessDirectory(a,directory)||directory!=='overview'&&!adminPageAllowed(a,'contact-directory/'+m))fail(403,'Directory unavailable.');return listContactDirectory(c,directory,false,'',0,access.ids('directory-business'))}if(!a.is_owner&&scopedRegister(m)){const policy=await emsPolicy(c,a);if(!policy.allows(m)||m==='directory-business')fail(403,'Register unavailable.');return policy.project(m,await list(c,a,m) as {rows:Record<string,unknown>[];roles?:Record<string,unknown>[]})}return list(c,a,m)}))}catch(e){return error(e)}}
 // Explicit version reservation; no mutation of the current document or existing Drive objects.
 async function versionUpload(r:NextRequest){
  const owner=await transaction(async c=>{const a=await actor(c,r);if(!canAccessDocuments(a)||!pilotEnabled()||!departmentEnabled()||!versionsEnabled())fail(403,'Version storage disabled or access denied.');return a.id;});
@@ -1231,6 +1237,33 @@ try{
  if(['staff-profile','staff-rename','staff-revoke-sessions'].includes(String(b.action)))ownerOnlyStaffRequests.add(r);
  if(profile==='auth'&&!authAction||profile==='operations'&&authAction)fail(403,'Operation unavailable in this service.');
   bindDocumentOperation(r,b.action,b.operation);
+  if(b.action==='provider-removal'){
+   const {page,op,keys,reason,confirmation,revision}=b;
+   if((page!=='doctors'&&page!=='hospitals')||!['inspect','delete','cleanup'].includes(String(op))||typeof op!=='string')fail(400,'Invalid provider operation.');
+   if(op==='cleanup'&&page!=='hospitals')fail(400,'Invalid cleanup.');
+   if(op!=='cleanup'&&(!Array.isArray(keys)||!keys.length||keys.length>25||new Set(keys).size!==keys.length||keys.some(k=>typeof k!=='string'||!k||k.length>160)))fail(400,'Select 1–25 providers.');
+   if(op==='delete'&&(typeof reason!=='string'||reason.trim().length<8||reason.length>500||!Array.isArray(keys)||confirmation!=='DELETE '+keys.length||typeof revision!=='string'||!/^[a-f0-9]{64}$/.test(revision)))fail(400,'Enter a reason and the exact confirmation.');
+   return out(await transaction(async c=>{
+    if(op==='delete')await lock(c);
+    const a=await actor(c,r,'other','write');
+    if(!removalPages(a).includes(page))fail(403,'Administrator access required.');
+    const policy=await emsPolicy(c,a);
+    if(policy.ids(page)!==null||!policy.allows(page,'edit')||!policy.allows(page,'verify'))fail(403,'Full register scope required.');
+    if(op==='cleanup'){
+     if(!policy.allows(page,'file-remove')||!policy.allows(page,'file-view'))fail(403,'Media removal unavailable.');
+     const job=(await c.query('select welmity_admin.provider_cleanup(null) as job')).rows[0].job;
+     if(!job)return {processed:false};
+     try{await hospitalTransfer(await pilotToken(),job,undefined,true)}
+     catch{fail(502,'Media cleanup pending. Verify Drive access and file location before retrying.')}
+     await c.query('select welmity_admin.provider_cleanup($1)',[job.file.id]);
+     return {processed:true};
+    }
+    const {rows}=await c.query('select welmity_admin.provider_removal($1,$2,$3,$4,$5,$6) as result',
+      [page,op,keys,op==='delete'?reason:null,op==='delete'?confirmation:null,op==='delete'?revision:null])
+     .catch((e:{code?:string})=>fail(e.code==='42501'?403:409,'Provider selection or access changed. Review it again.'));
+    return rows[0].result;
+   }));
+  }
   if(b.action==='hospital-desk'){
    if(typeof b.op!=='string')fail(400,'Invalid site request.');
    const reading=siteReads.includes(b.op);

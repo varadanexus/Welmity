@@ -1,13 +1,14 @@
 'use client';
 // WELMITY safe background synchronization: keep the modal on its reviewed record.
 import {useState,type FormEvent} from 'react';
+import ProviderRemoval from './provider-removal';
 import {doctorFields,type DoctorField} from '../../lib/admin/doctor-fields';
 import './hospital.css';
 import RecordModal,{recordFormId} from './record-modal';
 import {useRegisterActions,RecordLifecycle} from './register-authority';
 import {reviewAction,statusChoices} from '../../lib/admin/ems-access';
 type Row=Record<string,unknown>;
-type Props={module:string;rows:Row[];options:Row[];write:boolean;verify:boolean;publish:boolean;request:(path?:string,body?:Row)=>Promise<unknown>;refresh:()=>void};
+type Props={removable?:boolean;afterRemoval:()=>void;module:string;rows:Row[];options:Row[];write:boolean;verify:boolean;publish:boolean;request:(path?:string,body?:Row)=>Promise<unknown>;refresh:()=>void};
 const val=(r:Row,k:string)=>String(r[k]??'');
 const labels:Record<string,string>={doctors:'Doctor','doctor-credentials':'Credential','doctor-affiliations':'Affiliation','doctor-schedules':'Schedule','doctor-commercial':'Commercial record'};
 function fieldValue(f:DoctorField,r:Row|null,options:Row[]){const v=r?.[f.key];if(f.kind==='date')return typeof v==='string'?v.slice(0,10):'';if(f.kind==='time')return typeof v==='string'?v.slice(0,5):'';if(f.kind==='number'||f.kind==='decimal')return v==null?'':Number(v);if(f.kind==='doctor'||f.kind==='hospital')return v??options.find(o=>o.type===f.kind)?.id??'';if(f.kind==='select')return f.options?.includes(String(v))?v:f.options?.[0]??'';return Array.isArray(v)?v.join(', '):v??''}
@@ -54,6 +55,7 @@ function Detail({module:m,row,options,request,refresh,close,...access}:Omit<Prop
  </RecordModal>
 }
 export default function DoctorWorkspace(props:Props){
+ const [checked,pick]=useState<string[]>([]);
  const {module:m,rows,options}=props,can=useRegisterActions(m),create=props.write&&can('create');
  const [search,setSearch]=useState(''),[filter,setFilter]=useState('all'),[selection,setSelection]=useState<string|null>(null);
  const master=m==='doctors',key=(r:Row)=>val(r,master?'slug':'id'),chosen=rows.find(r=>key(r)===selection);
@@ -63,13 +65,14 @@ export default function DoctorWorkspace(props:Props){
  return <div className="wh-workspace" data-welmity-editing={selection!==null?'true':'false'}>
   <div className="wh-stats"><div><small>Loaded records</small><strong>{rows.length}</strong></div><div><small>{master?'Published':'Active / confirmed'}</small><strong>{rows.filter(r=>master?r.live===true:['active','confirmed'].includes(String(r.status))&&r.expired!==true).length}</strong></div><div><small>{master?'Review needed':'Expired'}</small><strong>{rows.filter(r=>master?r.verified_version!==r.version:r.expired===true).length}</strong></div></div>
   <p className="wc-info">{master?'Doctor master — independent review and current medical registration required for publication.':m==='doctor-credentials'?'Private professional evidence references; no file uploads.':m==='doctor-affiliations'?'Link doctors to registered hospital branches; independently review affiliation evidence.':m==='doctor-schedules'?'Internal recurring consultation availability in IST. Not a booking system.':'Restricted commercial register. Fees and commissions remain private.'} No patient information.</p>
-  <div className="wa-panel"><div className="wa-toolbar"><label className="wa-search">⌕ <input aria-label="Search doctor records" placeholder="Search name, city or reference" value={search} onChange={e=>setSearch(e.target.value)}/></label>
-   <select className="wh-filter" aria-label="Filter records" value={filter} onChange={e=>setFilter(e.target.value)}><option value="all">All records</option>{filters.map(s=><option key={s}>{s}</option>)}</select><span>{filtered.length} of {rows.length} · up to 500</span>
+  <div className="wa-panel"><div className="wa-toolbar"><label className="wa-search">⌕ <input aria-label="Search doctor records" placeholder="Search name, city or reference" value={search} onChange={e=>{pick([]);setSearch(e.target.value)}}/></label>
+   <select className="wh-filter" aria-label="Filter records" value={filter} onChange={e=>{pick([]);setFilter(e.target.value)}}><option value="all">All records</option>{filters.map(s=><option key={s}>{s}</option>)}</select><span>{filtered.length} of {rows.length} · up to 500</span>
+   {master&&props.removable&&<ProviderRemoval page="doctors" keys={filtered.map(key).filter(k=>checked.includes(k))} request={props.request} complete={()=>{pick([]);props.afterRemoval()}}/>}
    {create&&<button className="wa-primary" disabled={!eligible} onClick={()=>setSelection('__new__')}>＋ Add {labels[m].toLowerCase()}</button>}
   </div>
   {create&&!eligible&&<p className="wc-info">An accessible doctor{m==='doctor-affiliations'?' and hospital':''} is required to create this record.</p>}
   <div className="wa-table-wrap"><table className="wa-table"><thead><tr><th>Doctor</th><th>{master?'City':labels[m]}</th><th>Status</th><th>{master?'Publication':'Validity'}</th><th>Actions</th></tr></thead>
-   <tbody>{filtered.map(r=><tr key={key(r)}><td>{val(r,master?'name':'doctor_name')}</td><td>{master?val(r,'city'):[r.hospital_name,r.kind,r.title,r.reference,r.day,r.mode].filter(Boolean).join(' · ')}</td><td>{master?r.verified_version===r.version?'Verified':'Review required':val(r,'status')}</td><td>{master?r.live?'Live':'Not live':r.expired?'Expired':val(r,'expires_on').slice(0,10)||'—'}</td><td><button className="wa-secondary" onClick={()=>setSelection(key(r))}>{can('edit')?'Edit':'View'}</button></td></tr>)}</tbody>
+   <tbody>{filtered.map(r=><tr key={key(r)}><td>{master&&props.removable&&<input type="checkbox" aria-label={'Select '+val(r,'name')} checked={checked.includes(key(r))} onChange={e=>pick(e.target.checked?[...checked,key(r)]:checked.filter(k=>k!==key(r)))}/>} {val(r,master?'name':'doctor_name')}</td><td>{master?val(r,'city'):[r.hospital_name,r.kind,r.title,r.reference,r.day,r.mode].filter(Boolean).join(' · ')}</td><td>{master?r.verified_version===r.version?'Verified':'Review required':val(r,'status')}</td><td>{master?r.live?'Live':'Not live':r.expired?'Expired':val(r,'expires_on').slice(0,10)||'—'}</td><td><button className="wa-secondary" onClick={()=>setSelection(key(r))}>{can('edit')?'Edit':'View'}</button></td></tr>)}</tbody>
   </table>{!filtered.length&&<p className="wa-small">No matching records.</p>}</div></div>
   {(chosen||selection==='__new__'&&create&&eligible)&&<Detail key={selection} {...props} row={chosen??null} close={()=>setSelection(null)}/>}
  </div>

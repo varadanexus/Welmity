@@ -1,0 +1,18 @@
+
+dialog.wr-review{position:fixed;inset:0;margin:auto;padding:0;border:none;border-radius:22px;width:min(550px,94vw);max-height:90dvh;overflow:auto;background:#fff;color:#173637;box-shadow:0 28px 100px #092d3740;text-align:left;white-space:normal}
+.wr-review::backdrop{background:#07292ec2;backdrop-filter:blur(5px)}
+.wr-review .wr-content{padding:clamp(18px,4vw,30px);font-size:14px;line-height:1.55;overflow-wrap:anywhere}
+.wr-content small{color:#086d68;font-weight:750;letter-spacing:.12em}
+.wr-content h2{font-size:24px;line-height:1.18;margin:10px 0 18px}
+.wr-content h3{font-size:15px}
+.wr-content ul{padding:14px 18px;list-style:none;border-radius:12px;background:#edf8f6;max-height:145px;overflow:auto}
+.wr-counts,.wr-review footer{display:flex;flex-wrap:wrap;gap:8px}
+.wr-counts span{background:#f2f5f6;padding:5px 9px;border-radius:8px;text-transform:capitalize;font-size:13px}
+.wr-content label{display:grid;gap:6px;margin-top:14px;font-weight:650}
+.wr-content :is(textarea,input){box-sizing:border-box;width:100%;padding:12px;border:1px solid #aec7c6;border-radius:10px;font:inherit;font-weight:400}
+.wr-content textarea{min-height:78px;resize:vertical}
+.wr-review footer{position:sticky;bottom:0;justify-content:flex-end;background:white;border-top:1px solid #dce9e7;padding:16px 22px}
+.wr-review button,button.wr-danger{border:1px solid #c1d3d3;padding:10px 14px;border-radius:10px;background:white;color:#26464b;cursor:pointer;font-weight:650}
+.wr-content [role=alert]{color:#a12530}
+.wa-main button.wr-danger{background:#ac2837;border-color:#ac2837;color:white}
+.wa-main button.wr-danger:disabled{opacity:.48;cursor:not-allowed}

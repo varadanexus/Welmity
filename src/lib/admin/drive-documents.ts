@@ -32,7 +32,7 @@ export async function hospitalDriveIds(token:string){
  if(!Array.isArray(v.ids)||v.ids.length!==5||!v.ids.every(idOk))throw Error('Drive reservation unavailable.');
  return v.ids;
 }
-export async function hospitalTransfer(token:string,{folders,file}:HospitalMapping,input?:PilotFile){
+export async function hospitalTransfer(token:string,{folders,file}:HospitalMapping,input?:PilotFile,trash=false){
  if(!pilotEnabled()||folders.length!==4||folders[0].name!=='Healthcare Network'||folders[1].name!=='Hospitals'||!/^WLM-HSP-\d{6,} — /.test(folders[2].name)||folders[3].name!==file.category||!['Logo','Hospital Photographs','Media','General Documents'].includes(file.category))throw Error('Invalid healthcare destination.');
  const ids=[...folders.map(f=>f.id),file.drive_id];
  if(new Set(ids).size!==5||ids.some(id=>!idOk(id)||id===ROOT||folderMap.some(x=>x[1]===id)))throw Error('Invalid mapping.');
@@ -61,7 +61,19 @@ export async function hospitalTransfer(token:string,{folders,file}:HospitalMappi
   await writeBytes(token,file.drive_id,input,parent,fetch);
  }
  const meta=await get(token,file.drive_id,fetch);
- if(meta.id!==file.drive_id||meta.name!==file.name||meta.driveId!==DRIVE||meta.trashed!==false||meta.mimeType!==file.mime||meta.sha256Checksum!==file.sha256||Number(meta.size)!==file.size_bytes||!Array.isArray(meta.parents)||meta.parents.length!==1||meta.parents[0]!==parent)throw Error('File changed.');
+ if(meta.id!==file.drive_id||meta.name!==file.name||meta.driveId!==DRIVE||(!trash&&meta.trashed!==false)||meta.mimeType!==file.mime||meta.sha256Checksum!==file.sha256||Number(meta.size)!==file.size_bytes||!Array.isArray(meta.parents)||meta.parents.length!==1||meta.parents[0]!==parent)throw Error('File changed.');
+ if(trash){
+  if(input||file.category==='General Documents')throw Error('Retained file.');
+  if(meta.trashed===true)return;
+  if(meta.trashed!==false)throw Error('Unknown Drive state.');
+  const response=await fetch('https://www.googleapis.com/drive/v3/files/'+file.drive_id+'?supportsAllDrives=true&fields=id,trashed',{
+   method:'PATCH',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({trashed:true}),
+   cache:'no-store',redirect:'error',signal:AbortSignal.timeout(8000)});
+  if(!response.ok)throw Error('Drive cleanup unavailable.');
+  const result=await response.json();
+  if(result.id!==file.drive_id||result.trashed!==true)throw Error('Drive cleanup incomplete.');
+  return;
+ }
  if(!input)return readBytes(token,file,fetch);
 }
 export const pilotEnabled=()=>driveEnabled()&&process.env.WELMITY_GDRIVE_PILOT_ENABLED==='true'&&!!driveCredential();

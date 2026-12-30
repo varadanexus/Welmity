@@ -1,6 +1,7 @@
 'use client';
 import {useResumeRead,changed} from './use-safe-refresh';
 import {createContext,useContext,useEffect,useRef,useState,type ReactNode} from 'react';
+import ProviderRemoval from './provider-removal';
 import Link from 'next/link';
 import {canRead,moduleHref,type CommandActor} from './command-navigation';
 import {useRegisterActions} from './register-authority';
@@ -58,7 +59,7 @@ function parseCSV(text:string){
  return lines.map(l=>Object.fromEntries(columns.map((k,i)=>[k,l[i]])));
 }
 type Save=(body:Row,done?:(data:Result)=>void)=>Promise<void>;
-function Register({call,open,save}:{call:Call;open:(r:Row)=>void;save:Save}){
+function Register({call,open,save,request,complete,removable}:{request:Request;complete:()=>void;removable?:boolean;call:Call;open:(r:Row)=>void;save:Save}){
  const [q,search]=useState(''),[filters,filter]=useState<Row>({}),[offset,set]=useState(0),[size,limit]=useState(25),[ids,pick]=useState<string[]>([]),[preview,show]=useState<Row[]>([]),[err,note]=useState('');
  const can=useRegisterActions('hospitals'),credentials=useRegisterActions('hospital-credentials');
  const {rows,data,status}=useRead(call,{op:'list',filters,q,offset,size});
@@ -71,6 +72,7 @@ function Register({call,open,save}:{call:Call;open:(r:Row)=>void;save:Save}){
   const props={value:value(filters[k]),onChange:(e:{target:{value:string}})=>{filter({...filters,[k]:e.target.value});reset()}};
   return <label key={k}>{label(k)}{k==='specialty'?<select {...props}><option value="">All specialties</option>{specialities.map(s=><option key={s.slug} value={s.slug}>{s.name}</option>)}</select>:filterOptions[k]?<select {...props}><option value="">Any</option>{filterOptions[k].map(x=><option key={x}>{x}</option>)}</select>:<input {...props} placeholder={k==='country'?'ISO code':''}/>}</label>})}</div></details>
  {can('create')&&<details><summary>CSV intake · preview before import</summary><button onClick={()=>csv([])}>Download template</button> <input type="file" accept=".csv" onChange={async e=>{const file=e.target.files?.[0];show([]);note('');if(!file)return;try{if(file.size>16000)throw Error('Split into smaller files (16 KB maximum).');show((await call({op:'preview',rows:parseCSV(await file.text())})).rows??[])}catch(error){note((error as Error).message)}}}/>{err&&<p role="alert">{err}</p>}{preview.length>0&&<><Table rows={preview} columns={['name','city','candidate','conflict']}/><button disabled={preview.some(r=>r.conflict)} onClick={()=>{if(confirm('I reviewed possible duplicates and confirm these are distinct operating sites.'))void save({op:'import',distinct:true,rows:preview.map(r=>Object.fromEntries(intake.map(k=>[k,r[k]])))},()=>show([]))}}>Import drafts</button></>}</details>}
+ {removable&&<div className="hd-line"><ProviderRemoval page="hospitals" keys={selected.map(r=>String(r.slug))} request={request} complete={()=>{reset();show([]);complete()}}/></div>}
  {!!selected.length&&<div className="hd-line">{selected.length} selected {can('edit')&&<button onClick={()=>bulk('submit')}>Submit</button>}{can('verify')&&<><button onClick={()=>bulk('suspend')}>Suspend</button><button onClick={()=>bulk('restore')}>Reinstate for review</button></>}{['edit','verify','publish','unpublish'].every(can)&&<button onClick={()=>void save({op:'export',rows:selected},d=>stage(d.rows??[]))}>Preview CSV export</button>}</div>}
  {download.length>0&&<details open><summary>Export preview · {download.length} sites</summary><Table rows={download} columns={intake}/><button onClick={()=>{csv(download);stage([])}}>Download CSV</button> <button onClick={()=>stage([])}>Cancel</button></details>}
  {status??<Table rows={rows} columns={['hospital_id','name','city','country','group_label','registration','verified','provenance','incomplete']} action={r=><div className="hd-line"><Logo row={r}/><input type="checkbox" aria-label={'Select '+value(r.name)} checked={ids.includes(String(r.slug))} onChange={e=>{stage([]);pick(e.target.checked?[...ids,String(r.slug)]:ids.filter(s=>s!==r.slug))}}/><button onClick={()=>open(r)}>Open</button></div>}/>}
@@ -210,7 +212,7 @@ export default function HospitalDesk({page,actor,request,denied}:Props){
  <header><div><small>WELMITY / HEALTHCARE NETWORK</small><h1>Hospital Management</h1><p>{title[home]} · Internal operations</p></div></header>
  {page==='hospitals'&&<nav>{['overview','register',...(can('create')?['create']:[]),'reports'].map(k=><button key={k} aria-pressed={home===k} onClick={()=>go(k)}>{title[k]}</button>)}</nav>}
  {!modal&&notice}
- <fieldset className="hd-body" disabled={busy}>{home==='register'?<Register call={call} open={open} save={save}/>:page!=='hospitals'?<Children page={page} call={call} site="" request={request} refresh={refresh}/>:<><div className="hd-metrics">{['summary','coverage','renewals'].map(op=><Metrics key={op} op={op} call={call}/>)}</div>{home==='reports'&&<Report call={call} op="distribution"/>}<Report call={call} op="activity" open={open}/></>}</fieldset>
+ <fieldset className="hd-body" disabled={busy}>{home==='register'?<Register request={request} complete={refresh} removable={actor.removalPages?.includes('hospitals')} call={call} open={open} save={save}/>:page!=='hospitals'?<Children page={page} call={call} site="" request={request} refresh={refresh}/>:<><div className="hd-metrics">{['summary','coverage','renewals'].map(op=><Metrics key={op} op={op} call={call}/>)}</div>{home==='reports'&&<Report call={call} op="distribution"/>}<Report call={call} op="activity" open={open}/></>}</fieldset>
  {modal&&<dialog ref={dialog} className="hd-sheet" aria-labelledby="hd-title" onCancel={e=>{e.preventDefault();close()}}>
  <header><Logo row={header}/>
  <div><small>{value(header.hospital_id)||'WELMITY / REGISTRATION'}</small><h2 id="hd-title">{value(header.name)||(site?'Hospital profile':'Register a hospital')}</h2>
