@@ -1,5 +1,9 @@
 # WELMITY development roadmap V4.0 — controlling sequence
 
+## M03.5.8.1 — Outreach import conflict correction · Owner acceptance pending
+
+Preview and commit compare campus identity, not shared communication routes. The previous workbook preview missed a city/area match that appeared after an earlier row was inserted. Show matching records and fields, distinguish shared localities from premises, and require review of ambiguous matches. Preserve exact and registered-campus guards. A reviewed link records the source identity in the existing prospect revision history, without replacing its details. Failed-only review and retry retain prior outcomes while the modal is open. For an earlier import, reopen the workbook and leave exact matches skipped. No consent, verification, registration or publication follows from importing.
+
 ## M03.5.8 — Hospital Outreach & Acquisition · Owner acceptance pending
 
 Migration 191 adds private campus prospects and attributed revisions. Hospital Management → Hospital Outreach contains the dashboard, register, pipeline, import review and draft registration handover. The Owner imports the directory manually; existing providers, classifications, files and communication permissions stay independent. Review scope isolation, duplicate decisions, reminders, channel handoffs, conversion and historical linkage before acceptance. M03.6 and M03.7 remain separate future work.

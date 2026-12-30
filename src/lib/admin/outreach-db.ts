@@ -3,7 +3,7 @@ import {networkAccess} from './network-access-db';
 import {employeeProjection} from './employee-projection';
 import {hospitalDesk} from './site-operations';
 import {canAccessDirectory} from './contact-directory';
-import {addresses,campusKey,invalid,labels,normalize,page,stages,type Fields} from './outreach-fields';
+import {addresses,campusKey,campusMatch,invalid,labels,normalize,page,stages,type Fields,type CampusMatch} from './outreach-fields';
 
 type Row=Record<string,unknown>;
 type Actor=Parameters<typeof networkAccess>[1];
@@ -94,35 +94,57 @@ export async function outreach(c:PoolClient,a:Actor,b:Row,fail:Reject){
  async function match(f:Fields,exclude='0'){
   const key=campusKey(f);
   const existing=await one(`select id,revision,archived,hospital,fields from ${table} where campus_key=$1 and id<>$2`,[key,exclude]);
-  const candidates=await rows(`select name,city,branch_name campus,address from welmity_admin.hospital_master where lower(city)=lower($1) or lower(name)=lower($2)`,[f.city,f.name]);
+  const candidates=await rows(`select slug,name,city,branch_name campus,address from welmity_admin.hospital_master where lower(city)=lower($1) or lower(name)=lower($2)`,[f.city,f.name]);
   const same=(x:Fields)=>normalize(x.city)===normalize(f.city)&&(normalize(x.name)===normalize(f.name)||!!f.address&&normalize(x.address||'')===normalize(f.address));
   const registered=candidates.filter(same);
   const blocked=registered.some(x=>normalize(x.name)===normalize(f.name)&&(!x.campus||!f.campus||normalize(x.campus)===normalize(f.campus))&&(!x.address||!f.address||normalize(x.address)===normalize(f.address)));
-  const related=await one(`select 1 from ${table} where id<>$1 and campus_key<>$2 and lower(fields->>'city')=lower($3) and (lower(name)=lower($4) or ($5<>'' and lower(fields->>'address')=lower($5))) limit 1`,[exclude,key,f.city,f.name,f.address||'']);
-  return {existing,blocked,review:!!related||registered.length>0};
+  const related=await rows(`select id,revision,archived,hospital,fields from ${table} where id<>$1 and campus_key<>$2 and lower(fields->>'city')=lower($3)`,[exclude,key,f.city]);
+  const matches:CampusMatch[]=[];
+  for(const row of related){
+   const hit=campusMatch(f,row.fields);if(!hit)continue;
+   matches.push({...hit,...(!row.archived&&!row.hospital?{id:row.id,revision:row.revision}:{})});
+  }
+  for(const row of registered){
+   const hit=campusMatch(f,row);if(!hit)continue;
+   matches.push({...hit,registered:true,review:true,name:p.allows('hospitals','read',row.slug)?row.name:'Restricted registered hospital'});
+  }
+  return {existing,blocked,matches,review:matches.some(m=>m.review)};
  }
  const insert=async(f:Fields)=>one(`insert into ${table}(fields,campus_key) values($1,$2) returning id`,[f,campusKey(f)]);
  if(op==='preview'||op==='import'){
   requireAction('import');if(scope!==null||!Array.isArray(b.rows)||!b.rows.length||b.rows.length>20)return fail(400,'Import requires full record scope and 1–20 rows per batch.');
-  const results=[];await event('Imported');
+  const results=[];
   for(const input of b.rows){
    if(!shape(input))return fail(400,'Invalid row.');
    const f=fields(input.fields),reason=invalid(f);
    if(reason){results.push({error:reason});continue}
-   const {existing,blocked,review}=await match(f);
-   if(blocked||existing&&(existing.archived||existing.hospital)){results.push({error:'Registered, archived or converted campus'});continue}
+   const note=JSON.stringify({campus:campusKey(f),lead:f.lead||'',name:f.name,city:f.city});
+   const prior=await one(`select prospect from ${history} where event='Source linked' and note=$1 limit 1`,[note]);
+   if(prior){results.push({result:'Unchanged',id:prior.prospect});continue}
+   const {existing,blocked,review,matches}=await match(f);
+   const info={id:existing?.id,revision:existing?.revision,previous:existing?.fields,review,matches};
+   if(blocked||existing&&(existing.archived||existing.hospital)){results.push({...info,error:'Registered, archived or converted campus'});continue}
    if(op==='preview'){
-    results.push({id:existing?.id,revision:existing?.revision,previous:existing?.fields,review});continue;
+    results.push(info);continue;
    }
+   if(input.choice==='link'){
+    const target=existing?[existing].find(x=>x.id===input.target):matches.find(m=>m.id&&m.id===input.target);
+    if(!target||target.revision!==input.targetRevision||!can('read',target.id)){results.push({...info,error:'Link target changed. Review again.'});continue}
+    if(note.length>2000){results.push({error:'Source identity too long to link'});continue}
+    await event('Source linked',note);
+    const linked=await one(`update ${table} set revision=revision+1,updated_at=now() where id=$1 and revision=$2 and not archived and hospital is null returning id`,[target.id,target.revision]);
+    results.push(linked?{result:'Linked',id:linked.id}:{error:'Link target changed. Review again.'});continue;
+   }
+   await event(input.choice==='distinct'?'Imported distinct campus':'Imported');
    if(existing){
-    if(input.choice!=='update'||existing.id!==input.id||existing.revision!==input.revision){results.push({error:'Existing or changed campus — review again'});continue}
+    if(input.choice!=='update'||existing.id!==input.id||existing.revision!==input.revision){results.push({...info,error:'Existing or changed campus — review again'});continue}
     const merged={...existing.fields,...f,status:existing.fields.status};
     for(const k of ['next','last','meeting','closure','details','notes','response'])if(existing.fields[k])merged[k]=existing.fields[k];
     if(invalid(merged)){results.push({error:invalid(merged)});continue}
     if(Object.keys(merged).every(k=>merged[k]===existing.fields[k])){results.push({result:'Unchanged'});continue}
     await c.query(`update ${table} set fields=$1,revision=revision+1,updated_at=now() where id=$2`,[merged,existing.id]);results.push({result:'Updated'});
-   }else if(input.id||!['add','distinct'].includes(String(input.choice))||review&&input.choice!=='distinct')results.push({error:'Review possible campus conflict'});
-   else{await insert({status:stages[0],...f});results.push({result:'Added'})}
+   }else if(input.id||!['add','distinct'].includes(String(input.choice))||review&&input.choice!=='distinct')results.push({...info,error:'Confirm a distinct campus or link an existing prospect.'});
+   else{const added=await insert({status:stages[0],...f});results.push({result:'Added',id:added.id})}
   }
   return {results};
  }

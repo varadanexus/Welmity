@@ -12,6 +12,19 @@ export const dates=['last','next','meeting'];
 export const limit=(k:string)=>['name','campus','group'].includes(k)?150:['city','state','locality','priority'].includes(k)?100:['address','website'].includes(k)?500:2000;
 export function normalize(s:string){return s.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{N}]/gu,'')}
 export const campusKey=(f:Fields)=>[f.name,f.city,f.campus,f.locality,f.address].map(x=>normalize(x||'')).join('|');
+export type CampusMatch={name:string;fields:string[];review:boolean;id?:string;revision?:number;line?:number;registered?:boolean};
+// Shared switchboards, domains and international desks are never identity keys.
+export function campusMatch(a:Fields,b:Fields):CampusMatch|undefined{
+ const same=(k:string)=>!!normalize(a[k]||'')&&normalize(a[k])===normalize(b[k]||'');
+ if(!same('city')||!same('name')&&!same('address'))return;
+ const fields=['name','city','campus','locality','address'].filter(same);
+ // A shared area without premises information is a hint for independently named providers.
+ const brand=(s:string)=>s.toLowerCase().match(/[\p{L}\p{N}]+/gu)?.filter(w=>w.length>1&&!/^(the|hospital|hospitals|health|care|city|centre|center|medical|cancer|healthcare|super|speciality|multispeciality|clinic|and)$/.test(w)&&!normalize(a.city).includes(w))||[];
+ const left=brand(a.name),right=brand(b.name);
+ const areaOnly=same('address')&&!/\d|\b(?:road|street|plot|block|building|lane|avenue|tower|sector|rd|st)\b/i.test(a.address)&&a.address.split(',').length<=2;
+ const separate=areaOnly&&!!a.lead&&!!b.lead&&!same('lead')&&left.length>0&&right.length>0&&!left.some(x=>right.includes(x))&&!same('group')&&!same('campus');
+ return {name:b.name,fields,review:same('name')||!separate};
+}
 export function invalid(f:Fields){
  if(!normalize(f.name||'')||!normalize(f.city||''))return 'Hospital and city required';
  if(new TextEncoder().encode(campusKey(f)).length>2400)return 'Shorten campus address or locality';
