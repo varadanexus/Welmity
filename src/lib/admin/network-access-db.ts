@@ -45,5 +45,5 @@ export async function networkAccess(c:PoolClient,actor:Actor){
    [input.id,input.version,input.revision,input.department,input.evidence,input.reason]);
   return result.rows[0].revision;
  }
- return {allows,labels,override};
+ return {allows,labels,override,ids:policy.ids,lookupCeiling:policy.lookupCeiling,can:policy.allows,project:policy.project};
 }

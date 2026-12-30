@@ -1,8 +1,8 @@
 # WELMITY development roadmap V4.0 — controlling sequence
 
-## M03.2 · 29 December 2026 · Healthcare network foundations
+## M03.3–M03.5 · 29 December 2026 · Hospital Management · Owner acceptance pending
 
-The [M03 blueprint](WELMITY_M03_BLUEPRINT.md) controls scope and release gates. Migration 183 is the private foundation; no website deployment, registration, portal login or provider release authorized here. M02 and CC01 remain closed. Stop before M03.3. Combine compatible stages later with approval.
+The [M03 blueprint](WELMITY_M03_BLUEPRINT.md) §11 controls this consolidated EMS release. Include the deferred M03.2 adapter (`16e39996`) and forward migration 184. Hospital register, free EMS intake, qualified CRM conversion, site operations and private credential review only. No public registration, portal login, catalogue publication or SEO expansion. M02 and CC01 remain closed. Stop before M03.6.
 
 ## CC01 · 29 December 2026 · Central Command Centre · Closed
 
@@ -259,7 +259,7 @@ The first ten phases follow the owner's requested order. Remaining phases are pr
 |---|---|---|---|
 | M01 | Advanced Administration Workspace | See L13D gate; L13E–L13P paused | 4–6 |
 | M02 | Public Website Optimization & SEO | Closed · Owner accepted | 3–5 |
-| M03 | Healthcare network and both Connect portals | M03.2 foundations · M03.3 held | Re-estimate before rollout |
+| M03 | Healthcare network and both Connect portals | M03.3–M03.5 consolidated · manual acceptance pending | M03.6 held |
 | M04 | Procedures, Packages & Pricing | Planned | 4–6 |
 | M05 | Travel & Concierge | Planned | 3–5 |
 | M06 | Referral Partner Management + Portal | Planned | 4–6 |
@@ -315,7 +315,7 @@ Website profiles only, no generated PDF brochures. Support flexible commercial m
 | Phase | Scope and boundary |
 |---|---|
 | M03.1 | Architecture and initial blueprint (`a1020428`). |
-| M03.2 | Network identity, private database extensions, permissions and reconciliation. Stop before M03.3. |
+| M03.2 | Network identity, private database extensions, permissions and reconciliation. Migration 183 installed. |
 | M03.3 | Advanced Hospital Management workspace; scoped lists, aggregates and details. |
 | M03.4 | Hospital registration and onboarding; applicant and EMS intake, verification and evidence. |
 | M03.5 | Groups, branches and clinical infrastructure; demonstrate standalone and multi-site operation. |

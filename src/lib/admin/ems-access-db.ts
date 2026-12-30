@@ -95,7 +95,14 @@ export async function emsPolicy(c:PoolClient,a:Actor){
    (s.ends===null||Date.parse(s.ends)>Date.now())&&
    (s.mode==='full'||s.mode==='assigned'&&s.resources.length>0&&(id===undefined||typeof id==='string'&&s.resources.includes(id)));
  }
- function linked(r:Row){return Object.entries(fields).every(([k,m])=>!r[k]||allows(m,'read',r[k]));}
+ function linked(r:Row,page?:string){return Object.entries(fields).every(([k,m])=>{
+  if(!r[k])return true;
+  if(k==='hospital_slug'&&(page==='hospital-credentials'||page==='hospital-commercial')){
+   const ceiling=lookupCeiling('hospitals');
+   return typeof r[k]==='string'&&(ceiling===null||ceiling.includes(String(r[k])));
+  }
+  return allows(m,'read',r[k]);
+ });}
  function ids(m:string){return !allows(m)?[]:a.is_owner||state[m].mode==='full'?null:state[m].resources;}
  function project(m:string,data:{rows:Row[];roles?:Row[]}){
   const rows=data.rows.filter(r=>typeof r[key(m)]==='string'&&allows(m,'read',r[key(m)])&&linked(r)).map(r=>{
@@ -116,7 +123,7 @@ export async function emsPolicy(c:PoolClient,a:Actor){
   if((op==='archive'||op==='restore')&&(synthetic||statusRegisters.includes(m)&&catalogs[m]!=='records')){
    if(typeof id!=='string'||b.edit!==true||!allows(m,op,id)||synthetic&&b.synthetic!==true||emsOptions(m).includes('financial')&&!allows(m,'financial',id))return fail(403,'Record action not permitted.');
    const row=(await c.query(`select * from ${table(m)} where id::text=$1 for update`,[id])).rows[0];
-   if(!row||!linked(row)||row.version!==b.version||(row.status==='archived')!==(op==='restore'))return fail(409,'Record changed. Refresh before continuing.');
+   if(!row||!linked(row,m)||row.version!==b.version||(row.status==='archived')!==(op==='restore'))return fail(409,'Record changed. Refresh before continuing.');
    const status=op==='archive'?'archived':m==='enquiries'?'new':m==='referrals'?'received':'draft';
    const result=await c.query(`update ${table(m)} set status=$2,version=version+1,updated_at=now(),updated_by=$3 where id=$1 and version=$4`,[id,status,a.id,row.version]);
    if(result.rowCount!==1)return fail(409,'Record unavailable.');
@@ -152,7 +159,7 @@ export async function emsPolicy(c:PoolClient,a:Actor){
   if(!allows(m,required,create?undefined:id)||create&&ids(m)!==null||!create&&typeof id!=='string')deny();
   if(m==='cms')return;
   const prior=create?null:(await c.query(`select * from ${table(m)} where ${condition(m)} and ${key(m)}::text=$1 for update`,[id])).rows[0];
-  if(!create&&(!prior||!linked(prior))||!linked(b))deny();
+  if(!create&&(!prior||!linked(prior,m))||!linked(b,m))deny();
   if(emsOptions(m).includes('financial')&&!allows(m,'financial'))deny();
   if(m==='treatments'&&(typeof b.published!=='boolean'||prior?.published&&!b.published&&!allows(m,'unpublish',id)||b.published&&!allows(m,'publish',id)))deny();
   if(evidenceRegisters.includes(m)&&prior?.status==='archived'&&!allows(m,'restore',id))deny();
