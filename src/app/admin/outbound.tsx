@@ -9,6 +9,7 @@ import {permitsCommunication,type CommunicationAction} from '../../lib/admin/com
 import type {CommandActor} from './command-navigation';
 import './outbound.css';
 import {CampaignTable,Contacts,Dialog} from './campaign-desk';
+import {takeOutreach} from './outreach-transfer';
 import {senderName} from '../../lib/admin/outbound';
 
 type Row=Record<string,any>;
@@ -55,6 +56,8 @@ export function MailControls({actor}:{actor:CommandActor}){
  return pages.length?<details className="om-console" onToggle={e=>set(e.currentTarget.open)}><summary>Email operations · activation, budgets & emergency suspension</summary>{open&&pages.map(page=><Outbound key={page} scope={actor.id} page={page}/>)}</details>:null;
 }
 export default function Outbound({page,scope='',draft}:{page:Section;scope?:string;draft?:string}){
+ const [outreach,restrict]=useState<string[]>();
+ useEffect(()=>{if(page==='email-campaign-create'&&!draft){const handoff=takeOutreach(page,scope);if(handoff?.emails)restrict(handoff.emails)}},[page,scope,draft]);
  const [filters,filter]=useState<Row>({}),[review,reviewOp]=useState(''),[editing,setEditing]=useState('');
  const pollStart=useRef(Date.now());
  const campaign=page.startsWith('email-campaign-'),area=page.split('-')[2],settings=area==='settings',template=area==='templates',composer=['compose','create'].includes(area),editor=template||composer;
@@ -106,9 +109,10 @@ export default function Outbound({page,scope='',draft}:{page:Section;scope?:stri
  async function add(files:Promise<File[]>){wait(true);try{const next=await files;if(next.length+v.files.length>10||next.reduce((n,x)=>n+x.size,0)+v.files.reduce((n,x)=>n+Math.floor(x.content.length*.75)-Number(x.content.endsWith('='))-Number(x.content.endsWith('==')),0)>2097152)throw Error('Up to 10 attachments and 2 MiB combined.');change({files:[...v.files,...await Promise.all(next.map(read))]})}catch(e){err((e as Error).message)}finally{wait(false)}}
  async function act(op:string,params:Row={},refresh=true,after?:(d:Data)=>void){
   if(busy||lock.current||!data)return;lock.current=true;wait(true);err('');say('');
-  try{const res=await post({page,op,sender:data.sender,actor:data.actor,...params});say(res.notice||'');after?.(res);if(refresh){show(undefined);reload(n=>n+1)}}catch(e){err(e instanceof Error?e.message:'Request unavailable.')}finally{lock.current=false;wait(false)}
+  try{const res=await post({page,op,sender:data.sender,actor:data.actor,...params,...(outreach&&['count','send','schedule'].includes(op)?{outreach}:{})});say(res.notice||'');after?.(res);if(refresh){show(undefined);reload(n=>n+1)}}catch(e){err(e instanceof Error?e.message:'Request unavailable.')}finally{lock.current=false;wait(false)}
  }
  function submit(op:string,confirmed=false){
+  if(outreach&&op==='save'){err('The outreach selection is temporary. Submit after review or return to Outreach to reselect.');return}
   if(campaign&&op!=='save'&&!confirmed){reviewOp(op);return}
   if(!campaign&&op!=='save'&&!confirm(`${op==='send'?'Submit now':'Schedule'} from ${box?.address}? I confirm this is a permitted transactional notification, not a promotion.`))return;
   newKey.current||=crypto.randomUUID();
@@ -217,6 +221,7 @@ export default function Outbound({page,scope='',draft}:{page:Section;scope?:stri
  </fieldset>
  {v.files.map((f,i)=><Attachment key={f.name+i+item.id+f.content.slice(-32)} name={f.name} file={async()=>new Blob([Uint8Array.from(atob(f.content),c=>c.charCodeAt(0))],{type:f.mime_type})} warn={err} remove={writable?()=>change({files:v.files.filter((_,n)=>n!==i)}):undefined}/>)}
  <div className="om-row">{writable&&<button onClick={()=>submit('save')}>Save {template?'template':'draft'}</button>} {composer&&writable&&<button onClick={()=>{if(!confirm('Discard this composition and its saved draft?'))return;if(!item.id)restore();else void act('discard',{...item,confirm:true},true,()=>restore())}}>Discard</button>}
+ {outreach&&<details open><summary>Hospital Outreach · {outreach.length} candidate addresses · this visit only</summary><p>Only selected addresses already eligible in your chosen audience will be included. No contacts or consent added. Draft saving is unavailable for this selection.</p>{outreach.join(', ')}</details>}
  {campaign&&composer&&<button disabled={!v.list} onClick={()=>act('count',{list:v.list,segment:v.segment},false,r=>tally(r.count))}>Preview count {count!==undefined&&`· ${count}`}</button>}
  {can('send')&&<button className="om-primary" disabled={!available} onClick={()=>submit('send')}>Send now</button>}
  {can('schedule')&&<><label>Schedule · IST (UTC+05:30)<input type="datetime-local" value={due} onChange={e=>{dirty.current=true;time(e.target.value)}}/></label><button disabled={!available||!due} onClick={()=>submit('schedule')}>Schedule</button></>}</div>

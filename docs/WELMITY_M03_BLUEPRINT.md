@@ -1,5 +1,13 @@
 # WELMITY · M03 — Hospital & Doctor Management
 
+## M03.5.8 · Hospital Outreach · Owner acceptance pending
+
+Hospital Outreach is a private acquisition register, not a public provider source. One prospect per operating campus; WLM-PR identifiers are independent of source Lead IDs, CRM references and hospital numbers. Non-archived records drive the overview, with due reminders evaluated on the EMS date. Converted means a linked draft, not approval. Evidence and desk coverage describe recorded fields, not independently verified services.
+
+Use Hospital Prospects, not Hub Summary. The reference file has headers B6:AG6, 108 rows and six source columns with hyperlink relationships. Map the columns, validate and review exact-campus updates and similar sites individually. Imports commit in bounded batches; re-preview after interruption. No file, prospect data, permissions or marketing consent is seeded. The Owner performs the first import.
+
+Full / Custom / No Access governs page actions. Directory and qualified CRM references are selected under their own grants. Outreach notes and manually logged outcomes are not mailbox or WhatsApp transcripts. Existing channel authorization, subscription, suppression and delivery limits still apply. Conversion requires an interested, meeting or negotiation stage, current revision and registration access. The linked handover preserves unverified evidence; authorized managers and directory links are attached in the same transaction. Hospital files remain under Hospital Drive controls. Negotiation and agreement work can consume the link later; no partnership, publication or portal activation is implied.
+
 ## M03.5.6 · Hospital completeness and history · Owner acceptance pending
 
 The modal header and summary share the server's registration field list from `site_index.missing`. Verification has a separate checklist for current credentials, required categories, unresolved classification and holds. Synthetic and QA records are ineligible for genuine hospital verification and public publication. Preserve WLM-HSP-000002 as Synthetic with all files intact.

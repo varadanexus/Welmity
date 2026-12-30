@@ -143,11 +143,14 @@ export async function outbound(c:PoolClient,a:Actor,b:Input,drive:boolean,sealed
  const topic=cfg?.topic||'';
  const consentKey=topic&&cfg?digest(JSON.stringify([cfg.account,topic])):'';
  const members=async(list:string,segment:string)=>{
+  const subset=b.outreach;
+  check(subset===undefined||page==='email-campaign-create'&&Array.isArray(subset)&&subset.length>0&&subset.length<=100&&subset.every(x=>typeof x==='string'&&x.length<=254),'Invalid outreach selection.');
   const options=await rows(listSQL,scope),tag=segment?options.find(x=>x.id===segment&&x.kind==='segment')?.tag:'';
   check(options.some(x=>x.id===list&&x.kind==='list')&&(!segment||tag),'Select a valid list and segment.');
   return rows(`select email,name from welmity_admin.om_member m where audience=$1 and consent and ($2='' or tag=$2 or $2=any(regexp_split_to_array(tag,', *'))) and not exists(select from welmity_admin.om_stop s where s.email=m.email)
    and not exists(select from welmity_admin.om_event w where w.kind='withdrawal' and w.email=m.email and w.stamp>=m.changed)
-   and ($3='' or exists(select from welmity_admin.om_event e where e.item=m.audience and e.email=m.email and e.kind='topic_consent' and e.stamp=m.changed and e.evidence=$3)) order by email limit 5001`,[list,tag,consentKey]);
+   and ($4::text[] is null or m.email=any($4))
+   and ($3='' or exists(select from welmity_admin.om_event e where e.item=m.audience and e.email=m.email and e.kind='topic_consent' and e.stamp=m.changed and e.evidence=$3)) order by email limit 5001`,[list,tag,consentKey,subset??null]);
  };
  const offset=Number(b.offset??0);check(Number.isSafeInteger(offset)&&offset>=0&&offset<1000000);
  if(op==='load'){

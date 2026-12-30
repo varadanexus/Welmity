@@ -1,5 +1,9 @@
 # WELMITY development roadmap V4.0 — controlling sequence
 
+## M03.5.8 — Hospital Outreach & Acquisition · Owner acceptance pending
+
+Migration 191 adds private campus prospects and attributed revisions. Hospital Management → Hospital Outreach contains the dashboard, register, pipeline, import review and draft registration handover. The Owner imports the directory manually; existing providers, classifications, files and communication permissions stay independent. Review scope isolation, duplicate decisions, reminders, channel handoffs, conversion and historical linkage before acceptance. M03.6 and M03.7 remain separate future work.
+
 ## M03.5.7 — Protected Owner profile · Owner acceptance pending
 
 The signed-in primary Owner can use Edit My Profile or User Management → Administrator → Profile → Edit Profile. Migration 20261231010000 binds saves to the active Owner session, checks the profile revision and records changes without rewriting earlier audits. Login username and professional mobile changes require sign-in within ten minutes. Login email, security mobile, recovery, MFA, UUID, role and staff assignments stay protected.

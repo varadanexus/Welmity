@@ -6,6 +6,7 @@ type Actor={id:string;is_owner:boolean;qa_account?:boolean;must_change_password:
 type Row=Record<string,unknown>;
 type Reject=(status:number,message:string)=>never;
 const catalogs:Record<string,string>={
+ 'hospital-outreach':'hospital_prospects',
  hospitals:'hospital_master',doctors:'doctor_master','hospital-credentials':'hospital_credentials','hospital-commercial':'hospital_commercial',
  'doctor-credentials':'doctor_credentials','doctor-commercial':'doctor_commercial','doctor-affiliations':'doctor_affiliations','doctor-schedules':'doctor_schedules',
  enquiries:'ops_enquiries',cases:'ops_cases',referrals:'ops_referrals',packages:'service_packages','treatment-pricing':'treatment_pricing','directory-business':'directory_business_contacts',

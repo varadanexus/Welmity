@@ -1,5 +1,6 @@
 'use client';
 import {useHandoff} from './lead-handoff';
+import {takeOutreach} from './outreach-transfer';
 import type {CommandActor} from './command-navigation';
 import {permitsCommunication} from '../../lib/admin/communication-access';
 import {DailyControls} from './whatsapp-assigned/daily-controls';
@@ -195,6 +196,7 @@ function Inbox({staff,assignedOnly}:{staff?:CommandActor|true;assignedOnly:boole
  const [task,act]=useState<Task>(),[picked,pick]=useState<string[]>(),[notice,notify]=useState('');
  const [selected,setSelected]=useState('');
  const [search,setSearch]=useState(handoff?.phone??'');
+ useEffect(()=>{const value=takeOutreach('whatsapp-inbox',staff===true?'':staff?staff.id||'':'owner');if(!handoff&&value?.phone)setSearch(value.phone.slice(0,100))},[]);
  const [filter,setFilter]=useState('all');
  type LifeOp='unsaved'|'status'|'archive'|'reopen'|'bin'|'restore'|'recycle';
  type Entry={id:string;revision:number;bucket?:string;updated_at?:string;expires?:string};

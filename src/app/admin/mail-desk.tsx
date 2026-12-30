@@ -6,6 +6,7 @@ import type {CommandActor} from './command-navigation';
 import {safeEmailDocument} from './email-safe-html';
 import ZohoAttachmentPanel from './zoho-attachment-panel';
 import Composer,{type Composition} from './mail-compose';
+import {takeOutreach} from './outreach-transfer';
 import './mail-desk.css';
 export type Box={address:string;id:string;signature:string};
 export type Settings={designation?:string;compact?:boolean;plain?:boolean;autoRead?:boolean;notify?:boolean;autoFiles?:boolean;signature?:string;signatureOn?:boolean;preferred?:string};
@@ -119,7 +120,10 @@ function Workspace({page,session,staff,management,id,select:setAddress,update}:{
  };
  function invalidate(...keys:string[]){for(const k of keys)epoch.current[k]=(epoch.current[k]??0)+1;for(const [key,e] of cache)if(keys.includes(e.args.op)||keys.includes(e.args.view))cache.delete(key);refresh(n=>n+1)}
  function open(next:Partial<Composition>={}){if(seed){window.dispatchEvent(new Event('mail-restore'));if(next.id||next.intent)warn('Close the active composition first.');return}edit({...next,mailbox:next.mailbox??id})}
- useEffect(()=>{if(mode==='compose'&&box&&can('email-compose.send'))open()},[mode]);
+ useEffect(()=>{if(mode==='compose'&&box&&can('email-compose.send')){
+  const draft=takeOutreach('email-compose',staff?staff.id||'':'owner');
+  open(draft?.to?{to:draft.to,subject:draft.subject,content:draft.content,plain:true}:{});
+ }},[mode]);
  useEffect(()=>{const restore=()=>{if(can('email-compose.send')&&box)open()};window.addEventListener('mail-compose',restore);return()=>window.removeEventListener('mail-compose',restore)});
  useEffect(()=>{let stopped=false;const guard=()=>{if(document.hidden){lock(true);return}call('verify').then(()=>{if(!stopped)lock(false)}).catch(()=>{if(!stopped){lock(true);warn('Waiting for session verification.')}})};
  document.addEventListener('visibilitychange',guard);window.addEventListener('mail-verify',guard);return()=>{stopped=true;cache.clear();pending.clear();document.removeEventListener('visibilitychange',guard);window.removeEventListener('mail-verify',guard)}},[]);

@@ -1,4 +1,5 @@
 export const emsAreas:Record<string,string>={
+ 'hospital-outreach':'hospitals',
  cms:'website',media:'website',seo:'website',settings:'governance',treatments:'treatments',
  hospitals:'hospitals','hospital-commercial':'hospitals','hospital-credentials':'hospitals',
  doctors:'doctors','doctor-commercial':'doctors','doctor-credentials':'doctors','doctor-affiliations':'doctors','doctor-schedules':'doctors',
@@ -15,6 +16,7 @@ export function statusChoices(key:string,values:readonly string[]|undefined,curr
 }
 export type Limit={mode:'none'|'assigned'|'full';resources:string[];operations:string[];generation:string;ends:string|null;active:boolean};
 export function emsOptions(m:string){
+ if(m==='hospital-outreach')return ['read','create','edit','import','export','assign','communicate','convert','archive'];
  const ops=['read','edit'];
  if(m==='hospitals')ops.push('file-view','file-upload','file-replace','file-download','file-remove');
  if(m!=='cms')ops.push('create');
@@ -40,6 +42,7 @@ export function registerDependencies(k:string){
  if(!Object.hasOwn(registerActions,m))return;
  if(op==='selected')return [m+'.read'];
  if(!registerActions[m].includes(op))return;
+ if(m==='hospital-outreach')return [m+'.read',m+'.write',m+'.selected',...(op==='convert'?['hospitals.create']:[])];
  if(m==='hospitals'&&op.startsWith('file-'))return ['hospitals.read','hospitals.selected',...(op==='file-view'?[]:['hospitals.file-view'])];
  if(k==='directory-business.purge')return [m+'.read'];
  const read=['financial','detail','history'].includes(op);

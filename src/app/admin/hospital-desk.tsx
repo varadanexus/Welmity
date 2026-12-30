@@ -11,6 +11,12 @@ import {specialities} from '../../lib/specialities';
 import {filterOptions,intake,numericFields,optionalRules,provenance,siteFields} from '../../lib/admin/site-fields';
 import HospitalMedia,{HospitalImage,DropFiles,useHospitalImages,type Batch} from './hospital-media';
 import './hospital-desk.css';
+import {labels as outreachLabels} from '../../lib/admin/outreach-fields';
+function Acquisition({site,request}:{site:string;request:Request}){
+ const [entry,set]=useState<{id:string;fields:Record<string,string>}>();
+ useEffect(()=>{const ac=new AbortController();void request('',{action:'hospital-outreach',op:'handover',site},ac.signal).then(v=>{if(!ac.signal.aborted)set((v as {item?:typeof entry}).item)},()=>set(undefined));return()=>ac.abort()},[site,request]);
+ return entry?<details><summary>Outreach handover · WLM-PR-{entry.id} · unverified</summary>{Object.entries(entry.fields).map(([k,v])=><p key={k}><b>{outreachLabels[k]}</b> · {v}</p>)}</details>:null;
+}
 const Images=createContext<ReturnType<typeof useHospitalImages>|null>(null);
 function Logo({row}:{row:Row}){
  const flights=useContext(Images);
@@ -375,6 +381,7 @@ export default function HospitalDesk({page,actor,request,denied}:Props){
  <button aria-label="Close hospital" disabled={busy} onClick={close}>×</button></header>
  <div className="hd-pane">{site?<nav aria-label="Hospital sections">{tabs.filter(k=>k==='media'?can('file-view'):k==='contact'?canRead(actor,'directory-business'):!k.startsWith('hospital-')||canRead(actor,k)).map(k=><button key={k} aria-pressed={tab===k} onClick={()=>{if(k!==tab)go(k,site)}}>{title[k]}{drafts.current[k]?' •':''}</button>)}</nav>:<aside><strong>01 · Save a draft</strong><p>Basic details, location and branch</p><strong>02 · Complete the profile</strong><p>Ownership, departments, facilities, international services and contacts</p><strong>03 · Review</strong><p>Credentials and registration summary</p></aside>}
  <article ref={article} key={tab} tabIndex={0} aria-label={title[tab]}>{notice}<fieldset className="hd-body" disabled={busy}>
+ {site&&tab==='general'&&canRead(actor,'hospital-outreach')&&<Acquisition key={site} site={site} request={request}/>}
  {site?<Profile drafts={drafts} open={open} media={media} key={site+tab} {...form} site={site} tab={tab} request={request} refresh={refresh} siteName={value(header.name)} editable={editable} present={present}/>:<Intake pending={pending} queue={queue} {...form}/>}
  </fieldset></article></div>
  <footer><span role="status">{busy?'Working…':editing?'Unsaved changes':editable?'Editing':child?'Record actions':'Read only'}</span>
