@@ -66,7 +66,7 @@ function MailPage({page,staff}:{page:string;staff?:CommandActor}){
  if(mode==='delivery')return <MailHistory/>;
  if(mode==='settings')return <MailSettings owner={!staff}/>;
  const schedule=allowed('email-scheduled.send')&&allowed('email-compose.send');
- return <section className="wc-home wk-overview wem"><div className="wc-page-heading"><div><span className="wc-kicker">WELMITY MAIL</span><h1>{mode==='overview'?'Email':item?.title}</h1></div><button className="wa-secondary" disabled={loading||saving||editing} onClick={refresh}>Refresh</button></div>
+ return <section className="wc-home wk-overview wem"><div className="wc-page-heading"><div><span className="wc-kicker">WELMITY MAIL</span><h1>{mode==='overview'?'Email':item?.title}</h1></div></div>
  {mode==='scheduled'&&<><MailHistory key={reload} scheduled/>{schedule&&<ZohoSendPanel scheduleAllowed startScheduled/>}</>}
  {(mode==='archive'||mode==='trash'||mode==='starred')&&<MailFolders key={reload} mode={mode} staff={staff}/>}
  {error&&<p className="wa-error" role="alert">{error}</p>}{notice&&<p role="status">{notice}</p>}{loading&&<p role="status">Loading…</p>}

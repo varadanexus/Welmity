@@ -47,7 +47,7 @@ export default function WhatsAppLiveRolePermissions({reloadKey}:{reloadKey:numbe
   finally{lock.current=false;if(mounted.current)setBusy(false);}
  }
  return <section className="wk-panel wusage" id="whatsapp-live-role-permissions">
-  <div className="wwa-heading-row"><div><h2>WhatsApp staff permissions</h2><p>Role-based assignment · Assigned staff read {data?.staffReadEnabled?'available':'OFF'}</p></div><button type="button" className="wa-secondary" disabled={busy||loading} onClick={()=>{if(!changed||window.confirm('Discard unsaved role permission changes?')){setNotice('');setReload(n=>n+1)}}}>Refresh roles</button></div>
+  <div className="wwa-heading-row"><div><h2>WhatsApp staff permissions</h2><p>Role-based assignment · Assigned staff read {data?.staffReadEnabled?'available':'OFF'}</p></div></div>
   {loading&&<p role="status">Loading roles…</p>}{error&&<p role="alert" className="wa-error">{error}</p>}{notice&&<p role="status" className="wwa-success">{notice}</p>}
   <p>Owner roles retain owner access. Other roles default to no assignment eligibility. Staff must also have an active account and completed password setup.</p>
   <div className="wwa-operations-table"><table><thead><tr><th>Role</th><th>Assignable</th><th>Proposed scopes</th><th>Read approved</th><th>Revision</th></tr></thead><tbody>{data?.roles.map(r=><tr key={r.id}><td>{r.name}</td><td>{r.assignable?'Yes':'No'}</td><td>{scopes.filter(([k])=>r[k]).length} / 4</td><td>{r.readReleased?'Yes':'No'}</td><td>{r.revision}</td></tr>)}</tbody></table></div>

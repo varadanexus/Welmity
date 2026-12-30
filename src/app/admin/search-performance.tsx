@@ -49,7 +49,7 @@ export default function Performance({request}:{request:Request}){
  return <section className="ws-search sp" aria-busy={loading||!!saving}>
   <header><div><small>SEARCH & SEO　/　PRIVATE ANALYTICS</small><h1>Search performance</h1>
    <span>{api?'Provider observations':'Imported observations'} · {google?'Google Search Console':'Bing Webmaster Tools'}</span></div>
-   <button disabled={!!saving||loading} onClick={()=>{tell('');warn('');refresh()}} title="Read stored data without calling the provider">{loading?'Refreshing…':'↻ Refresh cache'}</button>
+   
   </header>
   <fieldset className="sp-toolbar" disabled={!!saving}>
    <div className="sp-line"><div className="sp-row"><div className="sp-group" role="group" aria-label="Search provider">

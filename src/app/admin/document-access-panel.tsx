@@ -57,7 +57,7 @@ function Editor({subject,stage}:Props){
  <select aria-label="Employee" value={employee} onChange={e=>reset(e.target.value)}><option value="">Choose employee</option>{people?.data?.items.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select>
  <button type="button" disabled={!peoplePage} onClick={()=>{peopleOffset(peoplePage-50);reset()}}>Previous employees</button><button type="button" disabled={people?.data?.items.length!==50} onClick={()=>{peopleOffset(peoplePage+50);reset()}}>Next employees</button>
  </>}
- <p role="status">{people?.error||result?.error||notice}</p>{employee&&<button type="button" onClick={()=>reload(n=>n+1)}>Refresh authority</button>}
+ <p role="status">{people?.error||result?.error||notice}</p>
  {data&&s&&<><p>{s.mode} · {s.active?'Active':'Inactive'} · {expiry(s.ends)} · Available page actions: {data.operations.join(', ')||'none'}</p>
  {!stage&&<form key={employee+String(s.generation)} onSubmit={e=>{e.preventDefault();void change('scope',undefined,new FormData(e.currentTarget))}}>
  <label>Resource scope<select name="mode" defaultValue={s.mode}><option value="none">No access — clear assignments</option><option value="assigned">Assigned only</option><option value="full">Full authorized workspace</option></select></label>

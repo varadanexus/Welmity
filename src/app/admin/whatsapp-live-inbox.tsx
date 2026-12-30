@@ -826,8 +826,7 @@ function Inbox({staff,assignedOnly}:{staff?:CommandActor|true;assignedOnly:boole
      {(!staff||actor&&permitsCommunication(actor,'whatsapp-operations.controls'))&&<Link href={whatsappPageHref('whatsapp-operations')+'&section=messaging'}
      className="wa-secondary" prefetch={false}
       onClick={e=>{if(sendLock.current||managementLock.current||profileLock.current)e.preventDefault();else if((draft.trim()||pendingMedia)&&!window.confirm('Discard the unsent message?'))e.preventDefault();}}>Manage Messaging Controls</Link>}
-    <button type="button" className="wa-secondary"
-     disabled={loading||sending||managing||profileActive} onClick={manualRefresh} title="Refresh inbox"><CommandIcon name="refresh" size={16}/> Refresh</button>
+    
    </div>
   </div>
 

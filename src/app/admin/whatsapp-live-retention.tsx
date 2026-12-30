@@ -51,7 +51,7 @@ export default function WhatsAppLiveRetention({reloadKey}:{reloadKey:number}){
   finally{lock.current=false;if(mounted.current)setBusy(false);}
  }
  return <section className="wk-panel wusage" id="whatsapp-live-retention">
-  <div className="wwa-heading-row"><div><h2>Message-content retention</h2><p>Owner-only manual removal · Automatic purge OFF</p></div><button type="button" className="wa-secondary" disabled={busy||loading} onClick={()=>{setNotice('');setReload(n=>n+1)}}>Refresh preview</button></div>
+  <div className="wwa-heading-row"><div><h2>Message-content retention</h2><p>Owner-only manual removal · Automatic purge OFF</p></div></div>
   {loading&&<p role="status">Loading retention inventory…</p>}{error&&<p role="alert" className="wa-error">{error}</p>}{notice&&<p role="status" className="wwa-success">{notice}</p>}
   <div className="wusage-kpis">
    <article><span>Records with stored content</span><strong>{data?.total??'—'}</strong><small>Content removed: {data?.removed??'—'}</small></article>

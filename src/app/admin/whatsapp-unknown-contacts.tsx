@@ -108,7 +108,7 @@ export default function WhatsAppUnknownContacts({onBusyChange}:Props){
     <h2>Unknown contacts</h2>
     <p>Review incoming contacts before creating a live recipient.</p>
    </div>
-   <button type="button" className="wa-secondary" disabled={loading||busy} onClick={refresh}>Refresh unknown contacts</button>
+   
   </div>
   <div className="wuc-metrics">
    <article><span>Inbox</span><strong>{data?data.control.inboxEnabled?'Enabled':'OFF':'—'}</strong></article>

@@ -77,7 +77,7 @@ export default function Contacts({d,group,update,review=false}:Props){
       <Icon name="users"/><span>{r.name}<small>{r.count} members</small></span>{included?<><Icon name="campaign-check"/>Selected</>:'Add group'}</button>;
     })}
     <Pages count={library.data.matches} size={15} page={gp} go={move}/></>}</details>}
-   {!review&&!!d.sources.length&&<button disabled={!data} onClick={()=>resolve(d.sources)}>Refresh audience</button>}</>}
+   {!review&&!!d.sources.length&&<button disabled={!data} onClick={()=>resolve(d.sources)}>Resolve audience</button>}</>}
   {error&&<p role="alert">{error}</p>}<Totals s={ready&&!selected.size?empty:report.data?.summary} count={report.data?.summary.selected??selected.size}/>
   <div className="wlt-actions">{(review?['selected','excluded']:['','selected','excluded']).map(scope=><button key={scope} className={f.scope===scope?'wlt-primary':''} aria-pressed={f.scope===scope} onClick={()=>change({scope})}>{scope==='selected'?group?'Members':'Selected contacts':scope?'Exclusion review':'All contacts'}</button>)}</div>
   <div className="wcm-toolbar"><div className="wcm-fields"><label>Search contacts<span className="wcm-search"><Icon name="search"/><input placeholder="Name, number or reference" type="search" value={f.query} maxLength={100} onChange={e=>change({query:e.target.value})}/></span></label>

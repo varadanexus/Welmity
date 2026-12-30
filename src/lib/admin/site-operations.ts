@@ -1,3 +1,4 @@
+import {randomUUID} from 'node:crypto';
 import type {PoolClient} from 'pg';
 import {networkAccess} from './network-access-db';
 import {employeeProjection} from './employee-projection';
@@ -18,7 +19,8 @@ const verified=`(h.verified_version is not distinct from h.version and h.verifie
  and not exists(select from unnest(i.required_credentials) req where not exists(select from ${S}hospital_credentials hc where hc.hospital_slug=h.slug and hc.status='confirmed'
  and daterange(hc.valid_from,hc.expires_on,'[]') @> current_date and lower(req) in (lower(hc.kind),lower(hc.category)))))`;
 const due=`r.status='confirmed' and r.expires_on between current_date and current_date+r.reminder_days`;
-const summary=`h.slug,h.name,h.branch_name,h.city,h.state,h.version,h.onboarding,i.revision,i.country,i.hospital_type,i.registration,i.partnership,i.provenance,i.listing,i.portal,i.verification_hold,${verified} verified,cardinality(i.missing) incomplete`;
+const numberSql=`'WLM-HSP-'||lpad(h.hospital_number::text,greatest(6,length(h.hospital_number::text)),'0')`;
+const summary=`${numberSql} hospital_id,h.slug,h.name,h.branch_name,h.city,h.state,h.version,h.onboarding,i.revision,i.country,i.hospital_type,i.registration,i.partnership,i.provenance,i.listing,i.portal,i.verification_hold,${verified} verified,cardinality(i.missing) incomplete`;
 const currentManager=` from ${S}site_managers m where m.provider=i.id and m.current_link`;
 const links=` from ${S}site_links l where l.site=h.slug and l.current_link`;
 const uuid=/^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
@@ -76,7 +78,7 @@ export async function hospitalDesk(c:PoolClient,a:Actor,b:Row,fail:Reject){
  if(op==='list'){
   const f=row(b.filters??{}),args:unknown[]=[scope],where=[scopeSql];
   function bind(v:unknown){args.push(v);return '$'+args.length}
-  if(q)where.push(`strpos(lower(h.name||' '||h.slug||' '||h.city||' '||h.branch_name),lower(${bind(q)}))>0`);
+  if(q)where.push(`strpos(lower((${numberSql})||' '||h.name||' '||h.slug||' '||h.city||' '||h.branch_name),lower(${bind(q)}))>0`);
   for(const col of ['country','state','city','hospital_type','registration','provenance','partnership','listing','portal','branch_name','onboarding']){
    if(!f[col])continue;
    if(col==='onboarding'&&f[col]==='incomplete'){where.push('cardinality(i.missing)>0');continue}
@@ -139,18 +141,21 @@ export async function hospitalDesk(c:PoolClient,a:Actor,b:Row,fail:Reject){
  };
  function general(v:Row){
   const d:Row={};for(const k of siteFields.general)d[k]=text(v[k],k==='description'?2000:k==='photo_refs'?2000:['address','website','logo_ref'].includes(k)?500:['city','state','hospital_type','jurisdiction','slug'].includes(k)?100:k==='postal_code'?32:150,['slug','name','city'].includes(k));
-  if(!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(String(d.slug))||d.country&&!/^[A-Z]{2}$/.test(String(d.country))||d.currency&&!/^[A-Z]{3}$/.test(String(d.currency)))fail(400,'Check slug, two-letter country and currency codes.');
+  if(!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(String(d.slug))||d.country&&!/^[A-Z]{2}$/.test(String(d.country))||d.currency&&!/^[A-Z]{3}$/.test(String(d.currency)))fail(400,'Check two-letter country and three-letter currency codes.');
   return d;
  }
  if(op==='create'||op==='preview'||op==='import'){
-  check('create');const drafts=(op==='create'?[row(b.data)]:list(b.rows,25)).map(general);
+  check('create');const drafts=(op==='create'?[row(b.data)]:list(b.rows,25)).map(v=>{
+   const stem=String(v.name??'').normalize('NFKD').toLowerCase().replace(/[^a-z0-9]+/g,'-').slice(0,60).replace(/^-|-$/g,'')||'hospital';
+   return general({...v,logo_ref:'',photo_refs:'',slug:stem+'-'+randomUUID()});
+  });
   if(!drafts.length)return fail(400,'No drafts.');
   const matches=await rows(`select v.slug,exists(select from ${S}hospital_master where slug=v.slug) or exists(select from ${S}doctor_master where slug=v.slug) conflict,
    exists(select from ${S}hospital_master h where lower(h.name)=lower(v.name) or (v.address<>'' and lower(h.city)=lower(v.city) and lower(h.address)=lower(v.address))) candidate
    from jsonb_to_recordset($1::jsonb) v(slug text,name text,city text,address text)`,[JSON.stringify(drafts)]);
   const preview=drafts.map((v,n)=>({...v,conflict:matches[n].conflict||drafts.some((r,j)=>n!==j&&r.slug===v.slug),candidate:matches[n].candidate||drafts.some((r,j)=>n!==j&&String(v.name).toLowerCase()===String(r.name).toLowerCase())}));
   if(op==='preview')return {rows:preview};
-  if(preview.some(r=>r.conflict))fail(409,'Duplicate or reserved slug. No rows saved.');
+  if(preview.some(r=>r.conflict))fail(409,'Identifier collision. Retry registration. No rows saved.');
   if(preview.some(r=>r.candidate)&&b.distinct!==true)fail(409,'Possible duplicate. Review and confirm distinct operating sites.');
   if(b.lead){if(op!=='create'||(await leads(key(b.lead)))[0]?.revision!==b.leadRevision||!Number.isInteger(b.leadRevision))fail(409,'Lead unavailable or changed.');}
   for(const d of drafts){
@@ -181,7 +186,7 @@ export async function hospitalDesk(c:PoolClient,a:Actor,b:Row,fail:Reject){
   if(!h||h.version!==item.version||h.revision!==item.revision)fail(409,'Site changed. Refresh and review before saving.');
   let data:Row={},invalidate=false;
   if(op==='general'){
-   data=general({...v,slug});
+   data=general({...v,slug,logo_ref:h.logo_ref,photo_refs:h.photo_refs});
    const changed=await changeHospital(c,a,'hospitals',{...data,edit:true,version:h.version,operation:'draft',beds:h.beds,icu_beds:h.icu_beds,facilities:h.facilities,specialty_slugs:h.specialty_slugs.join(','),onboarding:'draft'});
    if('error' in changed)fail(changed.status,changed.error!);
   }else if(op==='capacity'||op==='international'){

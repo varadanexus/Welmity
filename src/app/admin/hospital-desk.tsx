@@ -1,5 +1,6 @@
 'use client';
-import {useEffect,useRef,useState,type ReactNode} from 'react';
+import {useResumeRead,changed} from './use-safe-refresh';
+import {createContext,useContext,useEffect,useRef,useState,type ReactNode} from 'react';
 import Link from 'next/link';
 import {canRead,moduleHref,type CommandActor} from './command-navigation';
 import {useRegisterActions} from './register-authority';
@@ -15,12 +16,13 @@ type Props={actor:CommandActor;page:string;request:Request;denied:()=>void};
 type Call=(input:Row,signal?:AbortSignal)=>Promise<Result>;
 const label=(k:string)=>k.replaceAll('_',' ').replace(/^./,s=>s.toUpperCase());
 const value=(v:unknown)=>v==null?'':String(v);
-const title:Record<string,string>={overview:'Executive Overview',register:'Hospital Register',create:'Registration & Onboarding',reports:'Reports & Analytics',general:'General information',onboarding:'Registration & Onboarding',group:'Groups & Branches',legal:'Legal Entities & Ownership',clinical:'Departments & Specialties',capacity:'Infrastructure & Facilities',international:'International Patient Services',contact:'Contacts & Representatives',manager:'Relationship Managers',history:'Audit & Revision History','hospital-credentials':'Accreditations & Licences','hospital-commercial':'Commercial information'};
+const title:Record<string,string>={overview:'Executive Overview',register:'Hospital Register',create:'Registration & Onboarding',reports:'Reports & Analytics',general:'General information',media:'Logo, photos & documents',onboarding:'Registration summary',group:'Groups & Branches',legal:'Legal Entities & Ownership',clinical:'Departments & Specialties',capacity:'Infrastructure & Facilities',international:'International Patient Services',contact:'Contacts & Representatives',manager:'Relationship Managers',history:'Audit & Revision History','hospital-credentials':'Accreditations & Licences','hospital-commercial':'Commercial information'};
 const metricNames:Record<string,string>={sites:'Operating sites',registered:'Registered hospitals',verified:'Verified profiles',partners:'Active partners',nonpartners:'Verified non-partners',pending:'Pending registrations',incomplete:'Incomplete onboarding',awaiting:'Awaiting verification',managed:'Sites with managers',suspended:'Suspended',countries:'Countries',cities:'Locations',groups:'Hospital groups',branches:'Branches',specialties:'Specialties',assignments:'Manager assignments',due:'Credential renewals due'};
 const blank:Row[]=[];
+const ReadEpoch=createContext(0);
 function useRead(call:Call,args:Row|null){
- const key=JSON.stringify(args),[state,set]=useState<{key:string;data?:Result;error?:string}>({key:''});
- useEffect(()=>{if(!args)return;const c=new AbortController();const timer=setTimeout(()=>{void call(args,c.signal).then(data=>{if(!c.signal.aborted)set({key,data})},e=>{if(!c.signal.aborted)set({key,error:e.message})})},args.q?240:0);return()=>{clearTimeout(timer);c.abort()}},[call,key]);
+ const epoch=useContext(ReadEpoch),key=JSON.stringify(args),[state,set]=useState<{key:string;data?:Result;error?:string}>({key:''});
+ useEffect(()=>{if(!args)return;const c=new AbortController();const timer=setTimeout(()=>{void call(args,c.signal).then(data=>{if(!c.signal.aborted)set({key,data})},e=>{if(!c.signal.aborted)set(old=>old.key===key&&old.data&&![401,403,404].includes(e.status)?old:{key,error:e.message})})},args.q?240:0);return()=>{clearTimeout(timer);c.abort()}},[call,key,epoch]);
  const active=state.key===key?state:null;
  return {data:active?.data,rows:active?.data?.rows??blank,status:!args?null:active?.error?<p role="alert" className="wa-error">{active.error}</p>:!active?.data?<p role="status">Loading…</p>:null};
 }
@@ -35,7 +37,7 @@ function Report({call,op,site,open}:{call:Call;op:string;site?:string;open?:(r:R
 }
 function csv(data:Row[]){
  const quote=(v:unknown)=>'"'+value(v).replace(/^[\s]*[=+@-]/,s=>"'"+s).replaceAll('"','""')+'"';
- const blob=new Blob(['\uFEFF'+[intake.join(','),...data.map(r=>intake.map(k=>quote(r[k])).join(','))].join('\r\n')],{type:'text/csv;charset=utf-8'});
+ const blob=new Blob(['\uFEFF'+[(data.length?intake:intake.slice(1)).join(','),...data.map(r=>intake.map(k=>quote(r[k])).join(','))].join('\r\n')],{type:'text/csv;charset=utf-8'});
  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download='hospital-sites.csv';a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
 }
 function parseCSV(text:string){
@@ -45,8 +47,9 @@ function parseCSV(text:string){
   else if(!quoted&&(ch===','||ch==='\n')){line.push(s.trim());s='';if(ch==='\n'){if(line.some(Boolean))lines.push(line);line=[]}}
   else s+=ch;
  }
- if(quoted||lines.shift()?.join(',')!==intake.join(',')||!lines.length||lines.length>25||lines.some(l=>l.length!==intake.length))throw Error('Use the CSV template with 1–25 sites.');
- return lines.map(l=>Object.fromEntries(intake.map((k,i)=>[k,l[i]])));
+ const columns=lines.shift()??[];
+ if(quoted||![intake.join(','),intake.slice(1).join(',')].includes(columns.join(','))||!lines.length||lines.length>25||lines.some(l=>l.length!==columns.length))throw Error('Use the CSV template with 1–25 sites.');
+ return lines.map(l=>Object.fromEntries(columns.map((k,i)=>[k,l[i]])));
 }
 type Save=(body:Row,done?:(data:Result)=>void)=>Promise<void>;
 function Register({call,open,save}:{call:Call;open:(r:Row)=>void;save:Save}){
@@ -57,20 +60,20 @@ function Register({call,open,save}:{call:Call;open:(r:Row)=>void;save:Save}){
  const [download,stage]=useState<Row[]>([]);
  function reset(n=0){set(n);pick([]);stage([])}
  function bulk(op:string){const reason=prompt(`${label(op)} ${selected.length} site(s) · give a reason`);if(reason)void save({op,rows:selected,data:{reason}},()=>pick([]))}
- return <section><div className="hd-line"><input type="search" placeholder="Name, city, branch or slug" aria-label="Search hospitals" value={q} onChange={e=>{search(e.target.value);reset()}}/><select aria-label="Page size" value={size} onChange={e=>{limit(+e.target.value);reset()}}>{[25,40,60].map(n=><option key={n}>{n}</option>)}</select><button onClick={()=>{filter({});search('');reset()}}>Reset filters</button></div>
+ return <section><div className="hd-line"><input type="search" placeholder="Hospital ID, name, city or branch" aria-label="Search hospitals" value={q} onChange={e=>{search(e.target.value);reset()}}/><select aria-label="Page size" value={size} onChange={e=>{limit(+e.target.value);reset()}}>{[25,40,60].map(n=><option key={n}>{n}</option>)}</select><button onClick={()=>{filter({});search('');reset()}}>Reset filters</button></div>
  <details><summary>Filters & ordering · {Object.values(filters).filter(Boolean).length} selected</summary><div className="hd-grid">{['country','state','city','hospital_type','group','branch_name','manager','specialty',...Object.keys(filterOptions)].filter(k=>k!=='credential'||credentials('read')).map(k=>{
   const props={value:value(filters[k]),onChange:(e:{target:{value:string}})=>{filter({...filters,[k]:e.target.value});reset()}};
-  return <label key={k}>{label(k)}{filterOptions[k]?<select {...props}><option value="">Any</option>{filterOptions[k].map(x=><option key={x}>{x}</option>)}</select>:<input {...props} placeholder={k==='specialty'?'Catalogue slug':k==='country'?'ISO code':''}/>}</label>})}</div></details>
- {can('create')&&<details><summary>CSV intake · preview before import</summary><button onClick={()=>csv([])}>Download template</button> <input type="file" accept=".csv" onChange={async e=>{const file=e.target.files?.[0];show([]);note('');if(!file)return;try{if(file.size>16000)throw Error('Split into smaller files (16 KB maximum).');show((await call({op:'preview',rows:parseCSV(await file.text())})).rows??[])}catch(error){note((error as Error).message)}}}/>{err&&<p role="alert">{err}</p>}{preview.length>0&&<><Table rows={preview} columns={['slug','name','city','candidate','conflict']}/><button disabled={preview.some(r=>r.conflict)} onClick={()=>{if(confirm('I reviewed possible duplicates and confirm these are distinct operating sites.'))void save({op:'import',distinct:true,rows:preview.map(r=>Object.fromEntries(intake.map(k=>[k,r[k]])))},()=>show([]))}}>Import drafts</button></>}</details>}
+  return <label key={k}>{label(k)}{k==='specialty'?<select {...props}><option value="">All specialties</option>{specialities.map(s=><option key={s.slug} value={s.slug}>{s.name}</option>)}</select>:filterOptions[k]?<select {...props}><option value="">Any</option>{filterOptions[k].map(x=><option key={x}>{x}</option>)}</select>:<input {...props} placeholder={k==='country'?'ISO code':''}/>}</label>})}</div></details>
+ {can('create')&&<details><summary>CSV intake · preview before import</summary><button onClick={()=>csv([])}>Download template</button> <input type="file" accept=".csv" onChange={async e=>{const file=e.target.files?.[0];show([]);note('');if(!file)return;try{if(file.size>16000)throw Error('Split into smaller files (16 KB maximum).');show((await call({op:'preview',rows:parseCSV(await file.text())})).rows??[])}catch(error){note((error as Error).message)}}}/>{err&&<p role="alert">{err}</p>}{preview.length>0&&<><Table rows={preview} columns={['name','city','candidate','conflict']}/><button disabled={preview.some(r=>r.conflict)} onClick={()=>{if(confirm('I reviewed possible duplicates and confirm these are distinct operating sites.'))void save({op:'import',distinct:true,rows:preview.map(r=>Object.fromEntries(intake.map(k=>[k,r[k]])))},()=>show([]))}}>Import drafts</button></>}</details>}
  {!!selected.length&&<div className="hd-line">{selected.length} selected {can('edit')&&<button onClick={()=>bulk('submit')}>Submit</button>}{can('verify')&&<><button onClick={()=>bulk('suspend')}>Suspend</button><button onClick={()=>bulk('restore')}>Reinstate for review</button></>}{['edit','verify','publish','unpublish'].every(can)&&<button onClick={()=>void save({op:'export',rows:selected},d=>stage(d.rows??[]))}>Preview CSV export</button>}</div>}
  {download.length>0&&<details open><summary>Export preview · {download.length} sites</summary><Table rows={download} columns={intake}/><button onClick={()=>{csv(download);stage([])}}>Download CSV</button> <button onClick={()=>stage([])}>Cancel</button></details>}
- {status??<Table rows={rows} columns={['name','city','country','group_label','registration','verified','provenance','incomplete']} action={r=><div className="hd-line"><input type="checkbox" aria-label={'Select '+value(r.name)} checked={ids.includes(String(r.slug))} onChange={e=>{stage([]);pick(e.target.checked?[...ids,String(r.slug)]:ids.filter(s=>s!==r.slug))}}/><button onClick={()=>open(r)}>Open</button></div>}/>}
+ {status??<Table rows={rows} columns={['hospital_id','name','city','country','group_label','registration','verified','provenance','incomplete']} action={r=><div className="hd-line"><input type="checkbox" aria-label={'Select '+value(r.name)} checked={ids.includes(String(r.slug))} onChange={e=>{stage([]);pick(e.target.checked?[...ids,String(r.slug)]:ids.filter(s=>s!==r.slug))}}/><button onClick={()=>open(r)}>Open</button></div>}/>}
  <Pages offset={offset} size={size} set={reset} more={data?.more}/></section>;
 }
 const captions:Record<string,string>={slug:'Immutable site slug',country:'Country · ISO 2',zone:'IANA timezone',currency:'Currency · ISO 3',group_name:'Legacy group label',branch_name:'Branch name',description:'Profile description',treatments:'Treatment guide slugs · comma separated',as_of:'Capacity as of',ends:'End date · exclusive',registry_key:'Registry identifier',evidence:'Evidence reference · no files',reason:'Reason / review note'};
 function Fields({keys,data,set,disabled=false}:{keys:readonly string[];data:Row;set:(r:Row)=>void;disabled?:boolean}){
- return <div className="hd-grid">{keys.map(k=>{
-  const props={disabled:disabled||k==='slug'&&!!data.version,value:value(data[k]),onChange:(e:{target:{value:string}})=>set({...data,[k]:e.target.value})};
+ return <div className="hd-grid">{keys.filter(k=>!['slug','treatments','logo_ref','photo_refs'].includes(k)).map(k=>{
+  const props={disabled,value:value(data[k]),onChange:(e:{target:{value:string}})=>set({...data,[k]:e.target.value})};
   return <label key={k}>{captions[k]??label(k)}{k==='specialty'?<select {...props}><option value="">Select specialty</option>{specialities.map(s=><option key={s.slug} value={s.slug}>{s.name}</option>)}</select>:k==='provenance'?<select {...props}>{provenance.map(p=><option key={p}>{p}</option>)}</select>:['address','description','reason','responsibilities','facilities','services'].includes(k)?<textarea {...props}/>:<input {...props} type={['starts','ends','as_of'].includes(k)?'date':numericFields.includes(k)?'number':'text'} min={numericFields.includes(k)?0:undefined} placeholder={k==='zone'?'Asia/Kolkata':numericFields.includes(k)?'Unknown / undisclosed':''}/>}</label>})}</div>;
 }
 function Picker({call,kind,site,choose}:{call:Call;kind:string;site?:string;choose:(r:Row)=>void}){
@@ -78,13 +81,18 @@ function Picker({call,kind,site,choose}:{call:Call;kind:string;site?:string;choo
  return <div className="hd-line"><input type="search" aria-label={'Search '+kind} placeholder={'Find '+kind} value={q} onChange={e=>search(e.target.value)}/>{status??<select aria-label={'Choose '+kind} value="" onChange={e=>choose(rows[+e.target.value])}><option value="" disabled>{rows.length?'Choose '+kind:'No matches'}</option>{rows.map((r,i)=><option key={i} value={i}>{[r.name,r.organization,r.kind,r.country].filter(Boolean).join(' · ')}</option>)}</select>}</div>;
 }
 type FormProps={call:Call;save:Save;actor:CommandActor;dirty:(v:boolean)=>void};
+function Basics(props:{data:Row;set:(v:Row)=>void;disabled?:boolean}){
+ return <><h3>Basic hospital information</h3><Fields {...props} keys={['name','hospital_type','city','website','description']}/>
+ <h3>Legal identity & location</h3><Fields {...props} keys={['country','state','address','postal_code','jurisdiction','zone','currency']}/>
+ <h3>Group & branch labels</h3><Fields {...props} keys={['group_name','branch_name']}/></>;
+}
 function Intake({call,save,actor,dirty,open}:FormProps&{open:(r:Row)=>void}){
  const [d,set]=useState<Row>({}),[lead,select]=useState<Row>({}),[preview,show]=useState<Row>();
- return <section><h2>Free EMS registration</h2><p>One draft per operating site. Enter a unique slug, name, city and description. Complete evidence and local requirements before verification.</p>
+ return <section><h2>Free EMS registration</h2><p>One draft per operating site. Start with the name, city and description. Save to receive an ID and resume later from the register. Complete evidence and local requirements before verification.</p>
  {canRead(actor,'leads-hospitals')&&<details><summary>Convert a qualified hospital enquiry</summary><Picker call={call} kind="lead" choose={r=>{select(r);dirty(true)}}/>{!!lead.id&&<button onClick={()=>select({})}>Remove {value(lead.name)}</button>}</details>}
- <Fields keys={siteFields.general} data={d} set={v=>{set(v);show(undefined);dirty(true)}}/>
- {preview&&<p>{preview.conflict?'Slug reserved. Choose another.':preview.candidate?'Possible duplicate — review the register before confirming a separate site.':'No matching slug, name or address found.'}</p>}
- <button onClick={()=>void save({op:'preview',rows:[d]},r=>show(r.rows?.[0]))}>Check duplicates</button> {preview&&!preview.conflict&&<button className="hd-primary" onClick={()=>{if(!preview.candidate||confirm('Confirm a distinct operating site?'))void save({op:'create',data:d,lead:lead.id,leadRevision:lead.revision,distinct:!!preview.candidate},open)}}>Create draft{lead.id?' from '+lead.name:''}</button>}</section>;
+ <Basics data={d} set={v=>{set(v);show(undefined);dirty(true)}}/>
+ {preview&&<p>{preview.conflict?'Please repeat the duplicate check.':preview.candidate?'Possible duplicate — review the register before confirming a separate site.':'No matching name or address found.'}</p>}
+ <button onClick={()=>void save({op:'preview',rows:[d]},r=>show(r.rows?.[0]))}>Check duplicates</button> {preview&&!preview.conflict&&<button className="hd-primary" onClick={()=>{if(!preview.candidate||confirm('Confirm a distinct operating site?'))void save({op:'create',data:d,lead:lead.id,leadRevision:lead.revision,distinct:!!preview.candidate},open)}}>Save draft{lead.id?' from '+lead.name:''}</button>}</section>;
 }
 function SectionForm({call,save,dirty,actor,h,tab,rows}:FormProps&{h:Row;tab:string;rows:Row[]}){
  const [d,update]=useState<Row>(()=>{
@@ -99,12 +107,12 @@ function SectionForm({call,save,dirty,actor,h,tab,rows}:FormProps&{h:Row;tab:str
  const send=(op:string,data=d)=>void save({op,site,version:h.version,revision:h.revision,data});
  const fields=(keys:readonly string[],disabled=!edit)=><Fields keys={keys} data={d} set={set} disabled={disabled}/>;
  const button=(op:string,name:string,enabled=edit)=>(enabled&&<button className="hd-primary" onClick={()=>send(op)}>{name}</button>);
- if(tab==='general'||tab==='capacity'||tab==='international')return <>{tab==='capacity'&&<p>Static capacity, not live availability. Leave unknown or undisclosed quantities blank.</p>}{fields(siteFields[tab])}{button(tab,'Save '+title[tab])}</>;
+ if(tab==='general'||tab==='capacity'||tab==='international')return <>{tab==='capacity'&&<p>Static capacity, not live availability. Leave unknown or undisclosed quantities blank.</p>}{tab==='general'?<Basics data={d} set={set} disabled={!edit}/>:fields(siteFields[tab])}{button(tab,'Save '+title[tab])}</>;
  if(tab==='clinical'){
   const items=d.value as Row[];
-  return <><p>Recorded specialty references: {(h.specialty_slugs as string[]??[]).join(', ')||'Not specified'}</p>{items.map((r,i)=>{
+  return <><p>Recorded specialty references: {(h.specialty_slugs as string[]??[]).map(id=>specialities.find(s=>s.slug===id)?.name??id).join(', ')||'Not specified'}</p>{items.map((r,i)=>{
    const change=(next:Row)=>set({value:items.map((v,j)=>i===j?next:v)});
-   return <fieldset key={i}><legend>Department {i+1}</legend><Fields keys={siteFields.clinical} data={r} set={change} disabled={!edit}/>{edit&&<><details><summary>Link a published treatment</summary><Picker call={call} site={site} kind="treatment" choose={t=>change({...r,treatments:[r.treatments,t.id].filter(Boolean).join(', ')})}/></details><button onClick={()=>set({value:items.filter((_,j)=>i!==j)})}>Remove department</button></>}</fieldset>})}
+   return <fieldset key={i}><legend>Department {i+1}</legend><Fields keys={siteFields.clinical} data={r} set={change} disabled={!edit}/>{edit&&<>{value(r.treatments).split(',').map(x=>x.trim()).filter(Boolean).map((x,j,all)=><button key={j} onClick={()=>change({...r,treatments:all.filter((_,n)=>n!==j).join(', ')})}>{label(x.replaceAll('-',' '))} ×</button>)}<details><summary>Link a published treatment</summary><Picker call={call} site={site} kind="treatment" choose={t=>change({...r,treatments:[r.treatments,t.id].filter(Boolean).join(', ')})}/></details><button onClick={()=>set({value:items.filter((_,j)=>i!==j)})}>Remove department</button></>}</fieldset>})}
    {edit&&<button onClick={()=>set({value:[...items,{}]})}>＋ Department</button>} {button(tab,'Save departments')}</>;
  }
  if(tab==='onboarding')return <><p>Outstanding profile fields: {(h.missing as string[]).join(', ')||'None'} · {value(h.decision)}</p><p>Classification: {value(h.provenance)} · Verification hold: {h.verification_hold?'Yes':'No'}</p>
@@ -122,34 +130,40 @@ function SectionForm({call,save,dirty,actor,h,tab,rows}:FormProps&{h:Row;tab:str
 }
 function ReportCandidates({call,site}:{call:Call;site:string}){const [offset,set]=useState(0),{rows,data,status}=useRead(call,{op:'candidates',site,offset});return <>{status??<Table rows={rows} columns={['slug','name','city','country','provenance']}/>}{(offset>0||data?.more)&&<Pages offset={offset} set={set} more={data?.more}/>}</>}
 
-function Children({page,call,site,request,refresh}:{page:string;call:Call;site:string;request:Request;refresh:()=>void}){
+function Children({page,call,site,request,refresh,siteName}:{siteName?:string;page:string;call:Call;site:string;request:Request;refresh:()=>void}){
  const [offset,set]=useState(0),[q,search]=useState(''),[status,filter]=useState(''),[selected,select]=useState<Row|null>(),[after,next]=useState('');
  const can=useRegisterActions(page),credential=page==='hospital-credentials';
  const list=useRead(call,{op:'children',page,site,q,status,offset});
  const labels=useRead(call,selected===null&&!site?{op:'labels',page,after}:null);
  const history=useRead(call,credential&&selected?.id?{op:'history',page,id:selected.id}:null);
- const options=selected?[{id:selected.hospital_slug,name:selected.hospital_name}]:site?[{id:site,name:site}]:labels.rows;
+ const options=selected?[{id:selected.hospital_slug,name:selected.hospital_name}]:site?[{id:site,name:siteName||'Selected hospital'}]:labels.rows;
  return <section data-welmity-editing={selected!==undefined?'true':'false'}><h2>{title[page]}</h2><p>{credential?'Only evidence references. No document uploads. Archive with a reason to suspend; re-review to reinstate.':'Restricted terms remain separate from the hospital profile.'}</p>
  <div className="hd-line"><input type="search" aria-label="Search records" placeholder="Hospital or record" value={q} onChange={e=>{search(e.target.value);set(0)}}/><select aria-label="Status" value={status} onChange={e=>{filter(e.target.value);set(0)}}><option value="">All statuses</option>{(credential?filterOptions.credential:['draft','active','expired','archived']).map(s=><option key={s}>{s}</option>)}</select>
  {can('create')&&(credential||can('financial'))&&<button onClick={()=>select(null)}>＋ New record</button>}</div>
  {list.status??<Table rows={list.rows} columns={credential?['hospital_name','kind','category','issuer','status','expires_on','expired','expiring','suspension_reason']:['hospital_name','title','kind','status','expires_on']} action={r=><button onClick={()=>select(r)}>Open</button>}/>}
  <Pages offset={offset} set={set} more={list.data?.more}/>
- {selected===null&&!site&&<div className="hd-line">{labels.status}<button onClick={()=>next('')}>First sites</button>{labels.rows.length===25&&<button onClick={()=>next(value(labels.rows.at(-1)?.id))}>More sites</button>}<button onClick={()=>select(undefined)}>Cancel</button>{labels.rows.map(r=><button key={value(r.id)} onClick={()=>select({pick:r.id,name:r.name})}>{value(r.name)} · {value(r.id)}</button>)}</div>}
+ {selected===null&&!site&&<div className="hd-line">{labels.status}<button onClick={()=>next('')}>First sites</button>{labels.rows.length===25&&<button onClick={()=>next(value(labels.rows.at(-1)?.id))}>More sites</button>}<button onClick={()=>select(undefined)}>Cancel</button>{labels.rows.map(r=><button key={value(r.id)} onClick={()=>select({pick:r.id,name:r.name})}>{value(r.name)}</button>)}</div>}
  {(selected!==undefined&&(selected||site))&&<Detail module={page} row={selected?.pick?null:selected} options={selected?.pick?[{id:selected.pick,name:selected.name}]:options} write={can('edit')} verify={can('verify')} publish={false} request={request} refresh={refresh} onClose={()=>select(undefined)} history={credential&&selected?.id?<details><summary>Review history</summary>{history.status??<Table rows={history.rows} columns={['revision','stage','recorded_at']}/>}</details>:null}/>}
  </section>;
 }
-function Profile(props:FormProps&{site:string;tab:string;request:Request;refresh:()=>void}){
+function Profile(props:FormProps&{siteName:string;editable:boolean;present:(r:Row)=>void;site:string;tab:string;request:Request;refresh:()=>void}){
  const {site,tab,call,request,refresh}=props,[offset,set]=useState(0);
  const child=tab.startsWith('hospital-'),{data,rows,status}=useRead(call,child?null:{op:'detail',site,tab,offset});
- if(child)return <Children page={tab} site={site} call={call} request={request} refresh={refresh}/>;
+ useEffect(()=>{if(data?.site)props.present(data.site)},[data,props.present]);
+ if(child)return <Children page={tab} siteName={props.siteName} site={site} call={call} request={request} refresh={refresh}/>;
  if(!data?.site)return status;
  const h=data.site;
- return <section><div className="hd-line"><h2>{value(h.name)}</h2><span>{value(h.registration)} · {h.verified?'Verified':'Review needed'} · v{value(h.version)}</span></div><h3>{title[tab]}</h3>
- {tab==='history'?<><Report call={call} op="history" site={site}/><Report call={call} op="activity" site={site}/></>:<SectionForm {...props} h={h} rows={rows}/>}
+ return <section><h2>{title[tab]}</h2>
+  {tab==='media'?<p>Hospital-specific Drive access is not available. Do not upload evidence or agreements through another folder.</p>:
+  !props.editable&&['general','capacity','international'].includes(tab)?<dl className="hd-facts">{siteFields[tab as 'general'|'capacity'|'international'].filter(k=>!['slug','logo_ref','photo_refs'].includes(k)).map(k=><div key={k}><dt>{captions[k]??label(k)}</dt><dd>{value((h.value as Row)?.[k]??h[k])||'Not recorded'}</dd></div>)}</dl>:
+ tab==='history'?<><Report call={call} op="history" site={site}/><Report call={call} op="activity" site={site}/></>:<fieldset disabled={!props.editable}><SectionForm key={String(props.editable)+value(h.revision)+":"+value(h.version)} {...props} h={h} rows={rows}/></fieldset>}
  {(offset>0||data.more)&&<Pages offset={offset} more={data.more} set={set}/>}</section>;
 }
 export default function HospitalDesk({page,actor,request,denied}:Props){
  const [tab,setTab]=useState(page==='hospitals'?'overview':page),[site,select]=useState(''),[message,note]=useState(''),[busy,wait]=useState(false),[revision,bump]=useState(0),[editing,dirty]=useState(false);
+ const [home,setHome]=useState(tab),[header,present]=useState<Row>({}),[editable,edit]=useState(false);
+ const modal=Boolean(site)||tab==='create',dialog=useRef<HTMLDialogElement>(null);
+ useEffect(()=>{if(!modal)return;const el=dialog.current!,opener=document.activeElement;el.showModal();return()=>{el.close();if(opener instanceof HTMLElement)opener.focus({preventScroll:true})}},[modal]);
  const cache=useRef(new Map<string,{until:number;data:Result}>()),inflight=useRef(new Map<string,{task:Promise<Result>;abort:AbortController;users:number}>());
  const can=useRegisterActions('hospitals');
  // Parent contentKey includes identity, permissions and EMS scope generation.
@@ -161,22 +175,39 @@ export default function HospitalDesk({page,actor,request,denied}:Props){
    const abort=new AbortController();
    const task=(request('',{action:'hospital-desk',page,...body},abort.signal) as Promise<Result>).then(data=>{
     if(safe&&!abort.signal.aborted){if(cache.current.size>=16)cache.current.delete(cache.current.keys().next().value!);cache.current.set(key,{data,until:Date.now()+30000})}return data;
-   }).catch(e=>{if(e.status===401)window.location.replace('/admin?sessionExpired=1');if(e.status===403){cache.current.clear();denied()}throw e}).finally(()=>{if(inflight.current.get(key)?.abort===abort)inflight.current.delete(key)});
+   }).catch(e=>{if(e.status===401)window.location.replace('/admin?sessionExpired=1');if(e.status===403){cache.current.clear();present({});select('');setTab(home);dirty(false);denied()}throw e}).finally(()=>{if(inflight.current.get(key)?.abort===abort)inflight.current.delete(key)});
    entry={abort,task,users:0};if(signal)inflight.current.set(key,entry);
   }
   const current=entry;current.users++;signal?.addEventListener('abort',()=>{if(--current.users===0){current.abort.abort();if(inflight.current.get(key)===current)inflight.current.delete(key)}},{once:true});return current.task;
  });
  const refresh=()=>{cache.current.clear();for(const e of inflight.current.values())e.abort.abort();inflight.current.clear();bump(n=>n+1);dirty(false)};
- function go(next:string,id=''){if(busy||editing&&!confirm('Discard unsaved changes?'))return;dirty(false);note('');setTab(next);select(id)}
- const open=(r:Row)=>go('general',value(r.slug));
+ useResumeRead(()=>{cache.current.clear();bump(n=>n+1)},!busy&&!modal&&!editing,'hospitals');
+ function go(next:string,id=''){if(busy||editing&&!confirm('Discard unsaved changes?'))return;dirty(false);note('');edit(next==='create');if(!id){present({});if(next!=='create')setHome(next)}setTab(next);select(id)}
+ const open=(r:Row)=>{if(!busy){present(r);go('general',value(r.slug))}};
  const save:Save=async(body,done)=>{
-  if(busy)return;wait(true);note('');try{const result=await call(body);if(!['preview','export'].includes(String(body.op))){refresh();note('Saved.');if(body.op==='create'){select(value(result.slug));setTab('onboarding');return}}done?.(result)}catch(e){note((e as Error).message)}finally{wait(false)}
+  if(busy)return;wait(true);note('');try{const result=await call(body);if(!['preview','export'].includes(String(body.op))){refresh();changed('hospitals');note('Saved.');if(body.op==='create'){select(value(result.slug));edit(false);setTab('onboarding');return}}done?.(result)}catch(e){note((e as Error).message)}finally{wait(false)}
  };
  useEffect(()=>{if(!editing)return;const warn=(e:BeforeUnloadEvent)=>{e.preventDefault();e.returnValue=''};window.addEventListener('beforeunload',warn);return()=>window.removeEventListener('beforeunload',warn)},[editing]);
- const form={call,actor,save,dirty},tabs=['general','onboarding','group','legal','clinical','capacity','international','contact','manager','hospital-credentials','hospital-commercial','history'];
- return <div className="hd" data-welmity-editing={editing?'true':'false'}><header><div><small>WELMITY / HEALTHCARE NETWORK</small><h1>Hospital Management</h1><p>{site||title[tab]} · Internal operations</p></div><button disabled={busy||editing} onClick={refresh}>Refresh</button></header>
- {page==='hospitals'&&<nav>{['overview','register',...(can('create')?['create']:[]),'reports'].map(k=><button key={k} aria-pressed={!site&&tab===k} onClick={()=>go(k)}>{title[k]}</button>)}</nav>}
- {!!site&&<nav className="hd-tabs">{tabs.filter(k=>k==='contact'?canRead(actor,'directory-business'):!k.startsWith('hospital-')||canRead(actor,k)).map(k=><button key={k} aria-pressed={tab===k} onClick={()=>go(k,site)}>{title[k]}</button>)}</nav>}
- {message&&<p role="status" className="hd-note">{message}</p>}
- <fieldset className="hd-body" disabled={busy} key={revision}>{site?<Profile key={site+tab} {...form} site={site} tab={tab} request={request} refresh={refresh}/>:tab==='register'?<Register call={call} open={open} save={save}/>:tab==='create'?<Intake {...form} open={open}/>:page!=='hospitals'?<Children page={page} call={call} site="" request={request} refresh={refresh}/>:<><div className="hd-metrics">{['summary','coverage','renewals'].map(op=><Metrics key={op} op={op} call={call}/>)}</div>{tab==='reports'&&<Report call={call} op="distribution"/>}<Report call={call} op="activity" open={open}/></>}</fieldset></div>;
+ const form={call,actor,save,dirty},tabs=['general','legal','group','clinical','capacity','international','contact','hospital-credentials','media','onboarding','manager','hospital-commercial','history'];
+ const close=()=>go(home),child=tab.startsWith('hospital-');
+ const writable=site&&!child&&!['history','media'].includes(tab)&&(can('edit')||tab==='onboarding'&&can('verify'));
+ const notice=message&&<p role="status" className="hd-note">{message}</p>;
+ return <ReadEpoch.Provider value={revision}><div className="hd" data-welmity-editing={editing?'true':'false'}>
+ <header><div><small>WELMITY / HEALTHCARE NETWORK</small><h1>Hospital Management</h1><p>{title[home]} · Internal operations</p></div></header>
+ {page==='hospitals'&&<nav>{['overview','register',...(can('create')?['create']:[]),'reports'].map(k=><button key={k} aria-pressed={home===k} onClick={()=>go(k)}>{title[k]}</button>)}</nav>}
+ {!modal&&notice}
+ <fieldset className="hd-body" disabled={busy}>{home==='register'?<Register call={call} open={open} save={save}/>:page!=='hospitals'?<Children page={page} call={call} site="" request={request} refresh={refresh}/>:<><div className="hd-metrics">{['summary','coverage','renewals'].map(op=><Metrics key={op} op={op} call={call}/>)}</div>{home==='reports'&&<Report call={call} op="distribution"/>}<Report call={call} op="activity" open={open}/></>}</fieldset>
+ {modal&&<dialog ref={dialog} className="hd-sheet" aria-labelledby="hd-title" onCancel={e=>{e.preventDefault();close()}}>
+ <header><span className="hd-mark" aria-hidden>{value(header.name).trim().slice(0,2).toUpperCase()||'+'}</span>
+ <div><small>{value(header.hospital_id)||'WELMITY / REGISTRATION'}</small><h2 id="hd-title">{value(header.name)||(site?'Hospital profile':'Register a hospital')}</h2>
+ {header.registration!=null?<p>{label(value(header.registration))} · {header.verified?'Verified':'Review needed'} · Partnership: {value(header.partnership)} · {Number(header.incomplete)||0} outstanding fields</p>:<p>Free registration · One operating site per draft</p>}</div>
+ <button aria-label="Close hospital" disabled={busy} onClick={close}>×</button></header>
+ <div className="hd-pane">{site?<nav aria-label="Hospital sections">{tabs.filter(k=>k==='contact'?canRead(actor,'directory-business'):!k.startsWith('hospital-')||canRead(actor,k)).map(k=><button key={k} aria-pressed={tab===k} onClick={()=>{if(k!==tab)go(k,site)}}>{title[k]}</button>)}</nav>:<aside><strong>01 · Save a draft</strong><p>Basic details, location and branch</p><strong>02 · Complete the profile</strong><p>Ownership, departments, facilities, international services and contacts</p><strong>03 · Review</strong><p>Credentials and registration summary</p></aside>}
+ <article key={tab} tabIndex={0} aria-label={title[tab]}>{notice}<fieldset className="hd-body" disabled={busy}>
+ {site?<Profile key={site+tab} {...form} site={site} tab={tab} request={request} refresh={refresh} siteName={value(header.name)} editable={editable} present={present}/>:<Intake {...form} open={open}/>}
+ </fieldset></article></div>
+ <footer><span role="status">{busy?'Working…':editing?'Unsaved changes':editable?'Editing':child?'Record actions':'Read only'}</span>
+ {writable&&<button className="hd-primary" disabled={busy} onClick={()=>{if(!editing||confirm('Discard unsaved changes?')){dirty(false);edit(!editable)}}}>{editable?'Exit editing':'Edit section'}</button>}
+ <button disabled={busy} onClick={close}>Close</button></footer></dialog>}
+ </div></ReadEpoch.Provider>;
 }

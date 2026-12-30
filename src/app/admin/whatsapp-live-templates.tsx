@@ -214,10 +214,10 @@ function TemplateManager({staff}:{staff?:CommandActor}){
  const active=Object.values(filters).filter(Boolean);
  return <section className="wc-home wlt">
   <header><div><small><Icon name="whatsapp" size={17}/> WELMITY · WHATSAPP CONTENT</small><h1>Templates</h1><p>Manage WhatsApp templates, drafts and approvals.</p></div>
-   <div className="wlt-actions"><button disabled={busy||running||!staff&&!data} onClick={staff?()=>reload(n=>n+1):synchronize}><Icon name="refresh" size={16}/>{staff?'Refresh':busy||running?'Synchronizing…':'Sync with Twilio'}</button>
+   <div className="wlt-actions">{!staff&&<button disabled={busy||running||!staff&&!data} onClick={synchronize}><Icon name="refresh" size={16}/>{busy||running?'Synchronizing…':'Sync with Twilio'}</button>}
    {author&&<button className="wlt-primary" disabled={!data||busy} onClick={()=>edit({initial:blank()})}><Icon name="wa-new" size={16}/>Create Template</button>}</div></header>
   {note&&<p role="status" className="wlt-meta">{note} <button onClick={()=>notify('')} aria-label="Dismiss"><Icon name="wa-close" size={14}/></button></p>}
-  {error&&<p role="alert" className="wlt-warning">{error} <button onClick={()=>reload(n=>n+1)}>Refresh</button></p>}
+  {error&&<p role="alert" className="wlt-warning">{error} </p>}
   {!data?!error&&<p role="status">Loading catalogue…</p>:<>
    {!staff&&<>
    <div className="wlt-meta" role="status"><Icon name="schedules" size={15}/> Last successful sync: {date(data.success)} <span>{busy?'Sync in progress':latest?.outcome==='success'?'Twilio reachable at last sync':latest?state(latest.outcome):'Not synchronized'}</span></div>

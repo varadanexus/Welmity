@@ -1,4 +1,5 @@
 'use client';
+import {useSnapshotRead} from './use-safe-refresh';
 import {useEffect,useState,useRef} from 'react';
 import {inboundFixtures,inboundFixture,type InboundSnapshot,type TestInboundEvent} from '../../lib/admin/whatsapp-inbound-fixtures';
 import type {TestConversation} from '../../lib/admin/whatsapp-register-db';
@@ -6,7 +7,7 @@ import './whatsapp-inbound.css';
 const time=(v:string)=>new Date(v).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'});
 export function useWhatsAppInbound(enabled:boolean){
  const [data,setData]=useState<InboundSnapshot|null>(null),[loading,setLoading]=useState(false),[error,setError]=useState(''),[reload,setReload]=useState(0);
- useEffect(()=>{if(!enabled)return;const ac=new AbortController();setData(null);setLoading(true);setError('');fetch('/api/welmity-admin?module=whatsapp-test-inbound',{credentials:'same-origin',cache:'no-store',signal:ac.signal}).then(async r=>{if(!r.ok)throw Error();const v=await r.json();if(typeof v.available!=='boolean'||v.liveWebhookEnabled!==false||!Array.isArray(v.events))throw Error();if(!ac.signal.aborted)setData(v);}).catch(()=>{if(!ac.signal.aborted)setError('Incoming test events unavailable. Refresh to retry.');}).finally(()=>{if(!ac.signal.aborted)setLoading(false)});return()=>ac.abort();},[enabled,reload]);
+ useSnapshotRead(background=>{if(!enabled)return ()=>{};const ac=new AbortController();if(!background){setData(null);setLoading(true);setError('');}fetch('/api/welmity-admin?module=whatsapp-test-inbound',{credentials:'same-origin',cache:'no-store',signal:ac.signal}).then(async r=>{if(!ac.signal.aborted&&(r.status===401||r.status===403)){setData(null);window.dispatchEvent(new Event('ems:denied'));throw Error('Access unavailable.')}if(!r.ok)throw Error();const v=await r.json();if(typeof v.available!=='boolean'||v.liveWebhookEnabled!==false||!Array.isArray(v.events))throw Error();if(!ac.signal.aborted)setData(v);}).catch(()=>{if(!background&&!ac.signal.aborted)setError('Incoming test events unavailable. Refresh to retry.');}).finally(()=>{if(!ac.signal.aborted)setLoading(false)});return()=>ac.abort();},[enabled,reload],'whatsapp');
  return {data,loading,error,refresh:()=>setReload(n=>n+1)};
 }
 export function WhatsAppInboundThread({conversation,state,disabled}:{conversation:TestConversation;state:ReturnType<typeof useWhatsAppInbound>;disabled:boolean}){
@@ -20,7 +21,7 @@ export function WhatsAppInboundThread({conversation,state,disabled}:{conversatio
  function simulate(){if(!active||!inboundFixture(fixtureKey)||pending.current)return;void action({action:'whatsapp-test-inbound-create',eventId:crypto.randomUUID(),conversationId:conversation.id,conversationRevision:conversation.revision,fixtureKey},true);}
  function replay(e:TestInboundEvent){void action({action:'whatsapp-test-inbound-create',eventId:e.id,conversationId:conversation.id,conversationRevision:conversation.revision,fixtureKey:e.fixture_key});}
  return <section className="wwa-inbound" aria-label="Synthetic incoming messages">
-  <div className="wwa-heading-row"><h3>Incoming messages <span className="wwa-status">{hasMigration?unread+' unread':'Unavailable'}</span></h3><button type="button" className="wa-secondary" disabled={busy||state.loading} onClick={state.refresh}>Refresh</button></div>
+  <div className="wwa-heading-row"><h3>Incoming messages <span className="wwa-status">{hasMigration?unread+' unread':'Unavailable'}</span></h3></div>
   {notice&&<p role="status" className="wwa-success">{notice}</p>}{(error||state.error)&&<p className="wa-error" role="alert">{error||state.error}</p>}
   {state.loading?<p role="status">Loading test events…</p>:state.data?.available===false?<p>Apply the reviewed incoming-event migration.</p>:hasMigration&&!events.length?<div className="wwa-inbound-empty">No incoming test events. Use the simulator to test this conversation.</div>:null}
   {!!events.length&&<div className="wwa-inbound-stream">{events.map(e=><article key={e.id} className="wwa-inbound-bubble"><div><strong>Simulated incoming</strong><small>{e.read_at?'Read in EMS':'Unread'}</small></div><p>{inboundFixture(e.fixture_key)?.text??'Fixture unavailable.'}</p><time>{time(e.received_at)} IST</time></article>)}</div>}

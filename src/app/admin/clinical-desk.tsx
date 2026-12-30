@@ -1,4 +1,5 @@
 'use client';
+import {useResumeRead} from './use-safe-refresh';
 import {useEffect,useState} from 'react';
 import {fields,states,type Card,type Copy,type Entry,type EventRow,type Register} from '../../lib/clinical';
 import BulkPanel from './clinical-bulk-panel';
@@ -29,6 +30,10 @@ export default function ClinicalDesk({request}:Props){
   return ()=>controller.abort();
  },[request]);
  const dirty=!!entry&&keys.some(k=>entry.copy[k]!==draft?.[k]);
+ useResumeRead(async signal=>{
+  try{const next=await call('list',{},signal);if(!signal.aborted)set(next as Register)}
+  catch(e){if(!signal.aborted&&[401,403].includes((e as {status?:number}).status??0))error(e)}
+ },!busy&&!entry&&!picked.length,'clinical-editorial');
  async function load(path='',refresh=false){
   if(refresh){report(undefined);set(await call('list') as Register);pick([]);go(0)}
   if(path){report(undefined);
@@ -84,7 +89,7 @@ export default function ClinicalDesk({request}:Props){
   </form></details>;
  return <main className="wa-main"><div className="wa-content ce" aria-busy={busy}>
   <header><div><small>WEBSITE MANAGEMENT / CLINICAL GOVERNANCE</small><h1>Clinical editorial</h1><p>English guides · Owner publication does not require review, evidence or expiry. Clinical review is optional.</p></div>
-   <button disabled={busy} onClick={()=>navigate('',true)}>Refresh register</button></header>
+   </header>
   <p role="status">{busy?'Retrieving secure records…':msg}</p>
   <fieldset disabled={busy}>
   {data&&!entry&&<>

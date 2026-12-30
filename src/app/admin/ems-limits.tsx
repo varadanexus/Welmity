@@ -40,5 +40,5 @@ function Editor({employee,workspace,request}:{employee:string;workspace:string;r
  <input type="search" placeholder="Find record or ID" value={query} onChange={e=>{search(e.target.value);page(0)}}/>
  {items.map(x=><p key={x.id}><label><input type="checkbox" checked={d.resources.includes(x.id)} onChange={()=>toggle('resources',x.id)}/>{x.name} · {x.id}</label></p>)}
  <button type="button" disabled={!offset} onClick={()=>page(offset-50)}>Previous</button><button type="button" disabled={items.length<50} onClick={()=>page(offset+50)}>Next</button></>}
- <button type="button" onClick={()=>void save()}>Save access</button><button type="button" onClick={()=>{set(undefined);note('');reload(x=>x+1)}}>Refresh</button><p role="status">{message}</p></fieldset>;
+ <button type="button" onClick={()=>void save()}>Save access</button><p role="status">{message}</p></fieldset>;
 }

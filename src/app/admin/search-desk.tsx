@@ -1,4 +1,5 @@
 'use client';
+import {useResumeRead} from './use-safe-refresh';
 import {Activity,useEffect,useMemo,useRef,useState} from 'react';
 import Link from 'next/link';
 import {Drafts,Loading,Summary} from './search-kit';
@@ -34,7 +35,7 @@ function Home({actor,request}:{actor:CommandActor;request:Request}){
   request('',{action:'search',page:'search-overview',op:'list',slice:'home',fresh:!!refresh},ac.signal).then(v=>{if(!ac.signal.aborted){set(v as SearchBoard);warn('')}}).catch(e=>{if(!ac.signal.aborted)warn(e.message)}).finally(()=>{if(!ac.signal.aborted)wait(false)});
   return ()=>ac.abort();
  },[allowed,request,refresh]);
- return <section className="ws-search si"><header><div><small>DIGITAL EXPERIENCE</small><h1>Search &amp; SEO Overview</h1>Publication, discovery and private research</div>{allowed&&<button disabled={busy} onClick={()=>{wait(true);warn('');reload(v=>v+1)}}>{busy?'Updating…':'Refresh'}</button>}</header>
+ return <section className="ws-search si"><header><div><small>DIGITAL EXPERIENCE</small><h1>Search &amp; SEO Overview</h1>Publication, discovery and private research</div></header>
  {error&&<p role="alert">{error}</p>}{busy&&!board&&<Loading/>}
  {board&&<>{board.issues.map(i=><p key={i.issue} role="status">{i.issue}. {i.fix}</p>)}<Executive board={board}/></>}
  <details open={!allowed}><summary>Quick navigation</summary><div className="si-home">{['Strategy','Discovery','Governance'].map(group=>{const pages=items.filter(i=>i.group===group);return pages.length?<article key={group}><h2>{group}</h2>{pages.map(i=><Link key={i.id} prefetch={false} href={i.href}>{i.label}<span>→</span></Link>)}</article>:null})}</div></details></section>;
@@ -49,6 +50,12 @@ function CoreDesk({page,request}:{page:string;request:(path:string,body:Payload,
  const [range,move]=useState({offset:0,term:''}),[deep,details]=useState(false),[retry,again]=useState(0);
  const [updating,loading]=useState(false);
  const slice=deep?'details':section==='overview'?'summary':'list';
+ useResumeRead(async signal=>{
+  try{
+   const next=await request('',{action:'search',page,op:'list',lang:language,slice,...range,fresh:true},signal);
+   if(!signal.aborted&&!lock.current)set(next as SearchBoard);
+  }catch(e){if(!signal.aborted&&[401,403].includes((e as {status?:number}).status??0)){set(undefined);versions([])}}
+ },!busy&&!updating&&!deep&&!board?.inspected&&['overview','schema','pages','indexing','content'].includes(section),JSON.stringify([page,language,range,slice]));
  useEffect(()=>{
   if(lock.current||section==='technical'&&board?.inspected)return;
   const controller=new AbortController(),signal=controller.signal;flight.current=controller;
@@ -77,7 +84,7 @@ function CoreDesk({page,request}:{page:string;request:(path:string,body:Payload,
  const props=board&&{section,board,request,filter:paged?range.term.toLowerCase():query.trim().toLowerCase(),run,history};
  return <section className="ws-search si" aria-busy={busy}>
   <header><div><small>SEARCH & SEO　/　{board?.policy['Search build']??'EMS'}</small><h1>{title}</h1></div>
-   <button disabled={busy} onClick={()=>run(section==='technical'&&board?.inspected?'inspect':'list')}>Refresh</button></header>
+   </header>
   {error&&<p role="alert">{error} <button onClick={()=>board?.inspected?run('inspect'):again(n=>n+1)}>Retry read</button></p>}<div className="si-notice" aria-live="polite">{busy?'Updating workspace…':updating?'Refreshing…':message}</div>{busy&&!board&&<Loading/>}
   {props&&board&&<fieldset disabled={busy}>
    {section==='overview'&&!board.metrics['Source findings']&&board.issues.map(i=><p key={i.issue} role="status">{i.issue}. {i.fix}</p>)}

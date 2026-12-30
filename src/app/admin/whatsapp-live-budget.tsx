@@ -48,7 +48,7 @@ export default function WhatsAppLiveBudget({reloadKey,enforced=true}:{reloadKey:
  const disabled=loading||busy||!data;
   const status=data?(enforced?budgetStatus(data):'No application limit'):'—';
  return <section className="wk-panel wusage" id="whatsapp-live-budget">
-  <div className="wwa-heading-row"><div><h2>Monthly reservation budget</h2><p>Estimated outbound allocation in INR. Actual provider charges are not measured or capped.</p></div><button type="button" className="wa-secondary" disabled={busy||loading} onClick={()=>{setNotice('');setReload(n=>n+1)}}>Refresh budget</button></div>
+  <div className="wwa-heading-row"><div><h2>Monthly reservation budget</h2><p>Estimated outbound allocation in INR. Actual provider charges are not measured or capped.</p></div></div>
   {error&&<p className="wa-error" role="alert">{error}</p>}{notice&&<p className="wwa-success" role="status">{notice}</p>}{loading&&<p role="status">Loading budget…</p>}
   <BudgetIndicators data={data?{...data,reservations:data.templates+data.freeforms}:undefined} status={status} enforced={enforced}/>
    {enforced&&data&&data.cap!==null&&data.used!==null&&data.cap>0&&<div className="wusage-bar-track" role="progressbar" aria-label="Estimated monthly budget consumed" aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.min(100,Math.round(data.used/data.cap*100))}><div className="wusage-bar" style={{width:Math.min(100,data.used/data.cap*100)+'%',background:status==='Warning'||status==='Limit reached'?'#ac6c15':undefined}}/></div>}

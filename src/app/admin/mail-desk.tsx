@@ -143,7 +143,7 @@ function Loading({body=false,mailbox=false}:{body?:boolean;mailbox?:boolean}){
 }
 function Empty({title}:{title:string}){return <div className="md-empty"><span aria-hidden>✉</span><h3>{title}</h3></div>}
 function InboxEmpty({more,reload}:{more:boolean;reload:()=>void}){
- return <div className="md-empty"><h3>No matches for this address on this page</h3><p>Only messages addressed to the selected identity in To or Cc are shown.{more?' Check the next page for older mail.':''}</p><button onClick={reload}>Refresh Inbox</button></div>;
+ return <div className="md-empty"><h3>No matches for this address on this page</h3><p>Only messages addressed to the selected identity in To or Cc are shown.{more?' Check the next page for older mail.':''}</p></div>;
 }
 function Icon({name,children,click,disabled=false}:{name:string;children:ReactNode;click:()=>void;disabled?:boolean}){return <button title={name} aria-label={name} disabled={disabled} onClick={click}>{children}</button>}
 const folderFor=(mode:string,can:Can)=>mode==='starred'||mode==='archive'?can('email-inbox.view')?'inbox':can('email-sent.view')?'sent':'archive':mode;
@@ -211,7 +211,7 @@ function Reader({desk:d,mode}:{desk:Desk;mode:string}){
  {mode!=='archive'&&<select aria-label="Search field" value={q.field} onChange={e=>update({field:e.target.value})}>{['entire','sender','to','subject','content'].map(v=><option key={v}>{v}</option>)}</select>}
  {['all','unread','read'].map(v=><button key={v} aria-pressed={q.filter===v} onClick={()=>update({filter:v})}>{v}{v==='unread'&&data?' · '+data.rows.filter(x=>x.unread).length:''}</button>)}
  {q.thread&&<button onClick={()=>update({thread:''})}>Exit conversation</button>}
- <Icon name="Refresh folder" disabled={loading} click={reload}><span className={loading?'md-spin':''}>↻</span></Icon><Icon name="Previous page" disabled={q.start===1} click={()=>update({start:q.start-100})}>‹</Icon>Page {(q.start-1)/100+1}<Icon name="Next page" disabled={!data?.more} click={()=>update({start:q.start+100})}>›</Icon></div>
+ <Icon name="Previous page" disabled={q.start===1} click={()=>update({start:q.start-100})}>‹</Icon>Page {(q.start-1)/100+1}<Icon name="Next page" disabled={!data?.more} click={()=>update({start:q.start+100})}>›</Icon></div>
  {error&&<p role="alert">{error}</p>}
  <div className={'md-panes '+(m?'opened':'')}><div className="md-list">{error&&!data?.rows.length?<button onClick={reload}>Retry retrieval</button>:!data?<Loading/>:!data.rows.length?mode==='inbox'&&!q.search&&!q.thread&&q.filter==='all'?<InboxEmpty more={data.more} reload={reload}/>:<Empty title={data.more?'No matches here · next page available':mode==='archive'&&q.start===1&&!q.search&&!q.thread&&q.filter==='all'?'No archived messages for this address':'No matching messages'}/>:data.rows.map(x=>{
  const name=x.folder==='sent'?x.to:x.sender||x.from;
@@ -250,7 +250,7 @@ function History({desk:d,scheduled=false,owner,mini=false}:{desk:Desk;scheduled?
  useEffect(()=>{const t=setTimeout(()=>{apply(filters);move(0)},400);return()=>clearTimeout(t)},[filters]);
  const {data,error,reload}=useData<{rows:Activity[];more:boolean}>(d,{op:scheduled?'scheduled':'history',mailbox:scheduled?d.box.id:undefined,offset,...terms});
  return <><p>{scheduled?'Schedule requests · manage or verify pending mail in Zoho.':'Submission history · last 30 days.'} IST · Acceptance does not confirm sending or delivery.</p>
- {!mini&&<div className="md-tools">{['search',...(!scheduled?['from']:[]),...(owner?['employee']:[]),'after','before'].map(k=><label key={k}>{k} <input type={['after','before'].includes(k)?'date':'search'} value={filters[k]??''} onChange={e=>set({...filters,[k]:e.target.value})}/></label>)}<select aria-label="Outcome" onChange={e=>set({...filters,status:e.target.value})}><option value="">All statuses</option>{Object.entries(outcomes).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select><Icon name="Refresh" click={reload}>↻</Icon></div>}
+ {!mini&&<div className="md-tools">{['search',...(!scheduled?['from']:[]),...(owner?['employee']:[]),'after','before'].map(k=><label key={k}>{k} <input type={['after','before'].includes(k)?'date':'search'} value={filters[k]??''} onChange={e=>set({...filters,[k]:e.target.value})}/></label>)}<select aria-label="Outcome" onChange={e=>set({...filters,status:e.target.value})}><option value="">All statuses</option>{Object.entries(outcomes).map(([k,v])=><option key={k} value={k}>{v}</option>)}</select></div>}
  {error?<p role="alert">{error} <button onClick={reload}>Retry</button></p>:!data?<Loading/>:!data.rows.length?<Empty title="No submissions found"/>:<div className="md-table"><table><thead><tr>{['Submitted',...(owner?['Employee']:[]),'From','Recipients','Subject','Operation','Scheduled for','Provider status'].map(h=><th key={h}>{h}</th>)}</tr></thead><tbody>{data.rows.slice(0,mini?5:25).map(x=><tr key={x.id}><td>{stamp(x.stamp)}</td>{owner&&<td>{x.employee}</td>}<td>{x.details?.from||'—'}</td><td>{x.details?.to||'—'}</td><td>{x.details?.subject||'—'}</td><td>{x.details?.intent||'—'}</td><td>{x.details?.schedule?stamp(x.details.schedule):'—'}</td><td>{outcomes[x.outcome]}</td></tr>)}</tbody></table></div>}
  {!mini&&<><button disabled={!offset} onClick={()=>move(offset-25)}>Previous</button> {offset/25+1} <button disabled={!data?.more} onClick={()=>move(offset+25)}>Next</button></>}</>;
 }

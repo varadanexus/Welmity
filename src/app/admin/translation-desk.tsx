@@ -1,4 +1,5 @@
 'use client';
+import {useResumeRead} from './use-safe-refresh';
 import {useEffect,useState} from 'react';
 import {locales,direction,contactLanguages,localeOf} from '../../lib/locales';
 import type {Board,Detail,Tile,Words} from '../../lib/translation';
@@ -17,6 +18,12 @@ export default function TranslationDesk({request}:{request:(path:string,body:Pay
  const [busy,wait]=useState(true),[message,tell]=useState(''),[query,find]=useState(''),[status,filter]=useState(''),[category,group]=useState(''),[page,go]=useState(0);
  const [selected,pick]=useState<string[]>([]),[comparison,compare]=useState<Words>(),[preview,show]=useState(false),[terms,glossary]=useState('');
  const call=(op:string,data:Payload={})=>request('',{action:'translations',lang,op,...data});
+ useResumeRead(async signal=>{
+  try{
+   const next=await request('',{action:'translations',lang,op:'list'},signal) as Board;
+   if(!signal.aborted){set(next);glossary(old=>old===JSON.stringify(board?.terms,null,2)?JSON.stringify(next.terms,null,2):old)}
+  }catch(e){if(!signal.aborted&&[401,403].includes((e as {status?:number}).status??0)){set(undefined);open(undefined);glossary('')}}
+ },!busy&&!entry&&!selected.length&&terms===JSON.stringify(board?.terms,null,2),'translations');
  function load(b:Board){set(b);glossary(JSON.stringify(b.terms,null,2));pick([]);open(undefined);compare(undefined);show(false)}
  useEffect(()=>{
   const ac=new AbortController();wait(true);set(undefined);open(undefined);tell('');go(0);group('');filter('');find('');
@@ -34,7 +41,7 @@ export default function TranslationDesk({request}:{request:(path:string,body:Pay
  const confirmAction=(op:string,data:Payload={})=>{if(window.confirm(op==='medical'?'I am the original qualified clinical reviewer and have verified clinical accuracy, safety and references in this language.':op==='review'?'I have verified the full English page, controls, consent and linguistic equivalence.':'Confirm '+op+' for the exact selected revision(s)?'))save(op,{...data,attest:true})};
  return <article className="wt-desk"><h2>Translations</h2><p role="status">{busy?'Loading…':message}</p><fieldset disabled={busy}>
  <label>Language · English is the permanent default<select value={lang} onChange={e=>{if(!dirty||confirm('Discard edits?'))language(e.target.value)}}>{Object.entries(locales).filter(([k])=>k!=='en').map(([k,v])=><option key={k} value={k}>{contactLanguages[localeOf(k)]} · {v} · {board?.enabled.includes(k)?'Enabled':'Disabled'}</option>)}</select></label>
- {board&&!entry&&<><div>{has('languages')&&<button onClick={()=>confirmAction('languages',{enabled:!enabled,settings:board.settings})}>{enabled?'Disable':'Enable'} language</button>} <button onClick={()=>task(async()=>load(await call('list') as Board))}>Refresh</button></div>
+ {board&&!entry&&<><div>{has('languages')&&<button onClick={()=>confirmAction('languages',{enabled:!enabled,settings:board.settings})}>{enabled?'Disable':'Enable'} language</button>} </div>
  <p>{rows.filter(r=>r.version&&r.status!=='Outdated').length}/{rows.length} current saves · {rows.filter(r=>r.status==='Outdated').length} outdated · {rows.filter(r=>['Reviewed','Clinically reviewed','Approved'].includes(r.status)).length} reviewed · {rows.filter(r=>r.status==='Published').length} marked published · {enabled?'Language enabled':'Language blocked'} · drafts are never public</p>
  <div className="wt-row">{categories.map(c=><button key={c} onClick={()=>{group(c);go(0)}}>{c} · {rows.filter(r=>r.category===c&&r.status==='Published').length}/{rows.filter(r=>r.category===c).length}</button>)}</div>
  <details><summary>Glossary · English term → preferred translation</summary><textarea aria-label="Glossary JSON" rows={7} readOnly={!has('write')} value={terms} onChange={e=>glossary(e.target.value)}/>{has('write')&&<button onClick={()=>{try{save('terms',{settings:board.settings,terms:JSON.parse(terms)})}catch{tell('Invalid JSON')}}}>Save terminology</button>}</details>

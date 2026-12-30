@@ -30,7 +30,7 @@ function AssignedRuns({actor}:{actor:CommandActor}){
   try{await request({op:'assignedRuns',action,id:row.id,version:row.version,confirm:true});}
   catch(e){setError((e as Error).message)}finally{setBusy(false);reload()}
  }
- return <section className="wc-home wlt wcm"><header><h1>Assigned campaigns</h1><button disabled={busy} onClick={reload}>Refresh</button></header>
+ return <section className="wc-home wlt wcm"><header><h1>Assigned campaigns</h1></header>
  {state}{error&&<p role="alert">{error}</p>}{data&&!data.items.length&&<p>No assigned runs.</p>}
  {data?.items.map(row=>{const active=['queued','running','scheduled'].includes(row.state);return <article className="wk-panel" key={row.id}>
  <h2>{row.name}</h2><p>{row.state} · {stamp(row.due)}</p>

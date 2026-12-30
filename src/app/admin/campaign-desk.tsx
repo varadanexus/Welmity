@@ -84,7 +84,7 @@ export function CampaignTable({data,filters,filter,act,detail,details,close,edit
  {['duplicate',...(r.state==='queued'?['pause']:[]),...(['paused','blocked'].includes(r.state)?['resume']:[]),...(['queued','paused','blocked'].includes(r.state)?['cancel']:[])].filter(a=>data.actions.includes(a)).map(a=><button key={a} onClick={()=>{if(confirm(`${words(a)} “${r.title}”? ${a==='duplicate'?'Creates an unsent draft.':a==='resume'?'Processing may start immediately.':''}`))void act(a,{id:r.id,revision:r.revision,confirm:true})}}>{words(a)}</button>)}
  </div></td></tr>})}</tbody></table></div>}
  <p>— means unavailable. Counts reflect provider reports, not proof of delivery to any one address.</p></article>
- {(opening||detail)&&<Dialog title={x?.campaign_name||x?.title||'Campaign history'} close={close} tools={detail&&x&&<button onClick={()=>details(x,op,detail.start)}>Refresh</button>}>
+ {(opening||detail)&&<Dialog title={x?.campaign_name||x?.title||'Campaign history'} close={close}>
  {busy&&<div className="om-progress">Refreshing…</div>}{error&&<p role="alert">{error}</p>}{notice&&<p>{notice}</p>}
  {detail&&x&&<><Badge state={x.status}/><h3>{x.title}</h3><p>From: {x.display_name} {x.address} · Reply-to: {x.metrics?.reply_to||'Not reported'}</p>
  <p>Created {date(x.created)} · Scheduled {x.authority?.endsWith('.schedule')?date(x.due):'—'} · Submitted {date(x.submitted||x.handed)} · Delivered {date(x.delivered_at)} · Last report {date(x.synced)}</p>

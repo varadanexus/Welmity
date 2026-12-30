@@ -89,7 +89,7 @@ function Directory({staff}:{staff?:CommandActor}){
  const filters=staff?['active',...(scope?.can('restore')||filter==='archived'?['archived']:[])]:['all','active','archived','granted','not_recorded','declined','withdrawn'];
  return <section className="wc-home wk-overview wcom wwa wcd">
   <div className="wc-page-heading"><div><span className="wc-kicker">WHATSAPP · DIRECTORY</span><h1>Contacts</h1></div>
-   {staff?<button className="wa-secondary" onClick={()=>refresh(n=>n+1)}>Refresh</button>:<button className="wl-bin" onClick={()=>act({op:'bin',ids:[]})}><CommandIcon name="wa-bin" size={16}/>Recycle Bin</button>}</div>
+   {!staff&&<button className="wl-bin" onClick={()=>act({op:'bin',ids:[]})}><CommandIcon name="wa-bin" size={16}/>Recycle Bin</button>}</div>
   <div className="wcd-overview">{staff&&<span>On this page</span>}<span><b>{data?.metrics.total??'—'}</b> contacts</span><span><b>{data?.metrics.active??'—'}</b> active</span><span><b>{data?.metrics.granted??'—'}</b> with consent</span></div>
   <div className="wcd-card"><div className="wcd-tools">
    <input type="search" aria-label="Search contacts" placeholder={staff?`${filter!=='archived'&&permitsCommunication(staff,'whatsapp-live-contacts.profile')?'Name, organisation, ':''}${permitsCommunication(staff,'whatsapp-live-contacts.phone')?'phone number':'last digits'}, category or reference`:'Search name, number, email, tag or reference'} value={query} maxLength={100} onChange={e=>{search(e.target.value);if(staff)reset();else go(0)}}/>

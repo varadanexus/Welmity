@@ -10,7 +10,7 @@ export default function WhatsAppReleaseReviewPanel({reloadKey}:{reloadKey:number
  async function copy(){if(!review)return;try{await navigator.clipboard.writeText(releaseReviewText(review));setNotice('Readiness summary copied.');}catch{setNotice('Clipboard unavailable. Select and copy the evidence below.');}}
  const confirmed=review?.evidence.filter(e=>e.state==='observed').length;
  return <section className="wk-panel wwa-release" id="whatsapp-release-review">
-  <div className="wwa-heading-row"><div><h2>Release readiness review</h2><p>Review recorded rehearsal evidence and the remaining requirements before live activation.</p></div><div className="wwa-release-actions"><button type="button" className="wa-secondary" disabled={loading} onClick={()=>setRefresh(n=>n+1)}>Refresh review</button><button type="button" className="wa-secondary" disabled={loading||!review} onClick={()=>void copy()}>Copy summary</button></div></div>
+  <div className="wwa-heading-row"><div><h2>Release readiness review</h2><p>Review recorded rehearsal evidence and the remaining requirements before live activation.</p></div><div className="wwa-release-actions"><button type="button" className="wa-secondary" disabled={loading||!review} onClick={()=>void copy()}>Copy summary</button></div></div>
   <div className="wwa-release-banner" role="status"><div><strong>Live release blocked</strong><span>No activation, sending, provider requests or actual recipient enrollment through this review.</span></div><strong>OFF · Locked</strong></div>
   {loading&&<p role="status">Loading recorded evidence…</p>}{error&&<p className="wa-error" role="alert">{error}</p>}{notice&&<p role="status">{notice}</p>}
   {review&&<>

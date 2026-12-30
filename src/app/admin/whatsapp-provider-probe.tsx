@@ -40,7 +40,7 @@ export default function WhatsAppProviderProbe(){
   {error&&<p role="alert" className="wa-error">{error}</p>}
   {!loading&&!gate?.enabled&&<p className="wcom-muted">The local provider-check switch is off. No external calls are made until explicitly enabled.</p>}
   {!loading&&gate?.enabled&&!gate.configured&&<p className="wcom-muted">Complete existing configuration before testing; do not paste secrets here.</p>}
-  <div className="wwa-probe-actions"><button type="button" className="wwa-primary" disabled={loading||busy||!gate?.enabled||!gate.configured} onClick={()=>void run()}>{busy?'Verifying…':'Run read-only provider check'}</button><button type="button" className="wa-secondary" disabled={loading||busy} onClick={()=>setReload(n=>n+1)}>Refresh local status</button></div>
+  <div className="wwa-probe-actions"><button type="button" className="wwa-primary" disabled={loading||busy||!gate?.enabled||!gate.configured} onClick={()=>void run()}>{busy?'Verifying…':'Run read-only provider check'}</button></div>
   <p className="wcom-muted">Verification confirms metadata access only. It does not establish patient consent, billing eligibility, approval of operational templates, or permission to deliver messages. Existing OTP configuration is unchanged.</p>
  </section>;
 }

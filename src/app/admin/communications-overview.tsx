@@ -37,7 +37,7 @@ export default function CommunicationsOverview({workspace,delegated=false,leadPa
  const definitions:readonly (readonly [string,keyof CommunicationCounts])[]=item?.metrics??[];
  const visible=definitions.filter(([,key])=>typeof data?.[key]==='number');
  if(!item)return null;
- return <section className="wc-home wk-overview wcom"><div className="wc-page-heading"><div><span className="wc-kicker">WELMITY · COMMUNICATIONS</span><h1>{item.title} Dashboard</h1><p>{item.description}</p></div>{(loading||visible.length>0||!!error)&&<button className="wa-secondary" disabled={loading} onClick={()=>setReload(n=>n+1)}>Refresh KPIs</button>}</div>
+ return <section className="wc-home wk-overview wcom"><div className="wc-page-heading"><div><span className="wc-kicker">WELMITY · COMMUNICATIONS</span><h1>{item.title} Dashboard</h1><p>{item.description}</p></div></div>
  <div className="wk-hero"><div><span className="wc-kicker">{delegated?'AUTHORIZED LEADS':'PHASE 2.8.1 · OWNER FOUNDATION'}</span><h2>{item.title}</h2><p>Independent workspace · shared communication architecture.</p></div><div className="wk-hero-date"><span>CHANNEL STATUS</span><strong>Not activated</strong><small>No provider calls</small></div></div>
  <div className="wcom-banner"><CommandIcon name={item.id} size={23}/><div><strong>Foundation only</strong><p>Outbound delivery, channel synchronization and new contact collection are not enabled by this release. Existing AMITY settings are unchanged.</p></div></div>
  {visible.length>0&&<div className="wc-section-heading"><h2>Key performance indicators</h2><span>{measurable?'Existing AMITY records':'Awaiting operational integration'}</span></div>}

@@ -44,7 +44,7 @@ export default function WhatsAppOperationalRecipients(){
  const events=(data?.events??[]).filter(e=>e.reference.toLowerCase().includes(query.trim().toLowerCase())&&(consent==='all'||e.state===consent));
  const count=(v:number)=>data?.available?v:'—';
  return <section className="wc-home wk-overview wcom wwa wwa-recipients">
-  <div className="wc-page-heading"><div><h1>Operational Recipients</h1><p>Prepare a separate recipient directory and coordination permission workflow.</p></div><button className="wa-secondary" type="button" disabled={busy||loading} onClick={()=>{setError('');setNotice('');setReload(n=>n+1)}}>Refresh</button></div>
+  <div className="wc-page-heading"><div><h1>Operational Recipients</h1><p>Prepare a separate recipient directory and coordination permission workflow.</p></div></div>
   <div className="wwa-recipient-banner"><div><h2>Recipient enrollment locked</h2><p>Only generated rehearsal records are permitted. No real contact data, patient information or provider opt-in.</p></div><strong>Live delivery OFF</strong></div>
   {notice&&<p className="wwa-success" role="status">{notice}</p>}{error&&<p className="wa-error" role="alert">{error}</p>}{loading&&<p role="status">Loading recipient register…</p>}{data?.available===false&&<p role="alert">Apply the reviewed recipient migration and verify Operations Control. Actual enrollment remains locked.</p>}
   <div className="wwa-recipient-metrics">{[['Active rehearsal contacts',count(active.length)],['Rehearsal permission granted',count(granted.length)],['Archived records',count(rows.filter(r=>r.archived).length)],['Real recipients','0 · Locked']].map(([label,value])=><article className="wk-panel" key={label}><span>{label}</span><strong>{value}</strong></article>)}</div>

@@ -40,7 +40,7 @@ function ResearchDesk({page,request}:{page:string;request:Request}){
    configure(next);set(result);
   }catch(e){if(saved||[401,403].includes((e as {status:number}).status))set(undefined);warn((saved?'Saved. Refresh before continuing. ':'')+(e instanceof Error?e.message:'Request failed.'))}finally{lock.current=false;wait(false)}
  }
- return <section className="ws-search si" aria-busy={busy}><header><div><small>SEARCH & SEO　/　PRIVATE</small><h1>{modules.find(m=>m[0]===page)?.[1]}</h1></div><button disabled={busy} onClick={()=>run('list')}>Refresh</button></header>
+ return <section className="ws-search si" aria-busy={busy}><header><div><small>SEARCH & SEO　/　PRIVATE</small><h1>{modules.find(m=>m[0]===page)?.[1]}</h1></div></header>
   {error&&<p role="alert">{error}</p>}<div aria-live="polite">{busy?'Working…':notice}</div>
   {busy&&!board&&<Loading/>}{board&&<fieldset disabled={busy}><Research key={epoch} back={page==='search-backlinks'} board={board} params={params} run={run} versions={versions}/></fieldset>}
  </section>;

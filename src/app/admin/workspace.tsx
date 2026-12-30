@@ -1,4 +1,5 @@
 'use client';
+import {changed} from './use-safe-refresh';
 import Link from 'next/link';
 import OperationalPolicy from './operational-policy';
 import {RegisterAuthority,useRegisterActions} from './register-authority';
@@ -81,7 +82,7 @@ function CaseQueue({permissions}:{permissions:string[]}){
  const rows=(data?.rows??[]).map(r=>({id:r.id,title:r.id.slice(0,8).toUpperCase(),stage:r.stage,due:r.due_at,next:r.next_action,coordinator:data?.owners?.find(o=>o.id===r.coordinator)?.display_name})).filter(r=>(!stage||r.stage===stage)&&[r.title,r.stage,r.next,r.coordinator].join(' ').toLowerCase().includes(query.toLowerCase()));
  useEffect(()=>{if(selected&&dialog.current&&!dialog.current.open)dialog.current.showModal()},[selected]);
  return <section className="wa-panel">
-  <form className="lead-controls" onSubmit={e=>{e.preventDefault();const f=new FormData(e.currentTarget);search(String(f.get('search')??'').trim());filter(String(f.get('stage')??''));go(0)}}><div className="lead-filter-bar"><label className="lead-search">Search cases<input name="search" placeholder="Case reference, coordinator or next action" maxLength={254}/></label><button>Apply filters</button><button type="button" disabled={busy} onClick={()=>refresh(n=>n+1)}>Refresh</button><button type="button" aria-expanded={advanced} onClick={()=>toggle(x=>!x)}>{advanced?'Hide':'Show'} advanced filters</button></div><div hidden={!advanced}><label>Stage<select name="stage"><option value="">Any</option>{[...new Set(data?.rows.map(x=>x.stage))].map(s=><option key={s} value={s}>{pretty(s)}</option>)}</select></label></div></form>
+  <form className="lead-controls" onSubmit={e=>{e.preventDefault();const f=new FormData(e.currentTarget);search(String(f.get('search')??'').trim());filter(String(f.get('stage')??''));go(0)}}><div className="lead-filter-bar"><label className="lead-search">Search cases<input name="search" placeholder="Case reference, coordinator or next action" maxLength={254}/></label><button>Apply filters</button><button type="button" aria-expanded={advanced} onClick={()=>toggle(x=>!x)}>{advanced?'Hide':'Show'} advanced filters</button></div><div hidden={!advanced}><label>Stage<select name="stage"><option value="">Any</option>{[...new Set(data?.rows.map(x=>x.stage))].map(s=><option key={s} value={s}>{pretty(s)}</option>)}</select></label></div></form>
   {error?<p role="alert">{error}</p>:!data?<p role="status">Loading cases…</p>:<CaseTable rows={rows.slice(offset,offset+25)} offset={offset} go={go} total={rows.length} open={id=>{const row=data.rows.find(r=>r.id===id);if(row){setFields({caseOwner:row.coordinator,caseStage:row.stage,caseNext:row.next_action??'',caseDue:localTime(row.due_at)});select(id)}}}/>}
   {data&&data.rows.filter(r=>r.id===selected).map(row=><dialog key={row.id} ref={dialog} className="lead-detail-modal" aria-label="Patient case" onClose={()=>{select('');setFields({})}}><div className="lead-modal-shell"><header className="lead-modal-header"><strong>Patient case</strong><button type="button" onClick={()=>dialog.current?.close()}>Close</button></header><article className="lead-body">
    <h2>Coordination · {row.id.slice(0,8).toUpperCase()}</h2>
@@ -99,7 +100,7 @@ function CaseQueue({permissions}:{permissions:string[]}){
 type Row=Record<string,unknown>;type Field={key:string;label:string;kind?:'select'|'textarea'|'checkbox'|'password'|'number';options?:[string,string][];required?:boolean};
 const opts=(a:string[]):[string,string][]=>a.map(x=>[x,x]);
 const value=(r:Row,k:string)=>String(r[k]??'');
-async function request(path='',body?:Row,signal?:AbortSignal){const r=await fetch('/api/welmity-admin'+path,{credentials:'same-origin',cache:'no-store',signal,...(body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{})});const v=await r.json();if(!r.ok)throw Object.assign(new Error(v.error??'Request failed'),{status:r.status});if(body&&['save','business-admin','staff-term','staff-revoke-sessions','password','logout'].includes(String(body.action)))clearWorkspaceCache();return v;}
+async function request(path='',body?:Row,signal?:AbortSignal){const r=await fetch('/api/welmity-admin'+path,{credentials:'same-origin',cache:'no-store',signal,...(body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{})});const v=await r.json();if(!r.ok)throw Object.assign(new Error(v.error??'Request failed'),{status:r.status});if(body&&['save','business-admin','staff-term','staff-revoke-sessions','password','logout'].includes(String(body.action))){clearWorkspaceCache();changed(body.action==='save'?String(body.module??''):'access')}return v;}
 const cols:Record<string,string[]>={treatments:['name','category','slug','published','sort_order'],hospitals:['name','city','slug','verified_at','published'],doctors:['name','city','slug','verified_at','published'],users:['display_name','username','email','email_verified','role_name','active','qa_account','qa_status','qa_mfa_exempt','last_login_at','session_active','created_at','qa_created_by','mobile_e164','mobile_verified','must_change_password'],roles:['name','permissions','is_owner'],audit:['created_at','actor','action','module','target']};
 const pretty=(k:string)=>k.replaceAll('_',' ').replace(/^./,c=>c.toUpperCase());
 function Cell({v,k}:{v:unknown;k:string}){if(k==='email_verified'||k==='mobile_verified')return <span className={'wa-pill '+(v===true?'wa-on':'')}>{v===true?'Verified':'Not verified'}</span>;if(typeof v==='boolean')return <span className={'wa-pill '+(v?'wa-on':'')}>{v?'Yes':'No'}</span>;if(k.endsWith('_at')&&typeof v==='string')return <>{new Date(v).toLocaleString()}</>;if(Array.isArray(v))return <>{v.length} permissions</>;return <>{String(v??'—')}</>}
@@ -299,9 +300,13 @@ export default function AdminConsole({workspaceId="command",initialPage:requeste
    catch(e){if(ac.signal.aborted)return;const status=(e as {status?:number}).status;if(status===401)expire();else if(status===403){clearWorkspaceCache();clearLeadSession();clearMailSession();setActor(null);setNotice('Access unavailable. Refresh to check your current permissions.')}}finally{pending=false}}
   const channel=typeof BroadcastChannel==='undefined'?null:new BroadcastChannel('welmity-session');
   if(channel)channel.onmessage=expire;
+  const updates=typeof BroadcastChannel==='undefined'?null:new BroadcastChannel('welmity-ems-invalidated');
+  if(updates)updates.onmessage=e=>{if(typeof e.data!=='string')return;clearWorkspaceCache();window.dispatchEvent(new CustomEvent('ems:changed',{detail:e.data}))};
+  const invalidate=(e:Event)=>{if((e as CustomEvent).detail==='access')void check()};
+  window.addEventListener('ems:denied',check);window.addEventListener('ems:changed',invalidate);window.addEventListener('online',check);
   window.addEventListener('focus',check);document.addEventListener('visibilitychange',check);
   const timer=setInterval(check,30000);
-  return()=>{ac.abort();channel?.close();clearInterval(timer);window.removeEventListener('focus',check);document.removeEventListener('visibilitychange',check)};
+  return()=>{ac.abort();updates?.close();window.removeEventListener('ems:denied',check);window.removeEventListener('ems:changed',invalidate);window.removeEventListener('online',check);channel?.close();clearInterval(timer);window.removeEventListener('focus',check);document.removeEventListener('visibilitychange',check)};
  },[actor]);
  useEffect(()=>{
   if(!actor||actor.must_change_password)return;

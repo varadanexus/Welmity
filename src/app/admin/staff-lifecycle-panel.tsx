@@ -82,7 +82,7 @@ export default function StaffLifecyclePanel({request,owner,rows,edit,profile,rel
  {orgError&&<p role="status">{orgError}</p>}{!scope&&!error&&<p role="status">Checking available actions…</p>}
  <div className="wr-bar"><input type="search" aria-label="Search employees" placeholder="Name, email, role or team" value={query} onChange={e=>{search(e.target.value);turn(1)}}/>
  {filter('roles',directory.map(r=>String(r.role_name??'')),roleFilter,filterRole)}{filter('departments',directory.map(r=>org.get(String(r.id))?.department??''),dept,filterDept)}{filter('statuses',directory.map(account),state,filterState)}
- <button disabled={busy} onClick={()=>{reload();refresh(n=>n+1)}}>Refresh</button></div>
+ </div>
  {adding&&scope?.deliveryReady&&records&&allowed('invite')&&<form className="wr-bar" onSubmit={e=>{e.preventDefault();const f=new FormData(e.currentTarget);void change('invite',undefined,{role,name:f.get('name'),email:f.get('email')})}}>
  <label>Employee name<input required name="name" maxLength={100}/></label><label>Work email<input required type="email" name="email" maxLength={254}/></label>
   <Choice required label="Role" options={options} value={role} onChange={select}/><button disabled={busy||!role}>Create invitation · 72 hours</button></form>}

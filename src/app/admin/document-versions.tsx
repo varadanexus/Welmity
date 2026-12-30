@@ -8,7 +8,7 @@ export function VersionHistory<T extends PublicVersion>({name,current,rows,back,
  return <article className="wk-panel"><div className="wdoc-section-head"><h2>Version history</h2>{back&&<button className="wa-secondary" disabled={busy} onClick={back}>Back to explorer</button>}</div>
  <p>Each revision is a separate Google Drive file. The EMS reference stays the same. Previous files are retained. Only verified versions in the registered folder can become current. Direct Drive access is unchanged.</p>
  {message&&<p role="status">{message}</p>}{children}<p><strong>{name}</strong> · Current v{current??'—'}</p>
- {refresh&&<button className="wa-secondary" disabled={busy} onClick={refresh}>Refresh history</button>}{upload}
+ {upload}
  {rows&&<div className="wa-table-scroll"><table><thead><tr><th>Version</th><th>File</th><th>Size</th>{metadata&&<><th>Status</th><th>Checksum</th><th>Notes</th><th>Created / actor</th></>}<th>Actions</th></tr></thead>
  <tbody>{rows.map(v=><tr key={v.id}><td>v{v.version_no}{v.current?' · Current':''}</td><td>{v.name}</td><td>{(v.size_bytes/1024).toFixed(1)} KB</td>{metadata?.(v)}<td><div className="wdoc-toolbar">{actions(v)}</div></td></tr>)}</tbody></table>{!rows.length&&<p>No entries.</p>}</div>}</article>;
 }

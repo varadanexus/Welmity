@@ -1,3 +1,4 @@
+import {useResumeRead} from './use-safe-refresh';
 import Link from 'next/link';
 import {useEffect,useState} from 'react';
 import {allowedPage} from '../../lib/admin/page-policy';
@@ -26,6 +27,7 @@ export default function CommandHome({actor,workspace}:{actor:Employee;workspace:
 function Dashboard({actor,items}:{actor:Employee;items:Department[]}){
  const [prefs,set]=useState(()=>preferences(actor));
  const [query,search]=useState(''),[filter,choose]=useState(''),[revision,refresh]=useState(0);
+ useResumeRead(()=>refresh(n=>n+1));
  useEffect(()=>{const value=preferences(actor);set(value);persist(actor,value)},[actor]);
  function update(change:Partial<Preferences>){const next={...prefs,...change};set(next);persist(actor,next)}
  const {pins,closed,view,recent}=prefs;
@@ -79,7 +81,7 @@ function Dashboard({actor,items}:{actor:Employee;items:Department[]}){
   </nav>}
   <div className="cc-tools"><h2>Workspaces <small>{items.length}</small></h2>
    <div className="cc-switch" role="group" aria-label="Display mode">{views.map((v,i)=><button key={v} aria-pressed={view===v} onClick={()=>update({view:v})}><Icon name={['cc-board','command','cc-list'][i]} size={16}/>{v}</button>)}</div>
-   {scope&&<button className="cc-sync" onClick={()=>refresh(n=>n+1)} disabled={!!waiting} aria-label="Refresh summary" title="Refresh summary"><Icon name="cc-refresh" size={18}/></button>}
+   
   </div>
   {waiting&&<div role="status" className="cc-status">Updating operational summary…</div>}
   {!!failures.length&&<div role="status" className="cc-status">{failures.join(' · ')} unavailable. Other workspaces remain accessible.</div>}

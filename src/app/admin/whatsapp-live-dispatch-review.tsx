@@ -35,7 +35,7 @@ export default function WhatsAppLiveDispatchReview({reloadKey}:{reloadKey:number
   finally{lock.current=false;if(mounted.current)setBusy(false);}
  }
  return <section className="wk-panel" id="live-dispatch-reconciliation">
-  <div className="wwa-heading-row"><h2>Dispatch reconciliation</h2><button type="button" className="wa-secondary" disabled={loading||busy} onClick={()=>{setNotice('');setReload(n=>n+1)}}>Refresh</button></div>
+  <div className="wwa-heading-row"><h2>Dispatch reconciliation</h2></div>
   <p>Uncertain attempts and reservations awaiting a result. A reservation becomes reviewable after 15 minutes without an update. Reviews preserve the hold. For newer attempts, a signed and correlated provider callback can resolve the attempt; older attempts without correlation cannot be matched by guessing.</p>
   {loading&&<p role="status">Loading unresolved attempts…</p>}{error&&<p className="wa-error" role="alert">{error}</p>}{notice&&<p className="wwa-success" role="status">{notice}</p>}
   {data&&<>

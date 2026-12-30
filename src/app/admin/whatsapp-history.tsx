@@ -1,4 +1,5 @@
 'use client';
+import {useSnapshotRead} from './use-safe-refresh';
 import CommandIcon from './command-icons';
 import {useEffect,useState,useRef} from 'react';
 import Link from 'next/link';
@@ -12,7 +13,7 @@ const time=(v:string)=>new Date(v).toLocaleString('en-IN',{timeZone:'Asia/Kolkat
 const actionLabel=(v:string)=>v.replace(/^test_/,'').replaceAll('_',' ');
 export function useWhatsAppHistory(){
  const [data,setData]=useState<HistorySnapshot|null>(null),[loading,setLoading]=useState(true),[error,setError]=useState(''),[reload,setReload]=useState(0);
- useEffect(()=>{const ac=new AbortController();setData(null);setLoading(true);setError('');fetch('/api/welmity-admin?module=whatsapp-test-history',{credentials:'same-origin',cache:'no-store',signal:ac.signal}).then(async r=>{if(!r.ok)throw Error();const v=await r.json();if(typeof v.available!=='boolean'||v.liveDeliveryEnabled!==false||!Array.isArray(v.outbound)||!Array.isArray(v.inbound)||!Array.isArray(v.events)||!Array.isArray(v.audit)||!Array.isArray(v.drafts))throw Error();if(!ac.signal.aborted)setData(v);}).catch(()=>{if(!ac.signal.aborted)setError('Test message history unavailable. Refresh to retry.');}).finally(()=>{if(!ac.signal.aborted)setLoading(false)});return()=>ac.abort();},[reload]);
+ useSnapshotRead(background=>{const ac=new AbortController();if(!background){setData(null);setLoading(true);setError('');}fetch('/api/welmity-admin?module=whatsapp-test-history',{credentials:'same-origin',cache:'no-store',signal:ac.signal}).then(async r=>{if(!ac.signal.aborted&&(r.status===401||r.status===403)){setData(null);window.dispatchEvent(new Event('ems:denied'));throw Error('Access unavailable.')}if(!r.ok)throw Error();const v=await r.json();if(typeof v.available!=='boolean'||v.liveDeliveryEnabled!==false||!Array.isArray(v.outbound)||!Array.isArray(v.inbound)||!Array.isArray(v.events)||!Array.isArray(v.audit)||!Array.isArray(v.drafts))throw Error();if(!ac.signal.aborted)setData(v);}).catch(()=>{if(!background&&!ac.signal.aborted)setError('Test message history unavailable. Refresh to retry.');}).finally(()=>{if(!ac.signal.aborted)setLoading(false)});return()=>ac.abort();},[reload],'whatsapp');
  return {data,loading,error,refresh:()=>setReload(n=>n+1)};
 }
 export default function WhatsAppHistory(){
@@ -35,7 +36,7 @@ export default function WhatsAppHistory(){
  function replay(e:DeliveryEvent){if(e.revision<1||pending.current)return;void act({action:'whatsapp-test-delivery-transition',eventId:e.id,outboundId:e.outbound_id,revision:e.revision-1,status:e.status},false);}
  const statusLabel=(key:string)=>key==='ems_read'?'Read in EMS':key==='unread'?'Unread in EMS':deliveryLabels[key as DeliveryStatus]??key;
  return <section className="wc-home wk-overview wcom wwa">
-  <div className="wc-page-heading"><div><h1>Message History</h1><p>Review test message records, delivery simulations and audit activity.</p></div><button type="button" className="wa-secondary" disabled={busy||state.loading} onClick={state.refresh}>Refresh</button></div>
+  <div className="wc-page-heading"><div><h1>Message History</h1><p>Review test message records, delivery simulations and audit activity.</p></div></div>
   <div className="wwa-notice">Simulation only. These records are not sent, scheduled, or verified by Twilio or WhatsApp.</div>
   {(error||state.error)&&<p className="wa-error" role="alert">{error||state.error}</p>}{notice&&<p className="wwa-success" role="status">{notice}</p>}{state.loading&&<p role="status">Loading message history…</p>}{state.data?.available===false&&<p role="alert">Apply the reviewed test delivery migration to enable history.</p>}
   {pending.current&&<div className="wwa-actions"><button className="wa-secondary" type="button" disabled={blocked} onClick={()=>{if(pending.current)void act(pending.current);}}>Retry same request</button></div>}

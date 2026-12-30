@@ -1,4 +1,5 @@
 'use client';
+import {useSnapshotRead} from './use-safe-refresh';
 import {useEffect,useState} from 'react';
 import {conversionTotals,type ConversionRow,type ConversionSource,type UnlinkedRow} from '../../lib/amity-conversion';
 import './amity-command.css';
@@ -6,10 +7,10 @@ import AmityLivePanel from './amity-live-panel';
 type Data={ready:boolean;enabled:boolean;rows:ConversionRow[];unlinked:UnlinkedRow[]};
 export default function AmityConversionPanel(){
  const [data,setData]=useState<Data|null>(null),[error,setError]=useState(''),[busy,setBusy]=useState(true),[reload,setReload]=useState(0),[source,setSource]=useState<ConversionSource>('sandbox');
- useEffect(()=>{const ac=new AbortController();setBusy(true);setError('');setData(null);fetch('/api/welmity-admin?module=amity-conversion',{credentials:'same-origin',cache:'no-store',signal:ac.signal}).then(async r=>{const v=await r.json();if(!r.ok)throw Error(v.error??'Conversion analytics unavailable.');if(!ac.signal.aborted)setData(v);}).catch(e=>{if(!ac.signal.aborted)setError(e.message)}).finally(()=>{if(!ac.signal.aborted)setBusy(false)});return()=>ac.abort()},[reload]);
+ useSnapshotRead(background=>{const ac=new AbortController();if(!background){setBusy(true);setError('');setData(null);}fetch('/api/welmity-admin?module=amity-conversion',{credentials:'same-origin',cache:'no-store',signal:ac.signal}).then(async r=>{if(!ac.signal.aborted&&(r.status===401||r.status===403)){setData(null);window.dispatchEvent(new Event('ems:denied'));throw Error('Access unavailable.')}const v=await r.json();if(!r.ok)throw Error(v.error??'Conversion analytics unavailable.');if(!ac.signal.aborted)setData(v);}).catch(e=>{if(!background&&!ac.signal.aborted)setError(e.message)}).finally(()=>{if(!ac.signal.aborted)setBusy(false)});return()=>ac.abort()},[reload],'amity');
  const t=data?conversionTotals(data.rows,source):null;const count=data?.unlinked.find(r=>r.source===source)?.count??0;
  const stages=t?[['Form attempts',t.opened],['Reached step 2',t.step_two],['Saved enquiries',t.submitted]] as const:[];
- return <section className="wc-home amity-cc"><div className="wc-page-heading"><div><span className="wc-kicker">WELMITY / AMITY AI / AGGREGATE REPORT</span><h1>Lead Conversion Analytics</h1><p>Live callback activity and separate test cohorts · seven calendar days (IST).</p></div><button className="wa-secondary" disabled={busy} onClick={()=>setReload(n=>n+1)}>Refresh</button></div>
+ return <section className="wc-home amity-cc"><div className="wc-page-heading"><div><span className="wc-kicker">WELMITY / AMITY AI / AGGREGATE REPORT</span><h1>Lead Conversion Analytics</h1><p>Live callback activity and separate test cohorts · seven calendar days (IST).</p></div></div>
  <AmityLivePanel mode="conversion"/><div className="amity-cc-banner"><strong>Test form completion, not patient conversion</strong><p>One random test form request ID links a form attempt to a saved fictional enquiry. No chat messages, contact values or patient details are returned to this dashboard.</p></div>
  {error&&<p className="wa-error" role="alert">{error}</p>}{busy&&<p role="status">Loading conversion analytics…</p>}{data&&!data.ready&&<p>Database setup required.</p>}
  {data?.ready&&t&&<><div className="wa-toolbar" style={{margin:'16px 0'}}><label>Test channel <select value={source} onChange={e=>setSource(e.target.value as ConversionSource)}><option value="sandbox">AI Sandbox</option><option value="preview">Website preview (owner tests)</option></select></label><span>{data.enabled?'Local collection enabled':'Local collection disabled'}</span></div>

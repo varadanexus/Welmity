@@ -1,4 +1,5 @@
 'use client';
+import {useSnapshotRead} from './use-safe-refresh';
 import {useEffect,useState} from 'react';
 import Link from 'next/link';
 import CommandIcon from './command-icons';
@@ -16,7 +17,7 @@ const secondary='wa-secondary';
 export default function WhatsAppRegister({mode}:{mode:'contacts'|'inbox'}){
  const [data,setData]=useState<TestRegister|null>(null),[busy,setBusy]=useState(false),[loading,setLoading]=useState(true),[error,setError]=useState(''),[notice,setNotice]=useState(''),[reload,setReload]=useState(0);
  const [category,setCategory]=useState<TestCategory>('patient_test'),[contactId,setContactId]=useState(''),[filter,setFilter]=useState('all'),[contactFilter,setContactFilter]=useState('all'),[search,setSearch]=useState(''),[selectedId,setSelectedId]=useState('');
- useEffect(()=>{const ac=new AbortController();setLoading(true);setData(null);setError('');fetch('/api/welmity-admin?module=whatsapp-test-register',{credentials:'same-origin',cache:'no-store',signal:ac.signal}).then(async r=>{if(!r.ok)throw Error();const v=await r.json();if(typeof v.available!=='boolean'||!Array.isArray(v.contacts)||!Array.isArray(v.conversations))throw Error();if(!ac.signal.aborted)setData(v);}).catch(()=>{if(!ac.signal.aborted)setError('Test register unavailable. Refresh to retry.');}).finally(()=>{if(!ac.signal.aborted)setLoading(false);});return()=>ac.abort();},[reload]);
+ useSnapshotRead(background=>{const ac=new AbortController();if(!background){setLoading(true);setData(null);setError('');}fetch('/api/welmity-admin?module=whatsapp-test-register',{credentials:'same-origin',cache:'no-store',signal:ac.signal}).then(async r=>{if(!ac.signal.aborted&&(r.status===401||r.status===403)){setData(null);window.dispatchEvent(new Event('ems:denied'));throw Error('Access unavailable.')}if(!r.ok)throw Error();const v=await r.json();if(typeof v.available!=='boolean'||!Array.isArray(v.contacts)||!Array.isArray(v.conversations))throw Error();if(!ac.signal.aborted)setData(v);}).catch(()=>{if(!background&&!ac.signal.aborted)setError('Test register unavailable. Refresh to retry.');}).finally(()=>{if(!ac.signal.aborted)setLoading(false);});return()=>ac.abort();},[reload],'whatsapp');
  async function change(payload:Record<string,unknown>,success:string){if(busy||loading||!data?.available)return;setBusy(true);setNotice('');setError('');try{const r=await fetch('/api/welmity-admin',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload),cache:'no-store'});const v=await r.json();if(!r.ok||v.ok!==true){setError(typeof v.error==='string'?v.error:'Request rejected. Refresh before retrying.');return;}setNotice(success);if(payload.action==='whatsapp-test-conversation-create'){setSelectedId('');setFilter('all');setSearch('');}setReload(n=>n+1);}catch{setError('Result not confirmed. Refresh before trying again.');setData(null);}finally{setBusy(false);}}
  const inbound=useWhatsAppInbound(mode==='inbox');
  const disabled=busy||loading||!data?.available;
@@ -27,7 +28,7 @@ export default function WhatsAppRegister({mode}:{mode:'contacts'|'inbox'}){
  const selected=rows.find(r=>r.id===selectedId)??rows[0];
  function update(row:TestConversation,status:TestStatus){void change({action:'whatsapp-test-conversation-status',id:row.id,revision:row.revision,status},'Test conversation status updated.');}
  return <section className="wc-home wk-overview wcom wwa">
-  <div className="wc-page-heading"><div><h1>{mode==='inbox'?'WhatsApp Inbox':'WhatsApp Contacts'}</h1><p>{mode==='inbox'?'Review conversations and manage their lifecycle.':'Manage generated contact references for workflow testing.'}</p></div><button type="button" className={secondary} disabled={busy||loading} onClick={()=>{setNotice('');setReload(n=>n+1);inbound.refresh();}}>Refresh</button></div>
+  <div className="wc-page-heading"><div><h1>{mode==='inbox'?'WhatsApp Inbox':'WhatsApp Contacts'}</h1><p>{mode==='inbox'?'Review conversations and manage their lifecycle.':'Manage generated contact references for workflow testing.'}</p></div></div>
   <div className="wwa-notice"><CommandIcon name="whatsapp" size={20}/><span>Test workspace only. Real contact details and messaging are disabled.</span></div>
   {notice&&<p role="status" className="wwa-success">{notice}</p>}{error&&<p role="alert" className="wa-error">{error}</p>}
   {loading?<p role="status">Loading register…</p>:data?.available===false?<p role="alert">Apply the reviewed test register migration to enable this page.</p>:null}

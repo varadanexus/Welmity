@@ -27,7 +27,7 @@ export default function WhatsAppTemplateChecks({reloadKey}:{reloadKey:number}){
  }
  const fresh=data?.rows.filter(r=>r.state==='approved_metadata').length??0;
  return <section className="wk-panel wwa-template-checks" id="operational-template-verification">
-  <div className="wwa-heading-row"><div><h2>Operational template approval verification</h2><p>Read provider approval metadata for existing mapped templates.</p></div><button type="button" className="wa-secondary" disabled={loading||busy} onClick={()=>{setError('');setNotice('');setRefresh(x=>x+1)}}>Refresh status</button></div>
+  <div className="wwa-heading-row"><div><h2>Operational template approval verification</h2><p>Read provider approval metadata for existing mapped templates.</p></div></div>
   {notice&&<p className="wwa-success" role="status">{notice}</p>}{error&&<p role="alert" className="wa-error">{error}</p>}
   <div className="wwa-check-metrics">
    <article><span>Local provider check</span><strong>{data?.available?(data.enabled?'Enabled':'OFF'):'—'}</strong></article>

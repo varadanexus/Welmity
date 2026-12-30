@@ -188,18 +188,7 @@ export default function WhatsAppCustomerProfile({
   <div className="wcp-heading">
    <h3>Customer profile</h3>
 
-   <button type="button"
-    className="wcp-secondary"
-    disabled={disabled||saving||loading}
-    onClick={()=>{
-     if(disabled||lock.current)return;
-     if(editing&&!window.confirm('Discard unsaved changes?'))
-      return;
-     setInteraction(false);
-     setReload(n=>n+1);
-    }}>
-    Refresh
-   </button>
+   
   </div>
 
   {loading&&<p role="status">Loading profile...</p>}

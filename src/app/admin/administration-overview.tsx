@@ -1,4 +1,5 @@
 'use client';
+import {useResumeRead} from './use-safe-refresh';
 import Link from 'next/link';
 import {useEffect,useState,type ReactNode} from 'react';
 import type {AdministrationSnapshot} from '../../lib/admin/administration-overview';
@@ -8,10 +9,10 @@ import Icon from './command-icons';
 import './administration.css';
 
 type Read<T>={state:'Operational';data:T}|{state:'Loading'|'Restricted'|'Unavailable'};
-// A failed refresh clears the old result. Optional providers never block account KPIs.
+// Only retain previously authorized results on transient failures. Optional providers never block account KPIs.
 function useObservation<T>(url:string|null,revision:number,decode:(value:unknown)=>T){
   const [result,set]=useState<{key:string;value:Read<T>}|null>(null);
-  const key=`${url}:${revision}`;
+  const key=String(url);
   useEffect(()=>{
     if(!url)return;
     const ac=new AbortController();
@@ -22,9 +23,9 @@ function useObservation<T>(url:string|null,revision:number,decode:(value:unknown
         if(r.ok)value={state:'Operational',data:decode(await r.json())};
         else value={state:r.status===401||r.status===403?'Restricted':'Unavailable'};
       }catch{value={state:'Unavailable'};}
-      if(!ac.signal.aborted)set({key,value});
+      if(!ac.signal.aborted)set(old=>value.state==='Unavailable'&&old?.key===key&&old.value.state==='Operational'?old:{key,value});
     })();return()=>ac.abort();
-  },[url,key,decode]);
+  },[url,key,decode,revision]);
   return !url?{state:'Restricted'} as const:result?.key===key?result.value:{state:'Loading'} as const;
 }
 function snapshot(v:unknown){if(!v||typeof v!=='object'||!('asOf' in v)||typeof v.asOf!=='string')throw Error();return v as AdministrationSnapshot;}
@@ -41,6 +42,7 @@ function Budget({result}:{result:Read<BudgetSnapshot>}){
 }
 export default function AdministrationOverview({actor}:{actor:CommandActor}){
   const [revision,refresh]=useState(0);
+  useResumeRead(()=>refresh(n=>n+1));
   const overview=useObservation('/api/welmity-admin?module=administration-overview',revision,snapshot);
   const spending=useObservation(actor.is_owner?'/api/welmity-whatsapp-live?view=budget':null,revision,budget);
   const alerts=useObservation(actor.securityPages?.includes('security/alerts')?'/api/welmity-admin-security-alerts?view=count':null,revision,alertCount);
@@ -50,7 +52,7 @@ export default function AdministrationOverview({actor}:{actor:CommandActor}){
   const masters=[['hospitals','Hospitals'],['doctors','Doctors'],['treatments','Treatments'],['treatment-pricing','Treatment pricing']].filter(([id])=>canRead(actor,id));
   useEffect(()=>{const anchor=window.location.hash.slice(1);if(['administration-integrations','administration-masters'].includes(anchor))document.getElementById(anchor)?.scrollIntoView();},[]);
   return <main className="adm-overview">
-    <header className="adm-banner"><div><span className="adm-eyebrow">Command Centre / Administration</span><h1>Administration overview</h1><p>Account readiness, security signals and provider controls.</p></div><div className="adm-asof"><small>ACCOUNT SNAPSHOT</small><strong>{data?localTime(data.asOf):overview.state}</strong><button type="button" onClick={()=>refresh(n=>n+1)}><Icon name="refresh" size={14}/> Refresh figures</button></div></header>
+    <header className="adm-banner"><div><span className="adm-eyebrow">Command Centre / Administration</span><h1>Administration overview</h1><p>Account readiness, security signals and provider controls.</p></div><div className="adm-asof"><small>ACCOUNT SNAPSHOT</small><strong>{data?localTime(data.asOf):overview.state}</strong></div></header>
     {!data&&<p className="adm-message" role="status">{overview.state==='Loading'?'Loading authorized account figures…':overview.state==='Restricted'?'Administration data is restricted for this session.':'Account figures could not be retrieved. Refresh to try again.'}</p>}
     <section aria-label="Account and role indicators"><dl className="adm-metrics">
       {typeof users?.total==='number'&&<Metric label="Internal users" icon="users" value={users?.total} hint="Internal accounts, excluding QA"/>}

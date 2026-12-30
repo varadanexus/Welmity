@@ -1,6 +1,7 @@
 'use client';
 
-import {useEffect,useState} from 'react';
+import {useState} from 'react';
+import {useSnapshotRead} from './use-safe-refresh';
 import {validUsage,usagePeriod,scenarioCost,parseScenarioRate} from '../../lib/admin/whatsapp-live-usage-model';
 import type {UsageSnapshot,Period} from '../../lib/admin/whatsapp-live-usage-model';
 import './whatsapp-live-usage.css';
@@ -14,19 +15,20 @@ export default function WhatsAppLiveUsage({reloadKey}:{reloadKey:number}){
  const [loading,setLoading]=useState(true),[error,setError]=useState(''),[reload,setReload]=useState(0);
  const [period,setPeriod]=useState<Period>('month');
  const [templateRate,setTemplateRate]=useState(''),[freeformRate,setFreeformRate]=useState('');
- useEffect(()=>{
+ useSnapshotRead(background=>{
   const ac=new AbortController();
-  setData(null);setLoading(true);setError('');
+  if(!background){setData(null);setLoading(true);setError('')}
   fetch('/api/welmity-whatsapp-live?view=usage',{credentials:'same-origin',cache:'no-store',signal:ac.signal})
    .then(async r=>{
+    if(!ac.signal.aborted&&[401,403].includes(r.status)){setData(null);window.dispatchEvent(new Event('ems:denied'))}
     if(!r.ok)throw Error('Live usage ledger unavailable.');
     const v:unknown=await r.json();
     if(!validUsage(v))throw Error('Invalid usage snapshot.');
     if(!ac.signal.aborted)setData(v);
-   }).catch(()=>{if(!ac.signal.aborted)setError('Live usage unavailable. No usage or cost has been assumed.');})
+   }).catch(()=>{if(!background&&!ac.signal.aborted)setError('Live usage unavailable. No usage or cost has been assumed.');})
    .finally(()=>{if(!ac.signal.aborted)setLoading(false);});
   return()=>ac.abort();
- },[reloadKey,reload]);
+ },[reloadKey,reload],'whatsapp');
 
  const today=data?.days.at(-1);
  const range=data?usagePeriod(data,period):null;
@@ -36,7 +38,7 @@ export default function WhatsAppLiveUsage({reloadKey}:{reloadKey:number}){
  const invalidRate=(templateRate.trim()!==''&&parseScenarioRate(templateRate)===null)||(freeformRate.trim()!==''&&parseScenarioRate(freeformRate)===null);
  return <section id="whatsapp-live-usage" className="wk-panel wusage">
   <div className="wwa-heading-row"><div><h2>Live usage & cost planning</h2><p>Operational dispatch reservations only. Synthetic rehearsals and authentication OTP are excluded.</p></div>
-   <button type="button" className="wa-secondary" disabled={loading} onClick={()=>setReload(n=>n+1)}>Refresh usage</button></div>
+   </div>
   {error&&<p role="alert" className="wa-error">{error}</p>}
   {loading&&<p role="status">Loading usage ledger…</p>}
   <div className="wusage-kpis">

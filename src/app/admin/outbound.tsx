@@ -140,7 +140,7 @@ export default function Outbound({page,scope='',draft}:{page:Section;scope?:stri
  const desk=data&&{data,act,filters,filter:(f:Row)=>{filter(f);move(0)},busy,error,notice};
  if(editing&&area==='all')return <><button onClick={()=>{if(window.dispatchEvent(new Event('mail-leave',{cancelable:true})))(setEditing(''),reload(n=>n+1))}}>← All Campaigns</button><Outbound page="email-campaign-create" scope={scope} draft={editing}/></>;
  return <section className={campaign?'om cd':'om'} aria-busy={busy}>
- <header><div><small>WELMITY / EMAIL</small><h1>{sections[page][0]}</h1></div><button disabled={busy} onClick={refresh}>Refresh</button></header>
+ <header><div><small>WELMITY / EMAIL</small><h1>{sections[page][0]}</h1></div></header>
  {busy&&<div role="status" className="om-progress">Working…</div>}{error&&<p role="alert" className="wa-error">{error}</p>}{notice&&<p role="status">{notice}</p>}
  {data&&<fieldset disabled={busy}><div className="om-row"><strong>{data.health.active?'Active':!data.enabled?'Disabled':data.suspended?'Suspended':'Not ready'}</strong>
  {!settings&&<select aria-label="Authorized sender" value={data.sender||''} onChange={e=>{if(!discard())return;restore();move(0);filter({});show(undefined);select('');choose(e.target.value);set(undefined);say('')}}>{data.boxes.map(x=><option key={x.id} value={x.id}>{x.address}{campaign?'':x.verified?' · Verified':' · Draft only'}</option>)}</select>}
