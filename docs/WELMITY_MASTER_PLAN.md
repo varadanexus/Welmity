@@ -1,5 +1,9 @@
 # WELMITY development roadmap V4.0 — controlling sequence
 
+## M03.5.5 · Hospital Management final refinements · Owner acceptance pending
+
+One coordinated EMS release with migration 188, following the M03.5.4 removal safeguards. See [M03 blueprint](WELMITY_M03_BLUEPRINT.md) for scope and Owner review. Existing hospital records and Drive assets are retained. Registration records source independently of verification. Commercial work remains unchanged. Do not start M03.6 before manual acceptance. No new public publication, portal grants or confidential uploads.
+
 ## M03.3–M03.5 · 29 December 2026 · Hospital Management · Owner acceptance pending
 
 The [M03 blueprint](WELMITY_M03_BLUEPRINT.md) §11 controls this consolidated EMS release. Include the deferred M03.2 adapter (`16e39996`) and forward migration 184. Hospital register, free EMS intake, qualified CRM conversion, site operations and private credential review only. No public registration, portal login, catalogue publication or SEO expansion. M02 and CC01 remain closed. Stop before M03.6.

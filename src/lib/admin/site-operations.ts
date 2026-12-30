@@ -2,7 +2,8 @@ import {randomUUID} from 'node:crypto';
 import type {PoolClient} from 'pg';
 import {networkAccess} from './network-access-db';
 import {employeeProjection} from './employee-projection';
-import {canAccessDirectory} from './contact-directory';
+import {saveBusinessContact} from './contact-directory-db';
+import {canWriteDirectory,validateDirectoryDraft,canAccessDirectory} from './contact-directory';
 import {allowedPage} from './page-policy';
 import {classified} from './lead-classification';
 import {changeHospital} from './hospitals';
@@ -49,7 +50,7 @@ export async function hospitalDesk(c:PoolClient,a:Actor,b:Row,fail:Reject){
  if(childPages.includes(page)){
   const credential=page==='hospital-credentials',table=credential?'hospital_credentials':'hospital_commercial';
   const ceiling=access.lookupCeiling('hospitals');
-  if(op==='history'&&credential){const id=key(b.id);if(!allow(page,'read',id))fail(403,'History unavailable.');return batch(`select j.revision,j.stage,j.version,j.recorded_at from ${S}site_history j join ${S}hospital_credentials r on r.id=j.record_id where j.relation_name='hospital_credentials' and r.id=$1 and ($2::text[] is null or r.hospital_slug=any($2)) order by j.revision desc`,[id,ceiling])}
+  if(op==='history'&&credential){const id=key(b.id);if(!allow(page,'read',id))fail(403,'History unavailable.');return batch(`select j.relation_name,j.revision,j.changed_fields,j.stage,j.version,j.recorded_at from ${S}site_history j join ${S}hospital_credentials r on r.id=j.record_id where j.relation_name='hospital_credentials' and r.id=$1 and ($2::text[] is null or r.hospital_slug=any($2)) order by j.revision desc`,[id,ceiling])}
   if(op!=='children')return fail(400,'Unknown child request.');
   const financial=!credential&&allow(page,'financial');
   const fields=credential||financial?'r.*':'r.id,r.title,r.kind,r.status,r.version,r.updated_at,r.hospital_slug';
@@ -113,34 +114,43 @@ export async function hospitalDesk(c:PoolClient,a:Actor,b:Row,fail:Reject){
   if(b.kind==='lead')return {rows:await leads()};
   check('edit',site);
   if(b.kind==='manager')return {rows:await rows(`select u.id,u.display_name name from ${S}users u where u.active and not u.qa_account and not u.must_change_password and ${await employees()} and strpos(lower(u.display_name),lower($1))>0 order by name,u.id limit 25`,[q])};
-  if(b.kind==='contact'&&directory)return {rows:await rows(`select d.id,d.name,d.organization ${contacts} and strpos(lower(d.name||' '||d.organization),lower($2))>0 order by d.name,d.id limit 25`,[contactScope,q])};
-  if(b.kind==='organization')return {rows:await rows(`select distinct organization id,name,kind,country from ${S}site_links where ($1::text[] is null or site=any($1)) and strpos(lower(name),lower($2))>0 order by name,id limit 25`,[scope,q])};
+  if(b.kind==='contact'&&directory)return {rows:await rows(`select d.id,d.name,d.organization ${contacts} and strpos(lower(concat_ws(' ',d.name,d.organization,d.phone,d.email)),lower($2))>0 order by d.name,d.id limit 25`,[contactScope,q])};
+  if(b.kind==='organization')return {rows:await rows(`select distinct organization id,name,kind,country from ${S}site_links where ($1::text[] is null or site=any($1)) and ($3='' or kind=$3) and strpos(lower(name),lower($2))>0 order by name,id limit 25`,[scope,q,text(b.filterKind)])};
   if(b.kind==='treatment')return {rows:await rows(`select slug id,name from public.welmity_care_guides where published and strpos(lower(name),lower($1))>0 order by name limit 25`,[q])};
   return fail(403,'Lookup unavailable.');
  }
  if(op==='detail'||op==='history'||op==='candidates'){
   check('read',site);
-  const tab=text(b.tab),h=await one(`select ${summary},${logo},i.id,i.missing,i.decision,i.requirements,i.required_credentials ${base} where h.slug=$1`,[site]);
+  const tab=text(b.tab),h=await one(`select ${summary},${logo},i.id,i.jurisdiction,i.registration_source,i.missing,i.decision,i.requirements,i.required_credentials ${base} where h.slug=$1`,[site]);
   if(!h)return fail(404,'Site unavailable.');
-  if(op==='history')return batch(`select j.relation_name,j.revision,j.stage,j.version,j.provenance,j.recorded_at,case when ${await employees()} then u.display_name end actor from ${S}site_history j left join ${S}users u on u.id=j.actor where j.record_id=$1 and j.relation_name in ('hospital_master','identity_state','site_detail') order by j.recorded_at desc,j.revision desc`,[h.id]);
+  if(tab==='group')h.grouped=!!await one(`select 1 from ${S}site_links where site=$1 and kind='group' and current_link`,[site]);
+  if(op==='history')return batch(`select j.relation_name,j.changed_fields,j.revision,j.stage,j.version,j.provenance,j.recorded_at,case when ${await employees()} then u.display_name end actor from ${S}site_history j left join ${S}users u on u.id=j.actor where j.record_id=$1 and j.relation_name in ('hospital_master','identity_state','site_detail') order by j.recorded_at desc,j.revision desc`,[h.id]);
   if(op==='candidates')return batch(`select h.name,h.slug,h.city,i.country,i.provenance ${scoped} and h.slug<>$2 and (lower(h.name)=lower($3) or (h.website is not null and h.website=(select website from ${S}hospital_master where slug=$2)) or (h.address<>'' and lower(h.city)=lower($4) and lower(h.address)=(select lower(address) from ${S}hospital_master where slug=$2))) order by h.slug`,[scope,site,h.name,h.city]);
+  if(tab==='onboarding'){
+   const credentials=await one(`select exists(select from ${S}hospital_credentials r where r.hospital_slug=$1 and r.status='confirmed' and daterange(r.valid_from,r.expires_on,'[]') @> current_date) as current_credential,
+    array(select req from unnest($2::text[]) req where not exists(select from ${S}hospital_credentials r where r.hospital_slug=$1 and r.status='confirmed' and daterange(r.valid_from,r.expires_on,'[]') @> current_date and lower(req) in (lower(r.kind),lower(r.category)))) as missing_credentials`,[site,h.required_credentials]);
+   Object.assign(h,credentials);
+  }
   if(tab==='general')Object.assign(h,await one(`select h.group_name,h.address,h.website,h.description,h.logo_ref,h.photo_refs,i.zone,i.currency,i.postal_code,i.jurisdiction ${base} where h.slug=$1`,[site]));
   if(tab==='clinical'||tab==='capacity'||tab==='international')Object.assign(h,await one(`select d.${tab} value${tab==='capacity'?',h.beds,h.icu_beds,h.facilities':tab==='clinical'?',h.specialty_slugs':''} ${base} left join ${S}site_sections d on i.id=d.id where h.slug=$1`,[site]));
   let extra:{rows:Row[];more:boolean}={rows:[],more:false};
   if(tab==='group'||tab==='legal')extra=await batch(`select * from ${S}site_links where site=$1 and kind=$2 order by starts desc,id`,[site,tab==='group'?'group':'legal_entity']);
+  if(tab==='group')h.branches=await rows(`select distinct h.slug,h.name,h.city,h.branch_name,${numberSql} hospital_id from ${S}site_links l join ${S}hospital_master h on h.slug=l.site where l.current_link and l.kind='group' and l.site<>$2 and ${scopeSql} and exists(select from ${S}site_links mine where mine.organization=l.organization and mine.site=$2 and mine.current_link) order by h.name,h.slug`,[scope,site]);
   if(tab==='manager')extra=await batch(`select m.id,m.starts,m.ends,m.is_primary,m.current_link,u.display_name name from ${S}site_managers m join ${S}users u on u.id=m.employee where m.provider=$1 and ${await employees()} order by m.starts desc,m.id`,[h.id]);
   if(tab==='contact'){
    if(!directory)return fail(403,'Business directory permission required.');
-   extra=await batch(`select d.id,d.name,d.email,d.phone,d.method,d.permission,t.designation,t.category,t.responsibilities from (select * ${contacts}) d join ${S}site_contacts t on t.contact=d.id where t.provider=$2 order by d.name,d.id`,[contactScope,h.id]);
+   extra=await batch(`select d.id,d.name,d.email,d.phone,d.method,d.permission,t.designation,t.category,t.department,t.responsibilities from (select * ${contacts}) d join ${S}site_contacts t on t.contact=d.id where t.provider=$2 order by d.name,d.id`,[contactScope,h.id]);
   }
   return {site:h,...extra};
  }
  const apply=async(slug:string,revision:string,action:string,p:Row)=>{
   try{await c.query(`select ${S}site_change($1,$2,$3,$4::jsonb)`,[slug,revision,action,p])}
-  catch(err){const code=(err as {code?:string}).code;if(code==='42501')return fail(403,'Operation not authorized.');if(['23505','23514','P0001','P0002','22000','22007','22008','40001'].includes(code??''))return fail(409,'Check timezone, dates, overlaps and version. Refresh before retrying.');throw err}
+  catch(err){const code=(err as {code?:string}).code;if(code==='P0001'&&action==='manager')return fail(409,'Check the employee and assignment dates. Primary assignments cannot overlap.');if(code==='23505')return fail(409,'This registration number or link already exists. Search existing records.');if(code==='23P01')return fail(409,'These dates overlap an existing assignment. End that assignment first.');if(code==='42501')return fail(403,'Operation not authorized.');if(['23505','23514','P0001','P0002','22000','22007','22008','40001'].includes(code??''))return fail(409,'Check timezone, dates, overlaps and version. Refresh before retrying.');throw err}
   await log('site_'+action,slug);
  };
- function general(v:Row){
+ function general(v:Row,previewOnly=false){
+  for(const field of (previewOnly?['name','city']:['name','city','description']))if(typeof v[field]!=='string'||!String(v[field]).trim())fail(400,'Enter the hospital '+field+'.');
+  if(v.website){try{const url=new URL(String(v.website));if(url.protocol!=='https:'||url.username||url.password)throw Error()}catch{return fail(400,'Website must be a valid HTTPS address.')}}
   const d:Row={};for(const k of siteFields.general)d[k]=text(v[k],k==='description'?2000:k==='photo_refs'?2000:['address','website','logo_ref'].includes(k)?500:['city','state','hospital_type','jurisdiction','slug'].includes(k)?100:k==='postal_code'?32:150,['slug','name','city'].includes(k));
   if(!/^[a-z0-9]+(-[a-z0-9]+)*$/.test(String(d.slug))||d.country&&!/^[A-Z]{2}$/.test(String(d.country))||d.currency&&!/^[A-Z]{3}$/.test(String(d.currency)))fail(400,'Check two-letter country and three-letter currency codes.');
   return d;
@@ -148,7 +158,7 @@ export async function hospitalDesk(c:PoolClient,a:Actor,b:Row,fail:Reject){
  if(op==='create'||op==='preview'||op==='import'){
   check('create');const drafts=(op==='create'?[row(b.data)]:list(b.rows,25)).map(v=>{
    const stem=String(v.name??'').normalize('NFKD').toLowerCase().replace(/[^a-z0-9]+/g,'-').slice(0,60).replace(/^-|-$/g,'')||'hospital';
-   return general({...v,logo_ref:'',photo_refs:'',slug:stem+'-'+randomUUID()});
+   return general({...v,logo_ref:'',photo_refs:'',slug:stem+'-'+randomUUID()},op==='preview'&&b.checkOnly===true);
   });
   if(!drafts.length)return fail(400,'No drafts.');
   const matches=await rows(`select v.slug,exists(select from ${S}hospital_master where slug=v.slug) or exists(select from ${S}doctor_master where slug=v.slug) conflict,
@@ -162,7 +172,7 @@ export async function hospitalDesk(c:PoolClient,a:Actor,b:Row,fail:Reject){
   for(const d of drafts){
    const result=await changeHospital(c,a,'hospitals',{...d,operation:'draft',onboarding:'draft',specialty_slugs:'',facilities:''});
    if('error' in result)fail(result.status,result.error!);
-   await apply(String(d.slug),'1','create',{...d,lead:b.lead||null});
+   await apply(String(d.slug),'1','create',{...d,intake:op,lead:b.lead||null});
    if(b.lead)await log('hospital_converted',String(b.lead),'leads');
   }
   return {slug:drafts[0].slug,count:drafts.length};
@@ -192,8 +202,9 @@ export async function hospitalDesk(c:PoolClient,a:Actor,b:Row,fail:Reject){
    if('error' in changed)fail(changed.status,changed.error!);
   }else if(op==='capacity'||op==='international'){
    const value:Row={};for(const field of siteFields[op]){
-    const val=text(v[field],field==='facilities'?2000:600);
-    if(numericFields.includes(field)&&val&&!/^\d{1,6}$/.test(val))fail(400,'Capacity must be a whole number or blank.');
+    const raw=v[field],val=numericFields.includes(field)&&typeof raw==='number'?String(raw):text(raw,field==='facilities'?2000:600);
+    if(numericFields.includes(field)&&v[field+'_unavailable']===true){value[field]=null;value[field+'_unavailable']=true;continue}
+    if(numericFields.includes(field)&&val&&(!/^\d{1,6}$/.test(val)||Number(val)>100000))fail(400,field.replaceAll('_',' ')+': enter a whole number from 0 to 100,000.');
     value[field]=numericFields.includes(field)?val?Number(val):null:val;
    }
    if(op==='capacity'){
@@ -204,12 +215,12 @@ export async function hospitalDesk(c:PoolClient,a:Actor,b:Row,fail:Reject){
    data={value};invalidate=true;
   }else if(op==='clinical'){
    const departments=list(v.value).map(r=>Object.fromEntries(siteFields.clinical.map(k=>[k,text(r[k],500,k==='department')])));
-   const specialties=[...new Set(departments.map(r=>r.specialty).filter(Boolean))];
+   const specialties=[...new Set(departments.flatMap(r=>r.specialty.split(',').map((s:string)=>s.trim())).filter(Boolean))];
    if(specialties.some(s=>!specialities.some(t=>t.slug===s)))fail(400,'Choose a catalogue specialty.');
    const treatments=[...new Set(departments.flatMap(r=>r.treatments.split(',').map((x:string)=>x.trim()).filter(Boolean)))];
    if(treatments.length&&(await rows('select slug from public.welmity_care_guides where published and slug=any($1::text[])',[treatments])).length!==treatments.length)fail(400,'Use published treatment guide slugs.');
    const previous=await one(`select clinical from ${S}site_sections where id=$1`,[h.id]);
-   const replaced=new Set((previous?.clinical??[]).map((r:Row)=>r.specialty));
+   const replaced=new Set((previous?.clinical??[]).flatMap((r:Row)=>String(r.specialty??'').split(',').map(s=>s.trim())));
    const retained=(h.specialty_slugs as string[]).filter(s=>!replaced.has(s)&&!specialties.includes(s));
    if(retained.length+specialties.length>50)fail(400,'Maximum 50 site specialties.');
    await c.query(`update ${S}hospital_master set specialty_slugs=$2 where slug=$1`,[slug,[...retained,...specialties]]);
@@ -224,21 +235,38 @@ export async function hospitalDesk(c:PoolClient,a:Actor,b:Row,fail:Reject){
    else data.starts=text(v.starts,10,true);
    if(op==='relationship'){
     const org=text(v.organization,36),kind=text(v.kind),role=text(v.role);
+    if(!org&&(!/^[A-Z]{2}$/.test(text(v.country,2))||!text(v.jurisdiction,100)||!text(v.name,180)))fail(400,'Enter organization name, country and jurisdiction.');
     if(!['group','legal_entity'].includes(kind)||!['group_member','operator','owner'].includes(role))fail(400,'Invalid relationship.');
     if(org&&!await one(`select 1 from ${S}site_links where organization=$1 and kind=$2 and ($3::text[] is null or site=any($3))`,[key(org),kind,scope]))fail(403,'Organization unavailable.');
-    Object.assign(data,{kind,role,organization:org,name:text(v.name,180,!org),country:text(v.country,2,!org),jurisdiction:text(v.jurisdiction,100,!org),registry_key:text(v.registry_key,120)});
+    Object.assign(data,{kind,role,organization:org,name:text(v.name,180,!org),country:text(v.country,2,!org),jurisdiction:text(v.jurisdiction,100,!org),registration_type:text(v.registration_type,100),registry_key:text(v.registry_key,120)});
    }
    if(op==='manager'){
     data.employee=key(v.employee);data.primary=v.primary===true;
+    if(v.replaceAssignment){
+     const prior=await one(`select m.id,m.employee from ${S}site_managers m join ${S}users u on u.id=m.employee where m.id=$1 and m.provider=$2 and m.current_link and m.starts<$3::date and (m.ends is null or m.ends>=$3::date) and ${await employees()}`,[key(v.replaceAssignment),h.id,data.starts]);
+     if(!prior||prior.employee===data.employee)fail(409,'Select another employee and a handover date after the current assignment began.');
+     await apply(slug,h.revision,'endManager',{id:prior.id,ends:data.starts});
+     h.revision=String(BigInt(h.revision)+BigInt(1));
+    }
     if(!await one(`select 1 from ${S}users u where u.id=$1 and u.active and not u.qa_account and not u.must_change_password and ${await employees()}`,[data.employee]))fail(403,'Employee unavailable.');
    }
    invalidate=op==='relationship'||op==='endLink';
   }else if(op==='contact'||op==='unlink'){
-   data.contact=key(v.contact);if(!directory||!await one(`select 1 ${contacts} and d.id=$2`,[contactScope,data.contact]))fail(403,'Contact unavailable.');
-   if(op==='contact')Object.assign(data,{designation:text(v.designation,120,true),category:text(v.category,100,true),responsibilities:text(v.responsibilities,600,true)});
+   if(op==='contact'&&v.newContact===true){
+    if(!directory||!canWriteDirectory(a)||contactScope!==null||!allow('directory-business','create'))fail(403,'Contact creation unavailable.');
+    const draft=validateDirectoryDraft({id:randomUUID(),revision:null,category:'business',name:v.contact_name,organization:h.name,location:h.city,
+     email:v.email??'',phone:v.phone??'',method:'none',permission:'unknown',permissionSource:'none',attested:v.attested});
+    if(!draft)return fail(400,'Enter a contact name and valid email or international phone number, and confirm the directory entry.');
+    if(await one(`select 1 from ${S}directory_business_contacts where status='active' and expires_at>now() and (($1<>'' and lower(email)=$1) or ($2<>'' and phone=$2))`,[draft.email,draft.phone]))fail(409,'Email or phone already exists. Search and link the directory entry.');
+    if(!await saveBusinessContact(c,draft))fail(409,'Directory contact could not be created.');
+    data.contact=draft.id;await log('directory_created',draft.id,'directory-business');
+   }else data.contact=key(v.contact);
+   if(!directory||!await one(`select 1 ${contacts} and d.id=$2`,[contactScope,data.contact]))fail(403,'Contact unavailable.');
+   if(op==='contact')Object.assign(data,{department:text(v.department,100),designation:text(v.designation,120,true),category:text(v.category,100,true),responsibilities:text(v.responsibilities,600,true)});
   }else{
-   data.reason=text(v.reason,450,true);
+   if(!String(v.reason??'').trim())fail(400,'Enter a reason for this decision.');data.reason=text(v.reason,450,true);
    if(op==='classify'){
+    if(!String(v.evidence??'').trim())fail(400,'Provide an evidence reference for this classification.');
     data.provenance=text(v.provenance);data.evidence=text(v.evidence,180,true);
     if(!provenance.includes(String(data.provenance))||['qa','synthetic'].includes(h.provenance)&&data.provenance!==h.provenance)fail(400,'Synthetic records must stay isolated.');
     invalidate=true;

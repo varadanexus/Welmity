@@ -44,23 +44,27 @@ export function HospitalImage({site,id,alt,flights}:{site:string;id:string;alt:s
 }
 export function useHospitalImages(){return useRef(new Map<string,Flight>()).current}
 
-export function DropFiles({onBatch,disabled=false,fixed}:{onBatch:(b:Batch)=>void;disabled?:boolean;fixed?:Asset}){
- const [kind,pick]=useState(fixed?.category??'Logo'),[confirmed,confirm]=useState(false),[error,warn]=useState('');
+export function DropFiles({onBatch,disabled=false,fixed,area}:{onBatch:(b:Batch)=>void;disabled?:boolean;fixed?:Asset;area?:string}){
+ if(!fixed&&!area)return <div className="hd-upload-grid">{categories.map(category=><DropFiles key={category} area={category} disabled={disabled} onBatch={onBatch}/>)}</div>;
+ return <UploadArea onBatch={onBatch} disabled={disabled} fixed={fixed} area={area}/>;
+}
+function UploadArea({onBatch,disabled,fixed,area}:{onBatch:(b:Batch)=>void;disabled:boolean;fixed?:Asset;area?:string}){
+ const kind=fixed?.category??area??'Logo',[confirmed,confirm]=useState(false),[error,warn]=useState('');
  const pdf=kind==='General Documents',single=!!fixed||kind==='Logo';
  function accept(list:FileList|null){
   if(!list?.length||disabled)return;
   if(!confirmed)return warn('Confirm that these files are non-confidential first.');
   const files=Array.from(list);
   if(files.length>(single?1:10))return warn(single?'Choose one file.':'Choose at most ten files.');
+  if(files.some(f=>! /^[A-Za-z0-9][A-Za-z0-9 ._()-]{0,119}$/.test(f.name)||f.name.includes('..')))return warn('Rename the file using letters, numbers, spaces, parentheses, underscores or hyphens. Maximum 120 characters.');
   if(files.some(f=>!f.size||f.size>2097152||!['image/jpeg','image/png',...(pdf?['application/pdf']:[])].includes(f.type)))return warn('Check the file type and 2 MiB size limit.');
   warn('');onBatch({category:kind,files,id:fixed?.id});
  }
  return <fieldset disabled={disabled} className="hd-drop" onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();accept(e.dataTransfer.files)}}>
- <legend>{fixed?'Replace '+fixed.name:'Add hospital files'}</legend>
- {!fixed&&<select aria-label="File category" value={kind} onChange={e=>pick(e.target.value)}>{categories.map(c=><option key={c}>{c}</option>)}</select>}
+ <legend>{fixed?'Replace '+fixed.name:kind}</legend>
  <p>Drop or choose {pdf?'PDF, ':''}JPEG or PNG · 2 MiB each. {single?'One file.':'Up to ten files.'}</p>
  <label><input type="checkbox" checked={confirmed} onChange={e=>confirm(e.target.checked)}/> Non-confidential only. No patient data, agreements, IDs or credential evidence.</label>
- <input type="file" aria-label={fixed?'Replacement file':'Choose hospital files'} disabled={!confirmed} multiple={!single} accept={'image/jpeg,image/png'+(pdf?',application/pdf':'')} onChange={e=>{accept(e.target.files);e.target.value=''}}/>
+ <input type="file" aria-label={fixed?'Replacement file':'Choose '+kind} disabled={!confirmed} multiple={!single} accept={'image/jpeg,image/png'+(pdf?',application/pdf':'')} onChange={e=>{accept(e.target.files);e.target.value=''}}/>
  {error&&<p role="alert">{error}</p>}</fieldset>;
 }
 async function upload(site:string,b:Batch,file:File,progress:(n:number)=>void,signal:AbortSignal){
@@ -76,8 +80,9 @@ async function upload(site:string,b:Batch,file:File,progress:(n:number)=>void,si
  });
 }
 
-export default function HospitalMedia({site,initial,consume,refresh,lock,flights}:{site:string;initial?:Batch;consume:()=>void;refresh:()=>void;lock:(b:boolean)=>void;flights:Map<string,Flight>}){
+export default function HospitalMedia({site,initial,consume,refresh,lock,flights}:{site:string;initial?:Batch[];consume:(remaining?:Batch[])=>void;refresh:()=>void;lock:(b:boolean)=>void;flights:Map<string,Flight>}){
  const can=useRegisterActions('hospitals'),[data,set]=useState<List>(),[offset,page]=useState(0),[epoch,bump]=useState(0),[error,warn]=useState(''),[busy,wait]=useState(false),[progress,show]=useState(''),[replace,choose]=useState<Asset>(),[preview,view]=useState<{url:string;file:Asset}>();
+ const [retry,retain]=useState<Batch[]>([]),[success,done]=useState('');
  const current=useRef<AbortController|null>(null),started=useRef(false);
  useEffect(()=>()=>current.current?.abort(),[]);
  useEffect(()=>()=>{if(preview)URL.revokeObjectURL(preview.url)},[preview]);
@@ -88,20 +93,35 @@ export default function HospitalMedia({site,initial,consume,refresh,lock,flights
   try{await work(ac.signal)}catch(e){if(!ac.signal.aborted){if([401,403].includes((e as {status?:number}).status??0)){set(undefined);view(undefined)}warn((e as Error).message)}}
   finally{current.current=null;if(!ac.signal.aborted){wait(false);lock(false);show('');if(mutate){view(undefined);choose(undefined);page(0);bump(x=>x+1);refresh();changed('hospitals')}}}
  }
- function send(batch:Batch){void transfer(async signal=>{
-  for(const [i,f] of batch.files.entries()){
-   if(signal.aborted)return;const update=(n:number)=>show(`${i+1}/${batch.files.length} · ${f.name} · ${n===99?'Verifying…':n+'%'}`);update(0);
-   try{await upload(site,batch,f,update,signal)}catch(e){throw Error(`${f.name}: ${(e as Error).message} ${i} saved; remaining files not sent.`)}
-  }
- },true)}
- useEffect(()=>{if(initial&&!started.current&&data?.enabled){started.current=true;consume();send(initial)}},[initial,data]);
+ function send(input:Batch|Batch[]){
+  if(current.current)return;
+  const batches=Array.isArray(input)?input:[input];
+  done('');retain([]);
+  void transfer(async signal=>{
+   const total=batches.reduce((n,b)=>n+b.files.length,0);let saved=0;
+   for(const [n,batch] of batches.entries())for(const [i,f] of batch.files.entries()){
+    if(signal.aborted)return;
+    const update=(v:number)=>show(`${saved+1}/${total} · ${f.name} · ${v===99?'Verifying…':v+'%'}`);update(0);
+    try{await upload(site,batch,f,update,signal);saved++;done('Uploaded '+f.name+' · '+saved+' of '+total)}
+    catch(e){
+     const remaining=[{...batch,files:batch.files.slice(i)},...batches.slice(n+1)];
+     retain(remaining);consume(remaining);throw Error(f.name+': '+(e as Error).message);
+    }
+   }
+   consume();
+  },true);
+ }
+ useEffect(()=>{if(initial?.length&&!started.current&&data?.enabled){started.current=true;send(initial)}},[initial,data]);
  function open(file:Asset,download=false){void transfer(async signal=>{
   const bytes=await blob(site,file.id,download?'download':'preview',signal);if(signal.aborted)return;
   const url=URL.createObjectURL(bytes);if(!download){view({url,file});return}
   const link=document.createElement('a');link.href=url;link.download=file.name;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
  })}
  return <><p role="status">{progress||(!data&&!error?'Opening gallery…':data&&!data.enabled?'Drive transfers are currently disabled.':'')}</p>{error&&<p role="alert">{error}</p>}
- {data?.enabled&&(replace||can('file-upload'))&&<DropFiles key={replace?.id??'new'} fixed={replace} disabled={busy} onBatch={send}/>}
+ {success&&<p className="hd-note" role="status">{success}</p>}
+ {!!retry.length&&<div><p>Waiting to upload: {retry.flatMap(b=>b.files.map(f=>f.name)).join(', ')}</p><button disabled={busy} onClick={()=>send(retry)}>Retry remaining files</button> <button disabled={busy} onClick={()=>{retain([]);consume()}}>Clear selection</button></div>}
+ {data?.enabled&&!retry.length&&(replace||can('file-upload'))&&<DropFiles key={replace?.id??'new'} fixed={replace} disabled={busy} onBatch={send}/>}
+ {data?.enabled&&!data.rows.length&&!busy&&<p className="hd-empty">No files yet for this hospital.</p>}
  {replace&&<button disabled={busy} onClick={()=>choose(undefined)}>Cancel replacement</button>}
  {preview&&<div><button onClick={()=>view(undefined)}>Close preview</button>{preview.file.mime==='application/pdf'?<WelmityPdfPreview src={preview.url} name={preview.file.name}/>:<img className="hd-full" alt={preview.file.name} src={preview.url}/>}</div>}
  <div className="hd-gallery">{data?.rows.map(f=><fieldset key={f.id} disabled={busy}><legend>{f.category}</legend>

@@ -1,5 +1,14 @@
 # WELMITY · M03 — Hospital & Doctor Management
 
+## M03.5.5 · Hospital Management final refinements · Owner acceptance pending
+
+Migration 188 (`20261230110000_hospital_refinements.sql`) extends existing records and session-bound views. New EMS, CSV and lead registrations record their intake channel. Existing unknown sources stay unknown. Organization registration type and representative department remain optional. History exposes permitted changed field names without exposing raw snapshots. Keep migration 187, the immutable journal, private Drive registry, retired identifiers and all existing credentials intact.
+
+- Registration uses generated identifiers, a debounced duplicate check and a second check at commit. India, INR and Asia/Kolkata are editable defaults. Other supported countries set known defaults. Confirm local time zones where several apply. Selected files wait for a valid draft and transfer through the existing scoped Drive workflow. Only non-confidential media and general documents qualify.
+- Section drafts remain in memory during navigation within the same profile. Save each section separately. Closing or leaving the profile discards unsaved state after confirmation. Organization search and branch navigation follow hospital scope. Dated manager handover closes the previous assignment and creates its successor atomically. A handover must follow the prior start date.
+- Catalogue specialties and custom departments, explicit capacity availability, international support, licensing, registration checks and local revision summaries remain internal. A new representative requires Directory creation authority and attestation. Creation and linking share a transaction. Consent starts unknown. Authorized coordination links open the existing email or WhatsApp inbox with the recipient copied for manual use. No automatic message, consent or verification.
+- Owner review should cover draft errors and file retry, possible duplicates, section navigation and scroll retention, scoped branches, multilingual services, zero and unknown capacity, manager overlap, Directory consent, credential renewal, registration progress and restricted history. Review Full, Custom and No Access, including the Administrator-only deletion boundary without deleting the retained hospital or files. Keep commercial development and confidential evidence uploads deferred. Stop before M03.6.
+
 ## M03.5.4 · Permanent deletion exception (Owner acceptance pending)
 
 Migration 187 keeps revision checks on inserts and updates. Only an exact operational before-image recorded in the private immutable deletion ledger in the same transaction can pass a deletion guard. Journal, audit, retired UUIDs, slugs and hospital numbers survive. Never reset sequences or restore an identifier on rollback. Freeze the new endpoint if needed.

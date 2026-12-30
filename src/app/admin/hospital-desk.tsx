@@ -6,6 +6,7 @@ import Link from 'next/link';
 import {canRead,moduleHref,type CommandActor} from './command-navigation';
 import {useRegisterActions} from './register-authority';
 import {Detail} from './hospital-workspace';
+import {Fields,captions,region,pretty,basicErrors} from './hospital-controls';
 import {specialities} from '../../lib/specialities';
 import {filterOptions,intake,numericFields,optionalRules,provenance,siteFields} from '../../lib/admin/site-fields';
 import HospitalMedia,{HospitalImage,DropFiles,useHospitalImages,type Batch} from './hospital-media';
@@ -34,13 +35,27 @@ function useRead(call:Call,args:Row|null){
  return {data:active?.data,rows:active?.data?.rows??blank,status:!args?null:active?.error?<p role="alert" className="wa-error">{active.error}</p>:!active?.data?<p role="status">Loading…</p>:null};
 }
 function Pages({offset,more,set,size=25}:{offset:number;more?:boolean;set:(x:number)=>void;size?:number}){return <div className="hd-line"><button disabled={!offset} onClick={()=>set(Math.max(0,offset-size))}>← Previous</button><span>Page {offset/size+1}</span><button disabled={!more} onClick={()=>set(offset+size)}>Next →</button></div>}
+const recordNames:Record<string,string>={identity_state:'Registration',site_detail:'Hospital profile',hospital_master:'Hospital details',hospital_credentials:'Accreditation or licence',site_classify:'Record origin reviewed',site_endManager:'Manager assignment ended',site_endLink:'Organization link ended',site_create:'Hospital registered',site_general:'Basic details saved',site_clinical:'Departments updated',site_capacity:'Facilities updated',site_contact:'Representative linked',site_unlink:'Representative unlinked',site_relationship:'Organization linked',site_manager:'Manager assigned',site_verify:'Hospital verified',site_submit:'Submitted for review',site_rules:'Requirements updated',site_correct:'Returned for correction',site_restore:'Reinstated for review',site_suspend:'Registration suspended',site_hold:'Verification paused',site_release:'Verification resumed',site_international:'International services updated'};
+function display(k:string,x:unknown){
+ const v=value(x);if(v==='')return '—';
+ if(k==='country')return region(v);
+ if(k==='specialty')return v.split(',').map(s=>specialities.find(t=>t.slug===s.trim())?.name??s).join(', ');
+ if(k==='created_at'||k==='recorded_at')return new Date(v).toLocaleString();
+ if(typeof x==='boolean')return x?'Yes':'No';
+ return ['action','relation_name','role','permission','registration','status','provenance','method','stage'].includes(k)?recordNames[v]??label(v.replace(/^site_/,'')):v.replace(/T00:00:00.000Z$/,'');
+}
+function History({rows}:{rows:Row[]}){
+ return rows.length?<div className="hd-history">{rows.map((r,i)=><details key={i}><summary>{display('relation_name',r.relation_name)} · Revision {value(r.revision)} · {display('recorded_at',r.recorded_at)}</summary>
+ <p>{value(r.actor)||'Author not displayed'} {r.stage?' · '+display('stage',r.stage):''}</p>
+ <p>{Number(r.revision)===1?'Initial record':'Changed fields'} · {(r.changed_fields as string[]??[]).map(k=>captions[k]??pretty(k)).join(', ')||'Review or linked record update'}</p></details>)}</div>:<p className="hd-empty">No revisions recorded.</p>
+}
 function Table({rows,columns,action}:{rows:Row[];columns:string[];action?:(r:Row)=>ReactNode}){
- return !rows.length?<p className="hd-empty">No records in this view.</p>:<div className="hd-scroll"><table><thead><tr>{action&&<th>Action</th>}{columns.map(k=><th key={k}>{label(k)}</th>)}</tr></thead><tbody>{rows.map((r,i)=><tr key={i}>{action&&<td>{action(r)}</td>}{columns.map(k=><td key={k}>{typeof r[k]==='boolean'?r[k]?'Yes':'No':value(r[k]).replace(/T00:00:00.000Z$/,'')||'—'}</td>)}</tr>)}</tbody></table></div>;
+ return !rows.length?<p className="hd-empty">No records in this view.</p>:<div className="hd-scroll"><table><thead><tr>{action&&<th>Action</th>}{columns.map(k=><th key={k}>{captions[k]??label(k)}</th>)}</tr></thead><tbody>{rows.map((r,i)=><tr key={i}>{action&&<td>{action(r)}</td>}{columns.map(k=><td key={k}>{display(k,r[k])}</td>)}</tr>)}</tbody></table></div>;
 }
 function Metrics({call,op}:{call:Call;op:string}){const {status,data}=useRead(call,{op});return <>{status}{Object.entries(data??{}).map(([k,v])=><div className="hd-metric" key={k}><strong>{value(v)||'—'}</strong><span>{metricNames[k]??label(k)}</span></div>)}</>}
 function Report({call,op,site,open}:{call:Call;op:string;site?:string;open?:(r:Row)=>void}){
  const [offset,set]=useState(0),{status,data,rows}=useRead(call,{op,offset,site});
- return <section><h3>{op==='activity'?'Recent authorized activity':op==='history'?'Revision ledger':'Geographic coverage'}</h3>{status??<Table rows={rows} columns={op==='activity'?['name','action','created_at']:op==='history'?['relation_name','revision','version','stage','provenance','actor','recorded_at']:['country','state','city','sites','verified']} action={open?r=><button onClick={()=>open(r)}>Open</button>:undefined}/>}{(offset>0||data?.more)&&<Pages offset={offset} more={data?.more} set={set}/>}</section>;
+ return <section><h3>{op==='activity'?'Recent authorized activity':op==='history'?'Revision ledger':'Geographic coverage'}</h3>{status??(op==='history'?<History rows={rows}/>:<Table rows={rows} columns={op==='activity'?['name','action','created_at']:['country','state','city','sites','verified']} action={open?r=><button onClick={()=>open(r)}>Open</button>:undefined}/>)}{(offset>0||data?.more)&&<Pages offset={offset} more={data?.more} set={set}/>}</section>;
 }
 function csv(data:Row[]){
  const quote=(v:unknown)=>'"'+value(v).replace(/^[\s]*[=+@-]/,s=>"'"+s).replaceAll('"','""')+'"';
@@ -78,70 +93,119 @@ function Register({call,open,save,request,complete,removable}:{request:Request;c
  {status??<Table rows={rows} columns={['hospital_id','name','city','country','group_label','registration','verified','provenance','incomplete']} action={r=><div className="hd-line"><Logo row={r}/><input type="checkbox" aria-label={'Select '+value(r.name)} checked={ids.includes(String(r.slug))} onChange={e=>{stage([]);pick(e.target.checked?[...ids,String(r.slug)]:ids.filter(s=>s!==r.slug))}}/><button onClick={()=>open(r)}>Open</button></div>}/>}
  <Pages offset={offset} size={size} set={reset} more={data?.more}/></section>;
 }
-const captions:Record<string,string>={slug:'Immutable site slug',country:'Country · ISO 2',zone:'IANA timezone',currency:'Currency · ISO 3',group_name:'Legacy group label',branch_name:'Branch name',description:'Profile description',treatments:'Treatment guide slugs · comma separated',as_of:'Capacity as of',ends:'End date · exclusive',registry_key:'Registry identifier',evidence:'Evidence reference · no files',reason:'Reason / review note'};
-function Fields({keys,data,set,disabled=false}:{keys:readonly string[];data:Row;set:(r:Row)=>void;disabled?:boolean}){
- return <div className="hd-grid">{keys.filter(k=>!['slug','treatments','logo_ref','photo_refs'].includes(k)).map(k=>{
-  const props={disabled,value:value(data[k]),onChange:(e:{target:{value:string}})=>set({...data,[k]:e.target.value})};
-  return <label key={k}>{captions[k]??label(k)}{k==='specialty'?<select {...props}><option value="">Select specialty</option>{specialities.map(s=><option key={s.slug} value={s.slug}>{s.name}</option>)}</select>:k==='provenance'?<select {...props}>{provenance.map(p=><option key={p}>{p}</option>)}</select>:['address','description','reason','responsibilities','facilities','services'].includes(k)?<textarea {...props}/>:<input {...props} type={['starts','ends','as_of'].includes(k)?'date':numericFields.includes(k)?'number':'text'} min={numericFields.includes(k)?0:undefined} placeholder={k==='zone'?'Asia/Kolkata':numericFields.includes(k)?'Unknown / undisclosed':''}/>}</label>})}</div>;
-}
-function Picker({call,kind,site,choose}:{call:Call;kind:string;site?:string;choose:(r:Row)=>void}){
- const [q,search]=useState(''),{rows,status}=useRead(call,{op:'lookup',kind,site,q});
- return <div className="hd-line"><input type="search" aria-label={'Search '+kind} placeholder={'Find '+kind} value={q} onChange={e=>search(e.target.value)}/>{status??<select aria-label={'Choose '+kind} value="" onChange={e=>choose(rows[+e.target.value])}><option value="" disabled>{rows.length?'Choose '+kind:'No matches'}</option>{rows.map((r,i)=><option key={i} value={i}>{[r.name,r.organization,r.kind,r.country].filter(Boolean).join(' · ')}</option>)}</select>}</div>;
+function Picker({call,kind,site,choose,filterKind}:{filterKind?:string;call:Call;kind:string;site?:string;choose:(r:Row)=>void}){
+ const [q,search]=useState(''),{rows,status}=useRead(call,{op:'lookup',kind,site,q,filterKind});
+ return <div className="hd-line"><input type="search" aria-label={'Search '+kind} placeholder={'Find '+kind} value={q} onChange={e=>search(e.target.value)}/>{status??<select aria-label={'Choose '+kind} value="" onChange={e=>choose(rows[+e.target.value])}><option value="" disabled>{rows.length?'Choose '+kind:'No matches'}</option>{rows.map((r,i)=><option key={i} value={i}>{[r.name,r.organization,r.kind?pretty(value(r.kind)):'',r.country].filter(Boolean).join(' · ')}</option>)}</select>}</div>;
 }
 type FormProps={call:Call;save:Save;actor:CommandActor;dirty:(v:boolean)=>void};
-function Basics(props:{data:Row;set:(v:Row)=>void;disabled?:boolean}){
- return <><h3>Basic hospital information</h3><Fields {...props} keys={['name','hospital_type','city','website','description']}/>
- <h3>Legal identity & location</h3><Fields {...props} keys={['country','state','address','postal_code','jurisdiction','zone','currency']}/>
- <h3>Group & branch labels</h3><Fields {...props} keys={['group_name','branch_name']}/></>;
+function Basics(props:{data:Row;set:(v:Row)=>void;errors?:Record<string,string>}){
+ return <><p>* Required to save a draft. Complete the address, country and time zone before submission.</p>
+ <h3>Hospital details</h3><Fields {...props} required={['name','city','description']} keys={['name','hospital_type','branch_name','website','description']}/>
+ <h3>Location & regional settings</h3><Fields {...props} required={['city']} keys={['country','state','city','address','postal_code','zone','currency','jurisdiction']}/></>;
 }
-function Intake({call,save,actor,dirty,open,queue}:FormProps&{queue:(files:Batch)=>void;open:(r:Row)=>void}){
+function Intake({call,save,actor,dirty,queue,pending}:FormProps&{queue:(files:Batch[])=>void;pending:Batch[]}){
  const can=useRegisterActions('hospitals');
- const [d,set]=useState<Row>({}),[lead,select]=useState<Row>({}),[preview,show]=useState<Row>();
- return <section><h2>Free EMS registration</h2><p>One draft per operating site. Start with the name, city and description. Save to receive an ID and resume later from the register. Complete evidence and local requirements before verification.</p>
+ const [d,set]=useState<Row>({country:'IN',zone:'Asia/Kolkata',currency:'INR'}),[lead,select]=useState<Row>({}),[attempted,attempt]=useState(false),[distinct,confirmSite]=useState(false);
+ const errors=basicErrors(d),valid=!Object.keys(errors).length;
+ const identity={name:d.name,city:d.city,address:d.address};
+ const {rows,status}=useRead(call,value(d.name).trim()&&value(d.city).trim()?{op:'preview',rows:[identity],checkOnly:true,q:'duplicate'}:null);
+ const candidate=!!rows[0]?.candidate;
+ function submit(files=pending){
+  attempt(true);
+  if(!valid){document.querySelector<HTMLElement>('.hd-control [aria-invalid=true]')?.focus();return}
+  if(candidate&&!distinct)return;
+  void save({op:'create',data:d,lead:lead.id,leadRevision:lead.revision,distinct:candidate&&distinct,withFiles:files.length>0});
+ }
+ return <section><h2>Register a hospital</h2><p>Each operating site receives a permanent hospital ID on save.</p>
  {canRead(actor,'leads-hospitals')&&<details><summary>Convert a qualified hospital enquiry</summary><Picker call={call} kind="lead" choose={r=>{select(r);dirty(true)}}/>{!!lead.id&&<button onClick={()=>select({})}>Remove {value(lead.name)}</button>}</details>}
- <Basics data={d} set={v=>{set(v);show(undefined);dirty(true)}}/>
- {can('file-upload')&&<details><summary>Save draft and add files</summary><p>Choosing files creates a draft after duplicate review. Enter name, city and description first.</p><DropFiles onBatch={batch=>void save({op:'preview',rows:[d]},result=>{
-  const candidate=result.rows?.[0];show(candidate);if(!candidate||candidate.conflict||candidate.candidate&&!confirm('Possible duplicate. Confirm a distinct operating site?'))return;
-  queue(batch);void save({op:'create',data:d,lead:lead.id,leadRevision:lead.revision,distinct:!!candidate.candidate,withFiles:true});
- })}/></details>}
- {preview&&<p>{preview.conflict?'Please repeat the duplicate check.':preview.candidate?'Possible duplicate — review the register before confirming a separate site.':'No matching name or address found.'}</p>}
- <button onClick={()=>void save({op:'preview',rows:[d]},r=>show(r.rows?.[0]))}>Check duplicates</button> {preview&&!preview.conflict&&<button className="hd-primary" onClick={()=>{if(!preview.candidate||confirm('Confirm a distinct operating site?'))void save({op:'create',data:d,lead:lead.id,leadRevision:lead.revision,distinct:!!preview.candidate},open)}}>Save draft{lead.id?' from '+lead.name:''}</button>}</section>;
+ <Basics data={d} errors={attempted?errors:{}} set={v=>{set(v);if(v.name!==d.name||v.city!==d.city||v.address!==d.address)confirmSite(false);dirty(true)}}/>
+ <div aria-live="polite">{status??(candidate?<label className="hd-note"><input type="checkbox" checked={distinct} onChange={e=>confirmSite(e.target.checked)}/> A similar name or address exists. I confirm this is a separate operating site.</label>:rows.length?<p>No matching name or address found.</p>:null)}</div>
+ {can('file-upload')&&can('file-view')&&<><h3>Hospital files</h3><p>Choosing files saves a valid draft automatically. If information is missing, the files stay here until you save.</p>
+ {pending.map((batch,i)=><p key={i}>{batch.category} · {batch.files.map(f=>f.name).join(', ')} <button onClick={()=>queue(pending.filter((_,j)=>i!==j))}>Remove selection</button></p>)}
+ <DropFiles onBatch={batch=>{const next=[...pending.filter(b=>b.category!==batch.category),batch];queue(next);dirty(true);submit(next)}}/></>}
+ <button hidden id="hd-commit" onClick={()=>submit()}>Save draft</button></section>;
 }
-function SectionForm({call,save,dirty,actor,h,tab,rows}:FormProps&{h:Row;tab:string;rows:Row[]}){
+const today=()=>{const d=new Date();return new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,10)};
+type Drafts={current:Record<string,Row>};
+function Checklist({h}:{h:Row}){
+ const missing=h.missing as string[]??[],extra=h.missing_credentials as string[]??[];
+ const pending=[...missing.map(pretty),...extra.map(s=>'Current credential · '+s),...(!h.current_credential?['Current confirmed credential']:[]),...(h.provenance!=='genuine'?['Confirm record origin with evidence']:[]),...(h.verification_hold?['Resolve verification hold']:[])];
+ const total=7+(h.requirements as string[]??[]).length+(h.required_credentials as string[]??[]).length;
+ return <div className="hd-check"><strong>{pretty(value(h.registration))} · {total-pending.length} of {total} requirements met</strong>
+ <progress max={total} value={total-pending.length}/><p>Source: {value(h.registration_source)||'Not recorded'} · Classification: {pretty(value(h.provenance))}</p>
+ {pending.length?<><b>Outstanding before verification</b><ul>{pending.map((s,i)=><li key={i}>{s}</li>)}</ul></>:<p>All recorded requirements met. {h.verified?'Current version verified.':'Independent review required.'}</p>}
+ {!!h.decision&&<p>Last decision · {value(h.decision).replace(/^([a-z]+):/,(m,op:string)=>(recordNames['site_'+op]??m)+' ·')}</p>}</div>
+}
+function SectionForm({call,save,dirty,actor,h,tab,rows,drafts,open,editable}:FormProps&{editable:boolean;drafts:Drafts;open:(r:Row)=>void;h:Row;tab:string;rows:Row[]}){
  const [d,update]=useState<Row>(()=>{
+  if(drafts.current[tab])return drafts.current[tab];
   if(tab==='clinical')return {value:h.value??[]};
   if(tab==='capacity')return {...h.value as Row,beds:h.beds,icu_beds:h.icu_beds,facilities:h.facilities};
   if(tab==='international')return h.value as Row??{};
-  if(tab==='general')return h;
+  if(tab==='general')return Object.fromEntries(siteFields.general.map(k=>[k,h[k]]));
   if(tab==='onboarding')return {provenance:h.provenance,credentials:(h.required_credentials as string[]??[]).join(', '),...Object.fromEntries((h.requirements as string[]??[]).map(k=>[k,true]))};
-  return {role:tab==='group'?'group_member':'operator',kind:tab==='group'?'group':'legal_entity'};
+  return {country:h.country,jurisdiction:h.jurisdiction||h.state,starts:today(),role:tab==='group'?'group_member':'operator',kind:tab==='group'?'group':'legal_entity'};
  });
- const set=(v:Row)=>{dirty(true);update(v)},site=value(h.slug),can=useRegisterActions('hospitals'),edit=can('edit'),verify=can('verify');
- const send=(op:string,data=d)=>void save({op,site,version:h.version,revision:h.revision,data});
+ const directoryCan=useRegisterActions('directory-business');
+ const set=(v:Row)=>{drafts.current[tab]={...v,_base:d._base??JSON.stringify(tab==='general'?siteFields.general.map(k=>h[k]):h.value)};dirty(true);update(drafts.current[tab])},site=value(h.slug),can=useRegisterActions('hospitals'),edit=editable&&can('edit'),verify=editable&&can('verify');
+ const [problem,report]=useState('');
+ const send=(op:string,data=d)=>{
+  if(data._base&&data._base!==JSON.stringify(tab==='general'?siteFields.general.map(k=>h[k]):h.value))return report('This section changed elsewhere. Cancel and review the current details.');
+  if(op==='general'&&Object.keys(basicErrors(data)).length){report('Review the highlighted fields.');return}
+  if(op==='clinical'&&(data.value as Row[]).some(x=>!value(x.department).trim()))return report('Enter a name for every department.');
+  if(op==='relationship'&&!data.organization&&(!data.createNew||!value(data.name).trim()||!data.country||!value(data.jurisdiction).trim()))return report('Choose an organization or enter its name, country and jurisdiction.');
+  if(op==='manager'&&!data.employee)return report('Select an employee to assign.');
+  if(op==='contact'&&(!data.contact&&!data.newContact||!data.designation||!data.category||!data.responsibilities))return report('Select a contact and complete designation, representative type and responsibilities.');
+  if(['relationship','manager'].includes(op)&&(!data.starts||!!data.ends&&value(data.ends)<=value(data.starts)))return report('Enter a start date and a later first inactive date.');
+  report('');const payload={...data};delete payload._base;void save({op,site,version:h.version,revision:h.revision,data:payload});
+ };
  const fields=(keys:readonly string[],disabled=!edit)=><Fields keys={keys} data={d} set={set} disabled={disabled}/>;
- const button=(op:string,name:string,enabled=edit)=>(enabled&&<button className="hd-primary" onClick={()=>send(op)}>{name}</button>);
- if(tab==='general'||tab==='capacity'||tab==='international')return <>{tab==='capacity'&&<p>Static capacity, not live availability. Leave unknown or undisclosed quantities blank.</p>}{tab==='general'?<Basics data={d} set={set} disabled={!edit}/>:fields(siteFields[tab])}{button(tab,'Save '+title[tab])}</>;
+ const button=(op:string,name:string,enabled=edit)=>(enabled&&<>{problem&&<p role="alert">{problem}</p>}<button hidden={tab!=='onboarding'} id={tab!=='onboarding'?'hd-commit':undefined} className="hd-primary" onClick={()=>send(op)}>{name}</button></>);
+ if(tab==='general'||tab==='capacity'||tab==='international')return <>{tab==='capacity'&&<p>Enter a number including zero, mark unavailable or leave blank for not recorded.</p>}{tab==='general'?<Basics data={d} set={set} errors={basicErrors(d)}/>:fields(siteFields[tab])}{button(tab,'Save '+title[tab])}</>;
  if(tab==='clinical'){
   const items=d.value as Row[];
-  return <><p>Recorded specialty references: {(h.specialty_slugs as string[]??[]).map(id=>specialities.find(s=>s.slug===id)?.name??id).join(', ')||'Not specified'}</p>{items.map((r,i)=>{
+  if(!edit)return items.length?<>{items.map((r,i)=><details open key={i}><summary>{value(r.department)}</summary><dl className="hd-facts">{Object.entries(r).filter(([k,v])=>k!=='department'&&!!v).map(([k,v])=><div key={k}><dt>{captions[k]??pretty(k)}</dt><dd>{display(k,v)}</dd></div>)}</dl></details>)}</>:<p className="hd-empty">No departments recorded.</p>;
+  return <><p>Current specialties: {(h.specialty_slugs as string[]??[]).map(id=>specialities.find(s=>s.slug===id)?.name??id).join(', ')||'Not specified'}</p>{items.map((r,i)=>{
    const change=(next:Row)=>set({value:items.map((v,j)=>i===j?next:v)});
-   return <fieldset key={i}><legend>Department {i+1}</legend><Fields keys={siteFields.clinical} data={r} set={change} disabled={!edit}/>{edit&&<>{value(r.treatments).split(',').map(x=>x.trim()).filter(Boolean).map((x,j,all)=><button key={j} onClick={()=>change({...r,treatments:all.filter((_,n)=>n!==j).join(', ')})}>{label(x.replaceAll('-',' '))} ×</button>)}<details><summary>Link a published treatment</summary><Picker call={call} site={site} kind="treatment" choose={t=>change({...r,treatments:[r.treatments,t.id].filter(Boolean).join(', ')})}/></details><button onClick={()=>set({value:items.filter((_,j)=>i!==j)})}>Remove department</button></>}</fieldset>})}
+   return <fieldset key={i}><legend>Department {i+1}</legend><Fields keys={siteFields.clinical} required={['department']} data={r} set={change} disabled={!edit}/>{edit&&<>{value(r.treatments).split(',').map(x=>x.trim()).filter(Boolean).map((x,j,all)=><button key={j} onClick={()=>change({...r,treatments:all.filter((_,n)=>n!==j).join(', ')})}>{label(x.replaceAll('-',' '))} ×</button>)}<details><summary>Link a published treatment</summary><Picker call={call} site={site} kind="treatment" choose={t=>change({...r,treatments:[r.treatments,t.id].filter(Boolean).join(', ')})}/></details><button onClick={()=>set({value:items.filter((_,j)=>i!==j)})}>Remove department</button></>}</fieldset>})}
    {edit&&<button onClick={()=>set({value:[...items,{}]})}>＋ Department</button>} {button(tab,'Save departments')}</>;
  }
- if(tab==='onboarding')return <><p>Outstanding profile fields: {(h.missing as string[]).join(', ')||'None'} · {value(h.decision)}</p><p>Classification: {value(h.provenance)} · Verification hold: {h.verification_hold?'Yes':'No'}</p>
- {fields(['reason'],!edit&&!verify)}<div className="hd-line">{button('submit','Submit for review')}{button('correct','Return for correction',verify)}{button('verify','Verify current site',verify)}{h.registration==='suspended'?button('restore','Reinstate for review',verify):button('suspend','Suspend registration',verify)}{h.verification_hold?button('release','Release verification hold',verify):button('hold','Hold verification',verify)}</div>
- <details><summary>Applicable requirements</summary><p>Country, timezone, address and description are required. Verification also requires a current confirmed credential.</p><div className="hd-line">{optionalRules.map(k=><label key={k}><input type="checkbox" disabled={!verify} checked={!!d[k]} onChange={e=>set({...d,[k]:e.target.checked})}/>{label(k)}</label>)}</div>{fields(['credentials'],!verify)}<p>List required credential types or categories separated by commas.</p>{button('rules','Save rules and reset review',verify)}</details>
- <h3>Reconciliation</h3><ReportCandidates call={call} site={site}/>{verify&&<>{fields(['provenance','evidence'],false)}{button('classify','Record provenance decision',verify)}</>}</>;
- const org=tab==='group'||tab==='legal',manager=tab==='manager',kind=org?'organization':tab;
- return <><Table rows={rows} columns={org?['name','role','country','jurisdiction','registry_key','starts','ends','current_link']:manager?['name','is_primary','starts','ends','current_link']:['name','category','designation','responsibilities','phone','email','method','permission']} action={edit?r=><button onClick={()=>{if(tab==='contact'){if(confirm('Unlink this directory contact?'))send('unlink',{contact:r.id})}else{const ends=prompt('First inactive date · YYYY-MM-DD');if(ends)send(manager?'endManager':'endLink',{id:r.id,ends})}}}>{tab==='contact'?'Unlink':'End'}</button>:undefined}/>
- {tab==='contact'&&<div className="hd-line">{['directory-business','email-inbox','whatsapp-inbox'].filter(id=>canRead(actor,id)).map(id=><Link key={id} href={moduleHref(id)}>{id==='email-inbox'?'Zoho Mail':id==='whatsapp-inbox'?'WhatsApp':'Contact Directory'}</Link>)}</div>}
- {edit&&<><h3>{org?'Link an existing organization or create one':manager?'Assign employee':'Link directory contact'}</h3><Picker call={call} site={site} kind={kind} choose={r=>set({...d,[manager?'employee':kind]:r.id,selected:r.name})}/>{!!d.selected&&<button onClick={()=>set({...d,selected:'',[manager?'employee':kind]:''})}>Clear {value(d.selected)}</button>}
- {org&&!d.organization&&fields(['name','country','jurisdiction','registry_key'])}
- {tab==='legal'&&<label>Role <select value={value(d.role)} onChange={e=>set({...d,role:e.target.value})}><option>operator</option><option>owner</option></select></label>}
- {manager&&<label><input type="checkbox" checked={!!d.primary} onChange={e=>set({...d,primary:e.target.checked})}/> Primary relationship manager</label>}
- {fields(tab==='contact'?['designation','category','responsibilities']:['starts','ends'])}{button(org?'relationship':tab,'Save link')}</>}</>;
+ if(tab==='onboarding'){
+ const suspended=h.registration==='suspended',submitted=h.registration==='submitted',ready=!(h.missing as string[]).length;
+ return <><Checklist h={h}/>
+ {(edit||verify)&&<><Fields keys={['reason']} data={d} set={set} required={['reason']}/><div className="hd-line">
+ {!suspended&&!submitted&&!h.verified&&ready&&button('submit','Submit for review')}
+ {!suspended&&(submitted||!!h.verified)&&button('correct','Return for correction',verify)}
+ {!suspended&&ready&&!!h.current_credential&&!(h.missing_credentials as string[]).length&&!h.verified&&h.provenance==='genuine'&&!h.verification_hold&&button('verify','Verify current site',verify)}
+ {suspended?button('restore','Reinstate for review',verify):h.registration!=='draft'&&button('suspend','Suspend registration',verify)}
+ {h.verification_hold?button('release','Release verification hold',verify):button('hold','Hold verification',verify)}</div></>}
+ {verify&&<details><summary>Additional requirements</summary><div className="hd-line">{optionalRules.map(k=><label key={k}><input type="checkbox" checked={!!d[k]} onChange={e=>set({...d,[k]:e.target.checked})}/>{pretty(k)}</label>)}</div>{fields(['credentials'],false)}<p>List required credential types or categories separated by commas.</p>{button('rules','Save rules and reset review',verify)}</details>}
+ <details><summary>Similar hospitals & record origin</summary><ReportCandidates call={call} site={site}/>{verify&&<><Fields keys={['provenance','evidence']} required={['provenance','evidence']} data={d} set={set}/>{button('classify','Confirm record classification',verify)}</>}</details></>;
+ }
+ const org=tab==='group'||tab==='legal',manager=tab==='manager',kind=org?'organization':tab,contact=tab==='contact';
+ const active=!!h.grouped;
+ return <>
+ {tab==='group'&&<><p>{active?'Current group memberships':'Standalone hospital · no active group membership'}</p>
+ {!!(h.branches as Row[])?.length&&<><h3>Associated branches</h3><div className="hd-line">{(h.branches as Row[]).map(branch=><button key={value(branch.slug)} onClick={()=>open(branch)}>{value(branch.name)} · {value(branch.branch_name)||value(branch.city)} ↗</button>)}</div></>}</>}
+ <Table rows={rows} columns={org?['name','role','country','jurisdiction','registration_type','registry_key','starts','ends','current_link']:manager?['name','is_primary','starts','ends','current_link']:['name','category','designation','department','responsibilities','phone','email','method','permission']} action={r=><div className="hd-line">
+ {contact&&r.permission==='coordination'&&((r.method==='email'&&r.email&&canRead(actor,'email-inbox'))||(r.method==='whatsapp'&&r.phone&&canRead(actor,'whatsapp-inbox')))?<button onClick={async()=>{const mail=r.method==='email';try{await navigator.clipboard.writeText(value(mail?r.email:r.phone));window.open(moduleHref(mail?'email-inbox':'whatsapp-inbox'),'_blank','noopener')}catch{alert('Copy the contact details from this row and open the approved inbox.')}}}>Copy & open {r.method==='email'?'email':'WhatsApp'} ↗</button>:null}
+ {edit&&manager&&!!r.current_link&&<button onClick={()=>set({replaceAssignment:r.id,previousName:r.name,primary:r.is_primary,starts:today()})}>Reassign</button>}
+ {edit&&(contact||!!r.current_link)&&<button onClick={()=>{if(contact){if(confirm('Unlink this directory contact?'))send('unlink',{contact:r.id})}else{const ends=prompt('First inactive date · YYYY-MM-DD',today());if(ends)send(manager?'endManager':'endLink',{id:r.id,ends})}}}>{contact?'Unlink':manager?'End assignment':'End link'}</button>}</div>}/>
+ {contact&&<p><Link target="_blank" rel="noopener" href={moduleHref('directory-business')}>Contact Directory ↗</Link> · Messaging requires recorded coordination permission and an authorized inbox.</p>}
+ {edit&&<><h3>{org?'Organization':manager?'Assign relationship manager':'Representative'}</h3>
+ {org&&<label>Organization type<select disabled value={value(d.kind)}><option value="group">Hospital group</option><option value="legal_entity">Legal entity</option></select></label>}
+ {org||contact&&directoryCan('create')?<div className="hd-line"><button aria-pressed={!d.createNew} onClick={()=>set({...d,createNew:false,newContact:false})}>Search existing</button><button aria-pressed={!!d.createNew} onClick={()=>set({...d,createNew:true,newContact:contact,organization:'',contact:'',selected:''})}>＋ Create {contact?'directory contact':tab==='group'?'group':'legal entity'}</button></div>:null}
+ {!d.createNew&&<Picker call={call} site={site} kind={kind} filterKind={org?value(d.kind):undefined} choose={r=>set({...d,[manager?'employee':kind]:r.id,selected:r.name})}/>}
+ {!!d.selected&&<button onClick={()=>set({...d,selected:'',[manager?'employee':kind]:''})}>Clear {value(d.selected)}</button>}
+ {org&&!!d.createNew&&<Fields data={d} set={set} required={['name','country','jurisdiction']} keys={['name','country','jurisdiction','registration_type','registry_key']}/>}
+ {tab==='legal'&&<label>Relationship *<select value={value(d.role)} onChange={e=>set({...d,role:e.target.value})}><option value="operator">Operator</option><option value="owner">Owner</option></select></label>}
+ {manager&&<>{d.replaceAssignment?<p>Reassigning {value(d.previousName)}. The previous assignment ends on the new start date. <button onClick={()=>set({starts:today()})}>Clear handover</button></p>:<p>Select Reassign above for a handover, or choose another manager below.</p>}<label><input type="checkbox" checked={!!d.primary} onChange={e=>set({...d,primary:e.target.checked})}/> Primary manager (leave unchecked for additional)</label></>}
+ {contact&&!!d.newContact&&<><Fields keys={['contact_name','email','phone']} data={d} set={set} required={['contact_name']}/><p>Supply an email or international phone number. Manage communication consent separately in the Directory.</p><label><input type="checkbox" checked={!!d.attested} onChange={e=>set({...d,attested:e.target.checked})}/> I confirm these business contact details are accurate and authorized for directory storage. *</label></>}
+ <Fields keys={contact?['designation','category','department','responsibilities']:['starts','ends']} required={contact?['designation','category','responsibilities']:['starts']} data={d} set={set}/>
+ {button(org?'relationship':tab,'Save link')}</>}</>;
 }
-function ReportCandidates({call,site}:{call:Call;site:string}){const [offset,set]=useState(0),{rows,data,status}=useRead(call,{op:'candidates',site,offset});return <>{status??<Table rows={rows} columns={['slug','name','city','country','provenance']}/>}{(offset>0||data?.more)&&<Pages offset={offset} set={set} more={data?.more}/>}</>}
+
+function ReportCandidates({call,site}:{call:Call;site:string}){const [offset,set]=useState(0),{rows,data,status}=useRead(call,{op:'candidates',site,offset});return <>{status??<Table rows={rows} columns={['name','city','country','provenance']}/>}{(offset>0||data?.more)&&<Pages offset={offset} set={set} more={data?.more}/>}</>}
 
 function Children({page,call,site,request,refresh,siteName}:{siteName?:string;page:string;call:Call;site:string;request:Request;refresh:()=>void}){
  const [offset,set]=useState(0),[q,search]=useState(''),[status,filter]=useState(''),[selected,select]=useState<Row|null>(),[after,next]=useState('');
@@ -153,13 +217,13 @@ function Children({page,call,site,request,refresh,siteName}:{siteName?:string;pa
  return <section data-welmity-editing={selected!==undefined?'true':'false'}><h2>{title[page]}</h2><p>{credential?'Only evidence references. No document uploads. Archive with a reason to suspend; re-review to reinstate.':'Restricted terms remain separate from the hospital profile.'}</p>
  <div className="hd-line"><input type="search" aria-label="Search records" placeholder="Hospital or record" value={q} onChange={e=>{search(e.target.value);set(0)}}/><select aria-label="Status" value={status} onChange={e=>{filter(e.target.value);set(0)}}><option value="">All statuses</option>{(credential?filterOptions.credential:['draft','active','expired','archived']).map(s=><option key={s}>{s}</option>)}</select>
  {can('create')&&(credential||can('financial'))&&<button onClick={()=>select(null)}>＋ New record</button>}</div>
- {list.status??<Table rows={list.rows} columns={credential?['hospital_name','kind','category','issuer','status','expires_on','expired','expiring','suspension_reason']:['hospital_name','title','kind','status','expires_on']} action={r=><button onClick={()=>select(r)}>Open</button>}/>}
+ {list.status??<Table rows={credential?list.rows.map(r=>({...r,renewal:r.expired?'Expired':r.expiring?'Renewal due':!r.expires_on?'No expiry recorded':r.status==='confirmed'?'Current':'Awaiting confirmation'})):list.rows} columns={credential?['hospital_name','kind','category','issuer','reference','issued_on','expires_on','status','renewal','suspension_reason']:['hospital_name','title','kind','status','expires_on']} action={r=><button onClick={()=>select(r)}>Open</button>}/>}
  <Pages offset={offset} set={set} more={list.data?.more}/>
  {selected===null&&!site&&<div className="hd-line">{labels.status}<button onClick={()=>next('')}>First sites</button>{labels.rows.length===25&&<button onClick={()=>next(value(labels.rows.at(-1)?.id))}>More sites</button>}<button onClick={()=>select(undefined)}>Cancel</button>{labels.rows.map(r=><button key={value(r.id)} onClick={()=>select({pick:r.id,name:r.name})}>{value(r.name)}</button>)}</div>}
- {(selected!==undefined&&(selected||site))&&<Detail module={page} row={selected?.pick?null:selected} options={selected?.pick?[{id:selected.pick,name:selected.name}]:options} write={can('edit')} verify={can('verify')} publish={false} request={request} refresh={refresh} onClose={()=>select(undefined)} history={credential&&selected?.id?<details><summary>Review history</summary>{history.status??<Table rows={history.rows} columns={['revision','stage','recorded_at']}/>}</details>:null}/>}
+ {(selected!==undefined&&(selected||site))&&<Detail module={page} row={selected?.pick?null:selected} options={selected?.pick?[{id:selected.pick,name:selected.name}]:options} write={can('edit')} verify={can('verify')} publish={false} request={request} refresh={refresh} onClose={()=>select(undefined)} history={credential&&selected?.id?<details><summary>Review history</summary>{history.status??<History rows={history.rows}/>}</details>:null}/>}
  </section>;
 }
-function Profile(props:FormProps&{media:ReactNode;siteName:string;editable:boolean;present:(r:Row)=>void;site:string;tab:string;request:Request;refresh:()=>void}){
+function Profile(props:FormProps&{drafts:Drafts;open:(r:Row)=>void;media:ReactNode;siteName:string;editable:boolean;present:(r:Row)=>void;site:string;tab:string;request:Request;refresh:()=>void}){
  const {site,tab,call,request,refresh}=props,[offset,set]=useState(0);
  const child=tab.startsWith('hospital-'),{data,rows,status}=useRead(call,child?null:{op:'detail',site,tab,offset});
  useEffect(()=>{if(data?.site)props.present(data.site)},[data,props.present]);
@@ -167,16 +231,20 @@ function Profile(props:FormProps&{media:ReactNode;siteName:string;editable:boole
  if(!data?.site)return status;
  const h=data.site;
  return <section><h2>{title[tab]}</h2>
-  {tab==='onboarding'&&!props.editable&&props.media&&<details><summary>Logo, photographs and general documents</summary>{props.media}</details>}
   {tab==='media'?props.media:
-  !props.editable&&['general','capacity','international'].includes(tab)?<dl className="hd-facts">{siteFields[tab as 'general'|'capacity'|'international'].filter(k=>!['slug','logo_ref','photo_refs'].includes(k)).map(k=><div key={k}><dt>{captions[k]??label(k)}</dt><dd>{value((h.value as Row)?.[k]??h[k])||'Not recorded'}</dd></div>)}</dl>:
- tab==='history'?<><Report call={call} op="history" site={site}/><Report call={call} op="activity" site={site}/></>:<fieldset disabled={!props.editable}><SectionForm key={String(props.editable)+value(h.revision)+":"+value(h.version)} {...props} h={h} rows={rows}/></fieldset>}
+  !props.editable&&['general','capacity','international'].includes(tab)?<dl className="hd-facts">{siteFields[tab as 'general'|'capacity'|'international'].filter(k=>!['slug','logo_ref','photo_refs','group_name'].includes(k)).map(k=><div key={k}><dt>{captions[k]??label(k)}</dt><dd>{(h.value as Row)?.[k+'_unavailable']?'Unavailable':display(k,(h.value as Row)?.[k]??h[k])==='—'?'Not recorded':display(k,(h.value as Row)?.[k]??h[k])}</dd></div>)}</dl>:
+ tab==='history'?<><Report call={call} op="history" site={site}/><Report call={call} op="activity" site={site}/></>:<fieldset className="hd-body"><SectionForm key={String(props.editable)+value(h.revision)+":"+value(h.version)} {...props} h={h} rows={rows}/></fieldset>}
  {(offset>0||data.more)&&<Pages offset={offset} more={data.more} set={set}/>}</section>;
 }
 export default function HospitalDesk({page,actor,request,denied}:Props){
  const [tab,setTab]=useState(page==='hospitals'?'overview':page),[site,select]=useState(''),[message,note]=useState(''),[busy,wait]=useState(false),[revision,bump]=useState(0),[editing,dirty]=useState(false);
  const [home,setHome]=useState(tab),[header,present]=useState<Row>({}),[editable,edit]=useState(false);
- const flights=useHospitalImages(),[pending,queue]=useState<Batch>();
+ const flights=useHospitalImages(),[pending,queue]=useState<Batch[]>([]);
+ const drafts=useRef<Record<string,Row>>({}),scroll=useRef<Record<string,number>>({}),article=useRef<HTMLElement>(null);
+ useEffect(()=>{const el=article.current;if(!el)return;const top=scroll.current[tab]??0;el.scrollTop=top;
+  const observer=new ResizeObserver(()=>{if(el.scrollHeight>=el.clientHeight+top){el.scrollTop=top;observer.disconnect()}});
+  if(top&&el.lastElementChild)observer.observe(el.lastElementChild);return()=>observer.disconnect();
+ },[site,tab]);
  const modal=Boolean(site)||tab==='create',dialog=useRef<HTMLDialogElement>(null);
  useEffect(()=>{if(!modal)return;const el=dialog.current!,opener=document.activeElement;el.showModal();return()=>{el.close();if(opener instanceof HTMLElement)opener.focus({preventScroll:true})}},[modal]);
  const cache=useRef(new Map<string,{until:number;data:Result}>()),inflight=useRef(new Map<string,{task:Promise<Result>;abort:AbortController;users:number}>());
@@ -195,15 +263,24 @@ export default function HospitalDesk({page,actor,request,denied}:Props){
   }
   const current=entry;current.users++;signal?.addEventListener('abort',()=>{if(--current.users===0){current.abort.abort();if(inflight.current.get(key)===current)inflight.current.delete(key)}},{once:true});return current.task;
  });
- const refresh=()=>{cache.current.clear();for(const e of inflight.current.values())e.abort.abort();inflight.current.clear();bump(n=>n+1);dirty(false)};
+ const refresh=()=>{cache.current.clear();for(const e of inflight.current.values())e.abort.abort();inflight.current.clear();bump(n=>n+1);dirty(!!Object.keys(drafts.current).length)};
  useResumeRead(()=>{cache.current.clear();for(const entry of inflight.current.values())entry.abort.abort();inflight.current.clear();bump(n=>n+1)},!busy&&!modal&&!editing,'hospitals');
- function go(next:string,id=''){if(busy||editing&&!confirm('Discard unsaved changes?'))return;queue(undefined);dirty(false);note('');edit(next==='create');if(!id){present({});if(next!=='create')setHome(next)}setTab(next);select(id)}
- const open=(r:Row)=>{if(!busy){present(r);go('general',value(r.slug))}};
+ function go(next:string,id=''){
+  if(busy)return;
+  if(id&&id===site){
+   scroll.current[tab]=article.current?.scrollTop??0;note('');edit(!!drafts.current[next]);setTab(next);return;
+  }
+  if((editing||!!pending.length)&&!confirm('Discard unsaved changes and pending files?'))return;
+  drafts.current={};scroll.current={};queue([]);dirty(false);note('');edit(next==='create');present({});
+  if(!id&&next!=='create')setHome(next);
+  setTab(next);select(id);
+ }
+ const open=(r:Row)=>go('general',value(r.slug));
  const save:Save=async(body,done)=>{
-  if(busy)return;wait(true);note('');try{const result=await call(body);if(!['preview','export'].includes(String(body.op))){refresh();changed('hospitals');note('Saved.');if(body.op==='create'){select(value(result.slug));edit(false);if(!body.withFiles)queue(undefined);setTab(body.withFiles?'media':'onboarding');return}}done?.(result)}catch(e){queue(undefined);note((e as Error).message)}finally{wait(false)}
+  if(busy)return;wait(true);note('');try{const result=await call(body);if(!['preview','export'].includes(String(body.op))){if(!['endLink','endManager','unlink'].includes(String(body.op))){delete drafts.current[tab];edit(false)}refresh();changed('hospitals');if(tab==='contact')changed('directory-business');note('Saved.');if(body.op==='create'){select(value(result.slug));edit(false);if(!body.withFiles)queue([]);setTab(body.withFiles?'media':'onboarding');return}}done?.(result)}catch(e){note((e as Error).message);article.current?.scrollTo(0,0)}finally{wait(false)}
  };
  useEffect(()=>{if(!editing)return;const warn=(e:BeforeUnloadEvent)=>{e.preventDefault();e.returnValue=''};window.addEventListener('beforeunload',warn);return()=>window.removeEventListener('beforeunload',warn)},[editing]);
- const media=can('file-view')?<HospitalMedia site={site} initial={pending} consume={()=>queue(undefined)} refresh={refresh} flights={flights} lock={wait}/>:null;
+ const media=can('file-view')?<HospitalMedia site={site} initial={pending} consume={remaining=>queue(remaining??[])} refresh={refresh} flights={flights} lock={wait}/>:null;
  const form={call,actor,save,dirty},tabs=['general','legal','group','clinical','capacity','international','contact','hospital-credentials','media','onboarding','manager','hospital-commercial','history'];
  const close=()=>go(home),child=tab.startsWith('hospital-');
  const writable=site&&!child&&!['history','media'].includes(tab)&&(can('edit')||tab==='onboarding'&&can('verify'));
@@ -218,12 +295,13 @@ export default function HospitalDesk({page,actor,request,denied}:Props){
  <div><small>{value(header.hospital_id)||'WELMITY / REGISTRATION'}</small><h2 id="hd-title">{value(header.name)||(site?'Hospital profile':'Register a hospital')}</h2>
  {header.registration!=null?<p>{label(value(header.registration))} · {header.verified?'Verified':'Review needed'} · Partnership: {value(header.partnership)} · {Number(header.incomplete)||0} outstanding fields</p>:<p>Free registration · One operating site per draft</p>}</div>
  <button aria-label="Close hospital" disabled={busy} onClick={close}>×</button></header>
- <div className="hd-pane">{site?<nav aria-label="Hospital sections">{tabs.filter(k=>k==='media'?can('file-view'):k==='contact'?canRead(actor,'directory-business'):!k.startsWith('hospital-')||canRead(actor,k)).map(k=><button key={k} aria-pressed={tab===k} onClick={()=>{if(k!==tab)go(k,site)}}>{title[k]}</button>)}</nav>:<aside><strong>01 · Save a draft</strong><p>Basic details, location and branch</p><strong>02 · Complete the profile</strong><p>Ownership, departments, facilities, international services and contacts</p><strong>03 · Review</strong><p>Credentials and registration summary</p></aside>}
- <article key={tab} tabIndex={0} aria-label={title[tab]}>{notice}<fieldset className="hd-body" disabled={busy}>
- {site?<Profile media={media} key={site+tab} {...form} site={site} tab={tab} request={request} refresh={refresh} siteName={value(header.name)} editable={editable} present={present}/>:<Intake queue={queue} {...form} open={open}/>}
+ <div className="hd-pane">{site?<nav aria-label="Hospital sections">{tabs.filter(k=>k==='media'?can('file-view'):k==='contact'?canRead(actor,'directory-business'):!k.startsWith('hospital-')||canRead(actor,k)).map(k=><button key={k} aria-pressed={tab===k} onClick={()=>{if(k!==tab)go(k,site)}}>{title[k]}{drafts.current[k]?' •':''}</button>)}</nav>:<aside><strong>01 · Save a draft</strong><p>Basic details, location and branch</p><strong>02 · Complete the profile</strong><p>Ownership, departments, facilities, international services and contacts</p><strong>03 · Review</strong><p>Credentials and registration summary</p></aside>}
+ <article ref={article} key={tab} tabIndex={0} aria-label={title[tab]}>{notice}<fieldset className="hd-body" disabled={busy}>
+ {site?<Profile drafts={drafts} open={open} media={media} key={site+tab} {...form} site={site} tab={tab} request={request} refresh={refresh} siteName={value(header.name)} editable={editable} present={present}/>:<Intake pending={pending} queue={queue} {...form}/>}
  </fieldset></article></div>
  <footer><span role="status">{busy?'Working…':editing?'Unsaved changes':editable?'Editing':child?'Record actions':'Read only'}</span>
- {writable&&<button className="hd-primary" disabled={busy} onClick={()=>{if(!editing||confirm('Discard unsaved changes?')){dirty(false);edit(!editable)}}}>{editable?'Exit editing':'Edit section'}</button>}
- <button disabled={busy} onClick={close}>Close</button></footer></dialog>}
+ {tab==='create'||(writable&&editable&&tab!=='onboarding')?<button className="hd-primary" disabled={busy} onClick={()=>dialog.current?.querySelector<HTMLButtonElement>('#hd-commit')?.click()}>{tab==='create'?'Save Draft / Continue':'Save Changes'}</button>:null}
+ {writable&&!editable&&<button className="hd-primary" disabled={busy} onClick={()=>edit(true)}>Edit</button>}
+ {writable&&editable?<button disabled={busy} onClick={()=>{delete drafts.current[tab];dirty(!!Object.keys(drafts.current).length);edit(false);note('')}}>Cancel</button>:<button disabled={busy} onClick={close}>{tab==='create'?'Cancel':'Close'}</button>}</footer></dialog>}
  </div></ReadEpoch.Provider></Images.Provider>;
 }

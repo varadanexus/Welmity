@@ -15,3 +15,30 @@ html:has(.hd-sheet[open]){overflow:hidden}
 .hd-sheet>footer{background:white;border-top:1px solid var(--border);padding:12px 24px;display:flex;align-items:center;gap:10px}.hd-sheet>footer span{margin-right:auto;color:var(--sea);font-weight:600}
 .hd-facts,.hd-sheet .hd-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px}.hd-facts div{padding:10px 0;border-bottom:1px solid var(--border);overflow-wrap:anywhere}.hd-facts dt{color:#526b7b;font-size:13px}.hd-facts dd{margin:4px 0;font-weight:600;white-space:pre-wrap}.hd-sheet label:has(textarea){grid-column:1/-1}
 @media(max-width:760px){.hd .hd-sheet[open]{width:100vw;height:100dvh;border-radius:0}.hd-pane{grid-template-columns:100%;grid-template-rows:auto minmax(0,1fr)}.hd .hd-pane>nav{flex-direction:row;padding:8px}.hd .hd-pane>nav button{white-space:nowrap}.hd-pane>aside,.hd-mark{display:none}.hd-pane>article{grid-row:2;padding:0 8px}.hd .hd-sheet>header,.hd-sheet>footer{padding:10px;font-size:12px}.hd-facts,.hd-sheet .hd-grid{grid-template-columns:100%}}.hd-image{display:inline-grid;place-items:center;min-width:36px;min-height:36px;overflow:hidden;border-radius:10px;background:white;color:#11615f;font-size:11px}.hd-image img{object-fit:contain;width:100%;height:100%;min-height:0}.hd-sheet>header>.hd-image{width:60px;height:60px}.hd table .hd-image,.hd table .hd-mark{display:inline-grid;width:38px;height:38px;font-size:14px;background:#eef7f7}.hd-gallery{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr))}.hd-gallery .hd-image{width:100%;height:160px}.hd-gallery p{overflow-wrap:anywhere}.hd .hd-gallery button{font-size:13px;padding:6px 10px;margin:3px}.hd .hd-drop{display:grid;gap:12px;border:2px dashed #89b9bb!important;background:#f5fbfb!important}.hd-drop legend,.hd-gallery legend{font-weight:700;overflow-wrap:anywhere}.hd-full{max-width:100%;max-height:60dvh;display:block;margin:auto}
+/* Shared hospital dialog controls and file destinations */
+.hd .hd-control{display:grid;align-content:start;gap:6px;min-width:0}
+.hd .hd-control>label:first-child{font-size:13px;font-weight:650;color:#254962}
+.hd .hd-control>label:has(input){display:flex;align-items:center;gap:7px;font-size:13px;font-weight:500}
+.hd .hd-control :is(input:not([type=checkbox]),textarea,select){width:100%;box-sizing:border-box}
+.hd .hd-control .hd-line{margin:4px 0}.hd .hd-control .hd-line input{flex:1 1 140px}
+.hd .hd-control .hd-line button{font-size:13px;padding:6px 10px}
+.hd .hd-control small{font-size:13px;color:var(--sea)}
+.hd [role=alert],.hd .hd-control [role=alert]{color:#9e2c38;font-weight:600}
+.hd .hd-control [aria-invalid=true]{border-color:#bb4452;background:#fffafa}
+.hd :is(button,a,input,textarea,select):focus-visible{outline:3px solid #379c9855;outline-offset:2px}
+.hd .hd-sheet button[hidden]{display:none}
+.hd .hd-sheet>footer{box-shadow:0 -4px 20px #12344a08;flex-wrap:wrap}
+.hd .hd-pane>nav button[aria-pressed=true]{box-shadow:inset 3px 0 #d4b16b}
+.hd .hd-pane h3{padding-top:12px;font-size:16px}
+.hd .hd-upload-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,255px),1fr));gap:12px;margin:16px 0}
+.hd .hd-upload-grid fieldset.hd-drop{margin:0;border:1px dashed #79aba9;background:#f5fbfa;padding:16px}
+.hd .hd-drop legend{color:var(--sea);font-weight:700}.hd .hd-drop legend:before{content:'↑ ';color:#886623}
+.hd .hd-drop input[type=file]{width:100%;box-sizing:border-box;margin-top:12px;font-size:12px}
+.hd .hd-drop label{font-size:13px}.hd .hd-drop p{font-size:13px;margin:5px 0}
+.hd .hd-gallery fieldset{overflow-wrap:anywhere}.hd .hd-gallery button{font-size:13px;margin:3px}
+.hd .hd-check{padding:18px;background:#edf8f6;border-radius:14px;border-left:4px solid var(--sea);margin-bottom:16px}
+.hd .hd-check progress{display:block;width:100%;height:12px;accent-color:var(--sea);margin:10px 0}
+.hd .hd-history details{border-left:3px solid #d4b16b;padding:14px 18px}
+.hd .hd-history p{margin-bottom:0;overflow-wrap:anywhere}
+@media(max-width:760px){.hd .hd-sheet>footer{gap:6px}.hd .hd-sheet>footer span{font-size:12px}.hd .hd-sheet>footer button{padding:9px}.hd .hd-pane>article{min-width:0}.hd .hd-sheet .hd-grid,.hd .hd-facts{grid-template-columns:minmax(0,1fr)}}
+
