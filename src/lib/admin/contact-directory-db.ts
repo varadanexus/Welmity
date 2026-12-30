@@ -34,8 +34,12 @@ const projection=`with directory as (
  select 'doctor:'||slug,'doctor','doctor-master',name,null,city,null,null,website,null,null,onboarding,slug,null,updated_at::text,null::text
  from welmity_admin.doctor_master where $1::boolean and onboarding<>'suspended'
  union all
- select 'staff:'||id::text,'staff','staff-account',display_name,null,null,email,null,null,null,null,'active',id::text,null,null,null::text
- from welmity_admin.users where $1::boolean and active
+ select 'staff:'||id::text,'staff','staff-account',display_name,
+ nullif(concat_ws(' · ',nullif(pro->>'designation',''),nullif(pro->>'department','')),''),null,
+ coalesce(nullif(pro->>'work_email',''),email),coalesce(nullif(pro->>'business_mobile',''),nullif(pro->>'office_phone','')),null,null,null,'active',id::text,null,null,null::text
+ from welmity_admin.users u left join lateral (
+   select case when $1::boolean and u.id=welmity_admin.site_actor() and u.email='admin@varadanexus.com' then welmity_admin.owner_profile_v1() end pro
+ ) profile on true where $1::boolean and active
  union all
  select 'standalone:'||id::text,category,'standalone',name,nullif(organization,''),nullif(location,''),nullif(email,''),nullif(phone,''),null,nullif(method,'none'),permission,status,id::text,expires_at::text,updated_at::text,null::text
  from welmity_admin.directory_business_contacts where expires_at>now() and ($1::boolean or current_setting('welmity.ems_contacts',true)::jsonb ? id::text or current_setting('welmity.ems_contacts',true)='null')

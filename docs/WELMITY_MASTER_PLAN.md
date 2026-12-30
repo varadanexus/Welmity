@@ -1,5 +1,11 @@
 # WELMITY development roadmap V4.0 — controlling sequence
 
+## M03.5.7 — Protected Owner profile · Owner acceptance pending
+
+The signed-in primary Owner can use Edit My Profile or User Management → Administrator → Profile → Edit Profile. Migration 20261231010000 binds saves to the active Owner session, checks the profile revision and records changes without rewriting earlier audits. Login username and professional mobile changes require sign-in within ten minutes. Login email, security mobile, recovery, MFA, UUID, role and staff assignments stay protected.
+
+The EMS uses the saved display name, professional directory details and designation for new branded correspondence. Hospital event titles use only profile revisions already effective at the event or the dated organization assignment. Portraits require approval for the existing shared Corporate & Administration Drive folder. Replacement or removal detaches the previous portrait without deleting registered Drive files. Manual acceptance remains with the Owner. M03.6 has not started.
+
 ## M03.5.6 · Hospital workspace corrections · Owner acceptance pending
 
 Migration 189 and the [M03 blueprint](WELMITY_M03_BLUEPRINT.md) cover shared completeness calculations, explicit Synthetic and QA exclusions, employee attribution, scoped field comparisons, transaction-based history and organization-local timestamps. Preserve WLM-HSP-000002 and all Drive assets. Final manual acceptance remains with the Owner. Stop before M03.6.

@@ -9,7 +9,7 @@ import {emailPages,emailPage,canAccessEmailPage} from '../../lib/admin/email-wor
 import {directoryPages,directoryPage,canAccessDirectory,canBrowseBusinessLabels} from '../../lib/admin/contact-directory';
 import {communicationWorkspaces,isCommunicationWorkspace} from '../../lib/admin/communications-foundation';
 import {whatsappPages,whatsappPage,canAccessWhatsAppPage} from '../../lib/admin/whatsapp-pages';
-export type CommandActor={removalPages?:string[];securityPages?:string[];managedSession?:boolean;id?:string;email?:string;display_name:string;role_name:string;is_owner:boolean;permissions:string[];must_change_password:boolean;document_read?:boolean;whatsapp_staff_read?:boolean;qa_account?:boolean};
+export type CommandActor={ownerCard?:import('./owner-profile').OwnerCard;removalPages?:string[];securityPages?:string[];managedSession?:boolean;id?:string;email?:string;display_name:string;role_name:string;is_owner:boolean;permissions:string[];must_change_password:boolean;document_read?:boolean;whatsapp_staff_read?:boolean;qa_account?:boolean};
 export type Department={id:string;title:string;category:string;icon:string;description:string;pages:readonly string[]};
 export const departments:readonly Department[]=[
  {id:'hospitals',title:'Hospital Management',category:'Healthcare network',icon:'HM',description:'Executive overview, registration, branches, clinical infrastructure, licences and commercial records.',pages:['hospitals','hospital-credentials','hospital-commercial']},

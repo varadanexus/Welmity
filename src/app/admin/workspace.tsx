@@ -57,7 +57,7 @@ import {clearMailSession} from './zoho-mail-cache';
 import {clearLeadSession,bindLeadSession} from './lead-cache';
 import {canWriteDirectory} from '../../lib/admin/contact-directory';
 import {getWorkspaceCache,loadWorkspaceCache,workspaceCacheKey,clearWorkspaceCache,setWorkspaceCache} from './workspace-cache';
-type Actor={removalPages?:string[];emsRevision?:string;leadScope:string;id:string;email:string;display_name:string;role_name:string;is_owner:boolean;permissions:string[];must_change_password:boolean;document_read?:boolean;whatsapp_staff_read?:boolean;qa_account?:boolean};
+type Actor={ownerCard?:import('./owner-profile').OwnerCard;removalPages?:string[];emsRevision?:string;leadScope:string;id:string;email:string;display_name:string;role_name:string;is_owner:boolean;permissions:string[];must_change_password:boolean;document_read?:boolean;whatsapp_staff_read?:boolean;qa_account?:boolean};
 type QueueCase={id:string;coordinator:string;version:string;stage:string;due_at:string|null;review_at:string|null;next_action:string|null;reviewable:boolean};
 function CaseQueue({permissions}:{permissions:string[]}){
  const update=permissions.includes('cases.update'),stageAccess=update||permissions.includes('cases.stage'),closeAccess=update||permissions.includes('cases.close'),reviewAccess=update||permissions.includes('cases.review');
@@ -243,6 +243,14 @@ function AccessForm({actor,onDone,onLogout}:{actor:Actor|null;onDone:()=>void;on
 export default function AdminConsole({workspaceId="command",initialPage:requestedPage="",passwordRequested=false,securityRoute=false,securityContent}:{workspaceId?:string;initialPage?:string;passwordRequested?:boolean;securityRoute?:boolean;securityContent?:ReactNode}={}){
  const pathname=usePathname();
  const [actor,setActor]=useState<Actor|null>(null),[loading,setLoading]=useState(true),[notice,setNotice]=useState(''),[changePassword,setChangePassword]=useState(false);
+ useEffect(()=>{
+  function profileSaved(e:Event){
+   const {id,card}=(e as CustomEvent<{id:string;card:import('./owner-profile').OwnerCard}>).detail;
+   setActor(old=>old?.is_owner&&old.id===id&&old.email===card.email?{...old,display_name:card.display_name,ownerCard:card}:old);
+  }
+  window.addEventListener('welmity:owner-profile',profileSaved);
+  return()=>window.removeEventListener('welmity:owner-profile',profileSaved);
+ },[]);
  const [mailRoute,showMail]=useState(requestedPage);
  const [searchRoute,showSearch]=useState(requestedPage);
  const initialPage=workspaceId==='email'?mailRoute:workspaceId==='search'?searchRoute:requestedPage;

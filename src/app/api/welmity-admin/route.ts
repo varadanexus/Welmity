@@ -203,6 +203,56 @@ function removalPages(a:Actor & {administratorRevision?:string;administratorReso
  return ['hospitals','doctors'].filter(page=>a.is_owner||!!a.administratorRevision&&a.administratorResources?.has(page)&&
   ['read','write','edit','verify'].every(k=>a.permissions.includes(page+'.'+k)));
 }
+function protectedOwner(a:Actor){
+ return a.is_owner&&!a.qa_account&&!a.must_change_password&&a.email==='admin@varadanexus.com';
+}
+async function ownerProfile(c:PoolClient,a:Actor){
+ if(!protectedOwner(a))fail(403,'Primary Owner required.');
+ const {portrait_sha,...card}=(await c.query('select welmity_admin.owner_profile_v1() as card')).rows[0].card;
+ const folder=pilotEnabled()&&departmentEnabled()&&canAccessDocuments(a)?publicFolders().find(f=>f.name==='01 Corporate & Administration')?.id:undefined;
+ let photoRevision='';
+ if(folder&&card.portrait){
+  const row=(await c.query(`select id,drive_id,name,mime,size_bytes,sha256,status,folder_id,subfolder_id,subfolder_name,version_no
+   from welmity_admin.drive_document_registry where id=$1 and created_by=$2 and sha256=$3 and folder_id=$4
+   and subfolder_id is null and mime='image/jpeg' and status='ready'`,[card.portrait,a.id,portrait_sha,folder])).rows[0];
+  if(row)photoRevision=driveMailRevision(row);
+ }
+ return {...card,folder,photoRevision};
+}
+async function updateOwnerProfile(c:PoolClient,a:Actor,body:unknown){
+ const before=await ownerProfile(c,a);
+ const keys=['full_name','display_name','designation','department','username','business_mobile','office_phone','work_email','portrait'];
+ if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).sort().join()!==[...keys,'revision'].sort().join())fail(400,'Invalid profile fields.');
+ const data=body as Record<string,unknown>;
+ if(data.revision!==before.revision)fail(409,'Profile changed. Reopen the editor before saving.');
+ const p:Record<string,string>={};
+ for(const k of keys){
+  const v=data[k];
+  if(typeof v!=='string'||/[\x00-\x1f\x7f\u202a-\u202e\u2066-\u2069]/.test(v)||v.trim().length>(k==='work_email'?254:k==='full_name'?150:100))fail(400,'Check '+k.replaceAll('_',' ')+'.');
+  p[k]=v.trim();
+ }
+ if(p.full_name.length<2||p.display_name.length<2)fail(400,'Enter a full name and display name of at least two characters.');
+ p.username=validated(()=>normalizeUsername(p.username))??'';
+ for(const key of ['business_mobile','office_phone'])p[key]=validated(()=>normalizeMobile(p[key]))??'';
+ if(p.work_email)p.work_email=email(p.work_email);
+ if(p.portrait!==before.portrait&&p.portrait&&(!before.folder||!validId(p.portrait)))fail(400,'Choose a verified profile photograph.');
+ if(!before.fresh&&(p.username!==before.username||p.business_mobile!==before.business_mobile))fail(409,'Sign in again to change your username or professional mobile.');
+ try{
+  await c.query('select welmity_admin.owner_profile_v1($1::jsonb)',[{...p,revision:before.revision}]);
+  if(p.designation!==before.designation&&canAccessEmail(a)){
+   await c.query(`insert into ${personal} as prefs(employee,id,kind,value) values($1,$1,'settings',$2)
+    on conflict(employee,kind,id) do update set value=prefs.value||excluded.value,updated_at=now()`,[a.id,{designation:p.designation}]);
+  }
+ }catch(e){
+  const code=(e as {code?:string}).code;
+  if(code==='23505')fail(409,'Username already in use. Choose another username.');
+  if(code==='P0557')fail(409,'Sign in again to change security-sensitive details.');
+  if(code==='40001')fail(409,'Profile changed. Reopen the editor.');
+  if(code==='P0001')fail(409,'Check the profile fields and photograph availability.');
+  throw e;
+ }
+ return ownerProfile(c,a);
+}
 function jsonActor(a:Actor){return {...a,permissions:a.is_owner?permissions:a.permissions};}
 import {touchSession} from '../../../lib/admin/session-centre';
 // A request has one parsed selector. Every actor recheck, including after provider I/O,
@@ -534,7 +584,7 @@ try{
    if(m==='amity-analytics')return listAmityAnalytics(c);
    if(m==='amity-conversion')return listAmityConversion(c);
  }
- if(!m)return {actor:{...await securityAccess(c,a,r.cookies.get(cookieName)!.value),...jsonActor({...a,...await emsNavigation(c,a)}),removalPages:removalPages(a),leadScope:leadScope(r,a),document_read:await delegatedNavigation(c,a),whatsapp_staff_read:await staffWhatsAppNavigation(c,a)}};if(a.must_change_password)fail(403,'Change your temporary password first.');if(m==='security-activity')return {rows:(await c.query(`select id,action,created_at,case when action like 'security_notice_%' then target else '' end as target from ${S}audit where actor_id=$1 and module='users' and action=any($2::text[]) order by created_at desc limit 100`,[a.id,["login","login_otp_success_email","login_otp_success_whatsapp","password_changed","password_recovered_email","password_recovered_whatsapp","recovery_otp_requested_email","recovery_otp_requested_whatsapp","recovery_otp_provider_accepted","recovery_otp_delivery_failed","recovery_otp_invalid","recovery_otp_attempts_exhausted","login_otp_attempts_exhausted","security_notice_prepared","security_notice_claimed","security_notice_provider_accepted","security_notice_unknown","mfa_trial_started","mfa_trial_verified","mfa_trial_exhausted","mfa_activated","mfa_deactivated","mfa_settings_invalid","mfa_challenge_started","mfa_challenge_invalid","mfa_challenge_exhausted","mfa_login_success_password","mfa_login_success_email","mfa_login_success_whatsapp","mfa_recovery_codes_generated","mfa_recovery_codes_invalid","mfa_recovery_code_used_password","mfa_recovery_code_used_email","mfa_recovery_code_used_whatsapp","mfa_contact_requested_email","mfa_contact_requested_whatsapp","mfa_contact_provider_accepted","mfa_contact_delivery_failed","mfa_contact_login_email_after_password","mfa_contact_login_whatsapp_after_password","mfa_contact_login_email_after_whatsapp","mfa_contact_login_whatsapp_after_email","session_revoked_other","session_revoked_others","device_registered","device_renamed","device_removed","device_recognized_login","device_unrecognized_login","device_registration_invalid"]])).rows};const directory=directoryModule(m);if(!a.is_owner&&directory!==null){const access=await emsPolicy(c,a);if(!access.allows('directory-business')||!canAccessDirectory(a,directory)||directory!=='overview'&&!adminPageAllowed(a,'contact-directory/'+m))fail(403,'Directory unavailable.');return listContactDirectory(c,directory,false,'',0,access.ids('directory-business'))}if(!a.is_owner&&scopedRegister(m)){const policy=await emsPolicy(c,a);if(!policy.allows(m)||m==='directory-business')fail(403,'Register unavailable.');return policy.project(m,await list(c,a,m) as {rows:Record<string,unknown>[];roles?:Record<string,unknown>[]})}return list(c,a,m)}))}catch(e){return error(e)}}
+ if(!m)return {actor:{ownerCard:protectedOwner(a)?{...await ownerProfile(c,a),fresh:false}:undefined,...await securityAccess(c,a,r.cookies.get(cookieName)!.value),...jsonActor({...a,...await emsNavigation(c,a)}),removalPages:removalPages(a),leadScope:leadScope(r,a),document_read:await delegatedNavigation(c,a),whatsapp_staff_read:await staffWhatsAppNavigation(c,a)}};if(a.must_change_password)fail(403,'Change your temporary password first.');if(m==='security-activity')return {rows:(await c.query(`select id,action,created_at,case when action like 'security_notice_%' then target else '' end as target from ${S}audit where actor_id=$1 and module='users' and action=any($2::text[]) order by created_at desc limit 100`,[a.id,["login","login_otp_success_email","login_otp_success_whatsapp","password_changed","password_recovered_email","password_recovered_whatsapp","recovery_otp_requested_email","recovery_otp_requested_whatsapp","recovery_otp_provider_accepted","recovery_otp_delivery_failed","recovery_otp_invalid","recovery_otp_attempts_exhausted","login_otp_attempts_exhausted","security_notice_prepared","security_notice_claimed","security_notice_provider_accepted","security_notice_unknown","mfa_trial_started","mfa_trial_verified","mfa_trial_exhausted","mfa_activated","mfa_deactivated","mfa_settings_invalid","mfa_challenge_started","mfa_challenge_invalid","mfa_challenge_exhausted","mfa_login_success_password","mfa_login_success_email","mfa_login_success_whatsapp","mfa_recovery_codes_generated","mfa_recovery_codes_invalid","mfa_recovery_code_used_password","mfa_recovery_code_used_email","mfa_recovery_code_used_whatsapp","mfa_contact_requested_email","mfa_contact_requested_whatsapp","mfa_contact_provider_accepted","mfa_contact_delivery_failed","mfa_contact_login_email_after_password","mfa_contact_login_whatsapp_after_password","mfa_contact_login_email_after_whatsapp","mfa_contact_login_whatsapp_after_email","session_revoked_other","session_revoked_others","device_registered","device_renamed","device_removed","device_recognized_login","device_unrecognized_login","device_registration_invalid"]])).rows};const directory=directoryModule(m);if(!a.is_owner&&directory!==null){const access=await emsPolicy(c,a);if(!access.allows('directory-business')||!canAccessDirectory(a,directory)||directory!=='overview'&&!adminPageAllowed(a,'contact-directory/'+m))fail(403,'Directory unavailable.');return listContactDirectory(c,directory,false,'',0,access.ids('directory-business'))}if(!a.is_owner&&scopedRegister(m)){const policy=await emsPolicy(c,a);if(!policy.allows(m)||m==='directory-business')fail(403,'Register unavailable.');return policy.project(m,await list(c,a,m) as {rows:Record<string,unknown>[];roles?:Record<string,unknown>[]})}return list(c,a,m)}))}catch(e){return error(e)}}
 // Explicit version reservation; no mutation of the current document or existing Drive objects.
 async function versionUpload(r:NextRequest){
  const owner=await transaction(async c=>{const a=await actor(c,r);if(!canAccessDocuments(a)||!pilotEnabled()||!departmentEnabled()||!versionsEnabled())fail(403,'Version storage disabled or access denied.');return a.id;});
@@ -1234,9 +1284,18 @@ try{
  const authAction=['login','password','logout'].includes(String(b.action));
  if(b.action==='leads'&&(b.op==='export'||b.export===true))sensitiveTransfers.add(r);
  if(deferredAction(b.action))fail(403,'Operation not available in this release.');
- if(['staff-profile','staff-rename','staff-revoke-sessions'].includes(String(b.action)))ownerOnlyStaffRequests.add(r);
+ if(['owner-profile','staff-profile','staff-rename','staff-revoke-sessions'].includes(String(b.action)))ownerOnlyStaffRequests.add(r);
  if(profile==='auth'&&!authAction||profile==='operations'&&authAction)fail(403,'Operation unavailable in this service.');
   bindDocumentOperation(r,b.action,b.operation);
+  if(b.action==='owner-profile'){
+   if(form||(b.op!=='read'&&b.op!=='save')||Object.keys(b).sort().join()!==(b.op==='read'?'action,op':'action,op,profile'))fail(400,'Invalid profile request.');
+   return out(await transaction(async c=>{
+    if(b.op==='save')await lock(c);
+    const a=await actor(c,r,'other',b.op==='save'?'write':'read');
+    if(!protectedOwner(a))fail(403,'Primary Owner required.');
+    return b.op==='read'?ownerProfile(c,a):updateOwnerProfile(c,a,b.profile);
+   }));
+  }
   if(b.action==='provider-removal'){
    const {page,op,keys,reason,confirmation,revision}=b;
    if((page!=='doctors'&&page!=='hospitals')||!['inspect','delete','cleanup'].includes(String(op))||typeof op!=='string')fail(400,'Invalid provider operation.');
