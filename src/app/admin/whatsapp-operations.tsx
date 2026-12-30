@@ -1,4 +1,5 @@
 'use client';
+import {useSnapshotRead} from './use-safe-refresh';
 import {useEffect,useRef,useState} from 'react';
 import {featureNames,messagingKeys,limitKeys,validSettings,budgetRestriction,type Feature,type Release,type Settings} from '../../lib/admin/whatsapp-live-controls';
 import type {BudgetSnapshot} from '../../lib/admin/whatsapp-live-budget-model';
@@ -91,13 +92,13 @@ function Operations({staff}:{staff?:CommandActor}){
   if(!can(key))throw Error();const r=await fetch('/api/welmity-whatsapp-assigned',{method:'POST',credentials:'same-origin',cache:'no-store',signal,headers:{'Content-Type':'application/json'},body:JSON.stringify({...fields,key,confirm:!!fields})});
   if(!r.ok)throw Error();return r.json();
  }
- useEffect(()=>{if(!staff)return;const ac=new AbortController();setControl(undefined);setBudget(undefined);setReports(undefined);setError('');
+ useSnapshotRead(silent=>{if(!staff)return;const ac=new AbortController();if(!silent)setControl(undefined);if(!silent)setBudget(undefined);if(!silent)setReports(undefined);if(!silent)setError('');
   const reads:Promise<void>[]=[];
   if(can('whatsapp-operations.controls')&&current!=='activity')reads.push(scoped('whatsapp-operations.controls',ac.signal).then((v:Controls)=>{if(!ac.signal.aborted){setControl(v);setLimits({daily:v.daily,personal:v.personal})}}));
   if(can('whatsapp-operations.budget')&&['overview','limits'].includes(current))reads.push(scoped('whatsapp-operations.budget',ac.signal).then((v:Budget)=>{if(!ac.signal.aborted){setBudget(v);setAllocation(String(v.cap/10000))}}));
   if(can('whatsapp-operations.analytics')&&['overview','activity'].includes(current))reads.push(scoped('whatsapp-operations.analytics',ac.signal).then((v:Report[])=>{if(!ac.signal.aborted)setReports(v)}));
-  void Promise.allSettled(reads).then(out=>{if(!ac.signal.aborted&&out.some(v=>v.status==='rejected'))setError('Some controls are unavailable. Check access and refresh.')});return()=>ac.abort();
- },[staff,current,reload]);
+  void Promise.allSettled(reads).then(out=>{if(!silent&&!ac.signal.aborted&&out.some(v=>v.status==='rejected'))setError('Some controls are unavailable. Check access and refresh.')});return()=>ac.abort();
+ },[staff,current,reload],'whatsapp',!busy&&!review&&(!control||limits.daily===control.daily&&limits.personal===control.personal)&&(!budget||allocation===String(budget.cap/10000))&&(!data||!draft||JSON.stringify(draft)===JSON.stringify(settings(data.control))));
  useEffect(()=>()=>pending.current?.abort(),[]);
  function saveScoped(key:CommunicationAction,fields:object,description:string){
   if(!staff||pending.current||!can(key))return;
@@ -110,8 +111,8 @@ function Operations({staff}:{staff?:CommandActor}){
   }});
  }
  useEffect(()=>{const sync=()=>setTab(selected());sync();window.addEventListener('popstate',sync);return()=>window.removeEventListener('popstate',sync);},[]);
- useEffect(()=>{if(staff)return;const ac=new AbortController();request('operations',ac.signal).then((v:Snapshot)=>{if(!ac.signal.aborted){if(!validSettings(settings(v.control)))throw Error('Invalid live controls snapshot.');setData(v);setDraft(settings(v.control));}}).catch(e=>{if(!ac.signal.aborted)setError(e.message);});return()=>ac.abort();},[reload,staff]);
- useEffect(()=>{if(staff||tab!=='activity')return;const ac=new AbortController();setAuditError(false);request('configuration_audit',ac.signal).then(v=>{if(!ac.signal.aborted)setAudit(v);}).catch(()=>{if(!ac.signal.aborted)setAuditError(true);});return()=>ac.abort();},[tab,reload,staff]);
+ useSnapshotRead(silent=>{if(staff)return;const ac=new AbortController();request('operations',ac.signal).then((v:Snapshot)=>{if(!ac.signal.aborted){if(!validSettings(settings(v.control)))throw Error('Invalid live controls snapshot.');setData(v);setDraft(settings(v.control));}}).catch(e=>{if(silent)return;if(!ac.signal.aborted)setError(e.message);});return()=>ac.abort();},[reload,staff],'whatsapp',!busy&&!review&&(!control||limits.daily===control.daily&&limits.personal===control.personal)&&(!budget||allocation===String(budget.cap/10000))&&(!data||!draft||JSON.stringify(draft)===JSON.stringify(settings(data.control))));
+ useSnapshotRead(silent=>{if(staff||tab!=='activity')return;const ac=new AbortController();setAuditError(false);request('configuration_audit',ac.signal).then(v=>{if(!ac.signal.aborted)setAudit(v);}).catch(()=>{if(silent)return;if(!ac.signal.aborted)setAuditError(true);});return()=>ac.abort();},[tab,reload,staff],'whatsapp',!busy&&!review&&(!control||limits.daily===control.daily&&limits.personal===control.personal)&&(!budget||allocation===String(budget.cap/10000))&&(!data||!draft||JSON.stringify(draft)===JSON.stringify(settings(data.control))));
  const dirty=!!(data&&draft&&JSON.stringify(draft)!==JSON.stringify(settings(data.control)));
  const change=<K extends keyof Settings,>(k:K,v:Settings[K])=>setDraft(s=>s&&({...s,[k]:v}));
  function readAgain(){setError('');setData(null);refresh(n=>n+1);}

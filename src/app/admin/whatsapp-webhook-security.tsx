@@ -1,4 +1,5 @@
 'use client';
+import {useSnapshotRead} from './use-safe-refresh';
 import {useEffect,useRef,useState} from 'react';
 import type {WebhookSecuritySnapshot,WebhookLabResult} from '../../lib/admin/whatsapp-webhook-security-types';
 import './whatsapp-webhook-security.css';
@@ -8,9 +9,9 @@ export default function WhatsAppWebhookSecurity({reloadKey}:{reloadKey:number}){
  const [data,setData]=useState<WebhookSecuritySnapshot|null>(null),[result,setResult]=useState<WebhookLabResult|null>(null),[loading,setLoading]=useState(true),[busy,setBusy]=useState(false),[error,setError]=useState(''),[refresh,setRefresh]=useState(0);
  const lock=useRef(false),mounted=useRef(false);
  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;}},[]);
- useEffect(()=>{const ac=new AbortController();setLoading(true);setData(null);
-  fetch(endpoint+'?module=whatsapp-webhook-security',{credentials:'same-origin',cache:'no-store',signal:ac.signal}).then(async r=>{if(!r.ok)throw Error();const v=await r.json();if(typeof v.available!=='boolean'||v.publicInboundEnabled!==false||v.publicStatusEnabled!==false||v.liveValidationEnabled!==false||!Array.isArray(v.runs))throw Error();if(!ac.signal.aborted)setData(v);}).catch(()=>{if(!ac.signal.aborted)setError('Webhook rehearsal status unavailable.');}).finally(()=>{if(!ac.signal.aborted)setLoading(false);});return()=>ac.abort();
- },[reloadKey,refresh]);
+ useSnapshotRead(silent=>{const ac=new AbortController();if(!silent)setLoading(true);if(!silent)setData(null);
+  fetch(endpoint+'?module=whatsapp-webhook-security',{credentials:'same-origin',cache:'no-store',signal:ac.signal}).then(async r=>{if(r.status===401||r.status===403)window.dispatchEvent(new Event('ems:denied'));if(!r.ok)throw Error();const v=await r.json();if(typeof v.available!=='boolean'||v.publicInboundEnabled!==false||v.publicStatusEnabled!==false||v.liveValidationEnabled!==false||!Array.isArray(v.runs))throw Error();if(!ac.signal.aborted)setData(v);}).catch(()=>{if(silent)return;if(!ac.signal.aborted)setError('Webhook rehearsal status unavailable.');}).finally(()=>{if(!ac.signal.aborted)setLoading(false);});return()=>ac.abort();
+ },[reloadKey,refresh],'whatsapp',true);
  async function run(mode:'new'|'replay'){
   if(lock.current||loading||!data?.available||!data.localLabEnabled)return;
   if(mode==='new'&&(data.receiptCount??40)>=data.runLimit*2||mode==='replay'&&!data.runs.length)return;

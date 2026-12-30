@@ -487,3 +487,7 @@ Before considering completion: reconcile all dynamic fields and clinical visibil
 M02.11C populated 66,798 bundled fields. M02.11D expands that inventory to 69,732 (7,748 × 9), with 135/135 field-complete defaults. This does not measure live CMS/catalogue changes, saved revisions, clinical releases, runtime quality or acceptance. Reviewed/authorized: 0/135.
 
 Local work covers computed controls and outputs, AMITY topic and safety routing, separate callback interface attribution, shared Desk/public rendering and source drift. See WELMITY_SEARCH_RELEASE.md §M02.11D for manual gates, limitations and migration sequence. No release authorization; M02.12 not started.
+
+### M03.5.2 · Hospital files and EMS revalidation — manual acceptance pending
+
+Forward migration 186 extends private Drive mapping and hospital-scoped file operations. Reuses the existing connection, Employee Access, hospital identity, credential boundaries and audit trail. Registration can create a reviewed draft before transfer. Specialized readers use event-driven updates; preserve editing and provider schedules. See M03 blueprint M03.5.2 for Owner gates. No public listing, portal, registration, confidential storage or SEO change. M03.6 not authorized.

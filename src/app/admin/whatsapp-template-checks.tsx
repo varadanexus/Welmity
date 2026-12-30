@@ -1,4 +1,5 @@
 'use client';
+import {useSnapshotRead} from './use-safe-refresh';
 import {useEffect,useRef,useState} from 'react';
 import {operationalPurposeList} from '../../lib/admin/whatsapp-operations-types';
 import type {CheckRow,CheckSnapshot,CheckState} from '../../lib/admin/whatsapp-template-check-types';
@@ -11,10 +12,10 @@ export default function WhatsAppTemplateChecks({reloadKey}:{reloadKey:number}){
  const [data,setData]=useState<CheckSnapshot|null>(null),[loading,setLoading]=useState(true),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState(''),[refresh,setRefresh]=useState(0);
  const lock=useRef(false),mounted=useRef(false);
  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;}},[]);
- useEffect(()=>{const ac=new AbortController();setLoading(true);setData(null);
-  fetch(endpoint+'?module=whatsapp-operational-template-checks',{credentials:'same-origin',cache:'no-store',signal:ac.signal}).then(async r=>{if(!r.ok)throw Error();const v=await r.json();if(typeof v.available!=='boolean'||typeof v.enabled!=='boolean'||v.liveEnabled!==false||v.releaseEligible!==false||!Array.isArray(v.rows))throw Error();if(!ac.signal.aborted)setData(v);})
-  .catch(()=>{if(!ac.signal.aborted)setError('Operational template check status unavailable.');}).finally(()=>{if(!ac.signal.aborted)setLoading(false);});return()=>ac.abort();
- },[reloadKey,refresh]);
+ useSnapshotRead(silent=>{const ac=new AbortController();if(!silent)setLoading(true);if(!silent)setData(null);
+  fetch(endpoint+'?module=whatsapp-operational-template-checks',{credentials:'same-origin',cache:'no-store',signal:ac.signal}).then(async r=>{if(r.status===401||r.status===403)window.dispatchEvent(new Event('ems:denied'));if(!r.ok)throw Error();const v=await r.json();if(typeof v.available!=='boolean'||typeof v.enabled!=='boolean'||v.liveEnabled!==false||v.releaseEligible!==false||!Array.isArray(v.rows))throw Error();if(!ac.signal.aborted)setData(v);})
+  .catch(()=>{if(silent)return;if(!ac.signal.aborted)setError('Operational template check status unavailable.');}).finally(()=>{if(!ac.signal.aborted)setLoading(false);});return()=>ac.abort();
+ },[reloadKey,refresh],'whatsapp',true);
  async function run(row:CheckRow){
   if(lock.current||loading||!data?.available||!row.canCheck)return;
   if(!window.confirm('Check existing template approval using one read-only Twilio request? No message or template change will be made.'))return;

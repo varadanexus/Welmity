@@ -1,5 +1,6 @@
 'use client';
 import {useEffect,useState} from 'react';
+import {useSnapshotRead} from './use-safe-refresh';
 import type {Request,Body,Report} from '../../lib/admin/intelligence';
 
 export type Period={provider:string;channel:string;from:string;to:string};
@@ -55,16 +56,20 @@ export type Source={period:Period;store:Store;epoch:number};
 export function useReport<T>({period,store,epoch}:Source,slice:string){
  const key=reportKey(period,slice);
  const [result,set]=useState<{key:string;epoch:number;data?:T;error?:string}>();
- useEffect(()=>{
+ useSnapshotRead(background=>{
   let live=true;
   if(!slice)return;
   const entry=store.entries.get(key);
-  if(entry&&Date.now()-entry.time<30000){set({key,epoch,data:entry.data as T});return}
+  if(!background&&entry&&Date.now()-entry.time<30000){set({key,epoch,data:entry.data as T});return}
   store.read(key,period,slice).then(data=>{if(live)set({key,epoch,data:data as T})},e=>{
-   if(live&&e.name!=='AbortError')set({key,epoch,error:e.message||'Report unavailable.'});
+   if(live&&e.name!=='AbortError'){
+    const forbidden=[401,403,404].includes(e.status);
+    if(forbidden)store.entries.delete(key);
+    if(!background||forbidden)set({key,epoch,error:e.message||'Report unavailable.'});
+   }
   });
   return ()=>{live=false};
- },[key,period,slice,store,epoch]);
+ },[key,period,slice,store,epoch],'search');
  const match=result?.key===key&&result.epoch===epoch;
  const data=store.entries.get(key)?.data as T|undefined;
  return {data:data??(match?result?.data:undefined),loading:!!slice&&!match,error:match?result?.error:undefined};

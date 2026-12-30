@@ -16,6 +16,7 @@ export function permissionName(p:string){
  if(p==='cases.update')return 'Patient coordination · Legacy updates (stage, closure and review)';
  if(act==='selected')return `${human(id)} · Limit to selected operations`;
  if(act==='financial')return `${human(id)} · View financial details`;
+ if(id==='hospitals'&&act?.startsWith('file-'))return `Hospital files · ${human(act.slice(5))}`;
  const labels:Record<string,string>={document_ops:'Documents',campaign_ops:'Campaigns',staff_admin:'Staff administration',staff_duty:'Staff duties',workspace_summary:'Workspace overview','whatsapp-live-contacts':'WhatsApp Contacts','whatsapp-live-templates':'WhatsApp Templates','whatsapp-inbox':'WhatsApp Inbox'};
  return `${labels[id]??modules.find(m=>m[0]===id)?.[1]??human(id)} · ${act==='explicit'?'Limit operations to selected actions':human(act)}`;
 }

@@ -16,6 +16,7 @@ export function statusChoices(key:string,values:readonly string[]|undefined,curr
 export type Limit={mode:'none'|'assigned'|'full';resources:string[];operations:string[];generation:string;ends:string|null;active:boolean};
 export function emsOptions(m:string){
  const ops=['read','edit'];
+ if(m==='hospitals')ops.push('file-view','file-upload','file-replace','file-download','file-remove');
  if(m!=='cms')ops.push('create');
  if(['cms','directory-business'].includes(m))ops.push('history');
  if(['media','seo','settings'].includes(m))ops.push('detail');
@@ -39,6 +40,7 @@ export function registerDependencies(k:string){
  if(!Object.hasOwn(registerActions,m))return;
  if(op==='selected')return [m+'.read'];
  if(!registerActions[m].includes(op))return;
+ if(m==='hospitals'&&op.startsWith('file-'))return ['hospitals.read','hospitals.selected',...(op==='file-view'?[]:['hospitals.file-view'])];
  if(k==='directory-business.purge')return [m+'.read'];
  const read=['financial','detail','history'].includes(op);
  const legacy=['verify','publish','erase','purge'].includes(op)&&k!=='treatments.publish';

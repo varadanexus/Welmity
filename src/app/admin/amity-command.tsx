@@ -1,4 +1,5 @@
 'use client';
+import {useSnapshotRead} from './use-safe-refresh';
 import {useEffect,useState,type FormEvent} from 'react';
 import Link from 'next/link';
 import {validatePolicy,type AmityPolicy} from '../../lib/admin/amity-policy';
@@ -24,7 +25,7 @@ export default function AmityCommand({page,owner=false,lookupEnabled=false,permi
 function AmityPolicyPanel({page,owner,permissions}:{page:string;owner:boolean;permissions:string[]}){
  const [data,setData]=useState<Data|null>(null),[draft,setDraft]=useState<AmityPolicy|null>(null),[error,setError]=useState(''),[busy,setBusy]=useState(true),[notice,setNotice]=useState('');
  const [version,setVersion]=useState(0);
- useEffect(()=>{if(!owner){setBusy(false);return}let ignore=false;setBusy(true);setError('');api().then(v=>{if(!ignore){setData(v);setDraft(v.policy);}}).catch(e=>{if(!ignore){setData(null);setDraft(null);setError(e.message);if(e.status===401)window.location.replace('/admin');}}).finally(()=>{if(!ignore)setBusy(false)});return()=>{ignore=true};},[version,page,owner]);
+ useSnapshotRead(silent=>{if(!owner){setBusy(false);return}let ignore=false;if(!silent)setBusy(true);if(!silent)setError('');api().then(v=>{if(!ignore){setData(v);setDraft(v.policy);}}).catch(e=>{if(silent)return;if(!ignore){if(!silent)setData(null);if(!silent)setDraft(null);setError(e.message);if(e.status===401)window.location.replace('/admin');}}).finally(()=>{if(!ignore)setBusy(false)});return()=>{ignore=true};},[version,page,owner],'amity',!busy&&(!data||JSON.stringify(draft)===JSON.stringify(data.policy)));
  async function save(e:FormEvent){e.preventDefault();if(!draft||!validatePolicy(draft))return;setBusy(true);setError('');setNotice('');try{await api({action:'amity-policy-save',policy:draft});const v=await api();setData(v);setDraft(v.policy);setNotice('Policy saved. Existing in-flight requests are not cancelled.');}catch(e){setError((e as Error).message);setData(null);setDraft(null);}finally{setBusy(false);}}
  function change<K extends keyof AmityPolicy>(k:K,v:AmityPolicy[K]){setDraft(p=>p?{...p,[k]:v}:null);}
  const overview=!page;

@@ -5,6 +5,7 @@ import {permitsCommunication,type CommunicationAction} from '../../lib/admin/com
 import {Preferences} from './whatsapp-campaign-preferences';
 import {Lifecycle,More,toggleId,type Task} from './whatsapp-lifecycle';
 import {useEffect,useRef,useState,type FormEvent} from 'react';
+import {useSnapshotRead} from './use-safe-refresh';
 import {whatsappPageHref} from '../../lib/admin/whatsapp-pages';
 import {AttachmentCards,type Attachment} from './whatsapp-attachment-cards';
 import './whatsapp-contact-directory.css';
@@ -79,12 +80,11 @@ function Directory({staff}:{staff?:CommandActor}){
  const [ids,pick]=useState<string[]>([]),[task,act]=useState<Task>(),[edit,editing]=useState(false),[notice,notify]=useState('');
  const [data,set]=useState<Page>(),[query,search]=useState(''),[filter,select]=useState('all'),[page,go]=useState(0);
  const [selected,open]=useState<string>(),[nonce,refresh]=useState(0),[error,report]=useState(false);
- useEffect(()=>{
-  const abort=new AbortController();set(undefined);report(false);
-  const timer=setTimeout(()=>{if(staff&&document.hidden)return;void (staff?directory(staff,query,filter,positions.at(-1)??{offset:0},abort.signal):post<Page>({action:'contacts',query,filter,page},abort.signal)).then(v=>{if(!abort.signal.aborted&&(!staff||!document.hidden))set(v);}).catch(()=>{if(!abort.signal.aborted){open(undefined);report(true);}})},220);
+ useSnapshotRead(silent=>{
+  const abort=new AbortController();if(!silent)set(undefined);report(false);
+  const timer=setTimeout(()=>{if(staff&&document.hidden)return;void (staff?directory(staff,query,filter,positions.at(-1)??{offset:0},abort.signal):post<Page>({action:'contacts',query,filter,page},abort.signal)).then(v=>{if(!abort.signal.aborted&&(!staff||!document.hidden))set(v);}).catch(e=>{if(!abort.signal.aborted&&(!silent||e instanceof AccessError)){if(e instanceof AccessError){set(undefined);window.dispatchEvent(new Event('ems:denied'))}open(undefined);report(true);}})},220);
   return()=>{abort.abort();clearTimeout(timer);};
- },[query,filter,page,nonce,staff,positions]);
- useEffect(()=>{if(!staff)return;const clear=()=>{set(undefined);open(undefined);editing(false);refresh(n=>n+1)};document.addEventListener('visibilitychange',clear);window.addEventListener('pagehide',clear);window.addEventListener('pageshow',clear);return()=>{document.removeEventListener('visibilitychange',clear);window.removeEventListener('pagehide',clear);window.removeEventListener('pageshow',clear)}},[staff]);
+ },[query,filter,page,nonce,staff,positions],'whatsapp',!edit&&!task&&!selected&&!selecting);
  const scope=data?.scope;
  const filters=staff?['active',...(scope?.can('restore')||filter==='archived'?['archived']:[])]:['all','active','archived','granted','not_recorded','declined','withdrawn'];
  return <section className="wc-home wk-overview wcom wwa wcd">

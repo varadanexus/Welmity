@@ -7,7 +7,13 @@ import {useRegisterActions} from './register-authority';
 import {Detail} from './hospital-workspace';
 import {specialities} from '../../lib/specialities';
 import {filterOptions,intake,numericFields,optionalRules,provenance,siteFields} from '../../lib/admin/site-fields';
+import HospitalMedia,{HospitalImage,DropFiles,useHospitalImages,type Batch} from './hospital-media';
 import './hospital-desk.css';
+const Images=createContext<ReturnType<typeof useHospitalImages>|null>(null);
+function Logo({row}:{row:Row}){
+ const flights=useContext(Images);
+ return flights&&row.logo_id?<HospitalImage key={value(row.logo_id)} id={value(row.logo_id)} site={value(row.slug)} alt={value(row.name)} flights={flights}/>:<span className="hd-mark" aria-hidden>{value(row.name).trim().slice(0,2).toUpperCase()||'+'}</span>;
+}
 
 type Row=Record<string,unknown>;
 type Result={site?:Row;rows?:Row[];more?:boolean;slug?:string}&Row;
@@ -67,7 +73,7 @@ function Register({call,open,save}:{call:Call;open:(r:Row)=>void;save:Save}){
  {can('create')&&<details><summary>CSV intake · preview before import</summary><button onClick={()=>csv([])}>Download template</button> <input type="file" accept=".csv" onChange={async e=>{const file=e.target.files?.[0];show([]);note('');if(!file)return;try{if(file.size>16000)throw Error('Split into smaller files (16 KB maximum).');show((await call({op:'preview',rows:parseCSV(await file.text())})).rows??[])}catch(error){note((error as Error).message)}}}/>{err&&<p role="alert">{err}</p>}{preview.length>0&&<><Table rows={preview} columns={['name','city','candidate','conflict']}/><button disabled={preview.some(r=>r.conflict)} onClick={()=>{if(confirm('I reviewed possible duplicates and confirm these are distinct operating sites.'))void save({op:'import',distinct:true,rows:preview.map(r=>Object.fromEntries(intake.map(k=>[k,r[k]])))},()=>show([]))}}>Import drafts</button></>}</details>}
  {!!selected.length&&<div className="hd-line">{selected.length} selected {can('edit')&&<button onClick={()=>bulk('submit')}>Submit</button>}{can('verify')&&<><button onClick={()=>bulk('suspend')}>Suspend</button><button onClick={()=>bulk('restore')}>Reinstate for review</button></>}{['edit','verify','publish','unpublish'].every(can)&&<button onClick={()=>void save({op:'export',rows:selected},d=>stage(d.rows??[]))}>Preview CSV export</button>}</div>}
  {download.length>0&&<details open><summary>Export preview · {download.length} sites</summary><Table rows={download} columns={intake}/><button onClick={()=>{csv(download);stage([])}}>Download CSV</button> <button onClick={()=>stage([])}>Cancel</button></details>}
- {status??<Table rows={rows} columns={['hospital_id','name','city','country','group_label','registration','verified','provenance','incomplete']} action={r=><div className="hd-line"><input type="checkbox" aria-label={'Select '+value(r.name)} checked={ids.includes(String(r.slug))} onChange={e=>{stage([]);pick(e.target.checked?[...ids,String(r.slug)]:ids.filter(s=>s!==r.slug))}}/><button onClick={()=>open(r)}>Open</button></div>}/>}
+ {status??<Table rows={rows} columns={['hospital_id','name','city','country','group_label','registration','verified','provenance','incomplete']} action={r=><div className="hd-line"><Logo row={r}/><input type="checkbox" aria-label={'Select '+value(r.name)} checked={ids.includes(String(r.slug))} onChange={e=>{stage([]);pick(e.target.checked?[...ids,String(r.slug)]:ids.filter(s=>s!==r.slug))}}/><button onClick={()=>open(r)}>Open</button></div>}/>}
  <Pages offset={offset} size={size} set={reset} more={data?.more}/></section>;
 }
 const captions:Record<string,string>={slug:'Immutable site slug',country:'Country · ISO 2',zone:'IANA timezone',currency:'Currency · ISO 3',group_name:'Legacy group label',branch_name:'Branch name',description:'Profile description',treatments:'Treatment guide slugs · comma separated',as_of:'Capacity as of',ends:'End date · exclusive',registry_key:'Registry identifier',evidence:'Evidence reference · no files',reason:'Reason / review note'};
@@ -86,11 +92,16 @@ function Basics(props:{data:Row;set:(v:Row)=>void;disabled?:boolean}){
  <h3>Legal identity & location</h3><Fields {...props} keys={['country','state','address','postal_code','jurisdiction','zone','currency']}/>
  <h3>Group & branch labels</h3><Fields {...props} keys={['group_name','branch_name']}/></>;
 }
-function Intake({call,save,actor,dirty,open}:FormProps&{open:(r:Row)=>void}){
+function Intake({call,save,actor,dirty,open,queue}:FormProps&{queue:(files:Batch)=>void;open:(r:Row)=>void}){
+ const can=useRegisterActions('hospitals');
  const [d,set]=useState<Row>({}),[lead,select]=useState<Row>({}),[preview,show]=useState<Row>();
  return <section><h2>Free EMS registration</h2><p>One draft per operating site. Start with the name, city and description. Save to receive an ID and resume later from the register. Complete evidence and local requirements before verification.</p>
  {canRead(actor,'leads-hospitals')&&<details><summary>Convert a qualified hospital enquiry</summary><Picker call={call} kind="lead" choose={r=>{select(r);dirty(true)}}/>{!!lead.id&&<button onClick={()=>select({})}>Remove {value(lead.name)}</button>}</details>}
  <Basics data={d} set={v=>{set(v);show(undefined);dirty(true)}}/>
+ {can('file-upload')&&<details><summary>Save draft and add files</summary><p>Choosing files creates a draft after duplicate review. Enter name, city and description first.</p><DropFiles onBatch={batch=>void save({op:'preview',rows:[d]},result=>{
+  const candidate=result.rows?.[0];show(candidate);if(!candidate||candidate.conflict||candidate.candidate&&!confirm('Possible duplicate. Confirm a distinct operating site?'))return;
+  queue(batch);void save({op:'create',data:d,lead:lead.id,leadRevision:lead.revision,distinct:!!candidate.candidate,withFiles:true});
+ })}/></details>}
  {preview&&<p>{preview.conflict?'Please repeat the duplicate check.':preview.candidate?'Possible duplicate — review the register before confirming a separate site.':'No matching name or address found.'}</p>}
  <button onClick={()=>void save({op:'preview',rows:[d]},r=>show(r.rows?.[0]))}>Check duplicates</button> {preview&&!preview.conflict&&<button className="hd-primary" onClick={()=>{if(!preview.candidate||confirm('Confirm a distinct operating site?'))void save({op:'create',data:d,lead:lead.id,leadRevision:lead.revision,distinct:!!preview.candidate},open)}}>Save draft{lead.id?' from '+lead.name:''}</button>}</section>;
 }
@@ -146,7 +157,7 @@ function Children({page,call,site,request,refresh,siteName}:{siteName?:string;pa
  {(selected!==undefined&&(selected||site))&&<Detail module={page} row={selected?.pick?null:selected} options={selected?.pick?[{id:selected.pick,name:selected.name}]:options} write={can('edit')} verify={can('verify')} publish={false} request={request} refresh={refresh} onClose={()=>select(undefined)} history={credential&&selected?.id?<details><summary>Review history</summary>{history.status??<Table rows={history.rows} columns={['revision','stage','recorded_at']}/>}</details>:null}/>}
  </section>;
 }
-function Profile(props:FormProps&{siteName:string;editable:boolean;present:(r:Row)=>void;site:string;tab:string;request:Request;refresh:()=>void}){
+function Profile(props:FormProps&{media:ReactNode;siteName:string;editable:boolean;present:(r:Row)=>void;site:string;tab:string;request:Request;refresh:()=>void}){
  const {site,tab,call,request,refresh}=props,[offset,set]=useState(0);
  const child=tab.startsWith('hospital-'),{data,rows,status}=useRead(call,child?null:{op:'detail',site,tab,offset});
  useEffect(()=>{if(data?.site)props.present(data.site)},[data,props.present]);
@@ -154,7 +165,8 @@ function Profile(props:FormProps&{siteName:string;editable:boolean;present:(r:Ro
  if(!data?.site)return status;
  const h=data.site;
  return <section><h2>{title[tab]}</h2>
-  {tab==='media'?<p>Hospital-specific Drive access is not available. Do not upload evidence or agreements through another folder.</p>:
+  {tab==='onboarding'&&!props.editable&&props.media&&<details><summary>Logo, photographs and general documents</summary>{props.media}</details>}
+  {tab==='media'?props.media:
   !props.editable&&['general','capacity','international'].includes(tab)?<dl className="hd-facts">{siteFields[tab as 'general'|'capacity'|'international'].filter(k=>!['slug','logo_ref','photo_refs'].includes(k)).map(k=><div key={k}><dt>{captions[k]??label(k)}</dt><dd>{value((h.value as Row)?.[k]??h[k])||'Not recorded'}</dd></div>)}</dl>:
  tab==='history'?<><Report call={call} op="history" site={site}/><Report call={call} op="activity" site={site}/></>:<fieldset disabled={!props.editable}><SectionForm key={String(props.editable)+value(h.revision)+":"+value(h.version)} {...props} h={h} rows={rows}/></fieldset>}
  {(offset>0||data.more)&&<Pages offset={offset} more={data.more} set={set}/>}</section>;
@@ -162,6 +174,7 @@ function Profile(props:FormProps&{siteName:string;editable:boolean;present:(r:Ro
 export default function HospitalDesk({page,actor,request,denied}:Props){
  const [tab,setTab]=useState(page==='hospitals'?'overview':page),[site,select]=useState(''),[message,note]=useState(''),[busy,wait]=useState(false),[revision,bump]=useState(0),[editing,dirty]=useState(false);
  const [home,setHome]=useState(tab),[header,present]=useState<Row>({}),[editable,edit]=useState(false);
+ const flights=useHospitalImages(),[pending,queue]=useState<Batch>();
  const modal=Boolean(site)||tab==='create',dialog=useRef<HTMLDialogElement>(null);
  useEffect(()=>{if(!modal)return;const el=dialog.current!,opener=document.activeElement;el.showModal();return()=>{el.close();if(opener instanceof HTMLElement)opener.focus({preventScroll:true})}},[modal]);
  const cache=useRef(new Map<string,{until:number;data:Result}>()),inflight=useRef(new Map<string,{task:Promise<Result>;abort:AbortController;users:number}>());
@@ -181,33 +194,34 @@ export default function HospitalDesk({page,actor,request,denied}:Props){
   const current=entry;current.users++;signal?.addEventListener('abort',()=>{if(--current.users===0){current.abort.abort();if(inflight.current.get(key)===current)inflight.current.delete(key)}},{once:true});return current.task;
  });
  const refresh=()=>{cache.current.clear();for(const e of inflight.current.values())e.abort.abort();inflight.current.clear();bump(n=>n+1);dirty(false)};
- useResumeRead(()=>{cache.current.clear();bump(n=>n+1)},!busy&&!modal&&!editing,'hospitals');
- function go(next:string,id=''){if(busy||editing&&!confirm('Discard unsaved changes?'))return;dirty(false);note('');edit(next==='create');if(!id){present({});if(next!=='create')setHome(next)}setTab(next);select(id)}
+ useResumeRead(()=>{cache.current.clear();for(const entry of inflight.current.values())entry.abort.abort();inflight.current.clear();bump(n=>n+1)},!busy&&!modal&&!editing,'hospitals');
+ function go(next:string,id=''){if(busy||editing&&!confirm('Discard unsaved changes?'))return;queue(undefined);dirty(false);note('');edit(next==='create');if(!id){present({});if(next!=='create')setHome(next)}setTab(next);select(id)}
  const open=(r:Row)=>{if(!busy){present(r);go('general',value(r.slug))}};
  const save:Save=async(body,done)=>{
-  if(busy)return;wait(true);note('');try{const result=await call(body);if(!['preview','export'].includes(String(body.op))){refresh();changed('hospitals');note('Saved.');if(body.op==='create'){select(value(result.slug));edit(false);setTab('onboarding');return}}done?.(result)}catch(e){note((e as Error).message)}finally{wait(false)}
+  if(busy)return;wait(true);note('');try{const result=await call(body);if(!['preview','export'].includes(String(body.op))){refresh();changed('hospitals');note('Saved.');if(body.op==='create'){select(value(result.slug));edit(false);if(!body.withFiles)queue(undefined);setTab(body.withFiles?'media':'onboarding');return}}done?.(result)}catch(e){queue(undefined);note((e as Error).message)}finally{wait(false)}
  };
  useEffect(()=>{if(!editing)return;const warn=(e:BeforeUnloadEvent)=>{e.preventDefault();e.returnValue=''};window.addEventListener('beforeunload',warn);return()=>window.removeEventListener('beforeunload',warn)},[editing]);
+ const media=can('file-view')?<HospitalMedia site={site} initial={pending} consume={()=>queue(undefined)} refresh={refresh} flights={flights} lock={wait}/>:null;
  const form={call,actor,save,dirty},tabs=['general','legal','group','clinical','capacity','international','contact','hospital-credentials','media','onboarding','manager','hospital-commercial','history'];
  const close=()=>go(home),child=tab.startsWith('hospital-');
  const writable=site&&!child&&!['history','media'].includes(tab)&&(can('edit')||tab==='onboarding'&&can('verify'));
  const notice=message&&<p role="status" className="hd-note">{message}</p>;
- return <ReadEpoch.Provider value={revision}><div className="hd" data-welmity-editing={editing?'true':'false'}>
+ return <Images.Provider value={flights}><ReadEpoch.Provider value={revision}><div className="hd" data-welmity-editing={editing?'true':'false'}>
  <header><div><small>WELMITY / HEALTHCARE NETWORK</small><h1>Hospital Management</h1><p>{title[home]} · Internal operations</p></div></header>
  {page==='hospitals'&&<nav>{['overview','register',...(can('create')?['create']:[]),'reports'].map(k=><button key={k} aria-pressed={home===k} onClick={()=>go(k)}>{title[k]}</button>)}</nav>}
  {!modal&&notice}
  <fieldset className="hd-body" disabled={busy}>{home==='register'?<Register call={call} open={open} save={save}/>:page!=='hospitals'?<Children page={page} call={call} site="" request={request} refresh={refresh}/>:<><div className="hd-metrics">{['summary','coverage','renewals'].map(op=><Metrics key={op} op={op} call={call}/>)}</div>{home==='reports'&&<Report call={call} op="distribution"/>}<Report call={call} op="activity" open={open}/></>}</fieldset>
  {modal&&<dialog ref={dialog} className="hd-sheet" aria-labelledby="hd-title" onCancel={e=>{e.preventDefault();close()}}>
- <header><span className="hd-mark" aria-hidden>{value(header.name).trim().slice(0,2).toUpperCase()||'+'}</span>
+ <header><Logo row={header}/>
  <div><small>{value(header.hospital_id)||'WELMITY / REGISTRATION'}</small><h2 id="hd-title">{value(header.name)||(site?'Hospital profile':'Register a hospital')}</h2>
  {header.registration!=null?<p>{label(value(header.registration))} · {header.verified?'Verified':'Review needed'} · Partnership: {value(header.partnership)} · {Number(header.incomplete)||0} outstanding fields</p>:<p>Free registration · One operating site per draft</p>}</div>
  <button aria-label="Close hospital" disabled={busy} onClick={close}>×</button></header>
- <div className="hd-pane">{site?<nav aria-label="Hospital sections">{tabs.filter(k=>k==='contact'?canRead(actor,'directory-business'):!k.startsWith('hospital-')||canRead(actor,k)).map(k=><button key={k} aria-pressed={tab===k} onClick={()=>{if(k!==tab)go(k,site)}}>{title[k]}</button>)}</nav>:<aside><strong>01 · Save a draft</strong><p>Basic details, location and branch</p><strong>02 · Complete the profile</strong><p>Ownership, departments, facilities, international services and contacts</p><strong>03 · Review</strong><p>Credentials and registration summary</p></aside>}
+ <div className="hd-pane">{site?<nav aria-label="Hospital sections">{tabs.filter(k=>k==='media'?can('file-view'):k==='contact'?canRead(actor,'directory-business'):!k.startsWith('hospital-')||canRead(actor,k)).map(k=><button key={k} aria-pressed={tab===k} onClick={()=>{if(k!==tab)go(k,site)}}>{title[k]}</button>)}</nav>:<aside><strong>01 · Save a draft</strong><p>Basic details, location and branch</p><strong>02 · Complete the profile</strong><p>Ownership, departments, facilities, international services and contacts</p><strong>03 · Review</strong><p>Credentials and registration summary</p></aside>}
  <article key={tab} tabIndex={0} aria-label={title[tab]}>{notice}<fieldset className="hd-body" disabled={busy}>
- {site?<Profile key={site+tab} {...form} site={site} tab={tab} request={request} refresh={refresh} siteName={value(header.name)} editable={editable} present={present}/>:<Intake {...form} open={open}/>}
+ {site?<Profile media={media} key={site+tab} {...form} site={site} tab={tab} request={request} refresh={refresh} siteName={value(header.name)} editable={editable} present={present}/>:<Intake queue={queue} {...form} open={open}/>}
  </fieldset></article></div>
  <footer><span role="status">{busy?'Working…':editing?'Unsaved changes':editable?'Editing':child?'Record actions':'Read only'}</span>
  {writable&&<button className="hd-primary" disabled={busy} onClick={()=>{if(!editing||confirm('Discard unsaved changes?')){dirty(false);edit(!editable)}}}>{editable?'Exit editing':'Edit section'}</button>}
  <button disabled={busy} onClick={close}>Close</button></footer></dialog>}
- </div></ReadEpoch.Provider>;
+ </div></ReadEpoch.Provider></Images.Provider>;
 }

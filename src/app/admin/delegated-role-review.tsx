@@ -1,4 +1,5 @@
 'use client';
+import {useSnapshotRead} from './use-safe-refresh';
 import {useEffect,useState} from 'react';
 import {permissionName} from '../../lib/admin/staff-access';
 
@@ -8,7 +9,7 @@ type Request=(path:string,body:Record<string,unknown>,signal?:AbortSignal)=>Prom
 const describe=(keys:string[])=>keys.map(permissionName).join(', ')||'None';
 export default function DelegatedRoleReview({request}:{request:Request}){
  const [choices,list]=useState<Choice[]>([]),[id,pick]=useState(''),[query,search]=useState(''),[selected,select]=useState<string[]>([]),[preview,review]=useState<Preview|null>(null),[busy,wait]=useState(false),[message,notice]=useState(''),[epoch,reload]=useState(0);
- useEffect(()=>{const ac=new AbortController();list([]);pick('');review(null);request('',{action:'staff-administration',op:'role_edit_choices',confirm:true},ac.signal).then(v=>{if(!ac.signal.aborted)list((v as {choices:Choice[]}).choices)}).catch(()=>{if(!ac.signal.aborted)notice('Role nominations unavailable. Refresh after signing in again.')});return()=>ac.abort()},[request,epoch]);
+ useSnapshotRead(silent=>{const ac=new AbortController();if(!silent)list([]);if(!silent)pick('');if(!silent)review(null);request('',{action:'staff-administration',op:'role_edit_choices',confirm:true},ac.signal).then(v=>{if(!ac.signal.aborted)list((v as {choices:Choice[]}).choices)}).catch(()=>{if(silent)return;if(!ac.signal.aborted)notice('Role nominations unavailable. Refresh after signing in again.')});return()=>ac.abort()},[request,epoch],'staff',!busy&&!id);
  const role=choices.find(r=>(r.domain??'ordinary')+r.id===id);
  async function submit(apply:boolean){if(!role||busy||apply&&!preview)return;wait(true);notice('');try{const result=await request('',{action:'staff-administration',op:'role_edit',role:role.id,domain:role.domain,expected:role.permissions,selected,confirm:true,review:!apply,...apply&&preview?{revision:preview.revision}:{}});if(apply){notice('Role updated. Affected staff sessions were ended.');reload(n=>n+1)}else review(result as Preview)}catch(e){review(null);notice((e as Error).message);reload(n=>n+1)}finally{wait(false)}}
  if(!choices.length&&!message)return null;

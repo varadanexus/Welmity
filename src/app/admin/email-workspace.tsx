@@ -1,4 +1,5 @@
 'use client';
+import {useSnapshotRead} from './use-safe-refresh';
 import {useEffect,useState,type FormEvent} from 'react';
 import Link from 'next/link';
 
@@ -39,7 +40,7 @@ function MailPage({page,staff}:{page:string;staff?:CommandActor}){
  const [data,setData]=useState<MailData|null>(null),[loading,setLoading]=useState(true),[saving,setSaving]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState(''),[reload,setReload]=useState(0),[q,setQ]=useState(''),[search,setSearch]=useState(''),[offset,setOffset]=useState(0),[draft,setDraft]=useState<EmailDraft|null>(null),[account,setAccount]=useState<AccountDraft|null>(null),[contactQuery,setContactQuery]=useState(''),[contacts,setContacts]=useState<Contact[]>([]),[contactBusy,setContactBusy]=useState(false);
  const [seed,compose]=useState<SendSeed|null>(null);
  const scoped=!!staff&&mode!=='templates';
- useEffect(()=>{if(['inbox','sent','delivery','settings'].includes(mode)||!staff&&mode==='accounts')return;const ac=new AbortController();setLoading(true);setError('');setData(null);
+ useSnapshotRead(silent=>{if(['inbox','sent','delivery','settings'].includes(mode)||!staff&&mode==='accounts')return;const ac=new AbortController();if(!silent)setLoading(true);if(!silent)setError('');if(!silent)setData(null);
   async function read():Promise<MailData|null>{
    const empty={counts:null,rows:[],accounts:[],available:true,total:0};
 
@@ -48,8 +49,8 @@ function MailPage({page,staff}:{page:string;staff?:CommandActor}){
    if(mode==='accounts'&&!allowed('email-accounts.view')||!['accounts','drafts','trash','archive'].includes(mode))return null;
    return adaptDesk(await post({action:'email-desk',op:mode,search},ac.signal),mode,offset);
   }
-  void read().then(v=>{if(!ac.signal.aborted)setData(v)}).catch(e=>{if(!ac.signal.aborted)setError(e.message)}).finally(()=>{if(!ac.signal.aborted)setLoading(false)});return()=>ac.abort();
- },[module,mode,search,offset,reload,scoped,staff]);
+  void read().then(v=>{if(!ac.signal.aborted)setData(v)}).catch(e=>{if(silent)return;if(!ac.signal.aborted)setError(e.message)}).finally(()=>{if(!ac.signal.aborted)setLoading(false)});return()=>ac.abort();
+ },[module,mode,search,offset,reload,scoped,staff],'mail',!saving);
  const active=(data?.accounts??[]).filter(a=>a.active),editing=!!draft||!!account;
  const refresh=()=>setReload(n=>n+1);
  async function change(body:object){setSaving(true);setError('');setNotice('');try{await post(body);setDraft(null);setAccount(null);setContacts([]);setNotice('Saved.');refresh();}catch(e){if(staff&&[401,403,404,409].includes((e as {status:number}).status)){setDraft(null);setAccount(null);setData(null);setContacts([])}setError((e as Error).message);}finally{setSaving(false);}}

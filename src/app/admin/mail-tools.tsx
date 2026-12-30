@@ -1,4 +1,5 @@
 'use client';
+import {useSnapshotRead} from './use-safe-refresh';
 import {useEffect,useState} from 'react';
 import {mailPost} from './zoho-connection-panel';
 import {clearMailSession} from './zoho-mail-cache';
@@ -7,7 +8,7 @@ import {permitsCommunication} from '../../lib/admin/communication-access';
 
 function useDesk<T,>(op:string){
  const [data,set]=useState<T|null>(null),[error,warn]=useState(''),[version,refresh]=useState(0);
- useEffect(()=>{let current=true;warn('');set(null);mailPost({action:'email-desk',op}).then(v=>{if(current)set(v)}).catch(e=>{if(current)warn(e.message)});return()=>{current=false}},[op,version]);
+ useSnapshotRead(silent=>{let current=true;if(!silent)warn('');if(!silent)set(null);mailPost({action:'email-desk',op}).then(v=>{if(current)set(v)}).catch(e=>{if(silent)return;if(current)warn(e.message)});return()=>{current=false}},[op,version],'mail',true);
  return {data,warn,pending:error?<p role="alert">{error} <button onClick={()=>refresh(n=>n+1)}>Retry</button></p>:!data?<p role="status">Loading…</p>:null};
 }
 export function MailboxPicker(){

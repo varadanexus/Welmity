@@ -1,4 +1,5 @@
 'use client';
+import {useSnapshotRead} from './use-safe-refresh';
 import {Fragment,useEffect,useState} from 'react';
 import {legacyOwnerCatalog,name,request as organization,status} from './org-model';
 import {moduleHref} from './command-navigation';
@@ -35,8 +36,8 @@ export default function StaffLifecyclePanel({request,owner,rows,edit,profile,rel
    if(!ac.signal.aborted)setOrg(labels);
   })().catch(()=>{if(!ac.signal.aborted)setOrgError('Organization labels unavailable.')});return()=>ac.abort();
  },[owner,revision]);
- useEffect(()=>{
-  const ac=new AbortController(),signal=ac.signal;setScope(null);setRecords(null);fail('');select('');
+ useSnapshotRead(silent=>{
+  const ac=new AbortController(),signal=ac.signal;if(!silent)setScope(null);if(!silent)setRecords(null);if(!silent)fail('');if(!silent)select('');
   void(async()=>{try{
    const s=await request('',{action:'business-admin',module:'users',op:'inspect'},signal) as unknown as Scope;
    if(signal.aborted)return;setScope(s);
@@ -45,8 +46,8 @@ export default function StaffLifecyclePanel({request,owner,rows,edit,profile,rel
     if(!Array.isArray(result.rows))throw Error('Invitation status unavailable.');
     if(!signal.aborted)setRecords(result.rows);
    }
-  }catch(e){if(!signal.aborted)fail((e as Error).message)}})();return()=>ac.abort();
- },[revision,owner,request]);
+  }catch(e){if(silent)return;if(!signal.aborted)fail((e as Error).message)}})();return()=>ac.abort();
+ },[revision,owner,request],'staff',!busy&&!adding&&!reviewAdmin);
  async function change(op:string,person?:Employee,fields:Row={}){
   const administrator=op==='appoint'||op==='withdraw';
   if(!scope||busy||(administrator?reviewAdmin!==scope.version+person?.id:!window.confirm(`${op} · ${person?.name??fields.email}?`)))return;

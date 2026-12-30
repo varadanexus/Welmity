@@ -1,6 +1,7 @@
 'use client';
 
 import {useEffect,useRef,useState} from 'react';
+import {useSnapshotRead} from './use-safe-refresh';
 import './whatsapp-customer-profile.css';
 import WhatsAppDirectoryMatches from './whatsapp-directory-matches';
 
@@ -67,9 +68,10 @@ export default function WhatsAppCustomerProfile({
   return()=>window.removeEventListener('beforeunload',protect);
  },[]);
 
- useEffect(()=>{
+ useSnapshotRead(silent=>{
   const ac=new AbortController();
   generation.current++;
+  if(!silent){
   setProfile({...emptyProfile});
   setRevision(null);
   setLoaded(false);
@@ -77,7 +79,7 @@ export default function WhatsAppCustomerProfile({
   setEditing(false);
   setError('');
   setNotice('');
-
+  }
   if(archived){
    setLoading(false);
    return()=>ac.abort();
@@ -94,6 +96,9 @@ export default function WhatsAppCustomerProfile({
   ).then(async r=>{
    const v=await r.json();
 
+   if(!ac.signal.aborted&&[401,403,404].includes(r.status)){
+    setProfile({...emptyProfile});setLoaded(false);setRevision(null);window.dispatchEvent(new Event('ems:denied'));
+   }
    if(!r.ok||v.ok!==true||
       v.recipientId!==recipientId)
     throw Error('Customer profile unavailable.');
@@ -104,7 +109,7 @@ export default function WhatsAppCustomerProfile({
     setLoaded(true);
    }
   }).catch(()=>{
-   if(!ac.signal.aborted)
+   if(!silent&&!ac.signal.aborted)
     setError('Unable to load customer profile.');
   }).finally(()=>{
    if(!ac.signal.aborted)setLoading(false);
@@ -114,7 +119,7 @@ export default function WhatsAppCustomerProfile({
    ac.abort();
    generation.current++;
   };
- },[recipientId,archived,reload]);
+ },[recipientId,archived,reload],'whatsapp',!editing&&!saving&&!archived);
 
  async function save(){
   if(disabled||lock.current||loading||!loaded||

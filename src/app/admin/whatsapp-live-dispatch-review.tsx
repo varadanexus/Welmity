@@ -1,4 +1,5 @@
 'use client';
+import {useSnapshotRead} from './use-safe-refresh';
 import {useEffect,useRef,useState} from 'react';
 import {validReviewSnapshot,reasonLabels,reviewReasons,type ReviewItem,type ReviewReason,type ReviewSnapshot} from '../../lib/admin/whatsapp-live-dispatch-review-model';
 
@@ -10,14 +11,14 @@ export default function WhatsAppLiveDispatchReview({reloadKey}:{reloadKey:number
  const [selected,setSelected]=useState<string|null>(null),[reason,setReason]=useState<ReviewReason>('awaiting_evidence');
  const lock=useRef(false),mounted=useRef(false);
  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false}},[]);
- useEffect(()=>{
-  const ac=new AbortController();setLoading(true);setData(null);setSelected(null);setError('');
+ useSnapshotRead(silent=>{
+  const ac=new AbortController();if(!silent)setLoading(true);if(!silent)setData(null);if(!silent)setSelected(null);if(!silent)setError('');
   fetch(endpoint+'?view=dispatch_review',{cache:'no-store',credentials:'same-origin',signal:ac.signal})
-   .then(async r=>{if(!r.ok)throw Error();const v:unknown=await r.json();if(!validReviewSnapshot(v))throw Error();if(!ac.signal.aborted)setData(v)})
-   .catch(()=>{if(!ac.signal.aborted)setError('Reconciliation register unavailable. Refresh before reviewing.')})
+   .then(async r=>{if(r.status===401||r.status===403)window.dispatchEvent(new Event('ems:denied'));if(!r.ok)throw Error();const v:unknown=await r.json();if(!validReviewSnapshot(v))throw Error();if(!ac.signal.aborted)setData(v)})
+   .catch(()=>{if(silent)return;if(!ac.signal.aborted)setError('Reconciliation register unavailable. Refresh before reviewing.')})
    .finally(()=>{if(!ac.signal.aborted)setLoading(false)});
   return()=>ac.abort();
- },[reloadKey,reload]);
+ },[reloadKey,reload],'whatsapp',!busy&&!selected);
  const item=data?.items.find(x=>x.requestId===selected);
  const blocked=loading||busy||!data;
  async function record(row:ReviewItem){

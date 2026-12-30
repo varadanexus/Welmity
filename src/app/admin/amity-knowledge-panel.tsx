@@ -1,4 +1,5 @@
 'use client';
+import {useSnapshotRead} from './use-safe-refresh';
 import {useEffect,useState,type FormEvent} from 'react';
 import './amity-command.css';
 import './amity-knowledge-admin.css';
@@ -10,7 +11,7 @@ const fmt=(v:number|null|undefined)=>typeof v==='number'?v.toLocaleString():'—
 async function api<T>(body?:object,signal?:AbortSignal):Promise<T>{const r=await fetch('/api/welmity-admin'+(body?'':'?module=amity-knowledge'),{cache:'no-store',credentials:'same-origin',signal,...(body?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{})});const v=await r.json();if(!r.ok)throw Error(v.error??'Request unavailable.');return v as T;}
 export default function AmityKnowledgePanel({owner,lookupEnabled}:{owner:boolean;lookupEnabled:boolean}){
  const [data,setData]=useState<Data|null>(null),[version,setVersion]=useState(0),[query,setQuery]=useState(''),[kind,setKind]=useState('all'),[lookup,setLookup]=useState<Lookup|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState('');
- useEffect(()=>{const ac=new AbortController();setError('');api<Data>(undefined,ac.signal).then(v=>{if(!ac.signal.aborted)setData(v)}).catch(e=>{if(!ac.signal.aborted){setData(null);setError(e.message)}});return()=>ac.abort()},[version]);
+ useSnapshotRead(silent=>{const ac=new AbortController();if(!silent)setError('');api<Data>(undefined,ac.signal).then(v=>{if(!ac.signal.aborted)setData(v)}).catch(e=>{if(silent)return;if(!ac.signal.aborted){if(!silent)setData(null);setError(e.message)}});return()=>ac.abort()},[version],'amity',true);
  async function search(e:FormEvent){e.preventDefault();if(!query.trim())return;setBusy(true);setError('');setLookup(null);try{setLookup(await api<Lookup>({action:'amity-knowledge-lookup',query:query.trim(),kind}));}catch(e){setError((e as Error).message)}finally{setBusy(false)}}
  return <section className="wc-home amity-cc amity-knowledge-admin"><div className="wc-page-heading"><div><span className="wc-kicker">WELMITY / AMITY AI</span><h1>Medical Knowledge</h1><p>Inspect the actual terminology index, source health and specialty routing.</p></div></div>
  <div className="amity-cc-banner"><strong>Terminology navigation · Not clinical decision support</strong><p>Only public medical vocabulary is indexed. Use fictional terms in the explorer. No AI inference, external lookup, or patient records are used by this page.</p></div>{error&&<p className="wa-error" role="alert">{error}</p>}{!data?<p role="status">{error?'Status unavailable.':'Loading index status…'}</p>:<>

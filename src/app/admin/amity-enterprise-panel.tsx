@@ -1,5 +1,6 @@
 'use client';
 import {useEffect,useState} from 'react';
+import {useResumeRead} from './use-safe-refresh';
 import Link from 'next/link';
 import {categories,languages,findings,gates,validateEnterprise,previewRule,preferredOrder,type Enterprise,type Category,type Language,type Finding,type ProviderStats,type Rule,type Source,type Review} from '../../lib/amity-enterprise';
 import './amity-command.css';
@@ -12,6 +13,7 @@ async function api(body?:object){const r=await fetch('/api/welmity-admin'+(body?
 export default function AmityEnterprisePanel(){const [data,setData]=useState<Data|null>(null),[draft,setDraft]=useState<Enterprise|null>(null),[tab,setTab]=useState<typeof tabs[number]>('Training Centre'),[busy,setBusy]=useState(true),[error,setError]=useState(''),[notice,setNotice]=useState(''),[rule,setRule]=useState<Rule>(blankRule),[source,setSource]=useState<Source>(blankSource),[review,setReview]=useState<Review>(blankReview),[question,setQuestion]=useState(''),[result,setResult]=useState(''),[channel,setChannel]=useState<'sandbox'|'preview'>('sandbox');
  async function load(){setBusy(true);setError('');try{const v:Data=await api();setData(v);setDraft(v.config);}catch(e){setError((e as Error).message);setData(null);setDraft(null);}finally{setBusy(false)}}
  useEffect(()=>{void load()},[]);
+ useResumeRead(async signal=>{const v:Data=await api();if(!signal.aborted){setData(v);setDraft(v.config)}},!busy&&!!data&&JSON.stringify(data.config)===JSON.stringify(draft),'amity');
  async function save(config:Enterprise|null,restore:number|null=null){if(!data||busy)return;if(restore===null&&!validateEnterprise(config)){setError('Invalid or oversized settings. Use unique short questions, HTTPS source URLs without query strings, and the stated entry limits.');return;}setBusy(true);setError('');setNotice('');try{await api({action:'amity-enterprise-save',revision:data.revision,config,restore});const v:Data=await api();setData(v);setDraft(v.config);setNotice('Saved as revision '+v.revision+'.');}catch(e){setError((e as Error).message+' — refresh before retrying.');}finally{setBusy(false)}}
  const editable=!!data?.editable&&!!data.managed&&!busy;const dirty=!!draft&&!!data&&JSON.stringify(draft)!==JSON.stringify(data.config);const change=(p:Partial<Enterprise>)=>setDraft(d=>d?{...d,...p}:null);const stat=data?.[channel]??[];
  return <section className="wc-home amity-cc"><div className="wc-page-heading"><div><span className="wc-kicker">WELMITY / AMITY AI / OWNER ONLY</span><h1>Enterprise Intelligence</h1><p>Knowledge stewardship, evaluation, governance and controlled AI operations.</p></div></div><div className="amity-cc-banner"><strong>Fictional tests and approved business content only</strong><p>No patient details, credentials or medical advice. Training entries are isolated previews, not model fine-tuning or live chatbot knowledge. Public activation is managed from the AMITY Command Centre.</p></div>

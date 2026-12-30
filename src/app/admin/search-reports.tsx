@@ -1,3 +1,5 @@
+'use client';
+import {useSnapshotRead} from './use-safe-refresh';
 import {useEffect,useState} from 'react';
 import {Bars} from './search-executive';
 import {Summary,RegisterView,Distribution,Expand} from './search-kit';
@@ -64,9 +66,9 @@ export function SearchReports({board,section,filter,run,request}:DeskProps){
 }
 function Graph({path,request}:{path:string;request:DeskProps['request']}){
  const [result,set]=useState<{schema:unknown;errors:string[]}>(),[error,warn]=useState(''),[retry,again]=useState(0);
- useEffect(()=>{const ac=new AbortController();
-  request('',{action:'search',page:'search-schema',op:'list',slice:'graph',path,fresh:retry>0},ac.signal).then(v=>{if(!ac.signal.aborted)set(v as {schema:unknown;errors:string[]})}).catch(e=>{if(!ac.signal.aborted)warn(e.message)});
+ useSnapshotRead(silent=>{const ac=new AbortController();
+  request('',{action:'search',page:'search-schema',op:'list',slice:'graph',path,fresh:retry>0},ac.signal).then(v=>{if(!ac.signal.aborted)set(v as {schema:unknown;errors:string[]})}).catch(e=>{if(silent)return;if(!ac.signal.aborted)warn(e.message)});
   return()=>ac.abort();
- },[path,request,retry]);
+ },[path,request,retry],'search',true);
  return error?<p role="alert">{error}<button onClick={()=>{warn('');again(n=>n+1)}}>Retry graph</button></p>:result?<><p>{result.errors.join(' · ')||'No missing local properties detected.'}</p><pre>{JSON.stringify(result.schema,null,2)}</pre></>:<p role="status">Reading graph…</p>;
 }

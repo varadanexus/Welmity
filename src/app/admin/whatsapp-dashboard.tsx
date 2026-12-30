@@ -1,4 +1,5 @@
 'use client';
+import {useSnapshotRead} from './use-safe-refresh';
 import {useEffect,useState} from 'react';
 import Link from 'next/link';
 import CommandIcon from './command-icons';
@@ -31,17 +32,17 @@ function WhatsAppOverview(){
  const [delivery,setDelivery]=useState<DeliveryCounts|null>(null);
  const [composer,setComposer]=useState<ComposerSnapshot|null>(null);
  const [data,setData]=useState<WhatsAppSnapshot|null>(null),[error,setError]=useState(''),[loading,setLoading]=useState(true),[reload,setReload]=useState(0),[at,setAt]=useState('');
- useEffect(()=>{
-  const ac=new AbortController();setData(null);setError('');setLoading(true);
+ useSnapshotRead(silent=>{
+  const ac=new AbortController();if(!silent)setData(null);if(!silent)setError('');if(!silent)setLoading(true);
   fetch('/api/welmity-admin?module=whatsapp-dashboard',{credentials:'same-origin',cache:'no-store',signal:ac.signal})
-   .then(async r=>{if(!r.ok)throw Error('Authorized dashboard unavailable.');const v=await r.json();
+   .then(async r=>{if(r.status===401||r.status===403)window.dispatchEvent(new Event('ems:denied'));if(!r.ok)throw Error('Authorized dashboard unavailable.');const v=await r.json();
     if(typeof v.available!=='boolean'||typeof v.callbackOpen!=='number'||v.operationsEnabled!==false||!Array.isArray(v.recent)||(v.available?(!v.counts||cards.some(([,k])=>typeof v.counts[k]!=='number')):v.counts!==null))throw Error('Invalid dashboard snapshot.');
     if(!ac.signal.aborted){setData(v);setAt(new Date().toISOString());}
-   }).catch(()=>{if(!ac.signal.aborted)setError('Dashboard unavailable. Refresh to try again.');})
+   }).catch(()=>{if(silent)return;if(!ac.signal.aborted)setError('Dashboard unavailable. Refresh to try again.');})
    .finally(()=>{if(!ac.signal.aborted)setLoading(false);});return()=>ac.abort();
- },[reload]);
- useEffect(()=>{const ac=new AbortController();setComposer(null);fetch('/api/welmity-admin?module=whatsapp-test-composer',{credentials:'same-origin',cache:'no-store',signal:ac.signal}).then(async r=>{if(!r.ok)throw Error();const v=await r.json();if(!ac.signal.aborted&&v.available===true&&v.deliveryEnabled===false&&Array.isArray(v.templates)&&Array.isArray(v.drafts))setComposer(v);}).catch(()=>{});return()=>ac.abort();},[reload]);
- useEffect(()=>{const ac=new AbortController();setDelivery(null);fetch('/api/welmity-admin?module=whatsapp-test-delivery-counts',{credentials:'same-origin',cache:'no-store',signal:ac.signal}).then(async r=>{if(!r.ok)throw Error();const v=await r.json();if(!ac.signal.aborted&&v.available===true&&v.liveDeliveryEnabled===false&&v.counts)setDelivery(v.counts);}).catch(()=>{});return()=>ac.abort();},[reload]);
+ },[reload],'whatsapp',true);
+ useSnapshotRead(silent=>{const ac=new AbortController();if(!silent)setComposer(null);fetch('/api/welmity-admin?module=whatsapp-test-composer',{credentials:'same-origin',cache:'no-store',signal:ac.signal}).then(async r=>{if(r.status===401||r.status===403)window.dispatchEvent(new Event('ems:denied'));if(!r.ok)throw Error();const v=await r.json();if(!ac.signal.aborted&&v.available===true&&v.deliveryEnabled===false&&Array.isArray(v.templates)&&Array.isArray(v.drafts))setComposer(v);}).catch(()=>{if(silent)return;});return()=>ac.abort();},[reload],'whatsapp',true);
+ useSnapshotRead(silent=>{const ac=new AbortController();if(!silent)setDelivery(null);fetch('/api/welmity-admin?module=whatsapp-test-delivery-counts',{credentials:'same-origin',cache:'no-store',signal:ac.signal}).then(async r=>{if(r.status===401||r.status===403)window.dispatchEvent(new Event('ems:denied'));if(!r.ok)throw Error();const v=await r.json();if(!ac.signal.aborted&&v.available===true&&v.liveDeliveryEnabled===false&&v.counts)setDelivery(v.counts);}).catch(()=>{if(silent)return;});return()=>ac.abort();},[reload],'whatsapp',true);
  return <section className="wc-home wk-overview wcom">
   <div className="wc-page-heading"><div><span className="wc-kicker">WELMITY · COMMUNICATIONS</span><h1>WhatsApp Dashboard</h1><p>Conversation tracking and callback coordination.</p></div></div>
    <Summary key={reload}/>

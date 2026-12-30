@@ -1,4 +1,5 @@
 'use client';
+import {useSnapshotRead} from './use-safe-refresh';
 import CommandIcon from './command-icons';
 import {useEffect,useRef,useState} from 'react';
 import Link from 'next/link';
@@ -16,15 +17,15 @@ export default function WhatsAppRehearsalControls(){
  const [daily,setDaily]=useState('0'),[recipient,setRecipient]=useState('1'),[purpose,setPurpose]=useState<OperationalPurpose>('enquiry_acknowledgement'),[sid,setSid]=useState('');
  const lock=useRef(false),mounted=useRef(false);
  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;}},[]);
- useEffect(()=>{
-  const ac=new AbortController();setLoading(true);setData(null);
+ useSnapshotRead(silent=>{
+  const ac=new AbortController();if(!silent)setLoading(true);if(!silent)setData(null);
   fetch(endpoint+'?module=whatsapp-operational-control',{cache:'no-store',credentials:'same-origin',signal:ac.signal}).then(async r=>{
-   if(!r.ok)throw Error();const v=await r.json();
+   if(r.status===401||r.status===403)window.dispatchEvent(new Event('ems:denied'));if(!r.ok)throw Error();const v=await r.json();
    if(typeof v.available!=='boolean'||v.liveEnabled!==false||v.incomingEnabled!==false||v.realContactsEnabled!==false||v.transportReady!==false||!Array.isArray(v.templates))throw Error();
    if(!ac.signal.aborted){setData(v);if(v.policy){setDaily(String(v.policy.planned_daily_limit));setRecipient(String(v.policy.planned_recipient_limit));}}
-  }).catch(()=>{if(!ac.signal.aborted)setError('Operational controls unavailable. No activation is possible.');}).finally(()=>{if(!ac.signal.aborted)setLoading(false);});
+  }).catch(()=>{if(silent)return;if(!ac.signal.aborted)setError('Operational controls unavailable. No activation is possible.');}).finally(()=>{if(!ac.signal.aborted)setLoading(false);});
   return()=>ac.abort();
- },[reload]);
+ },[reload],'whatsapp',!busy&&(!data?.policy||daily===String(data.policy.planned_daily_limit)&&recipient===String(data.policy.planned_recipient_limit)));
  const policy=data?.policy,preparing=policy?.mode==='preparation',blocked=loading||busy||!data?.available||!policy;
  const chosen=data?.templates.find(t=>t.purpose===purpose);
  const validLimit=daily!==''&&recipient!==''&&validPlannedLimits(Number(daily),Number(recipient));

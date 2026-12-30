@@ -40,6 +40,7 @@ export async function hospitalDesk(c:PoolClient,a:Actor,b:Row,fail:Reject){
  const log=async(action:string,id:string,module=page)=>{await c.query(`insert into ${S}audit(actor_id,module,action,target) values($1,$2,$3,$4)`,[a.id,module,action,id])};
  const batch=async(sql:string,args:unknown[])=>{const data=await rows(sql+window,args);return {rows:data.slice(0,size),more:data.length>size}};
  const scope=access.ids('hospitals'),allow=access.can,cred=access.ids('hospital-credentials');
+ const logo=allow('hospitals','file-view')?`(select f.id from ${S}site_files f where f.provider=i.id and f.category='Logo') logo_id`:'null logo_id';
  const scopeSql=`($1::text[] is null or h.slug=any($1::text[]))`;
  const scoped=base+'where '+scopeSql;
  const check=(verb:string,id?:string)=>{if(!access.allows('hospitals',verb,id))fail(403,'Hospital action unavailable.')};
@@ -91,7 +92,7 @@ export async function hospitalDesk(c:PoolClient,a:Actor,b:Row,fail:Reject){
   if(f.credential){if(!allow('hospital-credentials'))fail(403,'Credential access required.');const status=f.credential==='due'?due:f.credential==='expired'?'r.expires_on<current_date':f.credential==='suspended'?'r.suspension_reason is not null':`r.status=${bind(text(f.credential))}`;
    where.push(`exists(select from ${S}hospital_credentials r where r.hospital_slug=h.slug and (${status}) and r.id=any(coalesce(${bind(cred)}::uuid[],array[r.id])))`)}
   const sort=f.sort==='recent'?'h.updated_at desc':f.sort==='oldest'?'h.updated_at':f.sort==='country'?'i.country':f.sort==='city'?'lower(h.city)':'lower(h.name)';
-  return batch(`select ${summary},(select l.name ${links} and l.kind='group' order by l.name limit 1) group_label ${base} where ${where.join(' and ')} order by ${sort},h.slug`,args);
+  return batch(`select ${summary},${logo},(select l.name ${links} and l.kind='group' order by l.name limit 1) group_label ${base} where ${where.join(' and ')} order by ${sort},h.slug`,args);
  }
  const directory=canAccessDirectory(a,'business')&&allow('directory-business')&&(admin||a.permissions.includes('directory-business.read'));
  const contactScope=access.ids('directory-business');
@@ -119,7 +120,7 @@ export async function hospitalDesk(c:PoolClient,a:Actor,b:Row,fail:Reject){
  }
  if(op==='detail'||op==='history'||op==='candidates'){
   check('read',site);
-  const tab=text(b.tab),h=await one(`select ${summary},i.id,i.missing,i.decision,i.requirements,i.required_credentials ${base} where h.slug=$1`,[site]);
+  const tab=text(b.tab),h=await one(`select ${summary},${logo},i.id,i.missing,i.decision,i.requirements,i.required_credentials ${base} where h.slug=$1`,[site]);
   if(!h)return fail(404,'Site unavailable.');
   if(op==='history')return batch(`select j.relation_name,j.revision,j.stage,j.version,j.provenance,j.recorded_at,case when ${await employees()} then u.display_name end actor from ${S}site_history j left join ${S}users u on u.id=j.actor where j.record_id=$1 and j.relation_name in ('hospital_master','identity_state','site_detail') order by j.recorded_at desc,j.revision desc`,[h.id]);
   if(op==='candidates')return batch(`select h.name,h.slug,h.city,i.country,i.provenance ${scoped} and h.slug<>$2 and (lower(h.name)=lower($3) or (h.website is not null and h.website=(select website from ${S}hospital_master where slug=$2)) or (h.address<>'' and lower(h.city)=lower($4) and lower(h.address)=(select lower(address) from ${S}hospital_master where slug=$2))) order by h.slug`,[scope,site,h.name,h.city]);

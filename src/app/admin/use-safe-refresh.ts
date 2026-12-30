@@ -45,40 +45,54 @@ export function changed(scope:string){
 
 // Existing local GET effects retain their validation and AbortController cleanup.
 // A background generation never changes the query, selection or initial loading UI.
-export function useSnapshotRead(effect:(background:boolean)=>()=>void,keys:readonly unknown[],scope:string){
+export function useSnapshotRead(effect:(background:boolean)=>void|(()=>void),keys:readonly unknown[],scope:string,enabled=true){
  const [generation,bump]=useState(0);
  const previous=useRef<{generation:number;keys:readonly unknown[]} | null>(null);
- useResumeRead(()=>bump(n=>n+1),true,scope);
+ useResumeRead(()=>bump(n=>n+1),enabled,scope);
  useEffect(()=>{
   const old=previous.current;
   previous.current={keys,generation};
-  return effect(!!old&&old.generation!==generation&&keys.every((k,i)=>Object.is(k,old.keys[i])));
+  const background=!!old&&old.generation!==generation&&keys.every((k,i)=>Object.is(k,old.keys[i]));
+  if(!background)return effect(false);
+  if(!enabled)return;
+  const cleanup=effect(true);
+  let active=true;
+  function cancel(){if(active){active=false;cleanup?.()}}
+  const events=['input','change','submit','pointerdown','keydown'];
+  for(const e of events)document.addEventListener(e,cancel,true);
+  return()=>{cancel();for(const e of events)document.removeEventListener(e,cancel,true)};
  },[generation,...keys]);
 }
 
 export function useResumeRead(read:(signal:AbortSignal)=>void|Promise<void>,enabled=true,scope=''){
  const current=useRef(read);current.current=read;
+ const pending=useRef(false);
  useEffect(()=>{
-  if(!enabled)return;
   let last=Date.now(),timer=0,controller:AbortController|undefined;
   const cancel=()=>{clearTimeout(timer);controller?.abort()};
   const resume=(event:Event)=>{
-   if(document.hidden||!navigator.onLine){cancel();return}
+   if(document.hidden||!navigator.onLine){pending.current=true;cancel();return}
    if(event.type==='ems:changed'){
     const topic=(event as CustomEvent<string>).detail;
-    if(scope&&topic&&topic!==scope&&topic!=='access')return;
+    if(scope&&topic&&topic!==scope&&topic!=='access'&&!topic.startsWith(scope+'-')&&!scope.startsWith(topic+'-')&&
+     ![['hospitals','hospital-credentials','hospital-commercial','directory-business','leads'],['mail','email','contacts','directory-business','campaigns','whatsapp'],['documents','drive','document-management'],['staff','users','roles','organization','administration']].some(group=>group.includes(topic)&&group.includes(scope)))return;
     controller?.abort();
-   }else if(event.type!=='online'&&Date.now()-last<15000)return;
+   }else if(!pending.current&&event.type!=='online'&&Date.now()-last<1500)return;
+   pending.current=true;
+   if(!enabled)return;
    clearTimeout(timer);
    timer=window.setTimeout(async()=>{
     if(document.hidden||!navigator.onLine||document.querySelector('dialog[open],[aria-modal="true"],[data-welmity-editing="true"],input:focus,textarea:focus,select:focus,[contenteditable=true]:focus'))return;
-    controller?.abort();controller=new AbortController();last=Date.now();
+    pending.current=false;controller?.abort();controller=new AbortController();last=Date.now();
     try{await current.current(controller.signal)}catch{/* retain authorized snapshot on transient failure */}
    },300);
   };
+  const retry=(e:Event)=>{if(pending.current)resume(e)};
   const events=['focus','online','offline','pageshow','ems:changed'];
+  document.addEventListener('focusout',retry,true);document.addEventListener('close',retry,true);
+  if(enabled&&pending.current)resume(new Event('resume'));
   for(const e of events)window.addEventListener(e,resume);
   document.addEventListener('visibilitychange',resume);
-  return()=>{cancel();for(const e of events)window.removeEventListener(e,resume);document.removeEventListener('visibilitychange',resume)};
+  return()=>{cancel();document.removeEventListener('focusout',retry,true);document.removeEventListener('close',retry,true);for(const e of events)window.removeEventListener(e,resume);document.removeEventListener('visibilitychange',resume)};
  },[enabled,scope]);
 }

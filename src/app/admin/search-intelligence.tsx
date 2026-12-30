@@ -1,4 +1,5 @@
 'use client';
+import {useSnapshotRead} from './use-safe-refresh';
 import {useState,useEffect,useRef} from 'react';
 import {Loading} from './search-kit';
 import type {Body,Register,Request} from '../../lib/admin/intelligence';
@@ -14,11 +15,11 @@ function ResearchDesk({page,request}:{page:string;request:Request}){
  const [params,configure]=useState<Body>({}),lock=useRef(false),background=useRef<AbortController|null>(null);
  const [board,set]=useState<Register>(),[versions,history]=useState<Saved[]>([]),[epoch,refresh]=useState(0);
  const [busy,wait]=useState(true),[error,warn]=useState(''),[notice,tell]=useState('');
- useEffect(()=>{
+ useSnapshotRead(silent=>{
   const controller=new AbortController(),signal=controller.signal;background.current=controller;
-  if(!lock.current)request('',{...params,page,action:'search',op:'list'},signal).then(value=>{if(!signal.aborted){set(value as Register);warn('')}}).catch(e=>{if(!signal.aborted)warn(e.message)}).finally(()=>{if(!signal.aborted)wait(false)});
+  if(!lock.current)request('',{...params,page,action:'search',op:'list'},signal).then(value=>{if(!signal.aborted){set(value as Register);warn('')}}).catch(e=>{if(silent)return;if(!signal.aborted)warn(e.message)}).finally(()=>{if(!signal.aborted)wait(false)});
   return ()=>controller.abort();
- },[page,request]);
+ },[page,request],'search',true);
  async function run(op:string,args:Body={}){
   if(busy||lock.current)return;lock.current=true;background.current?.abort();wait(true);warn('');tell('');
   let saved=false;

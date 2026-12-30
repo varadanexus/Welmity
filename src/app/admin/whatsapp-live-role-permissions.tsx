@@ -1,4 +1,5 @@
 'use client';
+import {useSnapshotRead} from './use-safe-refresh';
 import {useEffect,useRef,useState} from 'react';
 import {validRoleSnapshot,validRolePlan,changeRolePlan} from '../../lib/admin/whatsapp-live-role-permissions-model';
 import type {RolePlan,RoleSnapshot} from '../../lib/admin/whatsapp-live-role-permissions-model';
@@ -10,14 +11,14 @@ export default function WhatsAppLiveRolePermissions({reloadKey}:{reloadKey:numbe
  const [loading,setLoading]=useState(true),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState(''),[reload,setReload]=useState(0);
  const lock=useRef(false),mounted=useRef(false);
  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false}},[]);
- useEffect(()=>{
-  const ac=new AbortController();setData(null);setPlan(null);setChosen('');setLoading(true);setError('');
+ useSnapshotRead(silent=>{
+  const ac=new AbortController();if(!silent)setData(null);if(!silent)setPlan(null);if(!silent)setChosen('');if(!silent)setLoading(true);if(!silent)setError('');
   fetch(endpoint+'?view=role_permissions',{credentials:'same-origin',cache:'no-store',signal:ac.signal}).then(async r=>{
-   if(!r.ok)throw Error();const v:unknown=await r.json();if(!validRoleSnapshot(v))throw Error();
+   if(r.status===401||r.status===403)window.dispatchEvent(new Event('ems:denied'));if(!r.ok)throw Error();const v:unknown=await r.json();if(!validRoleSnapshot(v))throw Error();
    if(!ac.signal.aborted)setData(v);
-  }).catch(()=>{if(!ac.signal.aborted)setError('WhatsApp role register unavailable.')}).finally(()=>{if(!ac.signal.aborted)setLoading(false)});
+  }).catch(()=>{if(silent)return;if(!ac.signal.aborted)setError('WhatsApp role register unavailable.')}).finally(()=>{if(!ac.signal.aborted)setLoading(false)});
   return()=>ac.abort();
- },[reload,reloadKey]);
+ },[reload,reloadKey],'whatsapp',!chosen&&!plan);
  const current=data?.roles.find(r=>r.id===chosen);
  const changed=!!current&&!!plan&&(['assignable','readAssigned','manageAssigned','sendTemplate','sendFreeform'] as const).some(k=>plan[k]!==current[k]);
  function choose(id:string){if(changed&&!window.confirm('Discard unsaved role permission changes?'))return;setChosen(id);const r=data?.roles.find(x=>x.id===id);setPlan(r?{assignable:r.assignable,readAssigned:r.readAssigned,manageAssigned:r.manageAssigned,sendTemplate:r.sendTemplate,sendFreeform:r.sendFreeform}:null);}

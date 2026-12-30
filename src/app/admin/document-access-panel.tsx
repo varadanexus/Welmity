@@ -1,4 +1,5 @@
 'use client';
+import {useSnapshotRead} from './use-safe-refresh';
 import {useEffect,useState} from 'react';
 import type {DocumentAuthority,DocumentResource} from '../../lib/admin/document-operation-access';
 
@@ -15,10 +16,10 @@ async function request<T>(body:object,signal?:AbortSignal):Promise<T>{
 }
 function useCatalog<T>(body:object|null){
  const key=JSON.stringify(body),[result,set]=useState<{key:string;data?:T;error?:string}>();
- useEffect(()=>{if(key==='null')return;const ac=new AbortController();
-  const timer=setTimeout(()=>{void request<T>(JSON.parse(key),ac.signal).then(data=>{if(!ac.signal.aborted)set({key,data})}).catch(e=>{if(!ac.signal.aborted)set({key,error:e.message})})},220);
+ useSnapshotRead(silent=>{if(key==='null')return;const ac=new AbortController();
+  const timer=setTimeout(()=>{void request<T>(JSON.parse(key),ac.signal).then(data=>{if(!ac.signal.aborted)set({key,data})}).catch(e=>{if(silent)return;if(!ac.signal.aborted)set({key,error:e.message})})},220);
   return()=>{clearTimeout(timer);ac.abort()};
- },[key]);
+ },[key],'documents',true);
  return result?.key===key?result:undefined;
 }
 export default function DocumentAccessPanel({subject,stage}:Props){

@@ -68,6 +68,7 @@ export async function emsPolicy(c:PoolClient,a:Actor){
  }
  function allows(m:string,op='read',id?:unknown){
   if(a.is_owner)return true;
+  if(m==='hospitals'&&op.startsWith('file-')&&(!a.permissions.includes('hospitals.selected')||!a.permissions.includes('hospitals.file-view')))return false;
   const s=state[m];
   const requested=op;
   // Explicit page actions replace the historical operation list, not the

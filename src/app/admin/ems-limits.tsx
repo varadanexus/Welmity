@@ -1,4 +1,5 @@
 'use client';
+import {useSnapshotRead} from './use-safe-refresh';
 import {useEffect,useState} from 'react';
 import {emsAreas,emsOptions,type Limit} from '../../lib/admin/ems-access';
 type Row=Record<string,unknown>;
@@ -15,14 +16,14 @@ export default function EmsLimits({rows,request}:{rows:Row[];request:(path:strin
 }
 function Editor({employee,workspace,request}:{employee:string;workspace:string;request:(path:string,b:Row,signal?:AbortSignal)=>Promise<Result>}){
  const [draft,set]=useState<Limit>(),[items,list]=useState<Result['items']>([]),[query,search]=useState(''),[offset,page]=useState(0),[busy,wait]=useState(false),[message,note]=useState(''),[version,reload]=useState(0);
- useEffect(()=>{
-  const ac=new AbortController();list([]);
+ useSnapshotRead(silent=>{
+  const ac=new AbortController();if(!silent)list([]);
   const timer=setTimeout(()=>{request('',{action:'ems-access',op:'read',employee,workspace,offset,query},ac.signal).then(v=>{
    if(ac.signal.aborted)return;
    set(d=>d??v.scope??{generation:'',mode:'none',active:false,ends:null,resources:[],operations:[]});list(v.items);
-  }).catch(()=>{if(!ac.signal.aborted)note('Access unavailable. Refresh and check the EMS proposal.')})},200);
+  }).catch(()=>{if(silent)return;if(!ac.signal.aborted)note('Access unavailable. Refresh and check the EMS proposal.')})},200);
   return()=>{clearTimeout(timer);ac.abort()};
- },[employee,workspace,query,offset,version,request]);
+ },[employee,workspace,query,offset,version,request],'staff',true);
  if(!draft)return <p>{message||'Loading access…'}</p>;
  const d=draft;
  function toggle(k:'resources'|'operations',id:string){set({...d,[k]:d[k].includes(id)?d[k].filter(x=>x!==id):[...d[k],id]})}

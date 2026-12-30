@@ -1,12 +1,13 @@
 'use client';
+import {useSnapshotRead} from './use-safe-refresh';
 import {useEffect,useState} from 'react';
 import {releaseReviewText,type WhatsAppReleaseReview} from '../../lib/admin/whatsapp-release-review-types';
 import './whatsapp-release-review.css';
 export default function WhatsAppReleaseReviewPanel({reloadKey}:{reloadKey:number}){
  const [review,setReview]=useState<WhatsAppReleaseReview|null>(null),[loading,setLoading]=useState(true),[error,setError]=useState(''),[refresh,setRefresh]=useState(0),[notice,setNotice]=useState('');
- useEffect(()=>{const ac=new AbortController();setReview(null);setLoading(true);setError('');setNotice('');
-  fetch('/api/welmity-admin?module=whatsapp-release-review',{cache:'no-store',credentials:'same-origin',signal:ac.signal}).then(async r=>{if(!r.ok)throw Error();const v=await r.json();if(v.liveReleaseAllowed!==false||v.providerRequests!==0||!Array.isArray(v.evidence)||!Array.isArray(v.requirements))throw Error();if(!ac.signal.aborted)setReview(v);}).catch(()=>{if(!ac.signal.aborted)setError('Release evidence unavailable. Live release remains blocked.');}).finally(()=>{if(!ac.signal.aborted)setLoading(false);});return()=>ac.abort();
- },[reloadKey,refresh]);
+ useSnapshotRead(silent=>{const ac=new AbortController();if(!silent)setReview(null);if(!silent)setLoading(true);if(!silent)setError('');if(!silent)setNotice('');
+  fetch('/api/welmity-admin?module=whatsapp-release-review',{cache:'no-store',credentials:'same-origin',signal:ac.signal}).then(async r=>{if(r.status===401||r.status===403)window.dispatchEvent(new Event('ems:denied'));if(!r.ok)throw Error();const v=await r.json();if(v.liveReleaseAllowed!==false||v.providerRequests!==0||!Array.isArray(v.evidence)||!Array.isArray(v.requirements))throw Error();if(!ac.signal.aborted)setReview(v);}).catch(()=>{if(silent)return;if(!ac.signal.aborted)setError('Release evidence unavailable. Live release remains blocked.');}).finally(()=>{if(!ac.signal.aborted)setLoading(false);});return()=>ac.abort();
+ },[reloadKey,refresh],'whatsapp',true);
  async function copy(){if(!review)return;try{await navigator.clipboard.writeText(releaseReviewText(review));setNotice('Readiness summary copied.');}catch{setNotice('Clipboard unavailable. Select and copy the evidence below.');}}
  const confirmed=review?.evidence.filter(e=>e.state==='observed').length;
  return <section className="wk-panel wwa-release" id="whatsapp-release-review">

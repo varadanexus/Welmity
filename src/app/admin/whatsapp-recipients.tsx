@@ -1,4 +1,5 @@
 'use client';
+import {useSnapshotRead} from './use-safe-refresh';
 import CommandIcon from './command-icons';
 import {useEffect,useRef,useState} from 'react';
 import Link from 'next/link';
@@ -15,11 +16,11 @@ export default function WhatsAppOperationalRecipients(){
  const [category,setCategory]=useState<RecipientCategory>('patient'),[query,setQuery]=useState(''),[consent,setConsent]=useState('all'),[life,setLife]=useState('active'),[tab,setTab]=useState<'recipients'|'events'>('recipients');
  const lock=useRef(false),mounted=useRef(false);
  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;}},[]);
- useEffect(()=>{const ac=new AbortController();setLoading(true);setData(null);
-  fetch(endpoint+'?module=whatsapp-operational-recipients',{cache:'no-store',credentials:'same-origin',signal:ac.signal}).then(async r=>{if(!r.ok)throw Error();const v=await r.json();if(typeof v.available!=='boolean'||v.realContactsEnabled!==false||v.liveEnabled!==false||!Array.isArray(v.recipients)||!Array.isArray(v.events))throw Error();if(!ac.signal.aborted)setData(v);})
-   .catch(()=>{if(!ac.signal.aborted)setError('Recipient register unavailable. Refresh to retry.');}).finally(()=>{if(!ac.signal.aborted)setLoading(false);});
+ useSnapshotRead(silent=>{const ac=new AbortController();if(!silent)setLoading(true);if(!silent)setData(null);
+  fetch(endpoint+'?module=whatsapp-operational-recipients',{cache:'no-store',credentials:'same-origin',signal:ac.signal}).then(async r=>{if(r.status===401||r.status===403)window.dispatchEvent(new Event('ems:denied'));if(!r.ok)throw Error();const v=await r.json();if(typeof v.available!=='boolean'||v.realContactsEnabled!==false||v.liveEnabled!==false||!Array.isArray(v.recipients)||!Array.isArray(v.events))throw Error();if(!ac.signal.aborted)setData(v);})
+   .catch(()=>{if(silent)return;if(!ac.signal.aborted)setError('Recipient register unavailable. Refresh to retry.');}).finally(()=>{if(!ac.signal.aborted)setLoading(false);});
   return()=>ac.abort();
- },[reload]);
+ },[reload],'whatsapp',!busy);
  const blocked=loading||busy||!data?.available;
  const ready=!!data?.available&&data.preparationOpen&&data.rehearsalEnabled&&data.keyStatus==='ready';
  async function act(body:Record<string,unknown>,success:string){

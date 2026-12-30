@@ -107,6 +107,7 @@ import {listDoctors,changeDoctor} from '../../../lib/admin/doctors';
 import {isDoctorModule} from '../../../lib/admin/doctor-fields';
 import {changeHospital} from '../../../lib/admin/hospitals';
 import {hospitalDesk} from '../../../lib/admin/site-operations';
+import {hospitalMedia} from '../../../lib/admin/hospital-media';
 import {readOps as siteReads} from '../../../lib/admin/site-fields';
 import {isHospitalModule} from '../../../lib/admin/hospital-fields';
 import {listCms,changeCms} from '../../../lib/admin/cms';
@@ -1210,7 +1211,17 @@ try{
  if(multipart&&Number(r.headers.get('content-length'))>4450000)fail(413,'Upload limit exceeded.');
  const form=multipart?await r.formData():null;const raw=form?String(form.get('payload')):await r.text();if(raw.length>4300000)fail(413,'Request too large.');let b:Record<string,unknown>;try{const v:unknown=JSON.parse(raw);if(!v||typeof v!=='object'||Array.isArray(v))throw Error();b=v as Record<string,unknown>}catch{fail(400,'Invalid request.')}
  if(form&&(b.action!=='mail-live'||b.op!=='send'))fail(400,'Invalid upload.');
- if(b.action==='translations'&&b.op==='write'){
+  if(b.action==='hospital-media'){
+   if(profile==='auth'||form)fail(403,'Hospital files unavailable.');
+   const writing=['upload','replace','remove'].includes(String(b.op));
+   if(raw.length>(writing?2810000:4096))fail(413,'Hospital file request too large.');
+   if(b.op!=='list')sensitiveTransfers.add(r);
+   return out(await hospitalMedia(b,work=>transaction(async c=>{
+    if(writing)await lock(c);
+    return work(c,await actor(c,r,'other',writing?'write':'read'));
+   }),fail));
+  }
+  if(b.action==='translations'&&b.op==='write'){
   if(new TextEncoder().encode(raw).byteLength>256*1024)fail(413,'Translation draft exceeds 256 KiB.');
  }else if(b.action==='outbound'?raw.length>3100000:b.action==='mail-live'?raw.length>60000:raw.length>20000&&(b.action!=='zoho-send-mail'||!zohoLocalAttachmentsEnabled()||!Array.isArray(b.localAttachments)||JSON.stringify({...b,localAttachments:null}).length>20000))fail(413,'Request too large.');
  if(b.action==='zoho-attachment-download'||b.action==='zoho-send-mail'&&b.localAttachments)sensitiveTransfers.add(r);

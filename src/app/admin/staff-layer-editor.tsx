@@ -1,4 +1,5 @@
 'use client';
+import {useSnapshotRead} from './use-safe-refresh';
 import {useEffect,useState} from 'react';
 import {permissionName,grantDescription} from '../../lib/admin/staff-access';
 type Entry={id:string;kind:string;label:string;starts:string;ends:string|null;revoked:string|null;eligible:boolean;reason:string;revoke_reason:string|null;author:string;revoker:string|null};
@@ -7,7 +8,7 @@ type Props={id:string;request:(path:string,body:Record<string,unknown>,signal?:A
 const date=(d:string|number|null)=>d===null?'No expiry':new Date(d).toLocaleString();
 export default function StaffLayerEditor({id,request}:Props){
  const [data,set]=useState<View|null>(null),[error,err]=useState(''),[rev,refresh]=useState(0),[kind,mode]=useState('role'),[key,select]=useState(''),[q,search]=useState(''),[start,from]=useState(''),[end,to]=useState(''),[reason,explain]=useState(''),[busy,wait]=useState(false);
- useEffect(()=>{const ac=new AbortController();set(null);err('');request('',{action:'staff-access-layers',op:'inspect',id},ac.signal).then(x=>{if(!ac.signal.aborted)set(x as View)}).catch(e=>{if(!ac.signal.aborted)err(e.message)});return()=>ac.abort()},[id,request,rev]);
+ useSnapshotRead(silent=>{const ac=new AbortController();if(!silent)set(null);err('');request('',{action:'staff-access-layers',op:'inspect',id},ac.signal).then(x=>{if(!ac.signal.aborted)set(x as View)}).catch(e=>{if(!silent&&!ac.signal.aborted)err(e.message)});return()=>ac.abort()},[id,request,rev],'staff',!busy&&!reason&&!start&&!end);
  const options=data?(kind==='role'?data.roles.map(r=>({id:r.id,name:r.name,detail:r.permissions.map(permissionName).join(', ')})):kind==='revoke'?data.layers.filter(l=>!l.revoked).map(l=>({id:l.id,name:l.kind+' · '+l.label+' · '+date(l.starts),detail:'Revoke immediately'})):data.keys.map(k=>({id:k,name:permissionName(k),detail:grantDescription(k)}))):[];
  const choice=options.find(v=>v.id===key),reload=()=>{select('');refresh(n=>n+1)};
  return <section className="wa-panel"><h3>Additional roles & individual access</h3>{error&&<p role="alert">{error}</p>}<button type="button" disabled={busy} onClick={reload}>Reload access</button>{data&&<><p>Primary role: <strong>{data.primary}</strong>. Use Edit employee to change the authentication role. Additional roles apply only to the operations listed here.</p>

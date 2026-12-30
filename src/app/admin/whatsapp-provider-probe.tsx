@@ -1,4 +1,5 @@
 'use client';
+import {useSnapshotRead} from './use-safe-refresh';
 import {useEffect,useRef,useState} from 'react';
 import type {ProviderProbeResult} from '../../lib/server/whatsapp-provider-probe';
 import './whatsapp-provider-probe.css';
@@ -11,7 +12,7 @@ export default function WhatsAppProviderProbe(){
  const [gate,setGate]=useState<Gate|null>(null),[loading,setLoading]=useState(true),[busy,setBusy]=useState(false),[result,setResult]=useState<ProviderProbeResult|null>(null),[error,setError]=useState(''),[reload,setReload]=useState(0);
  const lock=useRef(false),mounted=useRef(false);
  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;}},[]);
- useEffect(()=>{const ac=new AbortController();setLoading(true);fetch(endpoint+'?module=whatsapp-provider-probe-status',{credentials:'same-origin',cache:'no-store',signal:ac.signal}).then(async r=>{if(!r.ok)throw Error();const v=await r.json();if(typeof v.enabled!=='boolean'||typeof v.configured!=='boolean')throw Error();if(!ac.signal.aborted)setGate(v);}).catch(()=>{if(!ac.signal.aborted){setGate(null);setError('Provider verification status unavailable.');}}).finally(()=>{if(!ac.signal.aborted)setLoading(false);});return()=>ac.abort();},[reload]);
+ useSnapshotRead(silent=>{const ac=new AbortController();if(!silent)setLoading(true);fetch(endpoint+'?module=whatsapp-provider-probe-status',{credentials:'same-origin',cache:'no-store',signal:ac.signal}).then(async r=>{if(r.status===401||r.status===403)window.dispatchEvent(new Event('ems:denied'));if(!r.ok)throw Error();const v=await r.json();if(typeof v.enabled!=='boolean'||typeof v.configured!=='boolean')throw Error();if(!ac.signal.aborted)setGate(v);}).catch(()=>{if(silent)return;if(!ac.signal.aborted){if(!silent)setGate(null);setError('Provider verification status unavailable.');}}).finally(()=>{if(!ac.signal.aborted)setLoading(false);});return()=>ac.abort();},[reload],'whatsapp',true);
  async function run(){
   if(lock.current||!gate?.enabled||!gate.configured)return;
   lock.current=true;setBusy(true);setError('');setResult(null);

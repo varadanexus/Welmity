@@ -1,4 +1,5 @@
 'use client';
+import {useSnapshotRead} from './use-safe-refresh';
 import {useEffect,useRef,useState} from 'react';
 import {validRetention,parseRetentionDays} from '../../lib/admin/whatsapp-live-retention-model';
 import type {RetentionSnapshot} from '../../lib/admin/whatsapp-live-retention-model';
@@ -12,15 +13,15 @@ export default function WhatsAppLiveRetention({reloadKey}:{reloadKey:number}){
  const [confirmation,setConfirmation]=useState('');
  const lock=useRef(false),mounted=useRef(false);
  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false}},[]);
- useEffect(()=>{
-  const ac=new AbortController();setData(null);setLoading(true);setError('');setConfirmation('');
+ useSnapshotRead(silent=>{
+  const ac=new AbortController();if(!silent)setData(null);if(!silent)setLoading(true);if(!silent)setError('');if(!silent)setConfirmation('');
   fetch(url+'?view=retention',{credentials:'same-origin',cache:'no-store',signal:ac.signal}).then(async r=>{
-   if(!r.ok)throw Error();const v:unknown=await r.json();if(!validRetention(v))throw Error();
+   if(r.status===401||r.status===403)window.dispatchEvent(new Event('ems:denied'));if(!r.ok)throw Error();const v:unknown=await r.json();if(!validRetention(v))throw Error();
    if(!ac.signal.aborted){setData(v);setDays(String(v.days));}
-  }).catch(()=>{if(!ac.signal.aborted)setError('Retention preview unavailable. Refresh before taking action.')})
+  }).catch(()=>{if(silent)return;if(!ac.signal.aborted)setError('Retention preview unavailable. Refresh before taking action.')})
    .finally(()=>{if(!ac.signal.aborted)setLoading(false)});
   return()=>ac.abort();
- },[reload,reloadKey]);
+ },[reload,reloadKey],'whatsapp',!busy&&!confirmation&&(!data||days===String(data.days)));
  const planned=parseRetentionDays(days);
  const expected=data?data.inboundCandidates+data.outboundCandidates:0;
  const canRemove=!!data&&!busy&&!loading&&!error&&planned===data.days&&canExecuteRemoval(data.removal,expected,data.asOf,confirmation);

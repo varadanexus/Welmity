@@ -6,8 +6,10 @@ import Icon from './command-icons';
 
 export async function request<T>(body:object,signal?:AbortSignal):Promise<T>{
  const response=await fetch('/api/welmity-whatsapp-campaigns',{method:'POST',cache:'no-store',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal});
- const data=await response.json();if(!response.ok)throw Error(data.error||'Unable to load campaigns.');return data;
+ if([401,403].includes(response.status))window.dispatchEvent(new Event('ems:denied'));
+ const data=await response.json();if(!response.ok)throw Object.assign(Error(data.error||'Unable to load campaigns.'),{status:response.status});const b=body as {op?:string;confirm?:boolean;reviewToken?:string};if(b.confirm||b.reviewToken||['save','emergency','archive','restore'].includes(b.op??''))changed('whatsapp');return data;
 }
+import {changed,useSnapshotRead} from './use-safe-refresh';
 export function useData<T>(body:object|null,poll=false,background?:{retainKey:string;delay:number}){
  const key=JSON.stringify(body),[retry,reload]=useState(0);
  const retainKey=background?.retainKey,delay=background?.delay??180;
@@ -17,16 +19,16 @@ export function useData<T>(body:object|null,poll=false,background?:{retainKey:st
   return ()=>clearInterval(timer);
  },[poll]);
  const [result,set]=useState<{key:string;retainKey?:string;data?:T;error?:string}>();
- useEffect(()=>{
+ useSnapshotRead(silent=>{
   if(key==='null')return;
   const controller=new AbortController();
   const timer=setTimeout(()=>request<T>(JSON.parse(key),controller.signal).then(data=>{
    if(!controller.signal.aborted)set({key,retainKey,data});
   }).catch(e=>{
-   if(!controller.signal.aborted)set(prev=>({key,retainKey,error:e.message,data:retainKey!==undefined&&prev?.retainKey===retainKey?prev.data:undefined}));
+   if(!controller.signal.aborted)set(prev=>silent&&prev?.key===key&&prev.data&&![401,403,404].includes(e.status)?prev:{key,retainKey,error:e.message});
   }),delay);
   return ()=>{clearTimeout(timer);controller.abort()};
- },[key,retry,retainKey,delay]);
+ },[key,retry,retainKey,delay],'whatsapp');
  const current=result?.key===key?result:undefined;
  // Retained rows are presentation only. Never return them as current validation data.
  const retained=key!=='null'&&retainKey!==undefined&&result?.retainKey===retainKey?result.data:undefined;

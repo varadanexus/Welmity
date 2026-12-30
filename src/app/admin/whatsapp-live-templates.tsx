@@ -1,4 +1,5 @@
 'use client';
+import {useResumeRead} from './use-safe-refresh';
 import {useEffect,useRef,useState} from 'react';
 import Icon from './command-icons';
 import {DraftRow} from './whatsapp-template-table';
@@ -22,7 +23,8 @@ const state=(s:string)=>outcomes[s]||'Sync failed. Refresh before retrying.';
 const sample=(s:string)=>s.replace(/\{\{\s*([\w.-]+)\s*\}\}/g,(_,key)=>`Sample ${key}`);
 async function read(signal:AbortSignal,id=''):Promise<Catalogue>{
  const r=await fetch(endpoint+(id?'?id='+encodeURIComponent(id):'?drafts=1'),{cache:'no-store',signal});
- if(!r.ok)throw Error(r.status===403?state('owner_required'):'Could not load templates. Check the catalogue connection.');
+ if([401,403].includes(r.status))window.dispatchEvent(new Event('ems:denied'));
+ if(!r.ok)throw Object.assign(Error(r.status===403?state('owner_required'):'Could not load templates. Check the catalogue connection.'),{status:r.status});
  return r.json();
 }
 function Status({value}:{value:string}){return <span className="wlt-status" data-status={value}>{label(value)}</span>}
@@ -127,16 +129,17 @@ function TemplateManager({staff}:{staff?:CommandActor}){
   if(!r.ok){const v=await r.json().catch(()=>null);throw Error(v?.error||'Catalogue access unavailable.')}return r.json();
  }
  const [data,set]=useState<Catalogue&Gate&{drafts?:Draft[]}>(),[error,fail]=useState(''),[busy,syncing]=useState(false),[refresh,reload]=useState(0);
- useEffect(()=>{const focus=()=>reload(n=>n+1);window.addEventListener('focus',focus);return ()=>window.removeEventListener('focus',focus)},[]);
+
  const [editor,edit]=useState<{initial:Form;draft?:Draft;copy?:boolean;localCopy?:boolean}>(),[tab,switchTo]=useState('total'),[start,section]=useState('Overview');
  const [sort,order]=useState('Default'),[more,expand]=useState(false),[note,notify]=useState('');
  const [selected,open]=useState(''),[page,go]=useState(0),[query,search]=useState(''),[filters,filter]=useState<Record<string,string>>({});
+ useResumeRead(()=>reload(n=>n+1),!busy&&!editor&&!selected,'whatsapp');
  const latest=data?.events[0],running=latest?.outcome==='running';
  useEffect(()=>{
   const ac=new AbortController();
   if(staff){
    const drafts=tab==='drafts'&&(author||submitDraft);
-   set(undefined);fail('');open('');
+   fail('');
    assigned(drafts?(author?'whatsapp-live-templates.author':'whatsapp-live-templates.submit'):'whatsapp-live-templates.view',ac.signal,drafts?{action:'list'}:{}).then(rows=>{
     if(ac.signal.aborted)return;if(!Array.isArray(rows))throw Error();
     if(!drafts&&rows.some(t=>!t.detail||!t.utility||!Array.isArray(t.kinds)))throw Error('Invalid catalogue response.');
@@ -144,10 +147,10 @@ function TemplateManager({staff}:{staff?:CommandActor}){
    }).catch(e=>{if(!ac.signal.aborted){edit(undefined);fail(e.message||'Catalogue unavailable. Check access and refresh.')}});
    return ()=>ac.abort();
   }
-  read(ac.signal).then(value=>{set(value);fail('')}).catch(e=>{if(!ac.signal.aborted){set(undefined);fail(e.message)}});
+  read(ac.signal).then(value=>{if(!ac.signal.aborted){set(value);fail('')}}).catch(e=>{if(!ac.signal.aborted&&(!data||[401,403].includes(e.status))){set(undefined);fail(e.message)}});
   return ()=>ac.abort();
   },[refresh,staff,staff&&tab==='drafts']);
- useEffect(()=>{const timer=setInterval(()=>reload(n=>n+1),running?5000:60000);return ()=>clearInterval(timer)},[running]);
+ useEffect(()=>{const timer=setInterval(()=>{if(!document.hidden&&!busy&&!editor&&!selected)reload(n=>n+1)},running?5000:60000);return ()=>clearInterval(timer)},[running,busy,editor,selected]);
  async function synchronize(){
   syncing(true);fail('');
   try{

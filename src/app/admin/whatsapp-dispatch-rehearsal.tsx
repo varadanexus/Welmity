@@ -1,4 +1,5 @@
 'use client';
+import {useSnapshotRead} from './use-safe-refresh';
 import {useEffect,useRef,useState} from 'react';
 import {operationalPurposeList,type OperationalPurpose} from '../../lib/admin/whatsapp-operations-types';
 import {rehearsalOutcomeLabels,rehearsalOutcomes,type RehearsalOutcome,type DispatchSnapshot,type DispatchRequest,type DispatchResult,type DispatchRecord} from '../../lib/admin/whatsapp-dispatch-types';
@@ -13,9 +14,9 @@ export default function WhatsAppDispatchRehearsal({reloadKey}:{reloadKey:number}
  const [recipient,setRecipient]=useState(''),[purpose,setPurpose]=useState<OperationalPurpose>('enquiry_acknowledgement'),[outcome,setOutcome]=useState<RehearsalOutcome>('accepted');
  const lock=useRef(false),mounted=useRef(false);
  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false;}},[]);
- useEffect(()=>{const ac=new AbortController();setLoading(true);setData(null);
-  fetch(endpoint+'?module=whatsapp-dispatch-rehearsal',{credentials:'same-origin',cache:'no-store',signal:ac.signal}).then(async r=>{if(!r.ok)throw Error();const v=await r.json();if(typeof v.available!=='boolean'||v.liveEnabled!==false||v.providerRequests!==0||!Array.isArray(v.recipients)||!Array.isArray(v.records))throw Error();if(!ac.signal.aborted)setData(v);}).catch(()=>{if(!ac.signal.aborted)setError('Dispatch rehearsal status unavailable.');}).finally(()=>{if(!ac.signal.aborted)setLoading(false);});return()=>ac.abort();
- },[reloadKey,refresh]);
+ useSnapshotRead(silent=>{const ac=new AbortController();if(!silent)setLoading(true);if(!silent)setData(null);
+  fetch(endpoint+'?module=whatsapp-dispatch-rehearsal',{credentials:'same-origin',cache:'no-store',signal:ac.signal}).then(async r=>{if(r.status===401||r.status===403)window.dispatchEvent(new Event('ems:denied'));if(!r.ok)throw Error();const v=await r.json();if(typeof v.available!=='boolean'||v.liveEnabled!==false||v.providerRequests!==0||!Array.isArray(v.recipients)||!Array.isArray(v.records))throw Error();if(!ac.signal.aborted)setData(v);}).catch(()=>{if(silent)return;if(!ac.signal.aborted)setError('Dispatch rehearsal status unavailable.');}).finally(()=>{if(!ac.signal.aborted)setLoading(false);});return()=>ac.abort();
+ },[reloadKey,refresh],'whatsapp',true);
  const selected=data?.recipients.find(r=>r.id===recipient);
  const limits=!!data&&data.dailyLimit>data.usedToday&&data.total<data.lifetimeLimit;
  const ready=!!data?.available&&data.rehearsalEnabled&&data.preparationOpen&&data.keyReady&&data.securityRehearsed&&data.policyRevision!==null&&limits;

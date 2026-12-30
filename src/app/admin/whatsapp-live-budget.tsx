@@ -1,4 +1,5 @@
 'use client';
+import {useSnapshotRead} from './use-safe-refresh';
 import {OperationReview,Allocation} from './whatsapp-operation-review';
 import {useEffect,useRef,useState} from 'react';
 import {validBudget,parseBudgetInput,budgetStatus} from '../../lib/admin/whatsapp-live-budget-model';
@@ -20,15 +21,15 @@ export default function WhatsAppLiveBudget({reloadKey,enforced=true}:{reloadKey:
  const [loading,setLoading]=useState(true),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState(''),[reload,setReload]=useState(0);
  const lock=useRef(false),mounted=useRef(false);
  useEffect(()=>{mounted.current=true;return()=>{mounted.current=false}},[]);
- useEffect(()=>{
-  const ac=new AbortController();setData(null);setLoading(true);setError('');
+ useSnapshotRead(silent=>{
+  const ac=new AbortController();if(!silent)setData(null);if(!silent)setLoading(true);if(!silent)setError('');
   fetch(url+'?view=budget',{credentials:'same-origin',cache:'no-store',signal:ac.signal}).then(async r=>{
-   if(!r.ok)throw Error();const v:unknown=await r.json();if(!validBudget(v))throw Error();
+   if(r.status===401||r.status===403)window.dispatchEvent(new Event('ems:denied'));if(!r.ok)throw Error();const v:unknown=await r.json();if(!validBudget(v))throw Error();
    if(!ac.signal.aborted){setData(v);setCap(input(v.cap));setTemplate(input(v.template));setFreeform(input(v.freeform));}
-  }).catch(()=>{if(!ac.signal.aborted)setError('Budget unavailable. New reservations require a valid monthly policy.')})
+  }).catch(()=>{if(silent)return;if(!ac.signal.aborted)setError('Budget unavailable. New reservations require a valid monthly policy.')})
   .finally(()=>{if(!ac.signal.aborted)setLoading(false)});
   return()=>ac.abort();
- },[reload,reloadKey]);
+ },[reload,reloadKey],'whatsapp',!busy&&(!data||cap===input(data.cap)&&template===input(data.template)&&freeform===input(data.freeform)));
  const cu=parseBudgetInput(cap,1000000000),tu=parseBudgetInput(template,10000000,1),fu=parseBudgetInput(freeform,10000000,1);
  const rateLocked=!!data&&data.revision>0&&data.templates+data.freeforms>0;
  const changed=!!data&&(cu!==data.cap||tu!==data.template||fu!==data.freeform);
