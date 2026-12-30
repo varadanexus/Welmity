@@ -35,6 +35,8 @@ export async function changeHospital(c:PoolClient,a:Actor,m:string,b:Body){
   if(!h)return reject(404,'Hospital not found.');if(h.version!==version(b.version))return reject(409,'Refresh: hospital was changed.');
   if(op==='verify'||op==='publish'){
    if(!can(a,`hospitals.${op}`))return reject(403,`${op==='verify'?'Verification':'Publishing'} permission required.`);
+   const identity=(await c.query('select provenance from welmity_admin.site_index where hospital=$1',[s])).rows[0];
+   if(!identity||['synthetic','qa'].includes(identity.provenance))return reject(409,'A confirmed hospital identity is required. Synthetic and QA records cannot be verified or published.');
    if(b.reviewed!==true)return reject(400,'Confirm review first.');
    const n=(await c.query(`select count(*)::int as n from ${S}hospital_credentials where hospital_slug=$1 and status='confirmed' and (valid_from is null or valid_from<=current_date) and (expires_on is null or expires_on>=current_date)`,[s])).rows[0].n;
    if(!n)return reject(400,'At least one independently confirmed current credential is required.');
@@ -50,6 +52,7 @@ export async function changeHospital(c:PoolClient,a:Actor,m:string,b:Body){
   }
   return reject(400,'Unknown hospital operation.');
  }
+ if(m==='hospital-credentials')await c.query("select set_config('welmity.hospital_action',$1,true)",[op==='review'?'credential_review':b.edit===true?'credential_edit':'credential_create']);
  const table=m==='hospital-credentials'?'hospital_credentials':'hospital_commercial';
  if(op==='review'&&m==='hospital-credentials'){
   const decision=a.permissions.includes(m+'.selected')?b.status==='rejected'?'reject':b.status==='archived'?'archive':'verify':'verify';

@@ -1,5 +1,15 @@
 # WELMITY · M03 — Hospital & Doctor Management
 
+## M03.5.6 · Hospital completeness and history · Owner acceptance pending
+
+The modal header and summary share the server's registration field list from `site_index.missing`. Verification has a separate checklist for current credentials, required categories, unresolved classification and holds. Synthetic and QA records are ineligible for genuine hospital verification and public publication. Preserve WLM-HSP-000002 as Synthetic with all files intact.
+
+Migration 189 (`20261230120000_hospital_history.sql`) adds transaction identifiers and action context for future journal entries only. Historical revisions with no transaction identifier remain separate. Each comparison uses the immediately preceding revision of that record and an explicit list of permitted fields. Department numbers describe positions in a list. Never infer a missing actor, a transaction link, or an earlier value from a nearby timestamp. Evidence, decision notes, contact details, file mappings and commercial data stay out of comparisons.
+
+Hospital history and recent activity use the organization timezone, with Asia/Kolkata as fallback. Audit creation uses transaction start and journal recording uses wall-clock time. Original timestamps remain unchanged. Employee labels use available display names subject to visibility. A designation requires authorized access and one primary assignment covering the event date. Current directory labels may differ from historical wording.
+
+Owner review covers the retained Synthetic profile, missing fields versus verification requirements, restricted staff and credential visibility, separate legacy revisions, pagination, Drive action wording, timezone consistency and draft preservation. Keep the M03.5.4 deletion boundary and M03.5.5 restrictions. No M03.6 development.
+
 ## M03.5.5 · Hospital Management final refinements · Owner acceptance pending
 
 Migration 188 (`20261230110000_hospital_refinements.sql`) extends existing records and session-bound views. New EMS, CSV and lead registrations record their intake channel. Existing unknown sources stay unknown. Organization registration type and representative department remain optional. History exposes permitted changed field names without exposing raw snapshots. Keep migration 187, the immutable journal, private Drive registry, retired identifiers and all existing credentials intact.

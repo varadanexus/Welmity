@@ -1,5 +1,9 @@
 # WELMITY development roadmap V4.0 — controlling sequence
 
+## M03.5.6 · Hospital workspace corrections · Owner acceptance pending
+
+Migration 189 and the [M03 blueprint](WELMITY_M03_BLUEPRINT.md) cover shared completeness calculations, explicit Synthetic and QA exclusions, employee attribution, scoped field comparisons, transaction-based history and organization-local timestamps. Preserve WLM-HSP-000002 and all Drive assets. Final manual acceptance remains with the Owner. Stop before M03.6.
+
 ## M03.5.5 · Hospital Management final refinements · Owner acceptance pending
 
 One coordinated EMS release with migration 188, following the M03.5.4 removal safeguards. See [M03 blueprint](WELMITY_M03_BLUEPRINT.md) for scope and Owner review. Existing hospital records and Drive assets are retained. Registration records source independently of verification. Commercial work remains unchanged. Do not start M03.6 before manual acceptance. No new public publication, portal grants or confidential uploads.

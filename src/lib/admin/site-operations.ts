@@ -1,6 +1,7 @@
 import {randomUUID} from 'node:crypto';
 import type {PoolClient} from 'pg';
 import {networkAccess} from './network-access-db';
+import {orgAllows} from './org-grants';
 import {employeeProjection} from './employee-projection';
 import {saveBusinessContact} from './contact-directory-db';
 import {canWriteDirectory,validateDirectoryDraft,canAccessDirectory} from './contact-directory';
@@ -46,11 +47,34 @@ export async function hospitalDesk(c:PoolClient,a:Actor,b:Row,fail:Reject){
  const scoped=base+'where '+scopeSql;
  const check=(verb:string,id?:string)=>{if(!access.allows('hospitals',verb,id))fail(403,'Hospital action unavailable.')};
  const employees=async()=>{const ep=admin?null:await employeeProjection(c);return ep?.restricted?`welmity_admin.employee_visible(u.id) and ${Number(ep.name??0)>=1?'true':'false'}`:'true'};
+ const titleAllowed=['memberships','designations','positions'].every(v=>orgAllows(a,v));
+ const attribution=async(alias:string,when:string)=>{
+  const visible=await employees();
+  return `case when ${visible} then u.display_name end actor,
+    case when u.id is not null and ${visible} then ${titleAllowed?`${S}site_event_title(${alias},${when})`:'null::text'} end designation`;
+ };
+ async function history(slug:string,id:string|null){
+  const author=await attribution('u.id','(entry->>\'recorded_at\')::timestamptz');
+  const records=await rows(`select jsonb_agg((entry-'actor_id')||to_jsonb(person) order by line) as revisions,
+   (select ${S}site_clock()) as zone
+   from ${S}site_revisions($1,$2,$3,$4) with ordinality as g(revisions,group_no)
+   cross join lateral jsonb_array_elements(g.revisions) with ordinality as ev(entry,line)
+   left join ${S}users u on u.id=(entry->>'actor_id')::uuid
+   cross join lateral (select ${author}) person
+   group by group_no order by group_no`,[slug,id,offset,size+1]);
+  return {rows:records.slice(0,size),more:records.length>size};
+ }
  if(op==='labels'&&childPages.includes(page))return {rows:await access.labels(page as 'hospital-credentials'|'hospital-commercial','hospitals',text(b.after,100),size)};
  if(childPages.includes(page)){
   const credential=page==='hospital-credentials',table=credential?'hospital_credentials':'hospital_commercial';
   const ceiling=access.lookupCeiling('hospitals');
-  if(op==='history'&&credential){const id=key(b.id);if(!allow(page,'read',id))fail(403,'History unavailable.');return batch(`select j.relation_name,j.revision,j.changed_fields,j.stage,j.version,j.recorded_at from ${S}site_history j join ${S}hospital_credentials r on r.id=j.record_id where j.relation_name='hospital_credentials' and r.id=$1 and ($2::text[] is null or r.hospital_slug=any($2)) order by j.revision desc`,[id,ceiling])}
+  if(op==='history'&&credential){
+   const id=key(b.id);
+   if(!allow(page,'read',id))fail(403,'History unavailable.');
+   const record=await one(`select hospital_slug from ${S}hospital_credentials where id=$1 and ($2::text[] is null or hospital_slug=any($2))`,[id,ceiling]);
+   if(!record)fail(404,'Credential unavailable.');
+   return history(record.hospital_slug,id);
+  }
   if(op!=='children')return fail(400,'Unknown child request.');
   const financial=!credential&&allow(page,'financial');
   const fields=credential||financial?'r.*':'r.id,r.title,r.kind,r.status,r.version,r.updated_at,r.hospital_slug';
@@ -76,7 +100,11 @@ export async function hospitalDesk(c:PoolClient,a:Actor,b:Row,fail:Reject){
   if(!allow('hospital-credentials'))return {due:null};
   return one(`select count(*) due from ${S}hospital_credentials r join ${S}hospital_master h on h.slug=r.hospital_slug where ${scopeSql} and ($2::uuid[] is null or r.id=any($2)) and ${due}`,[scope,cred]);
  }
- if(op==='activity')return batch(`select h.name,h.slug,x.action,x.created_at ${base} join ${S}audit x on x.target=h.slug and x.module='hospitals' where ${scopeSql} and ($2='' or h.slug=$2) order by x.created_at desc,x.id`,[scope,site]);
+ if(op==='activity')return batch(`select h.name,h.slug,x.action,x.created_at,(select ${S}site_clock()) zone,
+  ${await attribution('x.actor_id','x.created_at')} ${base}
+  join ${S}audit x on x.target=h.slug and x.module='hospitals'
+  left join ${S}users u on u.id=x.actor_id
+  where ${scopeSql} and ($2='' or h.slug=$2) order by x.created_at desc,x.id`,[scope,site]);
  if(op==='list'){
   const f=row(b.filters??{}),args:unknown[]=[scope],where=[scopeSql];
   function bind(v:unknown){args.push(v);return '$'+args.length}
@@ -124,12 +152,23 @@ export async function hospitalDesk(c:PoolClient,a:Actor,b:Row,fail:Reject){
   const tab=text(b.tab),h=await one(`select ${summary},${logo},i.id,i.jurisdiction,i.registration_source,i.missing,i.decision,i.requirements,i.required_credentials ${base} where h.slug=$1`,[site]);
   if(!h)return fail(404,'Site unavailable.');
   if(tab==='group')h.grouped=!!await one(`select 1 from ${S}site_links where site=$1 and kind='group' and current_link`,[site]);
-  if(op==='history')return batch(`select j.relation_name,j.changed_fields,j.revision,j.stage,j.version,j.provenance,j.recorded_at,case when ${await employees()} then u.display_name end actor from ${S}site_history j left join ${S}users u on u.id=j.actor where j.record_id=$1 and j.relation_name in ('hospital_master','identity_state','site_detail') order by j.recorded_at desc,j.revision desc`,[h.id]);
+  if(op==='history')return history(site,null);
   if(op==='candidates')return batch(`select h.name,h.slug,h.city,i.country,i.provenance ${scoped} and h.slug<>$2 and (lower(h.name)=lower($3) or (h.website is not null and h.website=(select website from ${S}hospital_master where slug=$2)) or (h.address<>'' and lower(h.city)=lower($4) and lower(h.address)=(select lower(address) from ${S}hospital_master where slug=$2))) order by h.slug`,[scope,site,h.name,h.city]);
-  if(tab==='onboarding'){
+  // All profile sections and the summary share this exact set of registration and verification checks.
+  {
    const credentials=await one(`select exists(select from ${S}hospital_credentials r where r.hospital_slug=$1 and r.status='confirmed' and daterange(r.valid_from,r.expires_on,'[]') @> current_date) as current_credential,
     array(select req from unnest($2::text[]) req where not exists(select from ${S}hospital_credentials r where r.hospital_slug=$1 and r.status='confirmed' and daterange(r.valid_from,r.expires_on,'[]') @> current_date and lower(req) in (lower(r.kind),lower(r.category)))) as missing_credentials`,[site,h.required_credentials]);
-   Object.assign(h,credentials);
+   const excluded=['synthetic','qa'].includes(h.provenance);
+   const missing:string[]=h.missing??[];
+   const checks=[
+    ...(!credentials.current_credential?['Current confirmed credential']:[]),
+    ...credentials.missing_credentials.map((name:string)=>'Current credential · '+name),
+    ...(h.verification_hold?['Resolve verification hold']:[]),
+    ...(h.provenance==='unknown'?['Confirm record origin with evidence']:!excluded&&h.provenance!=='genuine'?['Resolve the '+h.provenance.replaceAll('_',' ')+' classification']:[])
+   ];
+   Object.assign(h,credentials,{completion:{
+    missing,registrationTotal:4+(h.requirements??[]).length,verification:checks,excluded
+   }});
   }
   if(tab==='general')Object.assign(h,await one(`select h.group_name,h.address,h.website,h.description,h.logo_ref,h.photo_refs,i.zone,i.currency,i.postal_code,i.jurisdiction ${base} where h.slug=$1`,[site]));
   if(tab==='clinical'||tab==='capacity'||tab==='international')Object.assign(h,await one(`select d.${tab} value${tab==='capacity'?',h.beds,h.icu_beds,h.facilities':tab==='clinical'?',h.specialty_slugs':''} ${base} left join ${S}site_sections d on i.id=d.id where h.slug=$1`,[site]));
@@ -169,6 +208,7 @@ export async function hospitalDesk(c:PoolClient,a:Actor,b:Row,fail:Reject){
   if(preview.some(r=>r.conflict))fail(409,'Identifier collision. Retry registration. No rows saved.');
   if(preview.some(r=>r.candidate)&&b.distinct!==true)fail(409,'Possible duplicate. Review and confirm distinct operating sites.');
   if(b.lead){if(op!=='create'||(await leads(key(b.lead)))[0]?.revision!==b.leadRevision||!Number.isInteger(b.leadRevision))fail(409,'Lead unavailable or changed.');}
+  await c.query("select set_config('welmity.hospital_action',$1,true)",['site_'+op]);
   for(const d of drafts){
    const result=await changeHospital(c,a,'hospitals',{...d,operation:'draft',onboarding:'draft',specialty_slugs:'',facilities:''});
    if('error' in result)fail(result.status,result.error!);
@@ -188,6 +228,7 @@ export async function hospitalDesk(c:PoolClient,a:Actor,b:Row,fail:Reject){
  }
  const actions=['general','clinical','capacity','international','rules','classify','submit','correct','suspend','restore','hold','release','verify','relationship','manager','contact','unlink','endLink','endManager'];
  if(!actions.includes(op))return fail(400,'Unknown hospital operation.');
+ await c.query("select set_config('welmity.hospital_action',$1,true)",['site_'+op]);
  const items=b.rows&&['suspend','restore','submit'].includes(op)?list(b.rows):[b];
  if(!items.length)fail(400,'Select sites.');
  for(const item of items){
@@ -275,7 +316,8 @@ export async function hospitalDesk(c:PoolClient,a:Actor,b:Row,fail:Reject){
    if(op==='submit'||op==='verify'){
     if(h.missing.length)fail(400,'Incomplete: '+h.missing.join(', '));
     if(op==='verify'){
-     if(h.provenance!=='genuine'||h.verification_hold)fail(409,'Review provenance and verification hold first.');
+     if(['synthetic','qa'].includes(h.provenance))fail(409,'Synthetic and QA records are ineligible for genuine hospital verification and public publication.');
+     if(h.provenance!=='genuine'||h.verification_hold)fail(409,'Verification requires a genuine hospital with no active hold.');
      if(await one(`select 1 from unnest($2::text[]) category_required where not exists(select from ${S}hospital_credentials where hospital_slug=$1 and status='confirmed' and (valid_from is null or valid_from<=current_date) and (expires_on is null or expires_on>=current_date) and lower(category_required) in (lower(kind),lower(category)))`,[slug,h.required_credentials??[]]))fail(409,'Applicable credential requirements not satisfied.');
      const result=await changeHospital(c,a,'hospitals',{slug,operation:'verify',version:h.version,reviewed:true,note:data.reason});
      if('error' in result)fail(result.status,result.error!);
