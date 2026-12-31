@@ -21,7 +21,7 @@ const hospitalSections:[string,string[]][]=[
 ];
 export const departments:readonly Department[]=[
  {id:'hospitals',title:'Hospital Management',category:'Healthcare network',icon:'HM',description:'Executive overview, registration, branches, clinical infrastructure, licences and commercial records.',pages:hospitalSections.flatMap(([,pages])=>pages)},
- {id:'doctors',title:'Doctor Management',category:'Healthcare network',icon:'DM',description:'Specialists, credentials, affiliations, schedules and terms.',pages:['doctors','doctor-credentials','doctor-affiliations','doctor-schedules','doctor-commercial']},
+ {id:'doctors',title:'Doctor Management',category:'Healthcare network',icon:'DM',description:'Specialists, credentials, affiliations, schedules and terms.',pages:['doctors','doctor-credentials','doctor-expertise','doctor-affiliations','doctor-schedules','doctor-commercial']},
  {id:'treatments',title:'Treatment Management',category:'Healthcare network',icon:'TM',description:'Treatment catalogue and published care pathways.',pages:['treatments']},
   {id:'leads',title:'Leads',category:'Patient & business operations',icon:'leads',description:'Review enquiries, assign responsibility and manage follow-ups.',pages:['leads-overview','leads-all','leads-patients','leads-hospitals','leads-referrals','leads-concierge','leads-others','leads-new','leads-mine','leads-followups','leads-pipeline','leads-closed','leads-assignments','leads-reports','leads-retention','leads-activity','leads-settings']},
  {id:'patients',title:'Patient Operations',category:'Patient & business operations',icon:'PO',description:'Patient coordination and separate test registers.',pages:['enquiries','cases','patient-cases']},

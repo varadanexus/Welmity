@@ -1,0 +1,11 @@
+.co .co-picker,.co-editor .co-picker {display:grid;gap:6px;max-height:40vh;overflow:auto;padding:10px;background:#f0f7f7;border-radius:12px}
+.co-editor {line-height:1.5;color:#16344b;overflow-wrap:anywhere;min-width:0}
+.co-editor .co-fields {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,215px),1fr));gap:12px;margin:12px 0}
+.co-editor label {display:grid;gap:5px;font-size:14px;min-width:0}
+.co-editor :is(input,textarea,select,fieldset,button) {min-width:0;max-width:100%;box-sizing:border-box;font:inherit;white-space:normal}
+.co-editor :is(input,select,textarea) {width:100%}
+.co-editor fieldset {margin:0;padding:0;border:none}
+.co-editor :is(article,details) {margin:8px 0;padding:10px;border:1px solid #d4e6e8;border-radius:10px;background:#f9fcfc}
+.co-editor summary {cursor:pointer;font-weight:600;color:#006963}
+.co-editor pre {white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px}
+.co-editor .co-save {color:white;background:#006963;border-color:#006963}

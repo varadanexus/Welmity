@@ -111,6 +111,7 @@ import {changeHospital} from '../../../lib/admin/hospitals';
 import {hospitalTransfer} from '../../../lib/admin/drive-documents';
 import {hospitalDesk} from '../../../lib/admin/site-operations';
 import {doctorDesk} from '../../../lib/admin/doctor-desk-db';
+import {doctorOperations} from '../../../lib/admin/doctor-operations-db';
 import {doctorFiles} from '../../../lib/admin/doctor-files';
 import {outreach} from '../../../lib/admin/outreach-db';
 import {partnerships} from '../../../lib/admin/partnership-db';
@@ -601,6 +602,7 @@ try{
  const profile=runtimeProfile();if(profile==='request')fail(403,'Scoped administration is not released.');
  if(profile!=='operations'&&profile!=='transition')fail(403,'Request service required.');
  adminOrigin();return out(await transaction(async c=>{const query=r.nextUrl.searchParams;if([...query.keys()].some(k=>k!=='module')||query.getAll('module').length>1||query.get('module')==='')fail(400,'Invalid module selector.');const m=query.get('module');const a=await actor(c,r,m?'other':'identity',m&&(m.startsWith('overview:')||['dashboard','users','roles','audit','communications-foundation','call-management','follow-up-centre'].includes(m))?'read':undefined);
+ if(m&&['doctor-credentials','doctor-expertise','doctor-affiliations','doctor-schedules'].includes(m))fail(403,'Use the scoped Doctor Management workflow.');
  if(m==='administration-overview'){
   if(a.qa_account||a.must_change_password||!(can(a,'users.read')&&adminRegisterPage(a,'users')||can(a,'roles.read')&&adminRegisterPage(a,'roles')))fail(403,'Administration access required.');
   return administrationOverview(c,a);
@@ -1309,7 +1311,9 @@ try{
     return work(c,await actor(c,r,'other',writing?'write':'read'));
    }),fail));
   }
-  if(b.action==='doctor-desk'){
+  if(b.action==='doctor-operations'){
+   if(raw.length>80000)fail(413,'Reduce the record size.');
+  }else if(b.action==='doctor-desk'){
    if(raw.length>600000)fail(413,'Reduce the doctor import batch size.');
   }else if(b.action==='translations'&&b.op==='write'){
   if(new TextEncoder().encode(raw).byteLength>256*1024)fail(413,'Translation draft exceeds 256 KiB.');
@@ -1388,6 +1392,13 @@ try{
     if(!reading)await lock(c);
     const a=await actor(c,r,'other',reading?'read':'write');
     return outreach(c,a,b,fail);
+   }));
+  }
+  if(b.action==='doctor-operations'){
+   const writing=b.op==='commit';sensitiveTransfers.add(r);
+   return out(await transaction(async c=>{
+    if(writing)await lock(c);
+    return doctorOperations(c,await actor(c,r,'other',writing?'write':'read'),b,fail);
    }));
   }
   if(b.action==='doctor-desk'){
@@ -2443,6 +2454,7 @@ try{
    if(m==='hospitals'||m==='hospital-outreach'||m==='hospital-partnerships'||m==='hospital-agreements'||m==='hospital-documents')fail(409,'Use the Hospital Management workspace.');
    requirePermission(a,m,true);
    const policy=await emsPolicy(c,a);
+   if(['doctor-credentials','doctor-expertise','doctor-affiliations','doctor-schedules'].includes(m))fail(403,'Use the scoped Doctor Management workflow.');
    if(await policy.transition(m,b,fail)){
     await log(c,a.id,String(b.operation),m,String(b.slug??b.id));return {ok:true};
    }

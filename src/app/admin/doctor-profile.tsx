@@ -6,9 +6,12 @@ import RecordModal,{recordFormId} from './record-modal';
 import {useRegisterActions} from './register-authority';
 import {FileActions} from './confidential-transfer';
 import {uploadFile} from './file-transfer';
+import {specialities} from '../../lib/specialities';
+import {moduleHref} from './command-navigation';
+import {clinicalPages} from '../../lib/admin/clinical-fields';
 
 export default function DoctorProfile({record,call,close,saved}:{record:Result;call:Call;close:()=>void;saved:(s:string)=>void}){
- const {slug,version}=record,can=useRegisterActions('doctors'),edit=slug?can('edit')&&['draft','submitted'].includes(record.onboarding):can('create');
+ const {slug,version}=record,can=useRegisterActions('doctors'),edit=slug?can('edit')&&['unknown','draft','submitted'].includes(record.registration)&&['draft','submitted'].includes(record.onboarding):can('create');
  const [p,set]=useState<Profile>(record.profile??{}),[step,go]=useState(0),[busy,lock]=useState(false),[error,warn]=useState('');
  const [sites,link]=useState<Profile[]>(record.proposals??[]),[managers,assign]=useState<string[]>(record.managers??[]),[options,offer]=useState<Result>({}),[search,find]=useState('');
  const [history,show]=useState<Result[]>(),[files,list]=useState<Result[]>([]),[page,turn]=useState(0),[revision,bump]=useState(0);
@@ -28,7 +31,7 @@ export default function DoctorProfile({record,call,close,saved}:{record:Result;c
  async function run(fn:()=>Promise<void>){if(busy)return;lock(true);warn('');try{await fn()}catch(e){warn((e as Error).message)}finally{lock(false)}}
  function save(submit=false){void run(async()=>{
   if(file)throw Error('Upload or clear the selected file first.');
-  const invalid=issue(p);if(invalid)throw Error(invalid);
+  const invalid=issue(Object.fromEntries(Object.entries(p).filter(([k])=>Object.hasOwn(fields,k))));if(invalid)throw Error(invalid);
   if(submit&&!confirm('Submit this revision for professional review? This does not verify or publish it.'))return;
   const r=await call({op:submit?'submit':'save',slug,version,profile:p,...(siteChange?{proposals:sites}:{}),...(managerChange?{managers}:{}),confirm:submit});saved(`${submit?'Submitted':'Draft saved'} · revision ${r.version}`);
  })}
@@ -38,11 +41,15 @@ export default function DoctorProfile({record,call,close,saved}:{record:Result;c
   pick(undefined);target('');turn(0);bump(x=>x+1);
  });
  const documents=can('file-view')&&slug;
+ const pageKey=step===5?'doctor-affiliations':step===6?'doctor-schedules':[3,4,7].includes(step)?'doctor-expertise':'doctor-credentials';
+ const access=useRegisterActions(pageKey);
  return <RecordModal title={p.name||'New doctor'} eyebrow={`${record.reference||'Doctor registration'} · ${done.filter(Boolean).length}/13 sections`} busy={busy} close={()=>{if(!dirty||confirm('Discard unsaved profile changes?'))close()}} write={edit} saveLabel="Save draft" error={error}>
  <div className="dr-guide"><nav>{substages.map((s,i)=><button key={s} disabled={busy} aria-current={step===i?'step':undefined} onClick={()=>go(i)}>{done[i]?'✓':i+1} · {s}</button>)}</nav><section>
- <h3>{step+1}. {sections[step][0]}</h3><p>Professional claims are unverified. * Required for submission.</p>
+ <h3>{step+1}. {sections[step][0]}</h3><p>Intake declarations · verification is independent. * Required for submission.</p>
+ {slug&&access('read')&&<a href={moduleHref(pageKey)+'&doctor='+encodeURIComponent(record.reference)} target="_blank" rel="noopener">{clinicalPages[pageKey]} · saved version ↗</a>}
+ <datalist id="dr-primary">{specialities.map(s=><option value={s.name} key={s.slug}/>)}</datalist>
  <form id={recordFormId} onSubmit={e=>{e.preventDefault();if(edit)save()}}><fieldset disabled={!edit||busy} className="dr-fields">
- {Object.entries(sections[step][1]).map(([k,label])=>{const props={value:p[k]??'',maxLength:k==='name'?150:3000,onChange:(e:{target:{value:string}})=>set({...p,[k]:e.target.value})};return <label key={k}>{label}{needs[step].includes(k)?' *':''}{['description','education','clinical_expertise','licences','verification','source','availability'].includes(k)?<textarea {...props}/>:<input {...props} type={['valid_from','expires_on'].includes(k)?'date':'text'}/>}</label>})}
+ {Object.entries(sections[step][1]).map(([k,label])=>{const props={value:p[k]??'',maxLength:k==='name'?150:3000,onChange:(e:{target:{value:string}})=>set({...p,[k]:e.target.value})};return <label key={k}>{label}{needs[step].includes(k)?' *':''}{['description','education','clinical_expertise','licences','verification','source','availability'].includes(k)?<textarea {...props}/>:<input {...props} list={k==='primary'?'dr-primary':undefined} type={['valid_from','expires_on'].includes(k)?'date':'text'}/>}</label>})}
  </fieldset></form>
  {(step===5||step===10)&&edit&&<input placeholder="Search authorized options" value={search} onChange={e=>find(e.target.value)}/>}
  {step===5&&<><p>Proposals only. No automatic confirmation, scheduling or portal access.</p>{record.appointments?.map((x:Result,i:number)=><p key={i}>Confirmed · {x.name} {x.branch_name}</p>)}

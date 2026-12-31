@@ -6,6 +6,7 @@ type Actor={id:string;is_owner:boolean;qa_account?:boolean;must_change_password:
 type Row=Record<string,unknown>;
 type Reject=(status:number,message:string)=>never;
 const catalogs:Record<string,string>={
+ 'doctor-expertise':'doctor_master',
  'hospital-agreements':'agreements','hospital-documents':'agreement_documents',
  'hospital-partnerships':'hospital_partnerships',
  'hospital-outreach':'hospital_prospects',
@@ -14,7 +15,7 @@ const catalogs:Record<string,string>={
  enquiries:'ops_enquiries',cases:'ops_cases',referrals:'ops_referrals',packages:'service_packages','treatment-pricing':'treatment_pricing','directory-business':'directory_business_contacts',
  media:'records',seo:'records',settings:'records'
 };
-const masters=['hospitals','doctors','treatments'];
+const masters=['hospitals','doctors','treatments','doctor-expertise'];
 const fields:Record<string,string>={doctor_slug:'doctors',hospital_slug:'hospitals',treatment_slug:'treatments',enquiry_id:'enquiries'};
 const key=(m:string)=>masters.includes(m)?'slug':m==='cms'?'key':'id';
 const table=(m:string)=>m==='treatments'?'public.welmity_care_guides':'welmity_admin.'+catalogs[m];
@@ -195,7 +196,7 @@ export async function emsPolicy(c:PoolClient,a:Actor){
  const revision=Object.values(state).filter(s=>s.active).map(s=>s.generation).sort().join(':');
  // A technical parent label needs no extra page grant, but an explicit
  // assigned/denied resource ceiling still applies to that projection.
- function lookupCeiling(m:'doctors'|'hospitals'){
+ function lookupCeiling(m:'doctors'|'hospitals'|'doctor-affiliations'){
   const s=state[m];
   if(a.is_owner||!s)return null;
   if(!s.active||s.mode==='none'||(s.ends!==null&&!(Date.parse(s.ends)>Date.now())))return [];

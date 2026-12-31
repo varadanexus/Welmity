@@ -113,7 +113,7 @@ export async function doctorDesk(c:PoolClient,a:Parameters<typeof emsPolicy>[1],
    const profile=Object.fromEntries(Object.keys(fields).map(k=>[k,clean(item?.[k])])) as Profile;
    const problem=issue(profile);if(problem)return bad(`Row ${batch.length+1}: ${problem}`);
    if(submit&&missing(profile).length)return bad('Complete required sections before submission.');
-   batch.push({slug,version:old?.version??0,profile,managers,proposals,event:submit?'Submitted':importing?'Imported':'Draft saved'});
+   batch.push({slug,version:old?.version??0,profile:{...old?.profile,...profile},managers,proposals,event:submit?'Submitted':importing?'Imported':'Draft saved'});
   }
   const duplicates=await q(`with candidates as (select n,lower(p->>'name') person,lower(p->>'city') city,lower(p->>'email') email,lower(p->>'registration') reg,lower(p->>'council') council from jsonb_array_elements($1::jsonb) with ordinality x(p,n)),
    existing as (select 0 n,lower(d.name) person,lower(d.city) city,lower(i.profile->>'email') email,lower(i.profile->>'registration') reg,lower(i.profile->>'council') council ${base} where d.slug<>$2 union all select * from candidates)

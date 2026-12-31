@@ -1,5 +1,6 @@
 import {doctorOps} from './doctor-intake';
 export const emsAreas:Record<string,string>={
+ 'doctor-expertise':'doctors',
  'hospital-agreements':'hospitals','hospital-documents':'hospitals',
  'hospital-partnerships':'hospitals',
  'hospital-outreach':'hospitals',
@@ -19,11 +20,15 @@ export function statusChoices(key:string,values:readonly string[]|undefined,curr
 }
 export type Limit={mode:'none'|'assigned'|'full';resources:string[];operations:string[];generation:string;ends:string|null;active:boolean};
 export function emsOptions(m:string){
+ if(m==='doctor-expertise')return ['read','edit','verify','history'];
  if(m==='hospital-agreements')return ['read','create','edit','review','history','templates','invite','execute','commercial','documents','activate','renew','terminate'];
  if(m==='hospital-documents')return ['read','upload','preview','download','replace','archive','manage','history','highly-restricted'];
  if(m==='hospital-partnerships')return ['read','create','edit','negotiate','assign','commercial','financial','calculate','review','renew','suspend','terminate','export','history','communicate'];
  if(m==='hospital-outreach')return ['read','create','edit','import','export','assign','communicate','convert','archive'];
  const ops=['read','edit'];
+ if(m==='doctor-credentials')ops.push('identity','professional','suspend','history');
+ if(m==='doctor-affiliations')ops.push('hospital-side','doctor-side','override','suspend','terminate','history');
+ if(m==='doctor-schedules')ops.push('suspend','history');
  if(m==='doctors')ops.push(...doctorOps);
  if(m==='hospitals')ops.push('file-view','file-upload','file-replace','file-download','file-remove');
  if(m!=='cms')ops.push('create');
@@ -48,6 +53,7 @@ export function registerDependencies(k:string){
  const [m,op]=k.split('.');
  if(!Object.hasOwn(registerActions,m))return;
  if(op==='selected')return [m+'.read'];
+ if(m.startsWith('doctor-')&&registerActions[m].includes(op)&&m!=='doctor-commercial')return [m+'.read',m+'.selected',...(op==='history'?[]:[m+'.write']),...(['override','identity','professional'].includes(op)?[m+'.verify']:[])];
  if(m==='doctors'&&doctorOps.includes(op))return ['doctors.read','doctors.selected',...(['import','assign','submit','bulk','affiliation-proposal','file-upload','file-replace','file-manage'].includes(op)?['doctors.write']:[]),...(op==='import'?['doctors.create']:[]),...(op.startsWith('file-')&&op!=='file-view'?['doctors.file-view']:[])];
  if(!registerActions[m].includes(op))return;
  if(m==='hospital-agreements'||m==='hospital-documents')return [m+'.read',m+'.selected',...(['create','edit','review','upload','replace','archive','manage','templates','invite','execute','activate','renew','terminate'].includes(op)?[m+'.write']:[])];

@@ -1,12 +1,18 @@
 # WELMITY development roadmap V4.0 — controlling sequence
 
+## 31 December 2026 · M03.9 — Advanced Doctor Operations · Owner acceptance pending
+
+Forward migration 200 (`20261231230000_doctor_operations.sql`) extends existing child records, with append-only private evidence events and revision-bound network decisions. No data backfill. Preserve migration 199. Doctor Management now covers Qualifications & Registrations, Specialties & Clinical Expertise, Hospital Affiliations and Consultation & Availability. Hospital profiles link to the scoped branch register. Clinical claims are versioned intake amendments, not a second doctor master.
+
+Owner review sequence: inspect the unchanged submitted record first. On authorized genuine cases only, check independent identity, credential and claims reviews, professional approval, bilateral EMS evidence (distinct reviewers and evidence versions) or attributable override, amendment/reset, branch reciprocity, schedule eligibility, conflicts and exceptions. Check Full/Custom/No Access, assigned scopes, restricted evidence and stale revisions. Verify responsive register and silent refresh. Windows are individual weekly records with dated exceptions and a bounded 366-day span; never booking inventory. Uploads are not approvals. No portal, public release, patient or payment activation. M03.8 full functional acceptance is separate. Stop before M03.10 pending Owner acceptance and authorization.
+
 ## 31 December 2026 · Permanent compact EMS register standard (all modules)
 
 Lead with a bold teal/navy, keyboard-operable entity name opening the authorized profile. Put the smaller permanent reference below; fall back to the reference if the name is hidden. For partnerships distinguish hospital, relationship reference and scope. Reuse only authorized list thumbnails or an entity icon, never confidential originals. Avoid redundant Open controls and group headings. Keep concise location and primary status indicators inline; disclose secondary statuses, assignments and timestamps under More details. Respect visible columns. Use compact spacing, subtle hover/focus borders and natural wrapping at every container width.
 
 Use `useSelectionMode` and `SelectionTools` for selectable registers. Default to Select only; reveal aligned independent checkboxes, Select page and live count in selection mode. Show authorized bulk actions only with a selection. Preserve limits, confirmations and revision checks. Done clears selection and related previews. Never bind profile opening to the whole row. Preserve specialized permission matrices and complex operational workflows where generic conversion is unsafe.
 
-Owner confirmed registration and submission of WLM-DR-000001 revision 2: verification pending, awaiting affiliation, portal disabled and unpublished. This is a partial M03.8 result, not full acceptance. Responsive refinement awaits live Owner review; M03.9 remains on hold.
+**Premium Compact Register Refinement formally closed — Owner confirmed all 10/10 manual acceptance checks passed.** Preserve this design and selection standard. Owner confirmed WLM-DR-000001 revision 2 submitted, verification pending, awaiting affiliation, portal disabled and unpublished. M03.9 authorized; manual acceptance pending. M03.10 remains on hold. This supersedes earlier phase holds.
 
 Use `RegisterRow` in `src/app/admin/responsive-register.tsx` inside an accessible `.er-list` for new registers. Pass stable record keys, authorized visible field keys, labels, renderers and existing actions. Group identity (name, reference, designation), profile (specialty, location, classification), independent lifecycle states and management (employees, revision, updated). Use native disclosures for secondary fields. Never enumerate raw records or fetch restricted details for layout.
 

@@ -1,6 +1,7 @@
 export const searchActions=["search-pages.write","search-pages.bulk","search-keywords.write","search-keywords.import","search-technical.inspect","search-international.write","search-indexing.retry","search-indexing.suspend","search-redirects.write","search-settings.write"];
 searchActions.push(...["search-performance.sync","search-performance.import","search-performance.connections","search-backlinks.write","search-backlinks.bulk","search-backlinks.import","search-backlinks.export","search-competitors.write"]);
 export const modules = [
+ ['doctor-expertise','Specialties & Clinical Expertise','Doctors','◇'],
  ['hospital-agreements','Agreement Management','Hospitals','documents'],
  ['hospital-documents','Confidential Documents','Hospitals','security'],
  ['search-performance','Search Performance','Search & SEO','analytics'],
