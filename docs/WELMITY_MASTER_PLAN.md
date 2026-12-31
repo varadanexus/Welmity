@@ -8,6 +8,10 @@ Migration 207 extends Partner Connect request revisions and the registered hospi
 
 Acceptance scope: check responsive cards, scoped branch search, draft recovery, duplicate and stale handling, correction and review, immutable evidence, fictional file uploads and TEST preview. Limits: branch intake is not provisioning; legal and shared directory corrections need manual EMS reconciliation. Supplementary proposal-only fields and portal media do not replace existing authoritative records. Private preview is not publication parity. No malware service; existing Drive limits apply. No downstream milestone started.
 
+### M03.10.8.1 — Hospital Management Workspace Access Correction · Published, acceptance pending
+
+Corrected the shared Partner Connect institutional projection. Migration 207 called EMS-only `site_index`, `site_links`, `site_contacts` and `site_managers` views from an external browser-session RPC; those guarded views require `welmity.register_session`, so every authorized institutional read returned no row and the client reduced the failure to “Section unavailable.” Migration 208 uses the same authoritative base tables inside the existing security-definer projection, without changing the external membership gate or synthetic rights. The API now returns safe access/session/scope/service/timeout states, the institution client preserves loaded content during recoverable failures and offers Retry, and Hospital Management navigation follows the requested ten-entry order. M03.10.8 remains acceptance-pending; M03.10.9 is not started.
+
 ### M03.10.7.1 — Partner Connect Header & Request Attachments · Accepted and closed
 
 Owner confirmed all 10 manual acceptance checks passed.

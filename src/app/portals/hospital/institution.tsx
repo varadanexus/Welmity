@@ -31,8 +31,9 @@ function Network({rows,c,query,filter}:{rows:Row[];c:Portal;query:Row;filter:(x:
 export default function Institution({c}:{c:Portal}){
  const data=c.data!,s=c.active,test=data.test,preview=s==='preview',group=s==='groups',files=s==='files';
  const [d,set]=useState<Row>(),[seed,edit]=useState<Row>(),[q,filter]=useState<Row>({offset:0,historyOffset:0}),[error,note]=useState(''),[kind,choose]=useState('');
- useEffect(()=>{const ac=new AbortController();note('');invoke(data,s,'read',q,ac.signal).then(x=>{if(!ac.signal.aborted)set(x)}).catch(()=>{if(!ac.signal.aborted){set(undefined);note('Section unavailable. Refresh your access.')}});return()=>ac.abort()},[data,q,s]);
- if(!d)return error?<p role="alert">{error}</p>:<div role="status" aria-label="Loading register" className="hi-loading"/>;
+ const retry=()=>{note('');invoke(data,s,'read',q).then(set).catch(e=>{const status=Number((e as {status?:number})?.status);note(status===401?'Your session expired. Sign in again.':status===403?'You do not have access to this hospital section.':status===404?'The selected hospital scope is unavailable.':status===504?'The hospital section timed out.':'The hospital workspace is temporarily unavailable.')})};
+ useEffect(()=>{const ac=new AbortController();note('');invoke(data,s,'read',q,ac.signal).then(x=>{if(!ac.signal.aborted)set(x)}).catch(e=>{if(!ac.signal.aborted){const status=Number((e as {status?:number})?.status);note(status===401?'Your session expired. Sign in again.':status===403?'You do not have access to this hospital section.':status===404?'The selected hospital scope is unavailable.':status===504?'The hospital section timed out.':'The hospital workspace is temporarily unavailable.')}});return()=>ac.abort()},[data,q,s]);
+ if(!d)return error?<div role="alert"><p>{error}</p><div className="ep-tools">{!error.includes('access')&&!error.includes('expired')&&<button onClick={retry}>Retry</button>}</div></div>:<div role="status" aria-label="Loading register" className="hi-loading"/>;
  const h=d.core,items:Row[]=d.items,history:Row[]=d.history||[],media:Row[]=d.media||[],approved:Row[]=(d.approved||[]).sort((a:Row,b:Row)=>b.happened.localeCompare(a.happened));
  const can=!preview&&data.scope.rights.includes('propose')&&(!files||test||data.scope.rights.includes('upload')),single=['profile','capacity','international'].includes(s);
  const current:Row={...(test&&single?approved[0]?.payload:{}),...(s==='profile'?h:h[s]||{})};
@@ -47,7 +48,7 @@ export default function Institution({c}:{c:Portal}){
  return <div className="hi">
  {preview&&test&&<strong className="hi-test">TEST · PRIVATE SYNTHETIC PREVIEW</strong>}
  <div className="ep-row"><h1>{sections[s]}</h1><div className="ep-tools"><button onClick={()=>filter({...q})}>Refresh</button>{can&&<button onClick={()=>start()}>{group?'Add branch':single?'Propose changes':files?'Add media':'Add record'}</button>}</div></div>
- {error&&<p role="alert">{error}</p>}
+ {error&&<div role="alert"><p>{error}</p><div className="ep-tools"><button onClick={retry}>Retry</button></div></div>}
  {(s==='profile'||preview||group)&&<div className="hi-hero">{['Cover','Logo'].map(k=>{const x=media.find(m=>m.payload.category===k);return x?<Photo key={x.id} row={x} data={data}/>:null})}<h2>{h.name} · {h.branch_name||h.city}</h2><small>{h.hospital_id} · {h.group_name||h.hospital_type}</small>
  {preview?<><p>Private preview · {d.publishedProfile?'Published facts listed separately':'Unpublished'}</p><p>{h.description}</p>{h.partnership==='active'&&h.verified&&<strong>Active partner</strong>}</>:<><p>Profile fields recorded · {pct}%</p><progress max={100} value={pct}/></>}</div>}
  {group&&<Network rows={d.branches} c={c} query={q} filter={filter}/>}

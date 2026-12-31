@@ -4,8 +4,8 @@ export type Row=Record<string,any>;
 const registry:[string,string,[string,string,string?,string?][]][]=[
  ['Overview','grid',[
   ['dashboard','Executive Dashboard'],['actions','Action Centre','dashboard'],['notifications','Notifications','dashboard']]],
- ['Hospital Management','hospital',[['representatives','Contacts & Representatives','profile'],
-  ['profile','Hospital Profile'],['legal','Legal Entities & Ownership','groups'],['groups','Groups & Branches'],['clinical','Departments & Specialties'],['capacity','Infrastructure & Facilities'],['international','International Patient Services'],['credentials','Accreditations & Licences'],['files','Photos & Documents'],['preview','Public Profile Preview']]],
+ ['Hospital Management','hospital',[
+  ['profile','Hospital Profile'],['legal','Legal Entities & Ownership','groups'],['groups','Groups & Branches'],['clinical','Departments & Specialties'],['capacity','Infrastructure & Facilities'],['international','International Patient Services'],['representatives','Contacts & Representatives','profile'],['credentials','Accreditations & Licences'],['files','Photos & Documents'],['preview','Public Profile Preview']]],
  ['Doctor Management','doctor',[
   ['doctors','Doctor Register'],['invite','Invite Doctors','doctors'],['affiliations','Doctor Affiliations','doctors'],['schedules','Consultation Schedules','','Doctor Connect']]],
  ['Patient Services','heart',[

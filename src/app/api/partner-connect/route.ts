@@ -14,11 +14,12 @@ function session(v:unknown,token:string){
  const res=reply(v);res.cookies.set(cookie,token,{secure:true,httpOnly:true,sameSite:'strict',path:'/',maxAge:token?28800:0});return res;
 }
 export async function POST(r:NextRequest){
+ let requestOp='';
  try{
   const transfer=r.headers.get('x-support-file')==='1';
   if(r.headers.get('origin')!==adminOrigin().origin||r.headers.get('content-type')!=='application/json')return bad('Unavailable.',403);
   const raw=(await readLimited(r,transfer?2810000:740000)).toString('utf8');
-  const b=JSON.parse(raw),op=String(b.op),page=String(b.page);
+  const b=JSON.parse(raw),op=String(b.op),page=String(b.page);requestOp=op;
   if(transfer){
    const sessionToken=r.cookies.get(cookie)?.value;
    if(!sessionToken||sessionBinding(sessionToken)!==b.binding)return bad('Sign in required.',401);
@@ -91,5 +92,13 @@ export async function POST(r:NextRequest){
   if(op==='agreement'&&(!data.text||hash(data.text)!==data.digest))return bad('Frozen agreement unavailable.');
   if(op==='file'&&hash(Buffer.from(data.data,'base64'))!==data.digest)return bad('Unavailable version.');
   return ['logout','everywhere'].includes(op)?session({},''):reply({...data,binding});
- }catch{return bad('Unable to complete this request. Check access, revision and submitted details before retrying.',409)}
+  }catch(e){
+   const code=String((e as {code?:unknown})?.code??'');
+   if(requestOp==='institution'){
+    if(code==='42501'||code.startsWith('28'))return bad('Access denied.',403);
+    if(code==='57014')return bad('This section took too long to respond. Retry.',504);
+    return bad('The hospital workspace is temporarily unavailable. Retry.',503);
+   }
+   return bad('Unable to complete this request. Check access, revision and submitted details before retrying.',409)
+  }
 }

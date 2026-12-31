@@ -7,7 +7,7 @@ import {Attachments,useAttachments} from './attachments';
 import type {Row} from './navigation';
 export async function invoke(data:Row,section:string,task:string,extra:Row={},signal?:AbortSignal):Promise<Row>{
  const res=await fetch('/api/partner-connect',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...extra,op:'institution',task,section,membership:data.scope.id,binding:data.binding}),cache:'no-store',signal});
- const value=await res.json();if(!res.ok)throw Error(value.error||'Refresh this section.');return value;
+ const value=await res.json();if(!res.ok){const e=Error(value.error||'The hospital workspace is unavailable.');Object.assign(e,{status:res.status});throw e}return value;
 }
 export function display(v:any){
  if(v===null||v===undefined||v==='')return 'Not recorded';
