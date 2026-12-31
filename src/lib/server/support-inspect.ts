@@ -42,7 +42,7 @@ export function inspectSupport(f:SupportFile,b:Buffer){
  if(ext==='webp'){
   if(b.length<30||b.toString('latin1',0,4)!=='RIFF'||b.readUInt32LE(4)+8!==b.length||!/^WEBPVP8[ LX]$/.test(b.toString('latin1',8,16))||b.readUInt32LE(16)>b.length-20)reject();return '';
  }
- inspectPart({name:f.name,mime:f.mime,size:b.length,offset:0,bytes:b,hash:f.digest},{});
+ inspectPart({name:f.name,mime:f.mime,size:b.length,offset:0,bytes:Buffer.from(b),hash:f.digest},{});
  if(ext==='docx'||ext==='xlsx')return packageText(b);
  if(ext==='pdf'&&/\/(JavaScript|JS|Launch|EmbeddedFile|OpenAction|RichMedia|Encrypt|XFA|AA|ObjStm)\b/i.test(b.toString('latin1').replace(/#([a-f0-9]{2})/gi,(_,x)=>String.fromCharCode(parseInt(x,16)))))reject();
  return '';
