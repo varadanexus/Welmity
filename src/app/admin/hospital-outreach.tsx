@@ -36,6 +36,7 @@ export default function Outreach({actor,request,denied}:{actor:CommandActor;requ
   if(read)pending.current.set(key,job);return job;
  },[request,denied]);
  const read=useRef(call);read.current=call;
+ useEffect(()=>{const id=new URLSearchParams(window.location.search).get('prospect');if(id&&/^\d{1,17}$/.test(id))open(id)},[]);
  function reload(){cache.current.clear();pending.current.clear();bump(n=>n+1)}
  function complete(note?:string){reload();select([]);changed(page);if(note){say(note);open('')}}
  const handoff=useOutreachTransfer(actor);

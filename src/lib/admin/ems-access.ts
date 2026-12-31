@@ -1,4 +1,5 @@
 export const emsAreas:Record<string,string>={
+ 'hospital-partnerships':'hospitals',
  'hospital-outreach':'hospitals',
  cms:'website',media:'website',seo:'website',settings:'governance',treatments:'treatments',
  hospitals:'hospitals','hospital-commercial':'hospitals','hospital-credentials':'hospitals',
@@ -16,6 +17,7 @@ export function statusChoices(key:string,values:readonly string[]|undefined,curr
 }
 export type Limit={mode:'none'|'assigned'|'full';resources:string[];operations:string[];generation:string;ends:string|null;active:boolean};
 export function emsOptions(m:string){
+ if(m==='hospital-partnerships')return ['read','create','edit','negotiate','assign','commercial','financial','calculate','review','renew','suspend','terminate','export','history','communicate'];
  if(m==='hospital-outreach')return ['read','create','edit','import','export','assign','communicate','convert','archive'];
  const ops=['read','edit'];
  if(m==='hospitals')ops.push('file-view','file-upload','file-replace','file-download','file-remove');
@@ -42,6 +44,7 @@ export function registerDependencies(k:string){
  if(!Object.hasOwn(registerActions,m))return;
  if(op==='selected')return [m+'.read'];
  if(!registerActions[m].includes(op))return;
+ if(m==='hospital-partnerships')return [m+'.read',m+'.selected',...(['financial','history'].includes(op)?[]:[m+'.write']),...(['commercial','calculate','review'].includes(op)?[m+'.financial']:[])];
  if(m==='hospital-outreach')return [m+'.read',m+'.write',m+'.selected',...(op==='convert'?['hospitals.create']:[])];
  if(m==='hospitals'&&op.startsWith('file-'))return ['hospitals.read','hospitals.selected',...(op==='file-view'?[]:['hospitals.file-view'])];
  if(k==='directory-business.purge')return [m+'.read'];

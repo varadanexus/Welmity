@@ -6,6 +6,7 @@ type Actor={id:string;is_owner:boolean;qa_account?:boolean;must_change_password:
 type Row=Record<string,unknown>;
 type Reject=(status:number,message:string)=>never;
 const catalogs:Record<string,string>={
+ 'hospital-partnerships':'hospital_partnerships',
  'hospital-outreach':'hospital_prospects',
  hospitals:'hospital_master',doctors:'doctor_master','hospital-credentials':'hospital_credentials','hospital-commercial':'hospital_commercial',
  'doctor-credentials':'doctor_credentials','doctor-commercial':'doctor_commercial','doctor-affiliations':'doctor_affiliations','doctor-schedules':'doctor_schedules',
@@ -207,7 +208,7 @@ export async function emsNavigation(c:PoolClient,a:Actor){
   if(scopedRegister(m)&&op==='selected')return true;
   if(p==='directory_projection.business_labels')return policy?.allows('directory-business');
   if(!scopedRegister(m))return true;
-  if(op==='write')return emsOptions(m).some(k=>!['read','detail','history','financial'].includes(k)&&policy?.allows(m,k))&&(!emsOptions(m).includes('financial')||policy?.allows(m,'financial'));
+  if(op==='write')return emsOptions(m).some(k=>!['read','detail','history','financial'].includes(k)&&policy?.allows(m,k))&&(m==='hospital-partnerships'||!emsOptions(m).includes('financial')||policy?.allows(m,'financial'));
   return policy?.allows(m,op);
  });
  // Project legacy resource operations only into the UI, never into stored

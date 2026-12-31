@@ -1,8 +1,14 @@
 # WELMITY development roadmap V4.0 — controlling sequence
 
-## M03.5.9 — Guided Hospital Onboarding & Lifecycle Experience · Owner acceptance pending
+## M03.6 — Advanced Hospital Partnership Management & Commercial Arrangements · implementation / Owner acceptance pending
 
-Upgrade the existing hospital desk in place: numbered registration, persisted requirement progress, resumable drafts, section-specific editing, scoped verification and final review. Preserve independent submission, verification, partnership, portal and publication decisions. No migration or historical rewrite. Stop here before M03.6.
+Phase 3 scoped relationships, negotiations, confidential commercial versions, illustrative calculations, preparation references and renewal tracking. Forward migration `20261231060000` extends private EMS structures without data backfill. No execution, e-signature, document storage, financial posting, automatic communications or publication. Stop before M03.7.
+
+## M03.5.9 — Guided Hospital Onboarding & Lifecycle Experience · Formally closed 31 December 2026
+
+Owner passed all 12 production acceptance checks on `7be12ebb03afb05f6feab58ece725905e40b7cfa`. Preserve all twelve steps, the 108 accepted Outreach prospects and subsequent authorized revisions.
+
+Upgraded the existing hospital desk in place: numbered registration, persisted requirement progress, resumable drafts, section-specific editing, scoped verification and final review. Independent submission, verification, partnership, portal and publication decisions. No migration or historical rewrite.
 
 ## M03.5.8.3 — Outreach profiles and history · Closed with M03.5.8
 

@@ -1,0 +1,75 @@
+'use client';
+import {useEffect,useRef,useState} from 'react';
+import {currencies,models,moneyFields,scopes,stages,states,types,type Fields} from '../../lib/admin/partnership';
+import {canRead,moduleHref,type CommandActor} from './command-navigation';
+import {useOutreachTransfer} from './outreach-transfer';
+import {label,Pager,text,useData,type Call,type Row} from './hospital-partnerships';
+
+type Props={actor:CommandActor;can:(k:string)=>boolean;id:string;site:string;call:Call;close:()=>void;saved:(key:string)=>void};
+const names:Fields={scope:'Contractual scope',organization:'Group / legal entity',custom:'Custom type',notes:'Operational notes · no commercial values',preparation:'Preparation reference',signatories:'Proposed signatories',execution:'Execution requirements',summary:'Operational summary · keep financial details in Terms',warning:'Renewal warning (days)',renewal:'Renewal reminder date',starts:'Effective from',expires:'Expires on',basis:'Calculation basis (net / gross / eligible services)',applies:'Applicable scope reference',priority:'Precedence (0–999)',override:'Override rule · higher replaces lower, never stacks',tiers:'Marginal tiers · upper bound:rate, e.g. 1000:5,*:8',rate:'Rate %',taxRate:'Additive tax %',amount:'Illustrative eligible amount',reviewNote:'Review reference / rejection reason',deadline:'Settlement deadline',cycle:'Payment cycle',reference:'Supporting reference'};
+const options:Record<string,string[]>={model:models,currency:currencies,review:['Pending','Under review','Accepted','Rejected'],stage:stages,cycle:['Per transaction','Weekly','Monthly','Quarterly','Annual','Custom'],legal:['Pending','Cleared','Rejected'],ethics:['Pending','Cleared','Rejected'],taxReview:['Pending','Cleared','Rejected']};
+function Compare({before,after}:{before:Row;after:Row}){
+ const flat=(x:Row)=>({...x,...x.details as Row,details:null,organization:null,hospital_slug:null,updated_at:null,id:null});
+ const old:Row=flat(before),now:Row=flat(after);
+ return <div className="pt-scroll"><table><thead><tr><th>Field</th><th>Previous</th><th>Revised</th></tr></thead><tbody>{Object.keys({...old,...now}).filter(k=>text(now[k])||text(old[k])).map(k=><tr key={k}><td>{names[k]||label(k)}</td><td>{text(old[k])||'—'}</td><td><span className={text(old[k])!==text(now[k])?'pt-change':''}>{text(now[k])||'—'}</span></td></tr>)}</tbody></table></div>;
+}
+function Lookup({call,id,kind,onPick}:{call:Call;id:string;kind:string;onPick:(r:Row)=>void}){
+ const [q,set]=useState(''),[query,search]=useState('');
+ useEffect(()=>{const t=setTimeout(()=>search(q),280);return ()=>clearTimeout(t)},[q]);
+ const {rows,status}=useData(call,{op:'lookup',id,kind,q:query});
+ return <section><input placeholder={'Search '+kind} value={q} onChange={e=>set(e.target.value)}/>{status}<div className="pt-picks">{rows.map(r=><button key={text(r.id)} onClick={()=>onPick(r)}>{text(r.name)}</button>)}{!status&&!rows.length&&'No available matches.'}</div></section>;
+}
+export default function PartnershipEditor({id,site,actor,call,can,close,saved}:Props){
+ const fresh=id.startsWith('new'),dialog=useRef<HTMLDialogElement>(null),handoff=useOutreachTransfer(actor);
+ const [tab,show]=useState(fresh?'Create':'Overview'),[f,set]=useState<Fields>({stage:'Discussion'}),[dirty,mark]=useState(false),[busy,lock]=useState(false),[error,note]=useState(''),[offset,move]=useState(0),[chosen,pick]=useState<Row>(),[list,assign]=useState<Row[]>([]),[lines,result]=useState<string[]>([]),[slug,hospital]=useState(site),[template,choose]=useState('Discussion'),[query,search]=useState('');
+ const {data,status}=useData(call,fresh?null:{op:'detail',id});const p=data?.item??{},details=(p.details??{}) as Fields;
+ const terms=tab==='Commercial versions',history=['Timeline','Negotiations','Communication history'].includes(tab);
+ const secondary=useData(call,terms||history?{op:terms?'terms':'history',kind:tab==='Negotiations'?'negotiate':tab==='Communication history'?'communicate':'',id,offset}:null);
+ const managers=(p.managers??[]) as Row[],reps=(p.representatives??[]) as Row[],orgs=(p.orgs??[]) as Row[],legacy=(p.legacy??[]) as Row[];
+ const operation:Fields={Create:'create',Edit:'edit',Lifecycle:'stage',Managers:'assign',Representatives:'assign',Renewals:'renew','Log round':'negotiate','Log communication':'communicate','New terms':'commercial',Amend:'commercial',Review:'review',Preview:'calculate'};
+ const op=operation[tab];
+ useEffect(()=>{const d=dialog.current;d?.showModal();return ()=>d?.close()},[]);
+ useEffect(()=>{const stop=(e:BeforeUnloadEvent)=>{if(dirty||busy){e.preventDefault();e.returnValue=true}};addEventListener('beforeunload',stop);return ()=>removeEventListener('beforeunload',stop)},[dirty,busy]);
+ const leave=()=>!busy&&(!dirty||confirm('Discard unsaved changes?'));
+ function go(k:string,row?:Row){
+  if(!leave())return;note('');mark(false);result([]);show(k);pick(row);move(0);search('');
+  assign(k==='Managers'?managers:reps);
+  set(k==='Edit'?{...details,scope:text(p.name)}:k==='Renewals'?{...details,...Object.fromEntries(['warning','renewal','starts','expires'].map(v=>[v,text(p[v])]))}:k==='New terms'?{currency:'INR',priority:'0',scope:'Campus',applies:text(p.hospital),state:'Draft'}:row?{...row.terms as Fields,state:k==='Review'?row.state==='Agreed'?'Awaiting execution':'Agreed':'Revised'}:{follow_up:text(p.follow_up)});
+  dialog.current?.querySelector('article')?.scrollTo(0,0);
+ }
+ function update(k:string,v:string){mark(true);result([]);set({...f,[k]:v})}
+ function field(k:string,choices=options[k]){
+  const value=f[k]||'',change=(e:{target:{value:string}})=>update(k,e.target.value);
+  return <label key={k}>{names[k]||label(k)}{choices?<select value={value} onChange={change}><option value="">Select…</option>{choices.map(v=><option key={v}>{v}</option>)}</select>:['notes','privateNotes','tiers','included','excluded','adjustments','scopeExceptions','hospitalExceptions','renewalRequirements'].includes(k)?<textarea value={value} onChange={change}/>:<input type={['starts','expires','renewal','effective','follow_up'].includes(k)?'date':'text'} value={value} onChange={change}/>}</label>;
+ }
+ const fields=(keys:string[])=>keys.map(k=>field(k));
+ const select=(k:string,rows:Row[])=> <label>{names[k]||label(k)}<select value={f[k]||''} onChange={e=>update(k,e.target.value)}><option value="">Not linked</option>{rows.map(r=><option key={text(r.id)} value={text(r.id)}>{text(r.name)} {text(r.kind)}</option>)}</select></label>;
+ async function submit(){if(busy)return;lock(true);note('');try{
+  const response=await call({op,site:slug,id:fresh?'':id,revision:tab==='Preview'?chosen?.revision:p.revision,fields:f,keys:list.map(x=>x.id),kind:tab==='Managers'?'manager':'representative',arrangement:chosen?.arrangement,version:chosen?.version??0,commercial:f.commercial});
+  mark(false);if(tab==='Preview')result(response.lines);else saved(fresh?response.id:'');
+ }catch(e){note((e as Error).message)}finally{lock(false)}}
+ const tabs=['Overview',...(can('edit')?['Edit']:[]),...(['edit','suspend','terminate'].some(can)?['Lifecycle']:[]),...(can('assign')&&p.completeManagers?['Managers']:[]),...(can('assign')&&p.directory&&p.completeReps?['Representatives']:[]),...(can('negotiate')?['Log round']:[]),...(can('history')?['Negotiations']:[]),...(can('financial')?['Commercial versions']:[]),...(can('commercial')?['New terms']:[]),...(can('renew')?['Renewals']:[]),...(can('communicate')?['Log communication']:[]),...(can('history')?['Communication history','Timeline']:[])];
+ const selected=(f.types||'').split(',').filter(Boolean);
+ const kind=tab==='Managers'?'manager':'representative';
+ return <dialog className="pt-modal" ref={dialog} onCancel={e=>{e.preventDefault();if(leave())close()}} aria-label="Partnership workspace"><header><small>{fresh?'NEW RELATIONSHIP':`WLM-PT-${id} · ${text(p.stage)} · ${text(p.provenance)}`}</small><h2>{fresh?f.hospital||'Start a discussion':text(p.hospital)+' · '+text(p.name)}</h2></header>
+ <div className="pt-layout"><nav>{(fresh?['Create']:tabs).map(k=><button key={k} aria-pressed={tab===k} onClick={()=>go(k)}>{k}</button>)}</nav><article><h2>{tab}</h2>{status}
+ {(fresh||data)&&<fieldset disabled={busy}>
+ {tab==='Overview'&&<><div className="pt-bar">{canRead(actor,'hospitals')&&<a target="_blank" rel="noopener" href={moduleHref('hospitals')+'&hospital='+encodeURIComponent(text(p.hospital_slug))}>Hospital profile ↗</a>}{!!p.origin&&<a href={moduleHref('hospital-outreach')+'&prospect='+text(p.origin)} target="_blank" rel="noopener">Outreach · WLM-PR-{text(p.origin)} ↗</a>}</div>
+ <h3>{details.preparation&&details.execution&&details.signatories?'Preparation details recorded':'Preparation incomplete'} · execution locked</h3><p>Only the authorized agreement workflow can activate a partnership. Proposed dates do not establish execution.</p>
+ <dl>{Object.entries({...details,organization:orgs.find(r=>r.id===details.organization)?.name,starts:p.starts,expires:p.expires,renewal:p.renewal,warning:p.warning,follow_up:p.follow_up}).map(([k,v])=>text(v)&&<div key={k}><dt>{names[k]||label(k)}</dt><dd>{text(v)}</dd></div>)}</dl><h3>Relationship managers</h3>{managers.map((x,i)=><p key={text(x.id)}>{!i&&p.completeManagers===true?'Primary · ':''}{text(x.name)}</p>)}{!managers.length&&'No visible assignments.'}
+ <h3>Hospital representatives</h3>{!reps.length&&'No visible representatives.'}{can('communicate')&&<><p>Check consent and authorization separately. Directory details do not grant permission.</p><select value={template} onChange={e=>choose(e.target.value)}><option>Discussion</option><option>Review meeting</option><option>Renewal</option></select></>}
+ {reps.map(r=>{const subject=`${template} · ${p.hospital}`,content=`Dear ${r.name},\n\nCould you share a convenient time for a ${template.toLowerCase()} conversation about our relationship with ${p.hospital}?\n\nRegards,\n${actor.display_name}`;return <div className="pt-bar" key={text(r.id)}>{text(r.name)} · {text(r.organization)} {text(r.permission)}{can('communicate')&&!!r.email&&canRead(actor,'email-compose')&&<button onClick={()=>handoff('email-compose',{to:text(r.email),subject,content})}>Compose in Zoho</button>}{can('communicate')&&!!r.phone&&canRead(actor,'whatsapp-inbox')&&<button onClick={()=>handoff('whatsapp-inbox',{phone:text(r.phone)})}>Find WhatsApp conversation</button>}</div>})}</>}
+ {(fresh||tab==='Edit')&&<>{fresh&&<><Lookup kind="hospital" call={call} id="" onPick={r=>{hospital(text(r.id));update('hospital',text(r.name))}}/><p>{f.hospital|| (slug?'Linked campus selected':'Select an existing campus')}</p>{field('stage',stages.slice(0,3))}</>}
+ <h3>Partnership types</h3><input placeholder="Find a type" value={query} onChange={e=>search(e.target.value)}/><div className="pt-bar">{types.filter(x=>x.toLowerCase().includes(query.toLowerCase())).map(x=><button key={x} aria-pressed={selected.includes(x)} onClick={()=>update('types',(selected.includes(x)?selected.filter(y=>x!==y):[...selected,x]).join(','))}>{x}</button>)}</div><div className="pt-grid">{selected.includes('Custom')&&field('custom')}{field('scope')}{!fresh&&select('organization',orgs)}{fields(['notes','preparation','signatories','execution'])}</div></>}
+ {tab==='Lifecycle'&&<div className="pt-grid">{field('stage',stages.filter(x=>x!==p.stage&&x!=='Active'&&can(x==='Suspended'?'suspend':x==='Terminated'?'terminate':'edit')))}{fields(['effective','reason','reference'])}</div>}
+ {tab==='Renewals'&&<div className="pt-grid">{!['Active','Suspended','Expired'].includes(text(p.stage))&&fields(['starts','expires'])}{fields(['renewal','warning','renewalRequirements'])}</div>}
+ {op==='assign'&&<><p>Choose in order. The first manager is primary. Click an assignment to remove it.</p>{list.map((r,i)=><button key={text(r.id)} onClick={()=>{mark(true);assign(list.filter(x=>x!==r))}}>{i+1}. {text(r.name)} ×</button>)}<Lookup kind={kind} call={call} id={id} onPick={r=>{if(!list.some(x=>x.id===r.id)){mark(true);assign([...list,r])}}}/>{field('reason')}</>}
+ {['communicate','negotiate'].includes(op)&&<div className="pt-grid">{field('kind',op==='communicate'?['Call','Meeting','Email','WhatsApp']:['Initial proposal','Counteroffer','Revision','Internal review','Rejected','Agreed in principle'])}{field('responsible',managers.map(x=>text(x.name)))}{field('representative',reps.map(x=>text(x.name)))}{fields(['summary','review','reason','reference','follow_up'])}</div>}
+ {(history||terms)&&<>{secondary.status}{secondary.data&&!secondary.rows.length&&<p>No activity recorded here.</p>}{secondary.rows.map(r=><details key={text(r.revision)}><summary>{terms?`V${r.version} · ${r.state} · ${(r.terms as Fields).model} · ${(r.terms as Fields).applies}${r.latest?'':' · superseded'}`:`#${r.revision} · ${label(text(r.action))}`} · {text(r.employee)||'Restricted employee'} {text(r.designation)} · {new Date(text(r.happened)).toLocaleString()}</summary>
+ {terms?<><div className="pt-bar">{can('calculate')&&<button onClick={()=>go('Preview',r)}>Preview</button>}{!!r.latest&&can('commercial')&&<button onClick={()=>go('Amend',r)}>Amend</button>}{!!r.latest&&can('review')&&<button onClick={()=>go('Review',r)}>Review</button>}</div><Compare before={{...r.previous as Row,state:r.before}} after={{...r.terms as Row,state:r.state}}/></>:<Compare before={(r.previous??{}) as Row} after={{...r.snapshot as Row,...r.detail as Row}}/>}</details>)}<Pager offset={offset} set={move} more={secondary.data?.more}/></>}
+ {op==='commercial'&&<><p>Proposed only. Higher precedence replaces lower; no stacking. Non-organization references outside the campus are draft scope descriptions. Fixed amount for non-percentage models; hybrid adds fixed to a percentage or marginal tiers.</p><div className="pt-grid">{field('state',states.filter(k=>!['Agreed','Awaiting execution'].includes(k)))}{!chosen&&select('commercial',legacy)}{moneyFields.filter(k=>!['legal','ethics','taxReview'].includes(k)).map(k=>field(k,k==='scope'?scopes:options[k]))}</div></>}
+ {tab==='Review'&&<><Compare before={(chosen?.previous??{}) as Row} after={chosen?.terms as Row}/><div className="pt-grid">{field('state',['Agreed','Awaiting execution','Rejected'])}{fields(['legal','ethics','taxReview','reviewNote'])}</div></>}
+ {tab==='Preview'&&<><h3>Illustrative only · V{text(chosen?.version)} · {text(chosen?.state)}</h3><p>Not revenue, an invoice, a payable or a settlement. Enter an eligible base after exclusions. No currency conversion.</p><div className="pt-grid">{fields(['amount','currency'])}</div>{lines.map((x,i)=><p key={i}>{x}</p>)}<Compare before={{}} after={chosen?.terms as Row}/></>}
+ </fieldset>}</article></div>
+ <footer><span role="alert">{error}</span><button disabled={busy} onClick={()=>{if(leave())close()}}>Close</button>{op&&(fresh||data)&&<button className="pt-gold" disabled={busy} onClick={submit}>{busy?'Working…':tab==='Preview'?'Calculate illustration':'Save '+tab.toLowerCase()}</button>}</footer></dialog>;
+}

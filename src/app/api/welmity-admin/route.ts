@@ -109,6 +109,7 @@ import {changeHospital} from '../../../lib/admin/hospitals';
 import {hospitalTransfer} from '../../../lib/admin/drive-documents';
 import {hospitalDesk} from '../../../lib/admin/site-operations';
 import {outreach} from '../../../lib/admin/outreach-db';
+import {partnerships} from '../../../lib/admin/partnership-db';
 import {hospitalMedia} from '../../../lib/admin/hospital-media';
 import {readOps as siteReads} from '../../../lib/admin/site-fields';
 import {isHospitalModule} from '../../../lib/admin/hospital-fields';
@@ -1324,6 +1325,15 @@ try{
     return rows[0].result;
    }));
   }
+  if(b.action==='hospital-partnerships'){
+   const read=['overview','list','lookup','detail','history','terms','export','calculate'].includes(String(b.op));
+   sensitiveTransfers.add(r);
+   return out(await transaction(async c=>{
+    if(!read)await lock(c);
+    const a=await actor(c,r,'other',read?'read':'write');
+    return partnerships(c,a,b,fail);
+   }));
+  }
   if(b.action==='hospital-outreach'){
    const reading=['list','summary','detail','history','lookup','preview','export','recipients','handover'].includes(String(b.op));
    if(['import','export','preview','recipients'].includes(String(b.op)))sensitiveTransfers.add(r);
@@ -2374,7 +2384,7 @@ try{
   }
   const m=str(b.module,40);
   if(scopedRegister(m)){
-   if(m==='hospitals'||m==='hospital-outreach')fail(409,'Use the Hospital Management workspace.');
+   if(m==='hospitals'||m==='hospital-outreach'||m==='hospital-partnerships')fail(409,'Use the Hospital Management workspace.');
    requirePermission(a,m,true);
    const policy=await emsPolicy(c,a);
    if(await policy.transition(m,b,fail)){
