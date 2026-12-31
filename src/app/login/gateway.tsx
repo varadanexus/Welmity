@@ -3,6 +3,7 @@ import {useEffect,useRef,useState,type FormEvent} from 'react';
 import CountryPhoneInput from '@/components/country-phone-input';
 import AccountLinks from '@/components/external-account-links';
 import {portals,registration,type Workspace} from '@/lib/external-portals';
+import {externalPasswordChecks,validExternalPassword} from '@/lib/external-password';
 
 type Session={workspaces:Workspace[];binding:string};
 const emailKey='welmity.external.rememberedEmail';
@@ -12,12 +13,25 @@ async function post(payload:object){
  if(!res.ok)throw Error(data.error||'Please retry.');
  return data;
 }
-function Password({name,label}:{name:string;label:string}){
+function Password({name,label,onValue,mismatch}:{name:string;label:string;onValue?:(value:string)=>void;mismatch?:boolean}){
  const [visible,toggle]=useState(false);
  return <div className="wl-field"><label htmlFor={name}>{label}</label><div className="wl-secret">
-  <input id={name} name={name} required type={visible?'text':'password'} autoComplete={name==='current'?'current-password':'new-password'} maxLength={256}/>
-  <button type="button" aria-label={`Show ${label.toLowerCase()}`} aria-pressed={visible} onClick={()=>toggle(!visible)}>{visible?'Hide':'Show'}</button>
- </div></div>;
+  <input id={name} name={name} required type={visible?'text':'password'} autoComplete={name==='current'?'current-password':'new-password'} maxLength={name==='current'?256:undefined}
+   onChange={e=>onValue?.(e.currentTarget.value)} aria-invalid={mismatch} aria-describedby={name==='password'?'wl-rules':mismatch?'wl-mismatch':undefined}/>
+  <button type="button" aria-label={`${visible?'Hide':'Show'} ${label.toLowerCase()}`} onClick={()=>toggle(!visible)}>{visible?'Hide':'Show'}</button>
+ </div>{mismatch&&<small id="wl-mismatch" role="alert">Passwords do not match.</small>}</div>;
+}
+function NewPassword({action,expired}:{action:string;expired:boolean}){
+ const [password,setPassword]=useState(''),[confirmation,setConfirmation]=useState('');
+ const checks=externalPasswordChecks(password);
+ return <>
+  <Password name="password" label="New password" onValue={setPassword}/>
+  <ul id="wl-rules" className="wl-rules" aria-label="Password requirements" aria-live="polite">
+   {checks.map(({label,met})=><li key={label} data-met={met}><span role="img" aria-label={met?'Met':'Not met'}>{met?'✓':'○'}</span>{label}</li>)}
+  </ul>
+  <Password name="confirm" label="Confirm password" onValue={setConfirmation} mismatch={!!confirmation&&confirmation!==password}/>
+  <button className="wl-primary" disabled={expired||password!==confirmation||!checks.every(rule=>rule.met)}>{action}</button>
+ </>;
 }
 const titles:Record<string,string>={login:'Welcome back',activate:'Activate your account',reset:'Reset your password',otp:'Sign in with OTP',applicant:'Hospital application',choose:'Register with WELMITY'};
 export default function Gateway({register,unavailable}:{register:string;unavailable:string}){
@@ -27,7 +41,7 @@ export default function Gateway({register,unavailable}:{register:string;unavaila
  const [session,setSession]=useState<Session|null>(null),[reset,success]=useState(false);
  const initial=useRef<Promise<Session>|null>(null);
  const [enabled,enable]=useState<boolean|null>(null),[wa,selectWA]=useState(false),[linking,link]=useState(false),[proven,prove]=useState(false);
- const updating=mode==='mobile',choosing=mode==='otp'||mode==='reset';
+ const updating=mode==='mobile',changing=mode==='change',choosing=mode==='otp'||mode==='reset';
  const whatsapp=updating||wa||linking;
  useEffect(()=>{
   if(!(choosing||updating||mode==='activate')||enabled!==null)return;
@@ -54,24 +68,28 @@ export default function Gateway({register,unavailable}:{register:string;unavaila
  },[end]);
  function change(next:string){setMode(next);setTicket('');allow('');deadline(0);note('');phone(false);number('');success(false);save(false);selectWA(false);link(false);prove(false)}
  const login=mode==='login',activate=mode==='activate';
- const title=ticket?whatsapp?'Check WhatsApp':'Check your email':updating||linking?'Verify mobile number':session?'Choose a workspace':permit?activate?'Create your password':'Set a new password':titles[mode];
+ const title=ticket?whatsapp?'Check WhatsApp':'Check your email':updating||linking?'Verify mobile number':changing?permit?'Set a new password':'Change password':session?'Choose a workspace':permit?activate?'Create your password':'Set a new password':titles[mode];
  const cooldown=Math.max(0,seconds-(whatsapp?210:510));
  async function submit(e:FormEvent<HTMLFormElement>){
   e.preventDefault();if(busy)return;
   const form=new FormData(e.currentTarget);wait(true);note('');
   try{
-   if(session&&!updating){await post({op:'logout',binding:session.binding});setSession(null);change('login');return}
+   if(session&&!updating&&!changing){await post({op:'logout',binding:session.binding});setSession(null);change('login');return}
    let result;
-   if(permit&&!linking)result=await post({op:'finish',permit,password:form.get('password'),confirm:form.get('confirm'),remember});
+   if(permit&&!linking){
+    const password=form.get('password'),confirm=form.get('confirm');
+    if(!seconds||!validExternalPassword(password)||password!==confirm)return;
+    result=await post({op:'finish',permit,password,confirm,remember});
+   }
    else if(ticket)result=await post({op:'verify',ticket,code:form.get('code'),remember});
    else if(login)result=await post({op:'password',...(byPhone?{mobile}:{email}),password:form.get('current'),remember});
    else{
-    const v=await post({op:'issue',purpose:mode,...(whatsapp?{channel:'whatsapp',mobile,activation:permit,binding:session?.binding,password:form.get('current')}:{channel:'email',email,key:form.get('key')})});
+    const v=await post({op:'issue',purpose:mode,...(changing?{channel:'email',binding:session?.binding,password:form.get('current')}:whatsapp?{channel:'whatsapp',mobile,activation:permit,binding:session?.binding,password:form.get('current')}:{channel:'email',email,key:form.get('key')})});
     setTicket(v.ticket);mask(v.masked);deadline(Date.now()+v.expires*1000);tick(v.expires);return;
    }
    if(result.changed){setSession(null);change('login');note('Mobile number verified. All sessions were revoked. Sign in again.');return}
    if(result.permit){if(linking){prove(true);link(false)}setTicket('');allow(result.permit);deadline(Date.now()+300000);tick(300);return}
-   if(result.reset){change('login');success(true);return}
+   if(result.reset){setSession(null);change('login');success(true);return}
    change('login');route(await post({op:'workspaces'}),true);
   }catch(err){if(linking&&!ticket)change('activate');note(err instanceof Error?err.message:'Connection interrupted. Please retry.')}
   finally{wait(false)}
@@ -93,11 +111,12 @@ export default function Gateway({register,unavailable}:{register:string;unavaila
      <button className="wl-primary">Send WhatsApp code</button>
     </>:<p>{enabled===null?'Checking delivery…':'WhatsApp delivery is paused. Try again later.'}</p>}
     {linking&&<button type="button" onClick={()=>link(false)}>Continue without a mobile number</button>}
-   </>:session&&!updating?<><p>Continue with your authorized account.</p>{session.workspaces.map(w=><a className="wl-choice" key={w.href} href={w.href}>{w.name} →</a>)}<button>Sign out</button></>:
+   </>:changing&&!ticket&&!permit?session?<><p>Confirm your current password to receive a code at your registered email. Changing your password signs you out everywhere.</p><Password name="current" label="Current password"/><button className="wl-primary">Send email code</button></>:<p>Sign in to change your password.</p>:
+   session&&!updating&&!changing?<><p>Continue with your authorized account.</p>{session.workspaces.map(w=><a className="wl-choice" key={w.href} href={w.href}>{w.name} →</a>)}<button>Sign out</button></>:
    mode==='choose'?<>{portals.map(p=>p.enabled?<a key={p.id} className="wl-choice" href={registration}>Hospital · Free registration →</a>:<div key={p.id} className="wl-choice" aria-disabled="true">{p.name}<small>Not yet available</small></div>)}</>:
-   permit&&!ticket?<>{activate&&(proven?<p>WhatsApp ownership verified for {masked}.</p>:enabled?<button type="button" onClick={()=>link(true)}>Verify a WhatsApp number (optional)</button>:<p>You can add a WhatsApp number later in Account.</p>)}<p>Use at least 15 characters with uppercase, lowercase, a number and a symbol. Maximum 256 UTF-8 bytes.</p>
-    <Password name="password" label="New password"/><Password name="confirm" label="Confirm password"/>
-    <button className="wl-primary" disabled={!seconds}>{activate?'Activate account':'Reset password'}</button><small>{seconds?`Complete within ${time}`:'Verification expired. Start again.'}</small></>:
+   permit&&!ticket?<>{activate&&(proven?<p>WhatsApp ownership verified for {masked}.</p>:enabled?<button type="button" onClick={()=>link(true)}>Verify a WhatsApp number (optional)</button>:<p>You can add a WhatsApp number later in Account.</p>)}
+    <NewPassword action={activate?'Activate account':changing?'Change password':'Reset password'} expired={!seconds}/>
+    <small>{seconds?`Complete within ${time}`:'Verification expired. Start again.'}</small></>:
    ticket?<><p role="status">Request received. If eligible, check {whatsapp?'WhatsApp':'email'} at {masked} for a six-digit code. Delivery is not confirmed.</p>
     <label className="wl-field">{whatsapp?'WhatsApp':'Email'} verification code<input className="wl-pin" name="code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" required maxLength={6}/></label>
     <p>{seconds?`Code expires in ${time}`:'Code expired.'} Never share your code.</p>
@@ -115,7 +134,7 @@ export default function Gateway({register,unavailable}:{register:string;unavaila
     {login&&<><div className="wl-row"><button type="button" onClick={()=>change('otp')}>Sign in with OTP</button><button type="button" onClick={()=>change('activate')}>First-time user?</button></div><div className="wl-row wl-bottom"><a href="/login?register=choose">Register</a><a href={registration}>Track application</a></div></>}
    </>}
    {mode==='reset'&&<p>Can’t access your email? <a href="/contact">Request assisted recovery</a>.</p>}
-   {(!session||updating)&&!login&&<div className="wl-row wl-bottom"><a href="/login">{session?'Back to workspace':'Back to sign in'}</a><a href="/contact">Get help</a></div>}
+   {(!session||updating||changing)&&!login&&<div className="wl-row wl-bottom"><a href="/login">{session?'Back to workspace':'Back to sign in'}</a><a href="/contact">Get help</a></div>}
   </fieldset>
   {busy&&<small role="status">Please wait…</small>}
  </form>;

@@ -11,7 +11,7 @@ export default async function Page({searchParams}:{searchParams:Promise<Record<s
  const intent=portals.find(p=>p.id===query.portal);
  return <SiteShell><AccessLanguage path="/login"/><div className="wl-login" lang="en" dir="ltr">
   <section className="wl-access" aria-labelledby="access-heading">
-   <Gateway unavailable={intent&&!intent.enabled?intent.title:''} register={query.register==='hospital'?'applicant':query.register?'choose':query.security==='mobile'?'mobile':''}/>
+   <Gateway unavailable={intent&&!intent.enabled?intent.title:''} register={query.register==='hospital'?'applicant':query.register?'choose':query.security==='mobile'?'mobile':query.security==='password'?'change':''}/>
   </section>
  </div></SiteShell>;
 }

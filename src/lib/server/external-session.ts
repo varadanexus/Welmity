@@ -8,15 +8,18 @@ export const hash=(s:string|Buffer)=>createHash('sha256').update(s).digest('hex'
 export const binding=(token:string)=>hash('partner-tab:'+token);
 type Scope={id:string;name:string|null;branch_name:string|null;organization_name:string|null};
 // Only an authenticated, realm-checked result may supply destinations. No caller URLs.
-export async function resolveExternal(token:string){
+export async function externalAccount(token:string){
  if(!/^[a-f0-9]{64}$/.test(token))return null;
- const data=await transaction(async c=>{
+ return transaction(async c=>{
   // Reuse the live permission gate without extending idle time on public page views.
   await c.query('savepoint external_lookup');
   const {rows}=await c.query("select welmity_admin.partner_portal('read',$1,$2::jsonb) result",[hash(token),JSON.stringify({page:'account'})]);
   await c.query('rollback to savepoint external_lookup');
   return rows[0].result;
  });
+}
+export async function resolveExternal(token:string){
+ const data=await externalAccount(token);
  if(!data)return null;
  const workspaces:Workspace[]=[];
  if(data.mode==='applicant')workspaces.push({name:'Hospital application',href:hospital.path});

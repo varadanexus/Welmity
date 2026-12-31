@@ -18,6 +18,12 @@
  & .wl-secret{position:relative}
  & .wl-secret input:not([type=checkbox]){padding-right:74px}
  & .wl-secret button{position:absolute;right:4px;top:4px;width:62px}
+ & .wl-rules{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(155px,100%),1fr));gap:6px 12px;list-style:none;margin:-4px 0 16px;padding:12px;background:#f3f7f8;border-radius:10px;font-size:13px;color:#526574}
+ & .wl-rules li{display:flex;gap:7px;align-items:baseline}
+ & .wl-rules span{flex:none;text-align:center;width:1em;font-weight:800}
+ & .wl-rules [data-met=true]{color:#086458}
+ & .wl-secret input[aria-invalid=true]{border-color:#a83a20}
+ & .wl-field small[role=alert]{color:#94361b}
  & input.wl-pin{letter-spacing:.4em;text-align:center;font-size:22px;font-variant-numeric:tabular-nums}
  & .wl-row,.wl-choice{display:flex;align-items:center;justify-content:space-between;gap:4px 12px;flex-wrap:wrap}
  & .wl-row label{font-size:14px;display:flex;align-items:center;gap:7px;min-height:40px;cursor:pointer}

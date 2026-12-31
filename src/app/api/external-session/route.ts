@@ -5,10 +5,10 @@ import {sendAccessCode,whatsappStatus} from '@/lib/server/access-whatsapp';
 import {adminOrigin,transaction} from '@/lib/admin/db';
 import {eligibleEmail,makeOtp,validOtp} from '@/lib/admin/email-otp';
 import {dummyHash,hashPassword,verifyPassword} from '@/lib/admin/security';
-import {meetsPasswordPolicy} from '@/lib/admin/password-policy.mjs';
+import {validExternalPassword} from '@/lib/external-password';
 import {patientNumber,validMobile} from '@/lib/patient-number';
 import {accessMail,mailReady} from '@/lib/server/access-mail';
-import {binding,cookie,hash,resolveExternal} from '@/lib/server/external-session';
+import {binding,cookie,externalAccount,hash,resolveExternal} from '@/lib/server/external-session';
 
 const random=()=>randomBytes(32).toString('hex');
 const reply=(body:object,status=200)=>NextResponse.json(body,{status,headers:{'Cache-Control':'private, no-store','Referrer-Policy':'no-referrer','X-Robots-Tag':'noindex','Vary':'Cookie'}});
@@ -65,7 +65,16 @@ export async function POST(r:NextRequest){
   }
   if(op==='password'||op==='issue'){
    const mobile=op==='password'&&b.mobile?phone(b.mobile):'';
-   const email=!mobile&&typeof b.email==='string'?b.email.trim().toLowerCase():'';
+   const changing=op==='issue'&&b.purpose==='change';
+   let email=!mobile&&typeof b.email==='string'?b.email.trim().toLowerCase():'';
+   if(changing){
+    if(!existing||b.binding!==binding(existing)||typeof b.password!=='string'||!await limit(session.prior))return denied();
+    const current=await auth('reauth',{prior:session.prior});
+    if(!current.digest||!await verifyPassword(b.password,current.digest))return denied();
+    const account=await externalAccount(existing);
+    if(account?.mode!=='representative')return denied();
+    email=account.email;
+   }
    if(!mobile&&(!eligibleEmail('live',email,false)||/[<>,;:]/.test(email)))return error('Enter a valid email address or international mobile number.');
    if(!await limit(mobile||email))return error('Too many requests. Wait 15 minutes and try again.',429);
    if(op==='password'){
@@ -76,7 +85,7 @@ export async function POST(r:NextRequest){
     const ok=await auth(valid&&found.digest?'password':'denied',{...identity,...session,digest:found.digest});
     return ok===true?signedIn():denied();
    }
-   const purpose=b.purpose;
+   const purpose=changing?'reset':b.purpose;
    if(!['activate','reset','otp','applicant'].includes(purpose)||b.channel!=='email')return error('Select an available email verification method.');
    if(purpose==='activate'&&(typeof b.key!=='string'||!b.key.trim()))return error('Enter your invitation key.');
    if(!await mailReady())return error('Email verification is temporarily unavailable. Please contact WELMITY.',503);
@@ -97,7 +106,7 @@ export async function POST(r:NextRequest){
   if(op==='finish'){
    if(!validToken(b.permit))return expired();
    const permit=hash(b.permit);
-   if(typeof b.password!=='string'||Array.from(b.password).length<15||!meetsPasswordPolicy(b.password))return error('Use 15 or more characters, including uppercase, lowercase, a number and a symbol. Maximum 256 UTF-8 bytes.');
+   if(!validExternalPassword(b.password))return error('Check the password requirements.');
    if(b.password!==b.confirm)return error('Passwords do not match.');
    const mobile=phone(b.mobile);
    if(b.mobile&&!mobile)return error('Check your international mobile number.');
