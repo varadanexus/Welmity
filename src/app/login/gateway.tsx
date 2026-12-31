@@ -26,6 +26,14 @@ export default function Gateway({register,unavailable}:{register:string;unavaila
  const [ticket,setTicket]=useState(''),[masked,mask]=useState(''),[permit,allow]=useState(''),[end,deadline]=useState(0),[seconds,tick]=useState(0);
  const [session,setSession]=useState<Session|null>(null),[reset,success]=useState(false);
  const initial=useRef<Promise<Session>|null>(null);
+ const [enabled,enable]=useState<boolean|null>(null),[wa,selectWA]=useState(false),[linking,link]=useState(false),[proven,prove]=useState(false);
+ const updating=mode==='mobile',choosing=mode==='otp'||mode==='reset';
+ const whatsapp=updating||wa||linking;
+ useEffect(()=>{
+  if(!(choosing||updating||mode==='activate')||enabled!==null)return;
+  let live=true;post({op:'channels'}).then(v=>{if(live)enable(v.whatsapp===true)}).catch(()=>{if(live)enable(false)});
+  return()=>{live=false};
+ },[choosing,updating,mode,enabled]);
  function route(s:Session,automatic:boolean){
   if(s.workspaces.length===1&&automatic){location.replace(s.workspaces[0].href);return}
   setSession(s.workspaces.length?s:null);wait(false);
@@ -44,26 +52,28 @@ export default function Gateway({register,unavailable}:{register:string;unavaila
   const id=setInterval(()=>tick(Math.max(0,Math.ceil((end-Date.now())/1000))),1000);
   return()=>clearInterval(id);
  },[end]);
- function change(next:string){setMode(next);setTicket('');allow('');deadline(0);note('');phone(false);number('');success(false);save(false)}
+ function change(next:string){setMode(next);setTicket('');allow('');deadline(0);note('');phone(false);number('');success(false);save(false);selectWA(false);link(false);prove(false)}
  const login=mode==='login',activate=mode==='activate';
- const title=session?'Choose a workspace':permit?activate?'Create your password':'Set a new password':ticket?'Check your email':titles[mode];
+ const title=ticket?whatsapp?'Check WhatsApp':'Check your email':updating||linking?'Verify mobile number':session?'Choose a workspace':permit?activate?'Create your password':'Set a new password':titles[mode];
+ const cooldown=Math.max(0,seconds-(whatsapp?210:510));
  async function submit(e:FormEvent<HTMLFormElement>){
   e.preventDefault();if(busy)return;
   const form=new FormData(e.currentTarget);wait(true);note('');
   try{
-   if(session){await post({op:'logout',binding:session.binding});setSession(null);change('login');return}
+   if(session&&!updating){await post({op:'logout',binding:session.binding});setSession(null);change('login');return}
    let result;
-   if(permit)result=await post({op:'finish',permit,password:form.get('password'),confirm:form.get('confirm'),mobile:activate?mobile:'',remember});
+   if(permit&&!linking)result=await post({op:'finish',permit,password:form.get('password'),confirm:form.get('confirm'),remember});
    else if(ticket)result=await post({op:'verify',ticket,code:form.get('code'),remember});
    else if(login)result=await post({op:'password',...(byPhone?{mobile}:{email}),password:form.get('current'),remember});
    else{
-    const v=await post({op:'issue',email,purpose:mode,key:form.get('key'),channel:'email'});
+    const v=await post({op:'issue',purpose:mode,...(whatsapp?{channel:'whatsapp',mobile,activation:permit,binding:session?.binding,password:form.get('current')}:{channel:'email',email,key:form.get('key')})});
     setTicket(v.ticket);mask(v.masked);deadline(Date.now()+v.expires*1000);tick(v.expires);return;
    }
-   if(result.permit){setTicket('');allow(result.permit);deadline(Date.now()+300000);tick(300);return}
+   if(result.changed){setSession(null);change('login');note('Mobile number verified. All sessions were revoked. Sign in again.');return}
+   if(result.permit){if(linking){prove(true);link(false)}setTicket('');allow(result.permit);deadline(Date.now()+300000);tick(300);return}
    if(result.reset){change('login');success(true);return}
    change('login');route(await post({op:'workspaces'}),true);
-  }catch(err){note(err instanceof Error?err.message:'Connection interrupted. Please retry.')}
+  }catch(err){if(linking&&!ticket)change('activate');note(err instanceof Error?err.message:'Connection interrupted. Please retry.')}
   finally{wait(false)}
  }
  const time=`${Math.floor(seconds/60)}:${String(seconds%60).padStart(2,'0')}`;
@@ -75,29 +85,37 @@ export default function Gateway({register,unavailable}:{register:string;unavaila
   {reset&&<p role="status">Password updated. All sessions for this account have been signed out. Sign in again.</p>}
   {message&&<p role="alert">{message}</p>}
   <fieldset disabled={busy} key={title}>
-   {session?<><p>Continue with your authorized account.</p>{session.workspaces.map(w=><a className="wl-choice" key={w.href} href={w.href}>{w.name} →</a>)}<button>Sign out</button></>:
+   {(updating||linking)&&!ticket?<>
+    {updating&&!session?<p>Sign in to your workspace and open Account to change your mobile number.</p>:enabled?<>
+     <p>Request a WhatsApp code on a number you control. {updating?'Confirm your password first. Verification replaces your sign-in and recovery number and ends all sessions.':'Verify before setting your password.'}</p>
+     <CountryPhoneInput patient value={mobile} onChange={number} required label="WhatsApp number"/>
+     {updating&&<Password name="current" label="Current password"/>}
+     <button className="wl-primary">Send WhatsApp code</button>
+    </>:<p>{enabled===null?'Checking delivery…':'WhatsApp delivery is paused. Try again later.'}</p>}
+    {linking&&<button type="button" onClick={()=>link(false)}>Continue without a mobile number</button>}
+   </>:session&&!updating?<><p>Continue with your authorized account.</p>{session.workspaces.map(w=><a className="wl-choice" key={w.href} href={w.href}>{w.name} →</a>)}<button>Sign out</button></>:
    mode==='choose'?<>{portals.map(p=>p.enabled?<a key={p.id} className="wl-choice" href={registration}>Hospital · Free registration →</a>:<div key={p.id} className="wl-choice" aria-disabled="true">{p.name}<small>Not yet available</small></div>)}</>:
-   permit?<><p>Use at least 15 characters with uppercase, lowercase, a number and a symbol. Maximum 256 UTF-8 bytes.</p>
+   permit&&!ticket?<>{activate&&(proven?<p>WhatsApp ownership verified for {masked}.</p>:enabled?<button type="button" onClick={()=>link(true)}>Verify a WhatsApp number (optional)</button>:<p>You can add a WhatsApp number later in Account.</p>)}<p>Use at least 15 characters with uppercase, lowercase, a number and a symbol. Maximum 256 UTF-8 bytes.</p>
     <Password name="password" label="New password"/><Password name="confirm" label="Confirm password"/>
-    {activate&&<><CountryPhoneInput patient value={mobile} onChange={number} label="Mobile number (optional)"/><p>Mobile sign-in is available only after WELMITY independently verifies ownership. Contact support to complete this step.</p></>}
     <button className="wl-primary" disabled={!seconds}>{activate?'Activate account':'Reset password'}</button><small>{seconds?`Complete within ${time}`:'Verification expired. Start again.'}</small></>:
-   ticket?<><p role="status">Request received. If eligible, you’ll receive a six-digit code at {masked}. Inbox delivery is not confirmed.</p>
-    <label className="wl-field">Email verification code<input className="wl-pin" name="code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" required maxLength={6}/></label>
+   ticket?<><p role="status">Request received. If eligible, check {whatsapp?'WhatsApp':'email'} at {masked} for a six-digit code. Delivery is not confirmed.</p>
+    <label className="wl-field">{whatsapp?'WhatsApp':'Email'} verification code<input className="wl-pin" name="code" inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}" required maxLength={6}/></label>
     <p>{seconds?`Code expires in ${time}`:'Code expired.'} Never share your code.</p>
     <button className="wl-primary" disabled={!seconds}>Verify and continue</button>
-    <button type="button" disabled={seconds>510} onClick={()=>change(mode)}>{seconds>510?`Resend available in ${seconds-510}s`:'Request another code →'}</button></>:
+    <button type="button" disabled={cooldown>0} onClick={()=>change(mode)}>{cooldown?`Resend available in ${cooldown}s`:linking?'Restart activation':'Request another code →'}</button></>:
    <>{login?<div className="wl-switch">{['Email address','Mobile number'].map((v,i)=><button type="button" key={v} aria-pressed={byPhone===!!i} onClick={()=>{phone(!!i);note('')}}>{v}</button>)}</div>:
-    <p>{activate?'Use the email address and individual key from your WELMITY invitation.':mode==='applicant'?'Start, resume or track a free application. This does not grant workspace access.':mode==='reset'?'Verify your registered email to choose a new password.':'Use a one-time code instead of your password.'}</p>}
-    {login&&byPhone?<CountryPhoneInput patient value={mobile} onChange={number} required label="Registered mobile number"/>:
+    <p>{activate?'Verify your invitation email and key first. You can then verify a WhatsApp number.':mode==='applicant'?'Start, resume or track a free application. This does not grant workspace access.':mode==='reset'?'Verify a registered contact to choose a new password.':'Use a one-time code instead of your password.'}</p>}
+    {choosing&&<><div className="wl-switch"><button type="button" aria-pressed={!wa} onClick={()=>selectWA(false)}><span aria-hidden="true">✉ </span>Email</button><button type="button" disabled={!enabled} aria-pressed={wa} onClick={()=>selectWA(true)}><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="M4 17a10 10 0 1 1 4 4l-6 1zM8 7q1 8 9 10"/></svg> WhatsApp</button></div>{enabled===false&&<p>WhatsApp delivery is paused. Use email or contact support.</p>}</>}
+    {(login&&byPhone)||wa?<CountryPhoneInput patient value={mobile} onChange={number} required label={wa?'Verified WhatsApp number':'Registered mobile number'}/>:
     <label className="wl-field">{mode==='applicant'?'Application email address':'Registered email address'}<input type="email" value={email} onChange={e=>address(e.target.value)} autoComplete="username" name="email" required maxLength={254}/></label>}
     {activate&&<label className="wl-field">Individual access key<input type="password" name="key" autoComplete="off" required maxLength={128}/></label>}
     {login?<><Password name="current" label="Password"/><div className="wl-row"><label title="Keep this session after closing the browser for up to eight hours"><input type="checkbox" checked={remember} onChange={e=>save(e.target.checked)}/> Remember me</label><button type="button" onClick={()=>change('reset')}>Forgot password?</button></div></>:
-    <small>Email verification · WhatsApp unavailable</small>}
-    <button className="wl-primary">{login?'Sign in':'Send email code'} <span aria-hidden="true">→</span></button>
+    <small>{wa?'Request a code via WhatsApp':'Email verification'}</small>}
+    <button className="wl-primary">{login?'Sign in':wa?'Send WhatsApp code':'Send email code'} <span aria-hidden="true">→</span></button>
     {login&&<><div className="wl-row"><button type="button" onClick={()=>change('otp')}>Sign in with OTP</button><button type="button" onClick={()=>change('activate')}>First-time user?</button></div><div className="wl-row wl-bottom"><a href="/login?register=choose">Register</a><a href={registration}>Track application</a></div></>}
    </>}
    {mode==='reset'&&<p>Can’t access your email? <a href="/contact">Request assisted recovery</a>.</p>}
-   {!session&&!login&&<div className="wl-row wl-bottom"><a href="/login">Back to sign in</a><a href="/contact">Get help</a></div>}
+   {(!session||updating)&&!login&&<div className="wl-row wl-bottom"><a href="/login">{session?'Back to workspace':'Back to sign in'}</a><a href="/contact">Get help</a></div>}
   </fieldset>
   {busy&&<small role="status">Please wait…</small>}
  </form>;

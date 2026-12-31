@@ -1,6 +1,7 @@
 import {randomBytes,createHash} from 'node:crypto';
 import {hospitalDesk} from './site-operations';
 import {eligibleEmail} from './email-otp';
+import {whatsappStatus} from '../server/access-whatsapp';
 import type {PoolClient} from 'pg';
 
 type Input=Record<string,unknown>;
@@ -29,5 +30,6 @@ export async function partnerDesk(c:PoolClient,a:Parameters<typeof hospitalDesk>
   }
   if(op==='detail')return detail;
  }
+ if(op==='queue')return {...await invoke(op,b),waProvider:await whatsappStatus()};
  return invoke(op,b);
 }

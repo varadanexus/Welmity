@@ -12,7 +12,7 @@ export const liveUsageSql=`with bounds as (
   count(*) filter(where d.outcome='uncertain')::int as uncertain,
   count(*) filter(where d.provider_message_sid is not null)::int as provider_linked,
   count(*) filter(where d.provider_message_sid is not null and d.provider_status in ('delivered','read'))::int as delivered_read
- from welmity_admin.whatsapp_live_dispatch d cross join bounds b
+ from (select dispatch_day,message_type,outcome,provider_message_sid,provider_status from welmity_admin.whatsapp_live_dispatch union all select * from welmity_admin.otp_usage()) d cross join bounds b
  where d.dispatch_day between b.today-30 and b.today
  group by d.dispatch_day
 )

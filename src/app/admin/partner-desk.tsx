@@ -10,8 +10,7 @@ export default function PartnerDesk({request}:{request:Request}){
  const row=data.item;
  async function call(op:string,extra:Row={}){
   if(busy)return;
-  const write=['grant','change','gate','decide','rotate','invite','confirmMobile','removeMobile','signout'].includes(op);
-  if(op==='confirmMobile'&&(reason.trim().length<12||!confirm(`Independently verified control of ${member.mobile} for ${member.email}? Record evidence reference only. Never record a code.`))){note('Document independent verification in the reason.');return}
+  const write=['grant','change','gate','decide','rotate','invite','removeMobile','signout'].includes(op);
   if(write&&reason.trim().length<4){note('Enter a reason first.');return}
   if(write&&!confirm(`Confirm ${op} ${extra.state??''} for ${extra.site||extra.organization||extra.id||email}?`))return;
   wait(true);note('');
@@ -34,6 +33,7 @@ export default function PartnerDesk({request}:{request:Request}){
  return <details style={{padding:16,background:'white',border:'1px solid #bdd6d9',borderRadius:12,overflowWrap:'anywhere'}}><summary>WELMITY Partner Connect · Owner review & access</summary>
  <fieldset disabled={busy}><p>Registration, account access, verification and publication are independent. Never provision from an email match alone.</p>
  <select aria-label="Request state" value={filter} onChange={e=>filterBy(e.target.value)}>{['Submitted','Correction','Approved','Declined',''].map(k=><option key={k} value={k}>{k||'All reviewed and submitted'}</option>)}</select><button onClick={()=>queue()}>Requests & activity</button>
+ {data.waControl&&<details><summary>WhatsApp authentication · {data.waControl} · provider {data.waProvider}</summary><p>welmity_otp · English · 5 minutes. Shared WhatsApp limits apply. Accepted does not mean delivered.</p>{data.waHistory?.map((x:Row,i:number)=><p key={i}>{x.created} · {x.purpose} · {x.outcome} {x.error_code&&`Twilio ${x.error_code}`}</p>)}</details>}
  <label>Hospital or organization<input value={q} onChange={e=>search(e.target.value)}/></label><button onClick={()=>call('scope')}>Find access scopes</button>
  <label>Reason · request decisions are visible to the sender<textarea maxLength={500} value={reason} onChange={e=>explain(e.target.value)}/></label>
  <p role="status">{msg}</p>{data.key&&<aside>Deliver once via a separate secure channel to the verified representative. <code>{data.key}</code> <button onClick={()=>set({})}>Clear key</button></aside>}
@@ -47,7 +47,7 @@ export default function PartnerDesk({request}:{request:Request}){
  {data.sites?.map((s:Row)=><p key={s.site}><button onClick={()=>call('scope',{site:s.site})}>{s.name} · {s.branch_name} · {s.site}</button> {s.registration} · {s.provenance} · {s.portal} {['enabled','suspended','revoked'].map(state=><button key={state} disabled={s.portal==='revoked'||s.portal===state} onClick={()=>call('gate',{site:s.site,rev:s.revision,state})}>{state==='revoked'?'Revoke permanently':state}</button>)}</p>)}
  {data.organizations?.map((o:Row)=><button key={o.id} onClick={()=>call('scope',{organization:o.id})}>{o.kind} · {o.name}</button>)}
  {(scope.site||scope.organization)&&<><h3>Access · {scope.site||scope.organization}</h3><p>Individual grants last 180 days. Organization access never expands to branches. Select profile + propose, doctors + invite, users + manage or files + upload for requests. Executed text requires contracts + files.</p>
- {data.members?.map((m:Row)=><p key={m.id}><button disabled={m.status==='revoked'} onClick={()=>{choose(m);grant(m.rights);address(m.email)}}>{m.email} · {m.status}</button> {m.expires_at} · {show(m.rights)}<br/>Account: {m.account} · {m.activated?`Email verified and activated ${m.activated} · Password set ${m.changed}`:'Invitation issued · activation pending'} · {m.sessions} live sessions · {m.mobile?`${m.mobile} · ${m.verified?'verified for login':'pending independent verification'}`:'No mobile'}</p>)}
+ {data.members?.map((m:Row)=><p key={m.id}><button disabled={m.status==='revoked'} onClick={()=>{choose(m);grant(m.rights);address(m.email)}}>{m.email} · {m.status}</button> {m.expires_at} · {show(m.rights)}<br/>Account: {m.account} · {m.activated?`Email verified and activated ${m.activated} · Password set ${m.changed}`:'Invitation issued · activation pending'} · {m.sessions} live sessions · {m.mobile?`${m.mobile} · ${m.verified?'verified for login':'pending WhatsApp verification'}`:'No mobile'}</p>)}
  {offset>0&&<button onClick={()=>call('scope',{...scope,offset:offset-50})}>Previous</button>}{data.members?.length===50&&<button onClick={()=>call('scope',{...scope,offset:offset+50})}>Next</button>}
  <label>Independently verified work email<input disabled={!!member.id} type="email" value={email} onChange={e=>address(e.target.value)}/></label>
  {permissions.map(k=><label key={k}><input type="checkbox" checked={rights.includes(k)} onChange={e=>grant(e.target.checked?[...rights,k]:rights.filter(x=>x!==k))}/>{label(k)}</label>)}
@@ -55,6 +55,6 @@ export default function PartnerDesk({request}:{request:Request}){
  <p>All scopes: resetting credentials removes the password and mobile and requires activation with a new key. Mobile changes revoke sessions. Never record passwords or codes.</p>
  <button onClick={()=>call('rotate',{id:member.id,rev:member.revision})}>{member.activated?'Reset credentials':'Replace invitation key'}</button>
  <button onClick={()=>call('signout',{id:member.id,rev:member.revision})}>Revoke sessions</button>
- {member.mobile&&<>{!member.verified&&<button onClick={()=>call('confirmMobile',{id:member.id,rev:member.revision,mobile:member.mobile})}>Confirm independently verified mobile</button>}<button onClick={()=>call('removeMobile',{id:member.id,rev:member.revision,mobile:member.mobile})}>Remove mobile</button></>}</>:<button onClick={()=>call('grant',{...scope,email,rights})}>Provision individual access</button>}</>}
+ {member.mobile&&<><button onClick={()=>call('removeMobile',{id:member.id,rev:member.revision,mobile:member.mobile})}>Remove mobile</button></>}</>:<button onClick={()=>call('grant',{...scope,email,rights})}>Provision individual access</button>}</>}
  </fieldset></details>
 }

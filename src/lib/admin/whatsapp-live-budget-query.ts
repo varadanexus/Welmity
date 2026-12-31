@@ -3,7 +3,7 @@ export const budgetSql=`with m as (
 ), counts as (
  select count(*) filter(where message_type='template')::int as templates,
  count(*) filter(where message_type='freeform')::int as freeforms
- from welmity_admin.whatsapp_live_dispatch cross join m
+ from (select dispatch_day,message_type from welmity_admin.whatsapp_live_dispatch union all select dispatch_day,message_type from welmity_admin.otp_usage()) dispatch cross join m
  where dispatch_day>=m.month and dispatch_day<(m.month+interval '1 month')::date
 )
 select m.month::text as month,coalesce(b.revision,0) as revision,

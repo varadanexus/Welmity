@@ -1,5 +1,7 @@
 import {after,NextRequest,NextResponse} from 'next/server';
-import {randomBytes} from 'node:crypto';
+import {randomBytes,randomUUID} from 'node:crypto';
+import {livePhoneDigest} from '@/lib/admin/whatsapp-live-recipient-crypto';
+import {sendAccessCode,whatsappStatus} from '@/lib/server/access-whatsapp';
 import {adminOrigin,transaction} from '@/lib/admin/db';
 import {eligibleEmail,makeOtp,validOtp} from '@/lib/admin/email-otp';
 import {dummyHash,hashPassword,verifyPassword} from '@/lib/admin/security';
@@ -34,6 +36,33 @@ export async function POST(r:NextRequest){
    if(typeof v!=='string'||!(/^(\+|00)[0-9 ().-]{7,30}$/).test(v))return '';
    const n=patientNumber(v);return validMobile(n)?n:'';
   };
+  const available=async()=>await auth('waStatus',{})==='ready'&&await whatsappStatus()==='ready';
+  if(op==='channels')return reply({whatsapp:await available()});
+  if(op==='issue'&&b.channel==='whatsapp'){
+   const mobile=phone(b.mobile),purpose=b.purpose;
+   if(!mobile||/^\+120255501\d{2}$/.test(mobile)||!['otp','reset','activate','mobile'].includes(purpose))return error('Check your WhatsApp number and country code.');
+   if(!await limit(mobile))return error('Too many requests. Wait 15 minutes.',429);
+   if(!await available())return error('WhatsApp delivery is paused. Use email or contact WELMITY.',503);
+   let digest:string|undefined;
+   if(purpose==='mobile'){
+    if(!existing||b.binding!==binding(existing)||typeof b.password!=='string'||!await limit(session.prior))return denied();
+    const current=await auth('reauth',{prior:session.prior});
+    if(!current.digest||!await verifyPassword(b.password,current.digest))return denied();
+    digest=current.digest;
+   }
+   if(purpose==='activate'&&!validToken(b.activation))return expired();
+   const id=randomUUID(),ticket=random(),code=makeOtp();
+   const send=await auth('waIssue',{id,purpose,mobile,destination:livePhoneDigest(mobile),digest,prior:session.prior,activation:purpose==='activate'?hash(b.activation):undefined,ticket:hash(ticket),proof:hash(ticket+code)});
+   const dispatch=async()=>{
+    const result=await sendAccessCode(mobile,code);
+    await auth('waResult',{id,...result});return result.outcome;
+   };
+   if(purpose==='mobile'||purpose==='activate'){
+    if(!send)return error('Cannot send a code. Check your details and limits, or restart verification.');
+    if(await dispatch()!=='accepted')return error('WhatsApp delivery could not be confirmed. Restart verification or use email.');
+   }else if(send===true)after(async()=>{try{await dispatch()}catch{console.warn('WhatsApp authentication delivery unconfirmed')}});
+   return reply({ticket,masked:'••• '+mobile.slice(-4),expires:300,resend:90});
+  }
   if(op==='password'||op==='issue'){
    const mobile=op==='password'&&b.mobile?phone(b.mobile):'';
    const email=!mobile&&typeof b.email==='string'?b.email.trim().toLowerCase():'';
@@ -61,6 +90,7 @@ export async function POST(r:NextRequest){
    if(!validOtp(b.code)||!validToken(b.ticket))return expired();
    const permit=random();
    const ok=await auth('verify',{ticket:hash(b.ticket),proof:hash(b.ticket+b.code),permit:hash(permit),...session});
+   if(ok?.changed){const res=reply({changed:true});res.cookies.set(cookie,'',{secure:true,httpOnly:true,sameSite:'strict',path:'/',maxAge:0});return res}
    if(ok?.next)return reply({permit,next:ok.next});
    return ok===true?signedIn():expired();
   }

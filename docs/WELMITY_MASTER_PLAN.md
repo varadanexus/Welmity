@@ -1,5 +1,11 @@
 # WELMITY development roadmap V4.0 — controlling sequence
 
+## 31 December 2026 · M03.10.4 — Unified external WhatsApp OTP · Owner acceptance pending
+
+Direct Twilio Content delivery through the existing approved English `welmity_otp` authentication template, not Verify, campaigns or freeform. Verified numbers only for sign-in and reset. Activation first requires registered email, invitation key and email proof; optional WhatsApp proof binds the mobile at completion. Account changes require a live operational session, password and new-number code, then revoke sessions. No manual verification override. Email and applicant boundaries, public shell, workspace authorization and independent EMS authentication retained.
+
+Migration 203 (`20261231235900_external_whatsapp.sql`) binds mobile challenges and adds private metadata-only reservations under existing daily, recipient and monthly spending controls. Five-minute WhatsApp expiry matches the template; five attempts and 90-second cooldown. Review controls and provider outcomes under Partner Connect → Requests & activity. January 2027 IST budget missing at inspection: delivery must stay paused until separately authorized. Twilio subaccount balance not available. No spending changes or test messages. Owner to review delivery, expiry, replacement, recovery, isolation and responsive UI. No automated QA, local build, lint or typecheck. Previous acceptance gates unchanged; M03.11 not authorized.
+
 ## 31 December 2026 · M03.10.3 — Premium external authentication, activation and recovery · Owner acceptance pending
 
 Shared public shell and compact gateway: password sign-in by registered email or independently verified E.164 mobile, email OTP, first-use key + registered email proof, password reset with session revocation and notification, independent applicant verification and existing live workspace resolver. Remember me persists only the secure session cookie within the existing 8-hour maximum and 30-minute idle limits. No new portal, provider approval, membership grants or EMS authentication changes.
