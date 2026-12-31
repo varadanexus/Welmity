@@ -36,10 +36,13 @@ export default function AgreementDesk({page,actor,request,denied}:Props){
  const [id,open]=useState(''),[mode,show]=useState(''),[offset,move]=useState(0),[epoch,bump]=useState(0),[busy,lock]=useState(false),[blocked,block]=useState(false);
  const [form,set]=useState<Row>({}),[people,sign]=useState<Row[]>([]),[error,note]=useState(''),[notice,say]=useState('');
  const pending=useRef(new Map<string,Promise<Result>>()),saving=useRef(false);
+ const [protection,setProtection]=useState<{held:boolean;until:string}|null>(null);
+ const shorter=!!protection&&str(form.retain_until)<protection.until;
+ const unchanged=!!protection&&str(form.retain_until)===protection.until&&form.legal_hold===protection.held;
  const call:Call=body=>{
   const key=JSON.stringify(body),prior=pending.current.get(key);if(prior)return prior;
   const job=request('',{...body,action:page},AbortSignal.timeout(20000)).then(x=>x as Result).catch(e=>{
-   if([401,403].includes(e.status)){block(true);set({});sign([]);pending.current.clear();denied()}
+   if([401,403].includes(e.status)){block(true);set({});setProtection(null);sign([]);pending.current.clear();denied()}
    throw e;
   }).finally(()=>{if(pending.current.get(key)===job)pending.current.delete(key)});
   pending.current.set(key,job);return job;
@@ -51,6 +54,7 @@ export default function AgreementDesk({page,actor,request,denied}:Props){
  function go(key='',next='',row:Row={}){
   open(key);show(next);move(0);note('');say('');
   set({agreement_type:agreementTypes[0],relationship:'Original',preparation:'Draft',classification:'Confidential',...row});
+  setProtection(next==='protect'?{held:row.legal_hold===true,until:str(row.retain_until)}:null);
   sign((row.signatories as Row[]|undefined)||[{}]);
  }
  function change(k:string,v:unknown){set({...form,[k]:v})}
@@ -60,7 +64,7 @@ export default function AgreementDesk({page,actor,request,denied}:Props){
  async function save(op:string,source:Row){
   if(saving.current)return;
   if(op==='archive'&&!confirm('Archive this record permanently? History is retained.'))return;
-  if(op==='protect'&&source.legal_hold&&!confirm('Apply or maintain an irreversible legal hold?'))return;
+  if(op==='protect'&&source.legal_hold&&!protection?.held&&!confirm('Apply an irreversible legal hold?'))return;
   saving.current=true;lock(true);note('');say('');
   try{
    const result=await call({...source,id,op,signatories:people});
@@ -98,8 +102,10 @@ export default function AgreementDesk({page,actor,request,denied}:Props){
     {people.map((p,i)=><div className="ag-line" key={i}><b>{i+1}</b>{['identity','authority'].map(k=><label key={k}>{label(k)}<input value={str(p[k])} maxLength={160} onChange={e=>sign(people.map((x,n)=>n===i?{...x,[k]:e.target.value}:x))}/></label>)}<button disabled={people.length===1} onClick={()=>sign(people.filter((_,n)=>i!==n))}>Remove</button></div>)}<button disabled={people.length>=12} onClick={()=>sign([...people,{}])}>Add signatory</button></>}
     {mode==='register'&&<div className="ag-grid"><Picker call={call} page={page} op="parents" title="Agreement" value={str(form.agreement)} pick={v=>change('agreement',v)}/>{field('classification',classifications.filter(v=>high||v!=='Highly restricted'))}</div>}
     {['register','fingerprint'].includes(mode)&&field('sha256')}
-    {['register','protect'].includes(mode)&&<>{field('retain_until',undefined,'date')}<label><input type="checkbox" checked={!!form.legal_hold} onChange={e=>change('legal_hold',e.target.checked)}/> Legal hold · cannot be released here</label></>}
-    <div className="ag-line"><button className="ag-primary" onClick={()=>save(mode,form)}>{busy?'Saving…':'Save'}</button></div>
+    {['register','protect'].includes(mode)&&<>{field('retain_until',undefined,'date')}<label><input type="checkbox" disabled={protection?.held} checked={!!form.legal_hold} onChange={e=>change('legal_hold',e.target.checked)}/> Legal hold</label>
+     <p>{protection?.held?'This legal hold is active. You can extend retention but cannot release the hold through this workspace.':'Once saved, a legal hold cannot be released through this workspace.'}</p>
+     {shorter&&<p role="alert">Retention cannot be shortened or cleared.</p>}</>}
+    <div className="ag-line"><button className="ag-primary" disabled={busy||shorter||unchanged} onClick={()=>save(mode,form)}>{busy?'Saving…':'Save'}</button></div>
    </article>}
   </fieldset>
  </section>;

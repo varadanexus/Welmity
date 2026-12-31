@@ -121,8 +121,10 @@ export async function agreements(c:PoolClient,a:Parameters<typeof emsPolicy>[1],
  if(docs&&write){
   if(row.archived)return fail(409,'Archived documents cannot be changed.');
   if(row.legal_hold&&op!=='protect')return fail(409,'Legal hold prevents this change.');
+  if(op==='protect'&&row.legal_hold&&b.legal_hold!==true)return fail(409,'An active legal hold cannot be released through this workspace.');
   const until=op==='protect'?date(b.retain_until):row.retain_until;
   if(row.retain_until&&(!until||until<row.retain_until))return fail(409,'Retention cannot be shortened.');
+  if(op==='protect'&&until===row.retain_until&&row.legal_hold===(b.legal_hold===true))return fail(409,'Retention and legal hold are unchanged. Nothing was saved.');
   return receipt(await one(`update welmity_admin.agreement_documents set archived=$2,retain_until=$3,legal_hold=legal_hold or $4 where id=$1 and (not $2 or retain_until is null or retain_until<current_date) returning id::text,reference,revision`,[id,op==='archive',until,op==='protect'&&b.legal_hold===true]));
  }
  return deny();
