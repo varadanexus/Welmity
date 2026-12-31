@@ -1,4 +1,5 @@
 'use client';
+import {uploadFile} from './file-transfer';
 import {Destination,FileUpload,Rename} from './document-controls';
 import {useEffect,useRef,useState,type FormEvent} from 'react';
 type Folder={id:string;name:string;upload:boolean;rename:boolean};
@@ -14,8 +15,8 @@ export default function DelegatedWritePanel({revision,rows,onChanged}:{revision:
  const uploads=scope?.folders.filter(f=>f.upload)??[],renames=rows.filter(r=>r.rename===true&&scope?.folders.some(f=>f.id===r.folder_id&&f.rename));const row=renames.find(r=>r.id===selected);
  async function perform(e:FormEvent,kind:'upload'|'rename'){e.preventDefault();if(active.current||busy||!scope||scope.revision!==revision||document.visibilityState!=='visible')return;const file=input.current?.files?.[0];if(kind==='upload'&&(!file||!attested||!uploads.some(f=>f.id===folder)))return;if(kind==='rename'&&(!row||!stem.trim()))return;
   if(!window.confirm(kind==='upload'?'Upload this non-confidential file to the selected department?':'Rename '+row?.name+'?'))return;
-  const ac=new AbortController();active.current=ac;setBusy(true);setNotice('');try{let body:Record<string,unknown>;if(kind==='upload'&&file){if(!file.size||file.size>2097152||!['application/pdf','image/png','image/jpeg'].includes(file.type))throw Error('Select PDF, PNG or JPEG up to 2 MiB.');const bytes=new Uint8Array(await file.arrayBuffer());let raw='';for(let i=0;i<bytes.length;i+=8192)raw+=String.fromCharCode(...bytes.subarray(i,i+8192));body={confirmed:true,nonConfidential:true,folderId:folder,name:file.name,mime:file.type,data:btoa(raw),policyRevision:revision};}else if(row){body={action:'drive-delegated-rename',confirmed:true,id:row.id,revision:row.revision,policyRevision:revision,stem};}else return;
-   if(ac.signal.aborted)return;const v=await call(body,ac.signal,kind==='upload');if(ac.signal.aborted)return;setNotice(v.status==='uncertain'?'Upload outcome uncertain. Ask the owner to review; do not retry.':kind==='upload'?'Upload verified.':'Rename verified.');if(input.current)input.current.value='';setAttested(false);setSelected('');setStem('');onChanged();
+  const ac=new AbortController();active.current=ac;setBusy(true);setNotice('');try{let body:Record<string,unknown>;if(kind==='upload'&&file){if(!file.size||!['application/pdf','image/png','image/jpeg'].includes(file.type))throw Error('Select PDF, PNG or JPEG.');body={confirmed:true,nonConfidential:true,folderId:folder,name:file.name,mime:file.type,policyRevision:revision};}else if(row){body={action:'drive-delegated-rename',confirmed:true,id:row.id,revision:row.revision,policyRevision:revision,stem};}else return;
+   if(ac.signal.aborted)return;const v=kind==='upload'&&file?await (await uploadFile(file,body,ac.signal,'document-delegated-upload')).json():await call(body,ac.signal);if(ac.signal.aborted)return;setNotice(v.status==='uncertain'?'Upload outcome uncertain. Ask the owner to review; do not retry.':kind==='upload'?'Upload verified.':'Rename verified.');if(input.current)input.current.value='';setAttested(false);setSelected('');setStem('');onChanged();
   }catch(e){if(!ac.signal.aborted){setNotice((e as Error).message+' If a provider write may have started, ask the owner to review before retrying.');onChanged();}}finally{if(active.current===ac){active.current=null;setBusy(false);}}
  }
  if(!scope||!scope.folders.length)return null;

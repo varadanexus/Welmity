@@ -25,14 +25,19 @@ export function organizationName(folderId:string,v:unknown){
  return b.category+(b.reference?' - '+b.reference:'');
 }
 function validOrganizationName(folderId:string,name:unknown):name is string{return typeof name==='string'&&organizationCategories(folderId).some(c=>name===c||name.startsWith(c+' - ')&&/^[A-Z]{2,8}-[0-9]{1,12}$/.test(name.slice(c.length+3)));}
-export const MAX_BYTES=2*1024*1024;
+// Inline helpers are limited to the separate mail adapter; EMS files use ranges.
+const MAIL_INLINE_BYTES=18*1024*1024;
+export async function uploadParent(token:string,folder:string,subfolder_id?:string,subfolder_name?:string){
+ await checkFolder(token,fetch,true,folder);
+ return verifySubfolder(token,folder,{subfolder_id,subfolder_name},fetch,true);
+}
 export type HospitalMapping={folders:{id:string;name:string;ready:boolean}[];file:RegisteredFile&{id:string;name:string;category:string}};
 export async function hospitalDriveIds(token:string){
  const v=await googleDriveMetadata(token,'files/generateIds',{count:'5',space:'drive',type:'files'},fetch);
  if(!Array.isArray(v.ids)||v.ids.length!==5||!v.ids.every(idOk))throw Error('Drive reservation unavailable.');
  return v.ids;
 }
-export async function hospitalTransfer(token:string,{folders,file}:HospitalMapping,input?:PilotFile,trash=false){
+export async function hospitalTransfer(token:string,{folders,file}:HospitalMapping,input?:Pick<PilotFile,'sha'|'mime'|'name'>,trash=false,prepare=false){
  if(!pilotEnabled()||folders.length!==4||folders[0].name!=='Healthcare Network'||folders[1].name!=='Hospitals'||!/^WLM-HSP-\d{6,} — /.test(folders[2].name)||folders[3].name!==file.category||!['Logo','Hospital Photographs','Media','General Documents'].includes(file.category))throw Error('Invalid healthcare destination.');
  const ids=[...folders.map(f=>f.id),file.drive_id];
  if(new Set(ids).size!==5||ids.some(id=>!idOk(id)||id===ROOT||folderMap.some(x=>x[1]===id)))throw Error('Invalid mapping.');
@@ -58,10 +63,10 @@ export async function hospitalTransfer(token:string,{folders,file}:HospitalMappi
  const parent=folders[3].id;
  if(input){
   if(input.sha!==file.sha256||input.mime!==file.mime||input.name!==file.name)throw Error('File changed.');
-  await writeBytes(token,file.drive_id,input,parent,fetch);
+  if(prepare)return;
  }
  const meta=await get(token,file.drive_id,fetch);
- if(meta.id!==file.drive_id||meta.name!==file.name||meta.driveId!==DRIVE||(!trash&&meta.trashed!==false)||meta.mimeType!==file.mime||meta.sha256Checksum!==file.sha256||Number(meta.size)!==file.size_bytes||!Array.isArray(meta.parents)||meta.parents.length!==1||meta.parents[0]!==parent)throw Error('File changed.');
+ if(meta.id!==file.drive_id||meta.name!==file.name||meta.driveId!==DRIVE||(!trash&&meta.trashed!==false)||meta.mimeType!==file.mime||meta.sha256Checksum!==file.sha256||Number(meta.size)!==Number(file.size_bytes)||!Array.isArray(meta.parents)||meta.parents.length!==1||meta.parents[0]!==parent)throw Error('File changed.');
  if(trash){
   if(input||file.category==='General Documents')throw Error('Retained file.');
   if(meta.trashed===true)return;
@@ -74,7 +79,7 @@ export async function hospitalTransfer(token:string,{folders,file}:HospitalMappi
   if(result.id!==file.drive_id||result.trashed!==true)throw Error('Drive cleanup incomplete.');
   return;
  }
- if(!input)return readBytes(token,file,fetch);
+
 }
 export const pilotEnabled=()=>driveEnabled()&&process.env.WELMITY_GDRIVE_PILOT_ENABLED==='true'&&!!driveCredential();
 const idOk=(v:unknown):v is string=>typeof v==='string'&&/^[a-zA-Z0-9_-]{10,160}$/.test(v);
@@ -82,8 +87,8 @@ export type PilotFile={name:string;mime:string;bytes:Buffer;sha:string;folderId:
 export function validatePilotFile(v:unknown):PilotFile {if(!v||typeof v!=='object'||Array.isArray(v))throw Error('Invalid file.');const b=v as Record<string,unknown>;
  if(b.nonConfidential!==true||!['data,mime,name,nonConfidential','data,folderId,mime,name,nonConfidential','data,folderId,mime,name,nonConfidential,organization'].includes(Object.keys(b).sort().join(',')))throw Error('Confirm non-confidential pilot content.');
  if(typeof b.name!=='string'||! /^[A-Za-z0-9][A-Za-z0-9 ._()-]{0,119}$/.test(b.name)||b.name.includes('..'))throw Error('Use a simple file name (letters, numbers, spaces, dash, underscore).');
- if(typeof b.data!=='string'||b.data.length>Math.ceil(MAX_BYTES/3)*4||! /^[A-Za-z0-9+/]+={0,2}$/.test(b.data))throw Error('File is empty or too large.');
- const bytes=Buffer.from(b.data,'base64');if(!bytes.length||bytes.length>MAX_BYTES||bytes.toString('base64')!==b.data)throw Error('Invalid or oversized file.');
+ if(typeof b.data!=='string'||b.data.length>Math.ceil(MAIL_INLINE_BYTES/3)*4||! /^[A-Za-z0-9+/]+={0,2}$/.test(b.data))throw Error('File is empty or too large.');
+ const bytes=Buffer.from(b.data,'base64');if(!bytes.length||bytes.length>MAIL_INLINE_BYTES||bytes.toString('base64')!==b.data)throw Error('Invalid or oversized file.');
  const mime= b.mime;const name=b.name;const lower=name.toLowerCase();
  if(!(mime==='application/pdf'&&lower.endsWith('.pdf')&&bytes.subarray(0,5).toString()==='%PDF-'||mime==='image/png'&&lower.endsWith('.png')&&bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10]))||mime==='image/jpeg'&&/\.jpe?g$/.test(lower)&&bytes[0]===255&&bytes[1]===216&&bytes[2]===255))throw Error('Only PDF, PNG or JPEG matching the file signature is accepted.');
  const folderId=allowedFolder(b.folderId===undefined?PILOT_FOLDER:b.folderId).id;
@@ -123,7 +128,7 @@ export async function ensureOrganizationFolder(token:string,department:string,na
  }
  return verifySubfolder(token,department,row,request,true);
 }
-function verifyMeta(v:Record<string,unknown>,row:RegisteredFile){if(v.id!==row.drive_id||v.driveId!==DRIVE||v.trashed!==false||!Array.isArray(v.parents)||v.parents.length!==1||v.parents[0]!==actualParent(row.folder_id??PILOT_FOLDER,row)||v.mimeType!==row.mime||Number(v.size)!==row.size_bytes||v.sha256Checksum!==row.sha256)throw Error('File metadata mismatch.');}
+function verifyMeta(v:Record<string,unknown>,row:RegisteredFile){if(v.id!==row.drive_id||v.driveId!==DRIVE||v.trashed!==false||!Array.isArray(v.parents)||v.parents.length!==1||v.parents[0]!==actualParent(row.folder_id??PILOT_FOLDER,row)||v.mimeType!==row.mime||Number(v.size)!==Number(row.size_bytes)||v.sha256Checksum!==row.sha256)throw Error('File metadata mismatch.');}
 export async function writePilot(token:string,id:string,file:PilotFile,request:typeof fetch=fetch){if(!idOk(id))throw Error('Invalid Drive ID.');await checkFolder(token,request,true,file.folderId);const parent=await verifySubfolder(token,file.folderId,{subfolder_id:file.subfolderId,subfolder_name:file.subfolderName},request,true);await writeBytes(token,id,file,parent,request);await verifyRegistered(token,{drive_id:id,mime:file.mime,sha256:file.sha,size_bytes:file.bytes.length,folder_id:file.folderId,subfolder_id:file.subfolderId,subfolder_name:file.subfolderName},request);}
 async function writeBytes(token:string,id:string,file:Pick<PilotFile,'name'|'mime'|'bytes'>,parent:string,request:typeof fetch){const boundary='welmity_'+randomUUID().replace(/-/g,'');const head=Buffer.from(`--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify({id,name:file.name,mimeType:file.mime,parents:[parent]})}\r\n--${boundary}\r\nContent-Type: ${file.mime}\r\n\r\n`);const tail=Buffer.from(`\r\n--${boundary}--\r\n`);const res=await request('https://www.googleapis.com/upload/drive/v3/files?'+new URLSearchParams({uploadType:'multipart',supportsAllDrives:'true',fields:fileFields}),{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':`multipart/related; boundary=${boundary}`},body:new Uint8Array(Buffer.concat([head,file.bytes,tail])),cache:'no-store',redirect:'error',signal:AbortSignal.timeout(15000)});await res.body?.cancel();if(!res.ok&&res.status!==409)throw Error('Drive upload outcome unverified.');}
 export async function verifyRegistered(token:string,row:RegisteredFile,request:typeof fetch=fetch){await checkFolder(token,request,false,row.folder_id??PILOT_FOLDER);await verifySubfolder(token,row.folder_id??PILOT_FOLDER,row,request,false);verifyMeta(await get(token,row.drive_id,request),row);}
@@ -171,20 +176,23 @@ export function registeredCopyName(row:RegisteredFile&{name:string}){
  const ext=row.name.match(/\.(pdf|png|jpe?g)$/i)?.[0];if(!ext)throw Error('Invalid source name.');
  const stem=('Copy of '+row.name.slice(0,-ext.length)).slice(0,120-ext.length).trimEnd();return validatedRename(row,stem);
 }
-export async function prepareRegisteredCopy(token:string,row:RegisteredFile&{name:string},destination:MoveDestination,request:typeof fetch=fetch):Promise<PilotFile>{
+export async function prepareRegisteredCopy(token:string,row:RegisteredFile&{name:string},destination:MoveDestination,request:typeof fetch=fetch){
  if(!pilotEnabled()||!departmentEnabled())throw Error('Departmental storage disabled.');
  const source=row.folder_id??PILOT_FOLDER;await checkFolder(token,request,false,source);await verifySubfolder(token,source,row,request,false);
  const meta=await get(token,row.drive_id,request);verifyMeta(meta,row);if(meta.name!==row.name)throw Error('Source name changed.');
  await checkFolder(token,request,true,destination.folder_id);await verifySubfolder(token,destination.folder_id,destination,request,true);
- const bytes=await downloadPilot(token,row,request);
- return {name:registeredCopyName(row),mime:row.mime,bytes,sha:row.sha256,folderId:destination.folder_id,subfolderId:destination.subfolder_id??undefined,subfolderName:destination.subfolder_name??undefined};
+
+ return {name:registeredCopyName(row),mime:row.mime,source:row.drive_id,size:Number(row.size_bytes),sha:row.sha256,folderId:destination.folder_id,subfolderId:destination.subfolder_id??undefined,subfolderName:destination.subfolder_name??undefined};
 }
 export async function verifyNamedRegistered(token:string,row:RegisteredFile&{name:string},request:typeof fetch=fetch){await verifyRegistered(token,row,request);const meta=await get(token,row.drive_id,request);verifyMeta(meta,row);if(meta.name!==row.name)throw Error('Copy filename mismatch.');}
-export async function writeRegisteredCopy(token:string,id:string,file:PilotFile,request:typeof fetch=fetch){
+export async function writeRegisteredCopy(token:string,id:string,file:Awaited<ReturnType<typeof prepareRegisteredCopy>>,request:typeof fetch=fetch){
  if(!pilotEnabled()||!departmentEnabled())throw Error('Departmental storage disabled.');
- await writePilot(token,id,file,request);const meta=await get(token,id,request);
- verifyMeta(meta,{drive_id:id,mime:file.mime,sha256:file.sha,size_bytes:file.bytes.length,folder_id:file.folderId,subfolder_id:file.subfolderId,subfolder_name:file.subfolderName});
+ const parent=await uploadParent(token,file.folderId,file.subfolderId,file.subfolderName);
+ const response=await request('https://www.googleapis.com/drive/v3/files/'+file.source+'/copy?supportsAllDrives=true&fields=id',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({id,name:file.name,parents:[parent]}),cache:'no-store',redirect:'error',signal:AbortSignal.timeout(16000)});
+ await response.body?.cancel();if(!response.ok&&response.status!==409)throw Error('Drive copy unavailable.');
+ const meta=await get(token,id,request);
+ verifyMeta(meta,{drive_id:id,mime:file.mime,sha256:file.sha,size_bytes:file.size,folder_id:file.folderId,subfolder_id:file.subfolderId,subfolder_name:file.subfolderName});
  if(meta.name!==file.name)throw Error('Copy filename mismatch.');
 }
 export async function downloadPilot(token:string,row:RegisteredFile,request:typeof fetch=fetch){await verifyRegistered(token,row,request);return readBytes(token,row,request);}
-async function readBytes(token:string,row:RegisteredFile,request:typeof fetch){const res=await request('https://www.googleapis.com/drive/v3/files/'+row.drive_id+'?supportsAllDrives=true&alt=media',{headers:{Authorization:'Bearer '+token},redirect:'error',cache:'no-store',signal:AbortSignal.timeout(15000)});if(!res.ok)throw Error('Download unavailable.');const bytes=await readLimited(res,MAX_BYTES);if(bytes.length!==row.size_bytes||createHash('sha256').update(bytes).digest('hex')!==row.sha256)throw Error('File checksum changed.');return bytes;}
+async function readBytes(token:string,row:RegisteredFile,request:typeof fetch){const res=await request('https://www.googleapis.com/drive/v3/files/'+row.drive_id+'?supportsAllDrives=true&alt=media',{headers:{Authorization:'Bearer '+token},redirect:'error',cache:'no-store',signal:AbortSignal.timeout(15000)});if(!res.ok)throw Error('Download unavailable.');const bytes=await readLimited(res,Math.min(MAIL_INLINE_BYTES,Number(row.size_bytes)));if(bytes.length!==Number(row.size_bytes)||createHash('sha256').update(bytes).digest('hex')!==row.sha256)throw Error('File checksum changed.');return bytes;}

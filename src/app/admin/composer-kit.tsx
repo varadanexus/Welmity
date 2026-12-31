@@ -1,4 +1,5 @@
 'use client';
+import {documentFetch} from './file-transfer';
 import {useEffect,useLayoutEffect,useRef,useState,type ReactNode} from 'react';
 import {cleanRich,escaped,mailLink} from '../../lib/admin/mail-rich';
 import type {DriveMailRow} from './zoho-drive-picker';
@@ -72,7 +73,7 @@ export function Editor({content,plain,change,disabled,limit,signature,warn,child
  {plain?<textarea rows={10} aria-label="Message" value={content} onChange={e=>change(e.target.value,true)}/>:<div ref={ref} className="om-body" role="textbox" aria-label="Message" aria-multiline contentEditable={!disabled} onKeyUp={remember} onMouseUp={remember} onBlur={remember} onInput={update} onDrop={e=>e.preventDefault()} onPaste={e=>{e.preventDefault();command('insertText',e.clipboardData.getData('text/plain'))}}/>}</>;
 }
 export async function driveCopy(row:DriveMailRow){
- const r=await fetch('/api/welmity-admin',{method:'POST',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'drive-document-download',id:row.id,revision:row.revision})});
+ const r=await documentFetch('/api/welmity-admin',{method:'POST',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'drive-document-download',id:row.id,revision:row.revision})});
  if(!r.ok)throw Error('Drive file unavailable or changed. Refresh the picker.');const blob=await r.blob();if(blob.size!==Number(row.size_bytes))throw Error('Drive file changed.');return new File([blob],row.name,{type:row.mime});
 }
 export function Attachment({name,file,remove,warn}:{name:string;file:()=>Promise<Blob>;remove?:()=>void;warn:(s:string)=>void}){

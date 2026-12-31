@@ -1,7 +1,7 @@
 import 'server-only';
 import {createHash} from 'node:crypto';
 import {DRIVE,ROOT,googleDriveMetadata} from './drive-connectivity';
-import {MAX_BYTES,readLimited,writeReservedBytes} from './drive-documents';
+import {part} from './drive-ranges';
 
 const folder='application/vnd.google-apps.folder';
 const pins:Record<string,string>={
@@ -29,7 +29,7 @@ async function pinned(token:string,parent:string,name:string){
  const v=r.files[0];verify(v,v.id,name,folder,parent);return String(v.id);
 }
 const ref=(kind:string,id:string)=>`WLM-${kind}-${String(id).padStart(6,'0')}`;
-export async function transfer(token:string,o:ObjectRow,upload?:Buffer){
+export async function transfer(token:string,o:ObjectRow,upload?:boolean){
  if(!valid(o.drive_object)||!valid(o.folder_object))throw Error('Invalid binding');
  const area=['Agreement','MoU','NDA','Commercial agreement'].includes(o.category)?'Hospital Agreements':o.category==='Accreditation evidence'?'Hospital Accreditation Evidence':['Hospital licence','Legal document'].includes(o.category)?'Hospital Legal Documents':'Hospital Documents';
  const parent=await pinned(token,await pinned(token,ROOT,'Confidential Documents'),area);
@@ -43,45 +43,14 @@ export async function transfer(token:string,o:ObjectRow,upload?:Buffer){
  }
  const [f]=await Promise.all([get(o.folder_object),privateAccess(token,o.folder_object)]);
  verify(f,o.folder_object,name,folder,parent);
- if(upload)await writeReservedBytes(token,o.drive_object,{name:file,mime:o.mime,bytes:upload},o.folder_object,fetch);
+ if(upload)return file;
  const [meta]=await Promise.all([get(o.drive_object),privateAccess(token,o.drive_object)]);
  verify(meta,o.drive_object,file,o.mime,o.folder_object);
- if(meta.sha256Checksum!==o.sha256||Number(meta.size)!==o.bytes)throw Error('Checksum mismatch');
- const response=await fetch(`https://www.googleapis.com/drive/v3/files/${o.drive_object}?alt=media&supportsAllDrives=true`,{headers:{Authorization:'Bearer '+token},redirect:'error',cache:'no-store',signal:AbortSignal.timeout(10000)});
- if(!response.ok)throw Error('Unavailable');
- const bytes=await readLimited(response,MAX_BYTES);
- if(bytes.length!==o.bytes||sha(bytes)!==o.sha256)throw Error('Integrity mismatch');
- return bytes;
+ if(meta.sha256Checksum!==o.sha256||Number(meta.size)!==Number(o.bytes))throw Error('Checksum mismatch');
+ return file;
 }
-
 export function parseUpload(b:Record<string,unknown>,fail:(n:number,s:string)=>never){
  const name=String(b.filename??'');
  if(!/^[\p{L}\p{N}][\p{L}\p{N} ._()\-]{0,152}\.(pdf|jpe?g|png|docx|xlsx)$/iu.test(name)||name.includes('..'))return fail(400,'Use a simple PDF, JPEG, PNG, DOCX or XLSX filename.');
- if(typeof b.data!=='string'||b.data.length>Math.ceil(MAX_BYTES/3)*4)return fail(413,'Select a file up to 2 MiB.');
- const bytes=Buffer.from(b.data,'base64'),ext=name.split('.').pop()!.toLowerCase();
- if(!bytes.length||bytes.length>MAX_BYTES||bytes.toString('base64')!==b.data)return fail(400,'File is empty, invalid or exceeds 2 MiB.');
- let mime='';
- if(ext==='pdf'){
-  const pdf=bytes.toString('latin1');
-  if(/^%PDF-[12]\.\d/.test(pdf)&&pdf.trimEnd().endsWith('%%EOF')&&pdf.includes('startxref')&&!/\/(?:JS|JavaScript|Launch|OpenAction|EmbeddedFile|RichMedia|Encrypt)\b/i.test(pdf))mime='application/pdf';
- }
- if(ext==='png'&&bytes.subarray(0,8).toString('hex')==='89504e470d0a1a0a'&&bytes.subarray(12,16).toString()==='IHDR')mime='image/png';
- if(['jpg','jpeg'].includes(ext)&&bytes.subarray(0,3).toString('hex')==='ffd8ff'&&bytes.subarray(-2).toString('hex')==='ffd9')mime='image/jpeg';
- if((ext==='docx'||ext==='xlsx')&&office(bytes,ext))mime='application/vnd.openxmlformats-officedocument.'+(ext==='docx'?'wordprocessingml.document':'spreadsheetml.sheet');
- if(!mime)return fail(400,'File content does not match its extension, or the Office file is protected, oversized or contains macros.');
- return {name,mime,bytes,hash:sha(bytes)};
-}
-// Inspect bounded ZIP directory entries without extracting untrusted attachments.
-function office(b:Buffer,ext:string){
- const end=b.length-22;
- if(end<30||b.readUInt32LE(0)!==0x04034b50||b.readUInt32LE(end)!==0x06054b50)return false;
- const entries=b.readUInt16LE(end+10),names=new Set<string>();let p=b.readUInt32LE(end+16),total=0;
- if(entries>2048)return false;
- for(let i=0;i<entries;i++){
-  if(p+46>end||b.readUInt32LE(p)!==0x02014b50||b.readUInt16LE(p+8)&1)return false;
-  total+=b.readUInt32LE(p+24);const len=b.readUInt16LE(p+28),name=b.toString('utf8',p+46,p+46+len),local=b.readUInt32LE(p+42);
-  if(total>32*1024*1024||local+30>p||b.readUInt32LE(local)!==0x04034b50||b.toString('utf8',local+30,local+30+len)!==name||names.has(name)||/vbaProject|\.\.|^\/|\\/i.test(name))return false;
-  names.add(name);p+=46+len+b.readUInt16LE(p+30)+b.readUInt16LE(p+32);
- }
- return p===end&&names.has('[Content_Types].xml')&&names.has(ext==='docx'?'word/document.xml':'xl/workbook.xml');
+ return part(b,name);
 }

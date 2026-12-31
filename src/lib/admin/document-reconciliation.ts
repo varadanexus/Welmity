@@ -31,15 +31,15 @@ export async function inventory(token:string,loc:ScanLocation,request:typeof fet
 }
 export function reconciliation(rows:ScanObject[],files:Record<string,unknown>[],knownIds:readonly string[],state:RetentionState,now:Date){
  const seen=new Set<string>(),map=new Map(files.map(f=>[f.id,f])),known=new Set(knownIds);const duplicates=new Map<string,number>();
- for(const r of rows){if(seen.has(r.drive_id)||!Number.isSafeInteger(r.size_bytes)||r.size_bytes<1)throw Error('Invalid registry inventory.');seen.add(r.drive_id);const k=r.sha256+':'+r.size_bytes;duplicates.set(k,(duplicates.get(k)??0)+1);}
- const result=rows.map(r=>{const f=map.get(r.drive_id);const match=!!f&&f.name===r.name&&f.mimeType===r.mime&&typeof f.size==='string'&&/^\d+$/.test(f.size)&&Number(f.size)===r.size_bytes&&f.sha256Checksum===r.sha256;
+ for(const r of rows){if(seen.has(r.drive_id)||!Number.isSafeInteger(Number(r.size_bytes))||Number(r.size_bytes)<1)throw Error('Invalid registry inventory.');seen.add(r.drive_id);const k=r.sha256+':'+Number(r.size_bytes);duplicates.set(k,(duplicates.get(k)??0)+1);}
+ const result=rows.map(r=>{const f=map.get(r.drive_id);const match=!!f&&f.name===r.name&&f.mimeType===r.mime&&typeof f.size==='string'&&/^\d+$/.test(f.size)&&Number(f.size)===Number(r.size_bytes)&&f.sha256Checksum===r.sha256;
  const metadata=r.mismatch?'registry-conflict':!f?'not-visible-in-expected-folder':match?'metadata-match':'metadata-mismatch';
  const held=state.holds.some(h=>h.id===r.document_id);const unresolved=r.unresolved_count>0||!['ready','archived','recycled'].includes(r.parent_status)||!['ready','archived','recycled'].includes(r.status);
  const reviewRow:RetentionRow={id:r.document_id,name:r.name,folder_id:r.folder_id,subfolder_name:r.subfolder_name,status:r.parent_status,inactive_at:r.inactive_at,historical_count:r.kind==='historical'?1:0,oldest_historical:r.kind==='historical'?r.created_at:null,unresolved_count:r.unresolved_count};
  const rev=retentionReview(state,reviewRow,now,true);const due=r.kind==='historical'?rev.historicalDue:rev.currentDue;
  const review=held?'legal-hold':unresolved?'unresolved':metadata!=='metadata-match'?'verification-required':r.kind==='historical'?rev.historicalReview:rev.currentReview;
  const eligible=review==='review-due';
- return {id:r.object_id,documentId:r.document_id,name:r.name,kind:r.kind,status:r.status,metadata,review,due,bytes:r.size_bytes,duplicate:(duplicates.get(r.sha256+':'+r.size_bytes)??0)>1,eligible,held};});
+ return {id:r.object_id,documentId:r.document_id,name:r.name,kind:r.kind,status:r.status,metadata,review,due,bytes:Number(r.size_bytes),duplicate:(duplicates.get(r.sha256+':'+Number(r.size_bytes))??0)>1,eligible,held};});
  const unmatched=files.filter(f=>!seen.has(String(f.id)));
  return {rows:result,summary:{registered:rows.length,visibleObjects:files.length,notVisible:result.filter(r=>r.metadata==='not-visible-in-expected-folder').length,mismatched:result.filter(r=>r.metadata==='metadata-mismatch'||r.metadata==='registry-conflict').length,unregisteredFiles:unmatched.filter(f=>f.mimeType!==folderMime&&!known.has(String(f.id))).length,registeredElsewhere:unmatched.filter(f=>f.mimeType!==folderMime&&known.has(String(f.id))).length,unscannedFolders:unmatched.filter(f=>f.mimeType===folderMime).length,duplicateIndicators:result.filter(r=>r.duplicate).length,reviewDue:result.filter(r=>r.eligible).length,reviewBytes:result.reduce((s,r)=>s+(r.eligible?r.bytes:0),0),held:result.filter(r=>r.held).length}};
 }

@@ -2,11 +2,11 @@
 import {useEffect,useRef,useState} from 'react';
 import type {PDFDocumentProxy,PDFDocumentLoadingTask,RenderTask} from 'pdfjs-dist';
 
-const LIMIT=2*1024*1024;
+
 const ASSETS='/welmity-pdf/6.5.438/';
 type Loaded={src:string;doc:PDFDocumentProxy;annotationMode:number};
 
-export default function WelmityPdfPreview({src,name,limit=LIMIT,expanded=false}:{src:string;name:string;limit?:number;expanded?:boolean}){
+export default function WelmityPdfPreview({src,name,limit,expanded=false}:{src:string;name:string;limit?:number;expanded?:boolean}){
  const [loaded,setLoaded]=useState<Loaded|null>(null);
  const [page,setPage]=useState(1);
  const [error,setError]=useState('');
@@ -34,9 +34,9 @@ export default function WelmityPdfPreview({src,name,limit=LIMIT,expanded=false}:
     const response=await fetch(src,{signal:abort.signal});
     if(!response.ok)throw Error('Preview unavailable.');
     const blob=await response.blob();
-    if(blob.type!=='application/pdf'||blob.size<5||blob.size>limit)throw Error('Invalid PDF size or type.');
-    const bytes=new Uint8Array(await blob.arrayBuffer());
-    if(String.fromCharCode(...bytes.subarray(0,5))!=='%PDF-')throw Error('Invalid PDF.');
+    if(blob.type!=='application/pdf'||blob.size<5||limit!==undefined&&blob.size>limit)throw Error('Invalid PDF size or type.');
+    const bytes=new Uint8Array(await blob.slice(0,1024).arrayBuffer());
+    if(!String.fromCharCode(...bytes).includes('%PDF-'))throw Error('Invalid PDF.');
     if(stopped)return;
     const pdf=await import('pdfjs-dist');
     if(stopped)return;
@@ -44,7 +44,7 @@ export default function WelmityPdfPreview({src,name,limit=LIMIT,expanded=false}:
     pdf.GlobalWorkerOptions.workerSrc=assets+'pdf.worker.min.mjs';
     // Decode only bytes already fetched and authorized by the parent screen.
     // No PDF viewer HTML, script sandbox, interactive annotations, or external CDN.
-    const options={data:bytes,enableXfa:false,isEvalSupported:false,
+    const options={url:src,enableXfa:false,isEvalSupported:false,
       cMapUrl:assets+'cmaps/',cMapPacked:true,standardFontDataUrl:assets+'standard_fonts/',
       wasmUrl:assets+'wasm/',iccUrl:assets+'iccs/',maxImageSize:16000000,canvasMaxAreaInBytes:64000000};
     task=pdf.getDocument(options);

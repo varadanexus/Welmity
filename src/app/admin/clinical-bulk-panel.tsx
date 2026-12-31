@@ -1,3 +1,4 @@
+import {fileDigest} from '../../lib/admin/file-digest';
 import {useState} from 'react';
 import {manifest,type BulkRow} from '../../lib/clinical-bulk';
 import {fields,type Register} from '../../lib/clinical';
@@ -25,7 +26,7 @@ export default function BulkPanel({data,rows,save,task}:Props){
   if(dated)return /^\d{4}-\d{2}-\d{2}$/.test(day(r))&&(stage==='approve'?day(r)>today:day(r)<=today);
   if(stage==='assign')return !!((values.author||r.author)&&values.reviewer&&values.speciality?.trim()&&values.qualification?.trim());
   if(stage==='category')return !!values.category?.trim();
-  if(stage==='verify')return !!file?.size&&file.size<=2097152;
+  if(stage==='verify')return !!file?.size;
   return true;
  }
  const ready=candidates.filter(complete);
@@ -47,8 +48,8 @@ export default function BulkPanel({data,rows,save,task}:Props){
    const payload:Record<string,unknown>={...values,actor:data.me,attest,confirm:op,manifest:await hash(new TextEncoder().encode(lines)),
     items:targets.map(r=>({path:r.path,version:r.version,...(dated?{[stage==='approve'?'expires':'publishedOn']:day(r)}:{})}))};
    if(stage==='verify'){
-    if(!file?.size||file.size>2097152)throw Error('Select the registered signed declaration, up to 2 MiB.');
-    payload.proof=await hash(await file.arrayBuffer());
+    if(!file?.size)throw Error('Select the registered signed declaration.');
+    payload.proof=await fileDigest(file);
    }
    await save(op,payload);
   });
@@ -76,7 +77,7 @@ export default function BulkPanel({data,rows,save,task}:Props){
    {dated&&targets.includes(r)&&<label>{stage==='approve'?'Expiry':'Original publication'}<input type="date" readOnly={stage==='publish'&&!!r.publishedOn} value={day(r)} onChange={e=>date({...dates,[r.path]:e.target.value})}/></label>}
   </div>)}</div>
   {stage==='verify'&&<div key={lines}><label>Copy these exact lines into the declaration before signing<textarea readOnly rows={6} value={lines}/></label>
-   <label>Registered signed declaration (≤2 MiB)<input type="file" accept="application/pdf,image/png,image/jpeg" onChange={e=>{e.currentTarget.closest('section')?.querySelector('form')?.reset();attach(e.target.files?.[0])}}/></label>
+   <label>Registered signed declaration<input type="file" accept="application/pdf,image/png,image/jpeg" onChange={e=>{e.currentTarget.closest('section')?.querySelector('form')?.reset();attach(e.target.files?.[0])}}/></label>
    <small>Non-confidential evidence only. No patient data. Compare the signed file with this list manually; EMS matches the file digest, not the signature or contents.</small></div>}
   <form key={JSON.stringify([stage,lines,values,dates,file?.name])} onSubmit={e=>{e.preventDefault();submit(e.currentTarget)}}>
    <label><input required type="checkbox" name="attest" value="yes"/> {statement}</label>

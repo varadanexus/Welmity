@@ -1,3 +1,4 @@
+import {sendPart,readPart} from './drive-ranges';
 import type {PoolClient} from 'pg';
 import {emsPolicy} from './ems-access-db';
 import {classifications,fileCategories} from './agreements';
@@ -68,7 +69,7 @@ export async function confidentialFiles(b:Record<string,unknown>,run:Run,fail:Fa
    return result;
   }
   if(!obj&&ids){
-   obj=await one(`insert into welmity_admin.confidential_objects(document,version,prior_revision,hospital,partnership,agreement,agreement_revision,classification,category,sha256,request_hash,drive_object,folder_object,hospital_number,filename,mime,bytes) values(coalesce($1::bigint,welmity_admin.reserve_document_number()),$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) on conflict do nothing returning *`,[id??null,version,doc?.revision??0,hospital,pt,agreement,ar,level,category,file.hash,request,ids[0],current?.folder_object??ids[1],site.number,file.name,file.mime,file.bytes.length]);
+   obj=await one(`insert into welmity_admin.confidential_objects(document,version,prior_revision,hospital,partnership,agreement,agreement_revision,classification,category,sha256,request_hash,drive_object,folder_object,hospital_number,filename,mime,bytes) values(coalesce($1::bigint,welmity_admin.reserve_document_number()),$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17) on conflict do nothing returning *`,[id??null,version,doc?.revision??0,hospital,pt,agreement,ar,level,category,file.hash,request,ids[0],current?.folder_object??ids[1],site.number,file.name,file.mime,file.size]);
    if(!obj)return fail(409,'File already reserved. Retry with the original details or ask the register manager to reconcile it.');
   }
   return obj;
@@ -78,7 +79,15 @@ export async function confidentialFiles(b:Record<string,unknown>,run:Run,fail:Fa
  const token=await pilotToken().catch(providerFailure);
  if(!obj&&file)obj=await phase(await hospitalDriveIds(token).catch(providerFailure));
  if(!obj)return fail(409,'File reservation unavailable.');
- const bytes=await transfer(token,obj,file?.bytes).catch(providerFailure);
- const result=await phase(undefined,obj.id);
- return file?{item:result}:{data:bytes.toString('base64'),filename:obj.filename,mime:obj.mime};
+ if(file){
+  if(Number(obj.bytes)!==file.size||obj.sha256!==file.hash||obj.mime!==file.mime)return fail(409,'File reservation mismatch.');
+  const name=await transfer(token,obj,true).catch(providerFailure);
+  const next=await sendPart(work=>run((c,a)=>a.id===principal?work(c):denied()),token,obj.drive_object,obj.folder_object,name,file);
+  if(next<file.size)return {next};
+ }
+ await transfer(token,obj).catch(()=>fail(502,'Drive identity, folder access, file size or SHA-256 could not be verified. Retry the same file.'));
+ if(file)return {item:await phase(undefined,obj.id)};
+ const {bytes,size,digest}=await readPart(token,obj.drive_object,Number(obj.bytes),obj.sha256,Number(b.offset??0));
+ await phase(undefined,obj.id);
+ return {data:bytes.toString('base64'),size,digest,filename:obj.filename,mime:obj.mime};
 }

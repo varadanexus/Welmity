@@ -1,4 +1,5 @@
 'use client';
+import {uploadFile,downloadRanges} from './file-transfer';
 import {useEffect,useRef,useState} from 'react';
 import {useRegisterActions} from './register-authority';
 import WelmityPdfPreview from './welmity-pdf-preview';
@@ -15,8 +16,12 @@ async function read(site:string,op:string,signal:AbortSignal,extra:object){
  denied(r.status);const data=await r.json();if(!r.ok)throw Object.assign(Error(data.error||'File unavailable.'),{status:r.status});return data;
 }
 async function blob(site:string,id:string,op:string,signal:AbortSignal){
- const v=await read(site,op,signal,{id});
- return new Blob([Uint8Array.from(atob(v.data),x=>x.charCodeAt(0))],{type:v.mime});
+ let mime='';
+ const result=await downloadRanges(async offset=>{
+  const v=await read(site,op,signal,{id,offset});mime=v.mime;
+  return {bytes:Uint8Array.from(atob(v.data),x=>x.charCodeAt(0)),size:v.size,digest:v.digest};
+ },'application/octet-stream');
+ return result.slice(0,result.size,mime);
 }
 // Share concurrent previews within the mounted desk only; never persist file bytes.
 type Flight={controller:AbortController;task:Promise<Blob>;users:number};
@@ -57,27 +62,19 @@ function UploadArea({onBatch,disabled,fixed,area}:{onBatch:(b:Batch)=>void;disab
   const files=Array.from(list);
   if(files.length>(single?1:10))return warn(single?'Choose one file.':'Choose at most ten files.');
   if(files.some(f=>! /^[A-Za-z0-9][A-Za-z0-9 ._()-]{0,119}$/.test(f.name)||f.name.includes('..')))return warn('Rename the file using letters, numbers, spaces, parentheses, underscores or hyphens. Maximum 120 characters.');
-  if(files.some(f=>!f.size||f.size>2097152||!['image/jpeg','image/png',...(pdf?['application/pdf']:[])].includes(f.type)))return warn('Check the file type and 2 MiB size limit.');
+  if(files.some(f=>!f.size||!['image/jpeg','image/png',...(pdf?['application/pdf']:[])].includes(f.type)))return warn('Choose a supported non-empty file.');
   warn('');onBatch({category:kind,files,id:fixed?.id});
  }
  return <fieldset disabled={disabled} className="hd-drop" onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();accept(e.dataTransfer.files)}}>
  <legend>{fixed?'Replace '+fixed.name:kind}</legend>
- <p>Drop or choose {pdf?'PDF, ':''}JPEG or PNG · 2 MiB each. {single?'One file.':'Up to ten files.'}</p>
+ <p>Drop or choose {pdf?'PDF, ':''}JPEG or PNG · Drive storage and quota limits apply. {single?'One file.':'Up to ten files.'}</p>
  <label><input type="checkbox" checked={confirmed} onChange={e=>confirm(e.target.checked)}/> Non-confidential only. No patient data, agreements, IDs or credential evidence.</label>
  <input type="file" aria-label={fixed?'Replacement file':'Choose '+kind} disabled={!confirmed} multiple={!single} accept={'image/jpeg,image/png'+(pdf?',application/pdf':'')} onChange={e=>{accept(e.target.files);e.target.value=''}}/>
  {error&&<p role="alert">{error}</p>}</fieldset>;
 }
 async function upload(site:string,b:Batch,file:File,progress:(n:number)=>void,signal:AbortSignal){
- const data=await new Promise<string>((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(String(r.result).split(',')[1]);r.onerror=()=>reject(Error('File could not be read.'));r.readAsDataURL(file)});
- if(signal.aborted)return;
- await new Promise<void>((resolve,reject)=>{
-  const xhr=new XMLHttpRequest();xhr.open('POST',endpoint);xhr.timeout=60000;xhr.setRequestHeader('Content-Type','application/json');
-  const cancel=()=>xhr.abort();signal.addEventListener('abort',cancel,{once:true});xhr.onloadend=()=>signal.removeEventListener('abort',cancel);
-  xhr.upload.onprogress=e=>{if(e.lengthComputable)progress(Math.min(99,Math.round(100*e.loaded/e.total)))};
-  xhr.onerror=xhr.ontimeout=xhr.onabort=()=>reject(Error('Transfer interrupted. Retry the same file.'));
-  xhr.onload=()=>{denied(xhr.status);try{const v=JSON.parse(xhr.responseText);if(xhr.status===200&&v.ok)resolve();else reject(Error(v.error||'Upload rejected.'))}catch{reject(Error('Unable to confirm the transfer.'))}};
-  xhr.send(JSON.stringify({action:'hospital-media',site,op:b.id?'replace':'upload',category:b.category,id:b.id,file:{name:file.name,mime:file.type,data,nonConfidential:true}}));
- });
+ const r=await uploadFile(file,{action:'hospital-media',site,op:b.id?'replace':'upload',category:b.category,id:b.id,file:{name:file.name,mime:file.type,nonConfidential:true}},signal,'',progress);
+ if(!(await r.json()).ok)throw Error('Hospital registration not confirmed.');
 }
 
 export default function HospitalMedia({site,initial,consume,refresh,lock,flights}:{site:string;initial?:Batch[];consume:(remaining?:Batch[])=>void;refresh:()=>void;lock:(b:boolean)=>void;flights:Map<string,Flight>}){

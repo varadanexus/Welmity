@@ -1,4 +1,5 @@
 'use client';
+import {fileDigest} from '../../lib/admin/file-digest';
 import {useResumeRead} from './use-safe-refresh';
 import {useEffect,useState} from 'react';
 import {fields,states,type Card,type Copy,type Entry,type EventRow,type Register} from '../../lib/clinical';
@@ -51,9 +52,8 @@ export default function ClinicalDesk({request}:Props){
   void task(async()=>{
    if(op==='verify'){
     const file=extra.evidence;
-    if(!(file instanceof File)||!file.size||file.size>2097152)throw Error('Choose the registered file, up to 2 MiB.');
-    const bytes=await crypto.subtle.digest('SHA-256',await file.arrayBuffer());
-    extra={attest:true,proof:Array.from(new Uint8Array(bytes),n=>n.toString(16).padStart(2,'0')).join('')};
+    if(!(file instanceof File)||!file.size)throw Error('Choose the registered file.');
+    extra={attest:true,proof:await fileDigest(file)};
    }
     await call(op,{...(entry?{...keyOf(entry),revision:entry.revision}:{items:selection}),note:entry?note:'',...extra});
     const path=entry?.path;open(undefined);edit(undefined);pick([]);

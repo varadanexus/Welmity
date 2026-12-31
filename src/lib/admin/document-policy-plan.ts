@@ -130,7 +130,7 @@ export function delegatedVersionRequest(b:Record<string,unknown>){
  return {id:b.id,policyRevision:b.policyRevision,revision:b.revision,versionId:list?null:String(b.versionId),operation:list?'list' as const:download?'download' as const:'activate' as const};
 }
 export function delegatedVersionUploadRequest(b:unknown){
- if(!obj(b)||!exact(b,'confirmed,data,id,mime,nonConfidential,notes,operationId,policyRevision,revision')||b.confirmed!==true||b.nonConfidential!==true||!uuid(b.id)||!uuid(b.operationId)||b.id===b.operationId||!policyRevision(b.policyRevision)||typeof b.revision!=='string'||!/^[0-9a-f]{64}$/.test(b.revision)||typeof b.data!=='string'||b.data.length>2796204||typeof b.mime!=='string'||!['application/pdf','image/png','image/jpeg'].includes(b.mime)||typeof b.notes!=='string'||b.notes.length>500)return null;
+ if(!obj(b)||!exact(b,'confirmed,data,id,mime,nonConfidential,notes,operationId,policyRevision,revision')||b.confirmed!==true||b.nonConfidential!==true||!uuid(b.id)||!uuid(b.operationId)||b.id===b.operationId||!policyRevision(b.policyRevision)||typeof b.revision!=='string'||!/^[0-9a-f]{64}$/.test(b.revision)||typeof b.data!=='string'||typeof b.mime!=='string'||!['application/pdf','image/png','image/jpeg'].includes(b.mime)||typeof b.notes!=='string'||b.notes.length>500)return null;
  return {id:b.id,operationId:b.operationId,policyRevision:b.policyRevision,revision:b.revision,data:b.data,mime:b.mime,notes:b.notes,nonConfidential:true};
 }
 

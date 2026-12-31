@@ -1,4 +1,5 @@
 'use client';
+import {documentFetch} from './file-transfer';
 import {DocumentExplorer,RegistryPreview} from './document-registry';
 import {useEffect,useRef,useState} from 'react';
 import './document-workspace.css';
@@ -16,7 +17,7 @@ type Row={id:string;name:string;mime:string;size_bytes:number;folder_id:string;s
 type View='all'|'favorites'|'recent'|'frequent';
 type Data={revision:number;scopeKey:string;starEnabled:boolean;emailEnabled?:boolean;incomingEnabled?:boolean;lifecycleEnabled?:boolean;writeEnabled?:boolean;subfolderWriteEnabled?:boolean;transferEnabled?:boolean;subfolderTransferEnabled?:boolean;versionEnabled?:boolean;folders:Folder[];rows:Row[];truncated:boolean};
 const formatBytes=(n:number)=>n<1024?n+' B':n<1048576?(n/1024).toFixed(1)+' KiB':(n/1048576).toFixed(1)+' MiB';
-async function call(body:Record<string,unknown>,signal:AbortSignal){const r=await fetch('/api/welmity-admin',{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal});if(r.status===401){window.location.replace('/admin?sessionExpired=1');throw Error('Session expired.');}if(!r.ok){const v=await r.json().catch(()=>({}));throw Error(v.error??'Document request unavailable.');}return r;}
+async function call(body:Record<string,unknown>,signal:AbortSignal){const r=await documentFetch('/api/welmity-admin',{method:'POST',credentials:'same-origin',cache:'no-store',headers:{'Content-Type':'application/json'},body:JSON.stringify(body),signal});if(r.status===401){window.location.replace('/admin?sessionExpired=1');throw Error('Session expired.');}if(!r.ok){const v=await r.json().catch(()=>({}));throw Error(v.error??'Document request unavailable.');}return r;}
 export default function DelegatedDocumentWorkspace(){
  const [data,setData]=useState<Data|null>(null),[query,setQuery]=useState(''),[search,setSearch]=useState(''),[view,setView]=useState<View>('all'),[error,setError]=useState(''),[busy,setBusy]=useState(false),[working,setWorking]=useState(false),[lifecycleOpen,setLifecycleOpen]=useState(false),[preview,setPreview]=useState<{url:string;row:Row}|null>(null);
  const current=useRef<AbortController|null>(null),action=useRef<AbortController|null>(null),url=useRef<string|null>(null),lastRevision=useRef<string|null>(null),refresh=useRef<()=>void>(()=>{}),latest=useRef<Data|null>(null);
@@ -43,7 +44,7 @@ export default function DelegatedDocumentWorkspace(){
   const ac=new AbortController();action.current=ac;setWorking(true);setError('');clearPreview();
   try{const r=await call(kind==='star'?{action:'drive-delegated-star',id:row.id,revision:row.revision,starred:!row.starred_at}:{action:'drive-delegated-download',id:row.id,revision:row.revision},ac.signal);
    if(kind==='star'){await r.json();if(!ac.signal.aborted)refresh.current();return;}
-   const b=await r.blob();if(ac.signal.aborted||document.visibilityState!=='visible')return;if(b.size!==row.size_bytes||!['application/pdf','image/png','image/jpeg'].includes(row.mime))throw Error('Unexpected verified file response.');
+   const b=await r.blob();if(ac.signal.aborted||document.visibilityState!=='visible')return;if(b.size!==Number(row.size_bytes)||!['application/pdf','image/png','image/jpeg'].includes(row.mime))throw Error('Unexpected verified file response.');
    const object=URL.createObjectURL(new Blob([b],{type:row.mime}));if(kind==='preview'){url.current=object;setPreview({url:object,row});}else{const a=document.createElement('a');a.href=object;a.download=row.name;document.body.append(a);a.click();a.remove();window.setTimeout(()=>URL.revokeObjectURL(object),1000);refresh.current();}
   }catch(e){if(!ac.signal.aborted){setError((e as Error).message);latest.current=null;setData(null);clearPreview();}}finally{if(action.current===ac){action.current=null;setWorking(false);}}
  }

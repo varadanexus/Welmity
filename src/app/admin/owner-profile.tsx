@@ -1,4 +1,5 @@
 'use client';
+import {documentFetch} from './file-transfer';
 import {createContext,useContext,useEffect,useRef,useState,type FormEvent,type ReactNode} from 'react';
 import {normalizeUsername,normalizeMobile} from '../../lib/admin/identifiers';
 import {changed} from './use-safe-refresh';
@@ -27,7 +28,7 @@ export function OwnerProvider({card,id,children}:{card?:OwnerCard;id?:string;chi
   show('');if(!portrait||!revision)return;
   let url='';const ac=new AbortController();
   void (async()=>{
-   const res=await fetch(endpoint,{method:'POST',credentials:'same-origin',cache:'no-store',signal:ac.signal,headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'drive-document-download',id:portrait,revision})});
+   const res=await documentFetch(endpoint,{method:'POST',credentials:'same-origin',cache:'no-store',signal:ac.signal,headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'drive-document-download',id:portrait,revision})});
    if(!res.ok)return;
    const bytes=await res.arrayBuffer();
    if(ac.signal.aborted||bytes.byteLength>262144)return;

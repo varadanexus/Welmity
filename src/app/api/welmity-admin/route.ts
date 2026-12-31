@@ -1,3 +1,5 @@
+import {part,sendPart,TransferError,readPart} from '../../../lib/admin/drive-ranges';
+import {allowedFolder,uploadParent} from '../../../lib/admin/drive-documents';
 import {securityAccess} from '../../../lib/admin/security-centre';
 import {mfaSessionToken} from '../../../lib/admin/mfa-policy';
 import {adminMaintenanceEnabled,adminMaintenanceResponse} from '../../../lib/admin/maintenance';
@@ -160,7 +162,7 @@ import {documentSnapshotCache} from '../../../lib/admin/document-snapshot-cache'
 import {storageAnalyticsSQL,storageAnalytics,storageBudget} from '../../../lib/admin/document-storage-analytics';
 import {retentionState,retentionChange,retentionReason,retentionRevision,retentionUUID,applyRetentionChange,retentionReview,type RetentionRow} from '../../../lib/admin/document-retention';
 import {lifecycleTarget,isInactiveDocument} from '../../../lib/admin/document-lifecycle';
-import {versionsEnabled,versionUuid,versionFile,sameVersionLocation,canActivateVersion} from '../../../lib/admin/document-versions';
+import {versionsEnabled,versionUuid,versionName,sameVersionLocation,canActivateVersion} from '../../../lib/admin/document-versions';
 import {starRequest} from '../../../lib/admin/document-quick-access';
 import {policyRules,policyRevision,delegatedReadEnabled,delegatedScope,sameReadScope,delegatedListRequest,delegatedFileRequest,delegatedLifecycleEnabled,delegatedLifecycleScope,lifecycleListRequest,lifecycleChangeRequest,delegatedWriteEnabled,delegatedWriteScope,delegatedUploadRequest,delegatedRenameRequest,delegatedTransferEnabled,delegatedTransferScope,delegatedTransferRequest,delegatedVersionEnabled,delegatedVersionScope,delegatedVersionRequest,delegatedVersionUploadRequest,delegatedEmailEnabled,delegatedEmailScope,delegatedEmailRequest,delegatedIncomingEnabled,subfolderBlock,subfolderBlocks,subfolderBlockKey,subfolderOperationDenial,subfolderOperationDenials,subfolderOperationKey,delegatedSubfolderWriteEnabled,delegatedSubfolderCreateRequest,delegatedSubfolderUploadRequest,delegatedSubfolderTransferEnabled,delegatedSubfolderTransferRequest} from '../../../lib/admin/document-policy-plan';
 import {canAccessDocuments} from '../../../lib/admin/document-pages';
@@ -179,7 +181,7 @@ type Actor={id:string;email:string;display_name:string;role_name:string;is_owner
 class HttpError extends Error{constructor(public status:number,message:string){super(message)}}
 function fail(status:number,message:string):never{throw new HttpError(status,message)}
 const out=(data:unknown,status=200)=>NextResponse.json(data,{status,headers:{'Cache-Control':'no-store, private','X-Content-Type-Options':'nosniff','X-Robots-Tag':'noindex, nofollow','Referrer-Policy':'no-referrer','Vary':'Cookie'}});
-function error(e:unknown){if(e instanceof HttpError)return out({error:e.message},e.status);if((e as {code?:string})?.code==='23505')return out({error:'That identifier or name already exists.'},409);if((e as {code?:string})?.code==='23514'||(e as {code?:string})?.code==='22P02')return out({error:'Check the supplied values.'},400);console.error('Welmity admin request failed');return out({error:'Admin service unavailable or not configured.'},503)}
+function error(e:unknown){if(e instanceof TransferError)return out({error:e.message},e.status);if(e instanceof HttpError)return out({error:e.message},e.status);if((e as {code?:string})?.code==='23505')return out({error:'That identifier or name already exists.'},409);if((e as {code?:string})?.code==='23514'||(e as {code?:string})?.code==='22P02')return out({error:'Check the supplied values.'},400);console.error('Welmity admin request failed');return out({error:'Admin service unavailable or not configured.'},503)}
 const can=(a:Actor,p:string)=>a.is_owner||a.permissions.includes(p);
 function adminRegisterPage(a:Actor,m:string){
  if(String(m).startsWith('search-')||m==='clinical-editorial'||m==='translations')return false; // Never expose generic record reads or writes.
@@ -390,36 +392,105 @@ async function authorizeDelegatedVersion(c:PoolClient,r:NextRequest,q:{id:string
  const row=(await c.query("select * from welmity_admin.drive_document_registry where id=$1 and status='ready' and folder_id=any($2::text[])"+(scope.nested?" and welmity_admin.drive_subfolder_operation_allowed(folder_id,subfolder_id,subfolder_name,'version')"+(upload?" and welmity_admin.drive_subfolder_operation_allowed(folder_id,subfolder_id,subfolder_name,'upload')":""):" and subfolder_id is null and subfolder_name is null")+" for update nowait",[q.id,allowed])).rows[0];
  if(!row)fail(404,'Document unavailable or restricted.');if(driveMailRevision(row)!==q.revision)fail(409,'Document changed. Refresh.');return {a,row};
 }
-async function delegatedVersionUpload(r:NextRequest){
- if(!r.headers.get('content-type')?.startsWith('application/json'))fail(415,'JSON required.');
- await transaction(async c=>{const a=await actor(c,r);if(!(await delegatedDocumentVersionScope(c,a))?.folders.some(f=>f.upload))fail(403,'Version upload denied.');});
- let raw:unknown;try{raw=JSON.parse((await readLimited(r,3*1024*1024)).toString('utf8'));}catch{fail(400,'Invalid or oversized version request.');}const q=delegatedVersionUploadRequest(raw);if(!q)fail(400,'Invalid or unconfirmed version upload.');
- const reservation=await transaction(async c=>{
-  await c.query('select pg_advisory_xact_lock(61702842)');await c.query('select pg_advisory_xact_lock(61702831)');
-  const {a,row}=await authorizeDelegatedVersion(c,r,q,true);
-  const prior=(await c.query('select * from welmity_admin.drive_document_versions where id=$1',[q.operationId])).rows[0];
-  if(prior){let file:ReturnType<typeof versionFile>;try{file=versionFile(row,prior.version_no,q.data,q.mime,q.notes,q.nonConfidential);}catch{fail(409,'Version reference unavailable.');}if(prior.document_id!==q.id||prior.created_by!==a.id||prior.sha256!==file.sha||prior.name!==file.name||prior.notes!==q.notes||!sameVersionLocation(row,prior))fail(409,'Version reference unavailable.');return {existing:true as const,status:prior.status==='ready'?'ready':'uncertain',version:prior.version_no};}
-  const n=Number((await c.query('select coalesce(max(version_no),1)+1 as n from welmity_admin.drive_document_versions where document_id=$1',[q.id])).rows[0].n);
-  let file:ReturnType<typeof versionFile>;try{file=versionFile(row,n,q.data,q.mime,q.notes,q.nonConfidential);}catch{fail(400,'Invalid version file.');}
-  if((await c.query('select 1 from welmity_admin.drive_document_registry where sha256=$1 union all select 1 from welmity_admin.drive_document_versions where sha256=$1 limit 1',[file.sha])).rowCount)fail(409,'Identical content is already retained.');
-  let token:string,driveId:string;try{token=await pilotToken();await verifyNamedRegistered(token,row);driveId=await reserveDriveId(token,fetch,row.folder_id);}catch{fail(502,'Document or storage unavailable.');}
-  await authorizeDelegatedVersion(c,r,q,true,a.id);
-  await c.query("insert into welmity_admin.drive_document_versions(id,document_id,version_no,drive_id,name,mime,sha256,size_bytes,folder_id,subfolder_id,subfolder_name,status,notes,created_by,created_at) values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'ready','Original registered file',$12,$13) on conflict(document_id,version_no) do nothing",[driveRegistryUUID(),q.id,row.version_no,row.drive_id,row.name,row.mime,row.sha256,row.size_bytes,row.folder_id,row.subfolder_id,row.subfolder_name,row.created_by,row.created_at]);
-  await c.query('insert into welmity_admin.drive_document_versions(id,document_id,version_no,drive_id,name,mime,sha256,size_bytes,folder_id,subfolder_id,subfolder_name,notes,created_by) values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)',[q.operationId,q.id,n,driveId,file.name,file.mime,file.sha,file.bytes.length,file.folderId,file.subfolderId??null,file.subfolderName??null,q.notes,a.id]);await log(c,a.id,'drive_delegated_version_reserved','document-management',q.id);return {existing:false as const,owner:a.id,driveId,version:n,file};
- });
- if(reservation.existing)return out({id:q.operationId,status:reservation.status,version:reservation.version},reservation.status==='ready'?200:202);
- const ready=await transaction(async c=>{
-  await c.query('select pg_advisory_xact_lock(61702842)');const {row}=await authorizeDelegatedVersion(c,r,q,true,reservation.owner);
-  const v=(await c.query("select * from welmity_admin.drive_document_versions where id=$1 and document_id=$2 and status='pending' for update nowait",[q.operationId,q.id])).rows[0];
-  if(!v||v.created_by!==reservation.owner||v.drive_id!==reservation.driveId||v.version_no!==reservation.version||v.sha256!==reservation.file.sha||v.name!==reservation.file.name||v.mime!==reservation.file.mime||Number(v.size_bytes)!==reservation.file.bytes.length||!sameVersionLocation(row,v))fail(409,'Reservation changed. Ask the owner to review.');
-  let token:string;try{token=await pilotToken();await verifyNamedRegistered(token,row);}catch{fail(502,'Storage unavailable. Ask the owner to review the pending reservation.');}
-  await authorizeDelegatedVersion(c,r,q,true,reservation.owner);
-  let verified=false;try{await writeRegisteredCopy(token,reservation.driveId,reservation.file);verified=true;}catch{}
-  await c.query('update welmity_admin.drive_document_versions set status=$2,updated_at=now() where id=$1',[q.operationId,verified?'ready':'uncertain']);await log(c,reservation.owner,verified?'drive_delegated_version_verified':'drive_delegated_version_uncertain','document-management',q.id);return verified;
- });documentSnapshotCache.invalidate();
- await transaction(async c=>{await authorizeDelegatedVersion(c,r,q,true,reservation.owner);});return out({id:q.operationId,status:ready?'ready':'uncertain',version:reservation.version},ready?201:202);
+type RangeData=Awaited<ReturnType<typeof readPart>>;
+function registeredRange(r:NextRequest,token:string,row:{drive_id:string;size_bytes:number;sha256:string}){
+ return readPart(token,row.drive_id,Number(row.size_bytes),row.sha256,Number(r.headers.get('x-file-offset')??0));
 }
-// G9B.2C1: transfer scope never widens legacy owner routes.
+async function registerPart(r:NextRequest,selector:string){
+ const version=selector.includes('version'),delegated=selector.includes('delegated'),nested=selector.includes('subfolder');
+ if(!r.headers.get('content-type')?.startsWith('application/json'))fail(415,'Use the EMS document uploader.');
+ sensitiveTransfers.add(r);
+ const owner=await transaction(async c=>(await actor(c,r)).id);
+ let body:Record<string,unknown>;
+ try{body=JSON.parse((await readLimited(r,4300000)).toString('utf8'))}catch{fail(400,'Invalid upload chunk. Refresh the uploader.');}
+ if(!body||typeof body!=='object'||Array.isArray(body))fail(400,'Invalid document request.');
+ const {size,offset,sha256,...q}=body;
+ if(q.nonConfidential!==true||typeof q.mime!=='string'||!['application/pdf','image/png','image/jpeg'].includes(q.mime))fail(415,'Confirm non-confidential PDF, PNG or JPEG content.');
+ const dv=delegated&&version?delegatedVersionUploadRequest(q):null;
+ const sub=nested?delegatedSubfolderUploadRequest(q):null;
+ if(delegated&&!(version?dv:nested?sub:delegatedUploadRequest(q)))fail(400,'Check upload details and confirmation.');
+ if(!delegated&&version&&(!versionUuid(q.documentId)||!versionUuid(q.operationId)||!Number.isSafeInteger(q.expectedVersion)||typeof q.notes!=='string'||q.notes.length>500))fail(400,'Check the document revision and notes.');
+ const doc=dv?.id??String(q.documentId),notes=version?String(q.notes):'';
+ const file={folderId:'',subfolderId:undefined as string|undefined,subfolderName:undefined as string|undefined};
+ if(!version){
+  try{file.folderId=allowedFolder(q.folderId).id;
+   if(!delegated&&q.organization!==undefined)file.subfolderName=organizationName(file.folderId,q.organization);
+  }catch{fail(400,'Unsupported document location.');}
+ }
+ async function authorize(c:PoolClient){
+  if(delegated)await c.query('select pg_advisory_xact_lock(61702842)');
+  const a=await actor(c,r);
+  if(a.id!==owner||a.qa_account||a.must_change_password||!pilotEnabled())fail(403,'Access changed or storage disabled.');
+  const t=r.cookies.get(cookieName)?.value;if(!t)fail(401,'Session expired.');
+  await c.query("select set_config('welmity.register_session',$1,true)",[sha(sessionLookupInput(t))]);
+  if(!delegated){
+   if(!canAccessDocuments(a)||version&&(!departmentEnabled()||!versionsEnabled())||!version&&file.subfolderName&&!organizationEnabled())fail(403,'Storage access denied.');
+   if(version){const row=(await c.query("select * from welmity_admin.drive_document_registry where id=$1 and status='ready' for update nowait",[doc])).rows[0];
+    if(!row||row.version_no!==q.expectedVersion)fail(409,'Current version changed. Refresh history.');return row;}
+  }else if(dv)return (await authorizeDelegatedVersion(c,r,dv,true,owner)).row;
+  else if(sub){const {folder}=await authorizeSubfolderWrite(c,r,sub.policyRevision,file.folderId,sub.subfolderId,owner);
+   if(!folder||file.subfolderName&&file.subfolderName!==folder.name)fail(409,'Destination changed.');file.subfolderId=folder.id;file.subfolderName=folder.name;
+  }else await authorizeDelegatedWrite(c,r,Number(q.policyRevision),'upload',file.folderId,owner);
+  return null;
+ }
+ const source=await transaction(authorize);
+ if(version){file.folderId=source.folder_id;file.subfolderId=source.subfolder_id??undefined;file.subfolderName=source.subfolder_name??undefined;}
+ const name=version?source.name:q.name;
+ if(typeof name!=='string'||!/^[A-Za-z0-9][A-Za-z0-9 ._()-]{0,119}$/.test(name)||name.includes('..'))fail(400,'Use a simple file name with a supported extension.');
+ const f=part(body,name);
+ if(f.mime!==q.mime||version&&source.mime!==f.mime)fail(415,'The extension and selected document type must match.');
+ const token=await pilotToken().catch(()=>fail(503,'Drive authorization unavailable.'));
+ if(version)await verifyNamedRegistered(token,source).catch(()=>fail(502,'Current version could not be verified.'));
+ if(!version&&!delegated){
+ if(file.subfolderName){
+  const name=file.subfolderName;
+  const lookup=async()=>transaction(async c=>{const a=await actor(c,r);if(a.id!==owner||!canAccessDocuments(a)||!organizationEnabled())fail(403,'Organized storage disabled or access changed.');return (await c.query('select drive_id from welmity_admin.drive_folder_registry where department_id=$1 and folder_name=$2',[file.folderId,name])).rows[0]?.drive_id as string|undefined;});
+  let folderId=await lookup();
+  if(!folderId){let candidate:string;try{candidate=await reserveDriveId(token,fetch,file.folderId);}catch{fail(502,'Unable to reserve folder ID.');}
+   folderId=await transaction(async c=>{const a=await actor(c,r);if(a.id!==owner||!canAccessDocuments(a)||!organizationEnabled())fail(403,'Organized storage disabled or access changed.');const result=await c.query('insert into welmity_admin.drive_folder_registry(department_id,folder_name,drive_id,created_by) values($1,$2,$3,$4) on conflict(department_id,folder_name) do nothing returning drive_id',[file.folderId,name,candidate,a.id]);if(result.rowCount)await log(c,a.id,'drive_folder_reserved','document-management',candidate);const row=(await c.query('select drive_id from welmity_admin.drive_folder_registry where department_id=$1 and folder_name=$2',[file.folderId,name])).rows[0];if(!row)fail(409,'Folder reservation unavailable. Retry.');return row.drive_id as string;});
+  }
+  try{file.subfolderId=await ensureOrganizationFolder(token,file.folderId,name,folderId);}catch{fail(502,'Organized folder unavailable or name conflicts. Review Drive before retrying; the reserved ID is retained.');}
+ }
+ }
+ const parent=await uploadParent(token,file.folderId,file.subfolderId,file.subfolderName).catch(()=>fail(502,'Drive destination changed or is not writable.'));
+ const table=version?'welmity_admin.drive_document_versions':'welmity_admin.drive_document_registry';
+ const event=delegated?version?'drive_delegated_version':nested?'drive_delegated_subfolder_upload':'drive_delegated_upload':version?'drive_version':'drive_upload';
+ async function reservation(c:PoolClient,candidate?:string,finish?:string){
+  const current=await authorize(c);
+  if(version&&(current.drive_id!==source.drive_id||current.name!==source.name||current.sha256!==source.sha256||!sameVersionLocation(current,source)))fail(409,'Source changed.');
+  await c.query('select pg_advisory_xact_lock(61702831)');
+  const existing=(await c.query("select * from "+table+" where sha256=$1 and created_by=$2 and status='pending' for update nowait",[f.hash,owner])).rows[0];
+  if(existing){
+   if(existing.mime!==f.mime||Number(existing.size_bytes)!==f.size||existing.folder_id!==file.folderId||(existing.subfolder_id??undefined)!==file.subfolderId||(existing.subfolder_name??undefined)!==file.subfolderName||
+    (version?existing.document_id!==doc||existing.notes!==notes||existing.name!==versionName(source,existing.version_no):existing.name!==name||existing.copy_of))fail(409,'Pending upload has different details. Check history.');
+   if(finish){if(existing.drive_id!==finish)fail(409,'Reservation changed.');
+    const changed=await c.query("update "+table+" set status='ready',updated_at=now() where id=$1 and status='pending' returning id",[existing.id]);
+    if(!changed.rowCount)fail(409,'Document access changed.');await log(c,owner,event+'_verified','document-management',version?doc:existing.id);}
+   return existing;
+  }
+  if(finish||f.offset)fail(409,'Reservation changed. Check the register.');
+  if((await c.query('select 1 from welmity_admin.drive_document_registry where sha256=$1 union all select 1 from welmity_admin.drive_document_versions where sha256=$1 limit 1',[f.hash])).rowCount)fail(409,'Identical file already registered or reserved. Check history.');
+  if(!candidate)return null;
+  const id=version?String(q.operationId):driveRegistryUUID();
+  const values=[id,candidate,name,f.mime,f.hash,f.size,owner,file.folderId,file.subfolderId??null,file.subfolderName??null];
+  if(version){
+   const n=Number((await c.query('select coalesce(max(version_no),1)+1 as n from welmity_admin.drive_document_versions where document_id=$1',[doc])).rows[0].n);
+   values[2]=versionName(source,n);
+   await c.query("insert into welmity_admin.drive_document_versions(id,document_id,version_no,drive_id,name,mime,sha256,size_bytes,folder_id,subfolder_id,subfolder_name,status,notes,created_by,created_at) values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'ready','Original registered file',$12,$13) on conflict(document_id,version_no) do nothing",[driveRegistryUUID(),doc,current.version_no,current.drive_id,current.name,current.mime,current.sha256,current.size_bytes,current.folder_id,current.subfolder_id,current.subfolder_name,current.created_by,current.created_at]);
+   values.push(doc,n,notes);
+  }
+  const row=(await c.query('insert into '+table+'(id,drive_id,name,mime,sha256,size_bytes,created_by,folder_id,subfolder_id,subfolder_name'+(version?',document_id,version_no,notes':'')+') values('+values.map((_,i)=>'$'+(i+1)).join(',')+') returning *',values)).rows[0];
+  await log(c,owner,event+'_reserved','document-management',version?doc:id);return row;
+ }
+ let row=await transaction(c=>reservation(c));
+ if(!row){const id=await reserveDriveId(token,fetch,file.folderId).catch(()=>fail(502,'Drive ID unavailable. Check folder access.'));row=await transaction(c=>reservation(c,id));documentSnapshotCache.invalidate()}
+ const next=await sendPart(work=>transaction(async c=>{await authorize(c);return work(c)}),token,row.drive_id,parent,row.name,f);
+ if(next<f.size)return out({next});
+ await verifyNamedRegistered(token,row).catch(()=>fail(502,'Stored file identity, size or SHA-256 mismatch. Check history and retry.'));
+ await transaction(c=>reservation(c,undefined,row.drive_id));documentSnapshotCache.invalidate();
+ return out({id:row.id,operationId:q.operationId,status:'ready',version:row.version_no},201);
+}
+
 async function delegatedDocumentTransferScope(c:PoolClient,a:Actor){
  if(!delegatedTransferEnabled()||!pilotEnabled()||!departmentEnabled()||a.is_owner||a.must_change_password)return null;
  const all=publicFolders();await c.query("select set_config('welmity.drive_policy_reader',$1,true)",[a.id]);
@@ -453,33 +524,7 @@ async function authorizeDelegatedWrite(c:PoolClient,r:NextRequest,revision:numbe
  if(!allowed.length||folderId!==undefined&&!allowed.includes(folderId))fail(403,'Document modification access denied.');
  return {a,allowed};
 }
-async function delegatedPilotUpload(r:NextRequest){
- if(!r.headers.get('content-type')?.startsWith('application/json'))fail(415,'JSON required.');
- // Refuse unauthenticated or disabled requests before reading the larger body.
- await transaction(async c=>{const a=await actor(c,r);const scope=await delegatedDocumentWriteScope(c,a);if(!scope?.folders.some(f=>f.upload))fail(403,'Upload access denied.');});
- let raw:unknown;try{raw=JSON.parse((await readLimited(r,3*1024*1024)).toString('utf8'));}catch{fail(400,'Invalid or oversized upload.');}
- const q=delegatedUploadRequest(raw);if(!q)fail(400,'Invalid or unconfirmed upload.');
- let file:ReturnType<typeof validatePilotFile>;try{file=validatePilotFile(q.file);}catch{fail(400,'Only approved non-confidential PDF, PNG or JPEG files up to 2 MiB are accepted.');}
- const owner=await transaction(async c=>{const {a}=await authorizeDelegatedWrite(c,r,q.policyRevision,'upload',file.folderId);return a.id;});
- let token:string,driveId:string;try{token=await pilotToken();driveId=await reserveDriveId(token,fetch,file.folderId);}catch{fail(502,'Storage unavailable.');}
- const id=driveRegistryUUID();
- // Commit a durable reservation before any file write. The global checksum lock also covers versions.
- await transaction(async c=>{await c.query('select pg_advisory_xact_lock(61702842)');const {a}=await authorizeDelegatedWrite(c,r,q.policyRevision,'upload',file.folderId,owner);await c.query('select pg_advisory_xact_lock(61702831)');
-  if((await c.query('select 1 from welmity_admin.drive_document_registry where sha256=$1 union all select 1 from welmity_admin.drive_document_versions where sha256=$1 limit 1',[file.sha])).rowCount)fail(409,'Upload could not be reserved. Ask the owner to review.');
-  const result=await c.query('insert into welmity_admin.drive_document_registry(id,drive_id,name,mime,sha256,size_bytes,created_by,folder_id,subfolder_id,subfolder_name) values($1,$2,$3,$4,$5,$6,$7,$8,null,null) on conflict(sha256) where copy_of is null do nothing returning id',[id,driveId,file.name,file.mime,file.sha,file.bytes.length,a.id,file.folderId]);if(!result.rowCount)fail(409,'Upload could not be reserved. Ask the owner to review.');await log(c,a.id,'drive_delegated_upload_reserved','document-management',id);
- });documentSnapshotCache.invalidate();
- // Hold the policy and document locks across provider write/readback, just as for owner rename.
- // A failed transaction leaves the durable pending reservation for owner reconciliation.
- const ready=await transaction(async c=>{await c.query('select pg_advisory_xact_lock(61702842)');await authorizeDelegatedWrite(c,r,q.policyRevision,'upload',file.folderId,owner);
-  const row=(await c.query("select id,drive_id,name,mime,sha256,size_bytes,folder_id,subfolder_id,subfolder_name from welmity_admin.drive_document_registry where id=$1 and status='pending' and created_by=$2 and folder_id=$3 for update nowait",[id,owner,file.folderId])).rows[0];
-  if(!row||row.drive_id!==driveId||row.name!==file.name||row.sha256!==file.sha||row.mime!==file.mime||Number(row.size_bytes)!==file.bytes.length||row.subfolder_id||row.subfolder_name)fail(409,'Upload reservation changed. Ask the owner to review.');
-  await authorizeDelegatedWrite(c,r,q.policyRevision,'upload',file.folderId,owner);
-  let verified=false;try{await writePilot(token,driveId,file);await verifyNamedRegistered(token,row);verified=true;}catch{}
-  await c.query('update welmity_admin.drive_document_registry set status=$2,updated_at=now() where id=$1',[id,verified?'ready':'uncertain']);await log(c,owner,verified?'drive_delegated_upload_verified':'drive_delegated_upload_uncertain','document-management',id);return verified;
- });documentSnapshotCache.invalidate();
- await transaction(async c=>{await authorizeDelegatedWrite(c,r,q.policyRevision,'upload',file.folderId,owner);});
- return out({id,status:ready?'ready':'uncertain'},ready?201:202);
-}
+
 async function delegatedNavigation(c:PoolClient,a:Actor){
  if(!delegatedReadEnabled()||!pilotEnabled()||a.is_owner||a.must_change_password)return false;
  // A policy/schema outage must hide delegated navigation, not break the rest of the admin login.
@@ -590,42 +635,7 @@ try{
  }
  if(!m)return {actor:{ownerCard:protectedOwner(a)?{...await ownerProfile(c,a),fresh:false}:undefined,...await securityAccess(c,a,r.cookies.get(cookieName)!.value),...jsonActor({...a,...await emsNavigation(c,a)}),removalPages:removalPages(a),leadScope:leadScope(r,a),document_read:await delegatedNavigation(c,a),whatsapp_staff_read:await staffWhatsAppNavigation(c,a)}};if(a.must_change_password)fail(403,'Change your temporary password first.');if(m==='security-activity')return {rows:(await c.query(`select id,action,created_at,case when action like 'security_notice_%' then target else '' end as target from ${S}audit where actor_id=$1 and module='users' and action=any($2::text[]) order by created_at desc limit 100`,[a.id,["login","login_otp_success_email","login_otp_success_whatsapp","password_changed","password_recovered_email","password_recovered_whatsapp","recovery_otp_requested_email","recovery_otp_requested_whatsapp","recovery_otp_provider_accepted","recovery_otp_delivery_failed","recovery_otp_invalid","recovery_otp_attempts_exhausted","login_otp_attempts_exhausted","security_notice_prepared","security_notice_claimed","security_notice_provider_accepted","security_notice_unknown","mfa_trial_started","mfa_trial_verified","mfa_trial_exhausted","mfa_activated","mfa_deactivated","mfa_settings_invalid","mfa_challenge_started","mfa_challenge_invalid","mfa_challenge_exhausted","mfa_login_success_password","mfa_login_success_email","mfa_login_success_whatsapp","mfa_recovery_codes_generated","mfa_recovery_codes_invalid","mfa_recovery_code_used_password","mfa_recovery_code_used_email","mfa_recovery_code_used_whatsapp","mfa_contact_requested_email","mfa_contact_requested_whatsapp","mfa_contact_provider_accepted","mfa_contact_delivery_failed","mfa_contact_login_email_after_password","mfa_contact_login_whatsapp_after_password","mfa_contact_login_email_after_whatsapp","mfa_contact_login_whatsapp_after_email","session_revoked_other","session_revoked_others","device_registered","device_renamed","device_removed","device_recognized_login","device_unrecognized_login","device_registration_invalid"]])).rows};const directory=directoryModule(m);if(!a.is_owner&&directory!==null){const access=await emsPolicy(c,a);if(!access.allows('directory-business')||!canAccessDirectory(a,directory)||directory!=='overview'&&!adminPageAllowed(a,'contact-directory/'+m))fail(403,'Directory unavailable.');return listContactDirectory(c,directory,false,'',0,access.ids('directory-business'))}if(!a.is_owner&&scopedRegister(m)){const policy=await emsPolicy(c,a);if(!policy.allows(m)||m==='directory-business')fail(403,'Register unavailable.');return policy.project(m,await list(c,a,m) as {rows:Record<string,unknown>[];roles?:Record<string,unknown>[]})}return list(c,a,m)}))}catch(e){return error(e)}}
 // Explicit version reservation; no mutation of the current document or existing Drive objects.
-async function versionUpload(r:NextRequest){
- const owner=await transaction(async c=>{const a=await actor(c,r);if(!canAccessDocuments(a)||!pilotEnabled()||!departmentEnabled()||!versionsEnabled())fail(403,'Version storage disabled or access denied.');return a.id;});
- if(!r.headers.get('content-type')?.startsWith('application/json'))fail(415,'JSON required.');
- let b:Record<string,unknown>;try{b=JSON.parse((await readLimited(r,3*1024*1024)).toString('utf8'));}catch{fail(400,'Invalid or oversized version request.');}
- if(!b||Object.keys(b).sort().join(',')!=='data,documentId,expectedVersion,mime,nonConfidential,notes,operationId'||!versionUuid(b.documentId)||!versionUuid(b.operationId)||!Number.isSafeInteger(b.expectedVersion)||Number(b.expectedVersion)<1)fail(400,'Invalid version request.');
- const id=b.documentId,operationId=b.operationId;
- const source=await transaction(async c=>{const a=await actor(c,r);if(a.id!==owner||!canAccessDocuments(a)||!pilotEnabled()||!departmentEnabled()||!versionsEnabled())fail(403,'Access changed.');const row=(await c.query('select * from welmity_admin.drive_document_registry where id=$1',[id])).rows[0];if(!row||row.status!=='ready'||row.version_no!==b.expectedVersion)fail(409,'Current document changed. Refresh history.');return row;});
- let token:string,driveId:string;try{token=await pilotToken();await verifyNamedRegistered(token,source);driveId=await reserveDriveId(token,fetch,source.folder_id);}catch{fail(502,'Current document or Drive location could not be verified.');}
- const reservation=await transaction(async c=>{
-  const a=await actor(c,r);if(a.id!==owner||!canAccessDocuments(a)||!pilotEnabled()||!departmentEnabled()||!versionsEnabled())fail(403,'Access changed.');
-  // Share the checksum lock with ordinary uploads. No provider writes inside the reservation transaction.
-  await c.query('select pg_advisory_xact_lock(61702831)');
-  const row=(await c.query('select * from welmity_admin.drive_document_registry where id=$1 for update nowait',[id])).rows[0];
-  if(!row||row.status!=='ready'||row.version_no!==b.expectedVersion||row.drive_id!==source.drive_id||row.sha256!==source.sha256||row.name!==source.name||!sameVersionLocation(row,source))fail(409,'Current document changed. Refresh history.');
-  const existing=(await c.query('select * from welmity_admin.drive_document_versions where id=$1',[operationId])).rows[0];
-  if(existing){let file:ReturnType<typeof versionFile>;try{file=versionFile(row,existing.version_no,b.data,b.mime,b.notes,b.nonConfidential);}catch{fail(400,'Invalid version data.');}if(existing.document_id!==id||existing.created_by!==a.id||existing.sha256!==file.sha||existing.notes!==b.notes||existing.name!==file.name||!sameVersionLocation(row,existing))fail(409,'Version operation reference already used.');return {existing:true,status:existing.status,version:existing.version_no,file};}
-  const n=Number((await c.query('select coalesce(max(version_no),1)+1 as n from welmity_admin.drive_document_versions where document_id=$1',[id])).rows[0].n);
-  let file:ReturnType<typeof versionFile>;try{file=versionFile(row,n,b.data,b.mime,b.notes,b.nonConfidential);}catch(e){fail(400,e instanceof Error?e.message:'Invalid version file.');}
-  const dup=await c.query('select 1 from welmity_admin.drive_document_registry where sha256=$1 union all select 1 from welmity_admin.drive_document_versions where sha256=$1 limit 1',[file.sha]);if(dup.rowCount)fail(409,'Identical content is already retained. Use the existing document or version.');
-  await c.query("insert into welmity_admin.drive_document_versions(id,document_id,version_no,drive_id,name,mime,sha256,size_bytes,folder_id,subfolder_id,subfolder_name,status,notes,created_by,created_at) values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,'ready','Original registered file',$12,$13) on conflict(document_id,version_no) do nothing",[driveRegistryUUID(),id,row.version_no,row.drive_id,row.name,row.mime,row.sha256,row.size_bytes,row.folder_id,row.subfolder_id,row.subfolder_name,row.created_by,row.created_at]);
-  await c.query('insert into welmity_admin.drive_document_versions(id,document_id,version_no,drive_id,name,mime,sha256,size_bytes,folder_id,subfolder_id,subfolder_name,notes,created_by) values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)',[operationId,id,n,driveId,file.name,file.mime,file.sha,file.bytes.length,file.folderId,file.subfolderId??null,file.subfolderName??null,b.notes,a.id]);await log(c,a.id,'drive_version_reserved','document-management',id);return {existing:false,status:'pending',version:n,file};
- });
- if(reservation.existing)return out({id:operationId,status:reservation.status,version:reservation.version},reservation.status==='ready'?200:202);
- let ready=false;try{await writeRegisteredCopy(token,driveId,reservation.file);ready=true;}catch{}
- await transaction(async c=>{const result=await c.query("update welmity_admin.drive_document_versions set status=$2,updated_at=now() where id=$1 and status in ('pending','uncertain')",[operationId,ready?'ready':'uncertain']);if(result.rowCount)await log(c,owner,ready?'drive_version_verified':'drive_version_uncertain','document-management',id);});documentSnapshotCache.invalidate();
- await transaction(async c=>{const a=await actor(c,r);if(a.id!==owner||!canAccessDocuments(a)||!pilotEnabled()||!departmentEnabled()||!versionsEnabled())fail(403,'Access changed.');});
- return out({id:operationId,status:ready?'ready':'uncertain',version:reservation.version},ready?201:202);
-}
 
-// Pilot-specific upload entry point; original JSON limits remain unchanged.
-async function pilotUpload(r:NextRequest){
- const owner=await transaction(async c=>{const a=await actor(c,r);if(!canAccessDocuments(a)||!pilotEnabled())fail(403,'Document pilot disabled or access denied.');return a.id;});
- if(!r.headers.get('content-type')?.startsWith('application/json'))fail(415,'JSON required.');
- let file:ReturnType<typeof validatePilotFile>;try{file=validatePilotFile(JSON.parse((await readLimited(r,3*1024*1024)).toString('utf8')));}catch(e){fail(400,e instanceof Error?e.message:'Invalid file.');}
- return persistPilotUpload(r,owner,file);
-}
 type AttachmentSource={mailboxId:string;address:string;folder:'inbox'|'sent';messageId:string;attachmentId:string};
 async function persistPilotUpload(r:NextRequest,owner:string,file:ReturnType<typeof validatePilotFile>,source?:AttachmentSource){
  const existing=await transaction(async c=>{const a=await actor(c,r);if(a.id!==owner||!canAccessDocuments(a)||!pilotEnabled())fail(403,'Access changed.');if(source){if(!canAccessEmail(a)||!zohoAttachmentsEnabled()||!departmentEnabled()||!(await c.query('select 1 from welmity_admin.email_mailboxes where id=$1 and address=$2 and active',[source.mailboxId,source.address])).rowCount)fail(403,'Attachment access changed.');}return (await c.query('select id,status from welmity_admin.drive_document_registry where sha256=$1 union all select document_id as id,status from welmity_admin.drive_document_versions where sha256=$1 limit 1',[file.sha])).rows[0];});
@@ -1266,7 +1276,7 @@ export async function POST(r:NextRequest){
 try{
  const profile=runtimeProfile();if(profile==='request')fail(403,'Scoped administration is not released.');
  if(profile==='worker'||profile==='auth'&&r.nextUrl.search)fail(403,'Operation unavailable in this service.');
- if(r.headers.get('origin')!==adminOrigin().origin)fail(403,'Invalid request origin.');const selectors=[...r.nextUrl.searchParams];if(selectors.length&&(selectors.length!==1||selectors[0][1]!=='1'||!['document-upload','document-version-upload','document-delegated-upload','document-delegated-version-upload','document-delegated-subfolder-upload'].includes(selectors[0][0])))fail(400,'Invalid upload selector.');if(selectors.length)bindDocumentOperation(r,selectors[0][0]);if(r.nextUrl.searchParams.get('document-delegated-version-upload')==='1')return await delegatedVersionUpload(r);if(r.nextUrl.searchParams.get('document-delegated-upload')==='1')return await delegatedPilotUpload(r);if(r.nextUrl.searchParams.get('document-version-upload')==='1')return await versionUpload(r);if(r.nextUrl.searchParams.get('document-delegated-subfolder-upload')==='1')return await delegatedSubfolderUpload(r);if(r.nextUrl.searchParams.get('document-upload')==='1')return await pilotUpload(r);const multipart=r.headers.get('content-type')?.startsWith('multipart/form-data');
+ if(r.headers.get('origin')!==adminOrigin().origin)fail(403,'Invalid request origin.');const selectors=[...r.nextUrl.searchParams];if(selectors.length&&(selectors.length!==1||selectors[0][1]!=='1'||!['document-upload','document-version-upload','document-delegated-upload','document-delegated-version-upload','document-delegated-subfolder-upload'].includes(selectors[0][0])))fail(400,'Invalid upload selector.');if(selectors.length)bindDocumentOperation(r,selectors[0][0]);if(selectors.length)return await registerPart(r,selectors[0][0]);const multipart=r.headers.get('content-type')?.startsWith('multipart/form-data');
  if(!multipart&&!r.headers.get('content-type')?.startsWith('application/json'))fail(415,'JSON required.');
  if(multipart&&Number(r.headers.get('content-length'))>4450000)fail(413,'Upload limit exceeded.');
  const form=multipart?await r.formData():null;const raw=form?String(form.get('payload')):await r.text();if(raw.length>4300000)fail(413,'Request too large.');let b:Record<string,unknown>;try{const v:unknown=JSON.parse(raw);if(!v||typeof v!=='object'||Array.isArray(v))throw Error();b=v as Record<string,unknown>}catch{fail(400,'Invalid request.')}
@@ -1274,7 +1284,7 @@ try{
   if(b.action==='hospital-documents'&&['upload','replace','preview','download'].includes(String(b.op))){
    if(profile==='auth'||form)fail(403,'Document transfer unavailable.');
    const writing=b.op==='upload'||b.op==='replace';
-   if(raw.length>(writing?2810000:4096))fail(413,'Document request too large.');
+   if(raw.length>(writing?4300000:4096))fail(413,'Document request too large.');
    sensitiveTransfers.add(r);
    return out(await confidentialFiles(b,work=>transaction(async c=>{
     if(writing)await lock(c);
@@ -1284,7 +1294,7 @@ try{
   if(b.action==='hospital-media'){
    if(profile==='auth'||form)fail(403,'Hospital files unavailable.');
    const writing=['upload','replace','remove'].includes(String(b.op));
-   if(raw.length>(writing?2810000:4096))fail(413,'Hospital file request too large.');
+   if(raw.length>(writing?4300000:4096))fail(413,'Hospital file request too large.');
    if(b.op!=='list')sensitiveTransfers.add(r);
    return out(await hospitalMedia(b,work=>transaction(async c=>{
     if(writing)await lock(c);
@@ -1981,17 +1991,17 @@ try{
    const current=v.version_no===row.version_no,target=current?row:v;
    if(current&&(v.drive_id!==row.drive_id||v.sha256!==row.sha256))fail(409,'Current version record inconsistent. Ask the owner to review.');
    if(q.operation==='download'){
-    let bytes:Buffer;try{const token=await pilotToken();await verifyNamedRegistered(token,target);bytes=await downloadPilot(token,target);}catch{fail(502,'Version content could not be verified.');}
+    let bytes:RangeData;try{const token=await pilotToken();await verifyNamedRegistered(token,target);bytes=await registeredRange(r,token,target);}catch{fail(502,'Version content could not be verified.');}
     await authorizeDelegatedVersion(c,r,q,false,a.id);await log(c,a.id,'drive_delegated_version_downloaded','document-management',String(v.id));return {kind:'download' as const,bytes,name:String(target.name)};
    }
    if(!canActivateVersion(row,v))fail(409,'Version cannot be activated.');
-   try{const token=await pilotToken();await verifyNamedRegistered(token,row);await verifyNamedRegistered(token,v);await downloadPilot(token,v);}catch{fail(502,'Activation blocked: files could not be verified.');}
+   try{const token=await pilotToken();await verifyNamedRegistered(token,row);await verifyNamedRegistered(token,v);}catch{fail(502,'Activation blocked: files could not be verified.');}
    await authorizeDelegatedVersion(c,r,q,true,a.id);
    const old=await c.query('update welmity_admin.drive_document_versions set name=$3,folder_id=$4,subfolder_id=$5,subfolder_name=$6,updated_at=now() where document_id=$1 and version_no=$2 and drive_id=$7 and sha256=$8 returning id',[q.id,row.version_no,row.name,row.folder_id,row.subfolder_id,row.subfolder_name,row.drive_id,row.sha256]);if(!old.rowCount)fail(409,'Current version record missing.');
    await c.query('update welmity_admin.drive_document_registry set drive_id=$2,name=$3,mime=$4,sha256=$5,size_bytes=$6,version_no=$7,updated_at=now() where id=$1',[q.id,v.drive_id,v.name,v.mime,v.sha256,v.size_bytes,v.version_no]);await log(c,a.id,'drive_delegated_version_activated','document-management',String(v.id));return {kind:'json' as const,value:{id:q.id,current:v.version_no}};
   });
   if(q.operation==='activate')documentSnapshotCache.invalidate();
-  if(result.kind==='download'){const name=result.name.replace(/[^A-Za-z0-9 ._()-]/g,'_').slice(0,120)||'document';return new NextResponse(new Uint8Array(result.bytes),{headers:{'Content-Type':'application/octet-stream','Content-Disposition':'attachment; filename="'+name+'"','Cache-Control':'no-store, private','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; sandbox",'Referrer-Policy':'no-referrer','Vary':'Cookie'}});}
+  if(result.kind==='download'){const name=result.name.replace(/[^A-Za-z0-9 ._()-]/g,'_').slice(0,120)||'document';return new NextResponse(new Uint8Array(result.bytes.bytes),{headers:{'X-File-Size':String(result.bytes.size),'X-File-Digest':result.bytes.digest,'Content-Type':'application/octet-stream','Content-Disposition':'attachment; filename="'+name+'"','Cache-Control':'no-store, private','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; sandbox",'Referrer-Policy':'no-referrer','Vary':'Cookie'}});}
   return out(result.value);
  }
  // G9B.2C1: root-only transfers, independent policy confirmation and durable copy reservation.
@@ -2111,8 +2121,8 @@ try{
    const row=(await c.query("select id,drive_id,name,mime,size_bytes,sha256,status,folder_id,subfolder_id,subfolder_name,version_no from welmity_admin.drive_document_registry where id=$1 and status='ready' and folder_id=any($2::text[]) and welmity_admin.drive_subfolder_operation_allowed(folder_id,subfolder_id,subfolder_name,$3)",[q.id,allowed,downloading?'download':'view'])).rows[0];
    if(!row)fail(404,'Document unavailable.');if(driveMailRevision(row)!==q.revision)fail(409,'Document changed. Refresh before retrying.');return {row,actorId:a.id};
   });
-  let bytes:Buffer|null=null;
-  if(downloading){try{const token=await pilotToken();await verifyNamedRegistered(token,reservation.row);bytes=await downloadPilot(token,reservation.row);}catch{fail(502,'Drive content could not be verified.');}}
+  let bytes:RangeData|null=null;
+  if(downloading){try{const token=await pilotToken();await verifyNamedRegistered(token,reservation.row);bytes=await registeredRange(r,token,reservation.row);}catch{fail(502,'Drive content could not be verified.');}}
   await transaction(async c=>{
    const a=await actor(c,r);const scope=await delegatedDocumentScope(c,a);if(a.id!==reservation.actorId||!scope)fail(403,'Access changed.');
    const allowed=scope.folders.filter(f=>!downloading||f.download).map(f=>f.id);if(!allowed.length)fail(403,'Access changed.');
@@ -2125,7 +2135,7 @@ try{
   });
   if(!downloading)return out({ok:true});if(!bytes)fail(502,'Document unavailable.');
   const name=String(reservation.row.name).replace(/[^A-Za-z0-9 ._()-]/g,'_').slice(0,120)||'document';
-  return new NextResponse(new Uint8Array(bytes),{headers:{'Content-Type':'application/octet-stream','Content-Disposition':'attachment; filename="'+name+'"','Cache-Control':'no-store, private','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; sandbox",'Referrer-Policy':'no-referrer','Vary':'Cookie'}});
+  return new NextResponse(new Uint8Array(bytes.bytes),{headers:{'X-File-Size':String(bytes.size),'X-File-Digest':bytes.digest,'Content-Type':'application/octet-stream','Content-Disposition':'attachment; filename="'+name+'"','Cache-Control':'no-store, private','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; sandbox",'Referrer-Policy':'no-referrer','Vary':'Cookie'}});
  }
  if(b.action==='drive-storage-analytics')return out(await transaction(async c=>{
   const a=await actor(c,r);if(!canAccessDocuments(a))fail(403,'Owner access required.');if(Object.keys(b).join(',')!=='action')fail(400,'Invalid analytics request.');
@@ -2162,19 +2172,19 @@ try{
    }
    if(v.status!=='ready')fail(409,'Verify this version first.');
    if(action==='drive-version-download'){
-    let bytes:Buffer;try{const token=await pilotToken();await verifyNamedRegistered(token,target);bytes=await downloadPilot(token,target);}catch{fail(502,'Version content could not be verified.');}
+    let bytes:RangeData;try{const token=await pilotToken();await verifyNamedRegistered(token,target);bytes=await registeredRange(r,token,target);}catch{fail(502,'Version content could not be verified.');}
     const again=await actor(c,r);if(again.id!==a.id||!canAccessDocuments(again)||!pilotEnabled()||!departmentEnabled()||!versionsEnabled())fail(403,'Access changed.');await log(c,a.id,'drive_version_downloaded','document-management',id);return {kind:'download' as const,bytes,name:String(target.name)};
    }
    if(row.version_no!==b.expectedVersion||!canActivateVersion(row,v))fail(409,'Current version or location changed. Activation requires the same registered folder.');
    // Keep the current registry identity. Verify BOTH files before switching the pointer.
-   try{const token=await pilotToken();await verifyNamedRegistered(token,row);await verifyNamedRegistered(token,v);await downloadPilot(token,v);}catch{fail(502,'Activation blocked: current or target file could not be verified.');}
+   try{const token=await pilotToken();await verifyNamedRegistered(token,row);await verifyNamedRegistered(token,v);}catch{fail(502,'Activation blocked: current or target file could not be verified.');}
    const again=await actor(c,r);if(again.id!==a.id||!canAccessDocuments(again)||!pilotEnabled()||!departmentEnabled()||!versionsEnabled())fail(403,'Access changed.');
    // A current version may have been renamed/moved by existing explorer operations; capture the latest metadata before switching.
    const old=await c.query('update welmity_admin.drive_document_versions set name=$3,folder_id=$4,subfolder_id=$5,subfolder_name=$6,updated_at=now() where document_id=$1 and version_no=$2 and drive_id=$7 and sha256=$8 returning id',[id,row.version_no,row.name,row.folder_id,row.subfolder_id,row.subfolder_name,row.drive_id,row.sha256]);if(!old.rowCount)fail(409,'Current version record missing.');
    await c.query('update welmity_admin.drive_document_registry set drive_id=$2,name=$3,mime=$4,sha256=$5,size_bytes=$6,version_no=$7,updated_at=now() where id=$1',[id,v.drive_id,v.name,v.mime,v.sha256,v.size_bytes,v.version_no]);await log(c,a.id,'drive_version_activated','document-management',id);return {kind:'json' as const,value:{id,current:v.version_no,name:v.name}};
   });
   if(!list)documentSnapshotCache.invalidate();
-  if(result.kind==='download')return new NextResponse(new Uint8Array(result.bytes),{headers:{'Content-Type':'application/octet-stream','Content-Disposition':'attachment; filename="'+result.name+'"','Cache-Control':'no-store, private','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; sandbox",'Referrer-Policy':'no-referrer','Vary':'Cookie'}});
+  if(result.kind==='download')return new NextResponse(new Uint8Array(result.bytes.bytes),{headers:{'X-File-Size':String(result.bytes.size),'X-File-Digest':result.bytes.digest,'Content-Type':'application/octet-stream','Content-Disposition':'attachment; filename="'+result.name+'"','Cache-Control':'no-store, private','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; sandbox",'Referrer-Policy':'no-referrer','Vary':'Cookie'}});
   return out(result.value);
  }
  if(b.action==='drive-document-lifecycle'){
@@ -2219,7 +2229,7 @@ try{
    const a=await actor(c,r);if(a.id!==source.owner||!canAccessDocuments(a)||!pilotEnabled()||!departmentEnabled())fail(403,'Access changed.');
    const row=(await c.query('select id,drive_id,name,mime,sha256,size_bytes,status,folder_id,subfolder_id,subfolder_name from welmity_admin.drive_document_registry where id=$1 for update nowait',[id])).rows[0];
    if(!row||row.status!=='ready'||row.drive_id!==source.row.drive_id||row.name!==source.row.name||row.sha256!==source.row.sha256||row.mime!==source.row.mime||row.size_bytes!==source.row.size_bytes||row.folder_id!==source.row.folder_id||(row.subfolder_id??null)!==(source.row.subfolder_id??null))fail(409,'Source changed. Refresh before copying.');
-   const insert=await c.query('insert into welmity_admin.drive_document_registry(id,drive_id,name,mime,sha256,size_bytes,created_by,folder_id,subfolder_id,subfolder_name,copy_of) values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) on conflict(id) do nothing returning id',[operationId,driveId,file.name,file.mime,file.sha,file.bytes.length,a.id,targetFolder,targetSubfolder,source.destination.subfolder_name,id]);
+   const insert=await c.query('insert into welmity_admin.drive_document_registry(id,drive_id,name,mime,sha256,size_bytes,created_by,folder_id,subfolder_id,subfolder_name,copy_of) values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11) on conflict(id) do nothing returning id',[operationId,driveId,file.name,file.mime,file.sha,file.size,a.id,targetFolder,targetSubfolder,source.destination.subfolder_name,id]);
    if(!insert.rowCount){const existing=(await c.query('select copy_of,created_by,name,sha256,status,folder_id,subfolder_id from welmity_admin.drive_document_registry where id=$1',[operationId])).rows[0];if(!existing||existing.copy_of!==id||existing.created_by!==a.id||existing.name!==file.name||existing.sha256!==file.sha||existing.folder_id!==targetFolder||(existing.subfolder_id??null)!==targetSubfolder)fail(409,'Copy reference already used.');if(isInactiveDocument(existing.status))fail(409,'Copy is archived or in recycle bin. Restore it first.');return existing.status==='ready'?'ready':'uncertain';}
    await log(c,a.id,'drive_copy_reserved','document-management',operationId);return 'new';
   });
@@ -2274,11 +2284,11 @@ try{
  if(b.action==='drive-document-download'||b.action==='drive-document-reconcile'){
   if((Object.keys(b).sort().join(',')!=='action,id'&&!(b.action==='drive-document-download'&&Object.keys(b).sort().join(',')==='action,id,revision'&&typeof b.revision==='string'))||typeof b.id!=='string'||! /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/.test(b.id))fail(400,'Invalid document reference.');
   const id=b.id;const reservation=await transaction(async c=>{const a=await actor(c,r);if(!canAccessDocuments(a)||!pilotEnabled())fail(403,'Document pilot disabled or access denied.');const row=(await c.query('select id,drive_id,name,mime,sha256,size_bytes,status,folder_id,subfolder_id,subfolder_name,version_no,copy_of from welmity_admin.drive_document_registry where id=$1',[id])).rows[0];if(!row)fail(404,'Document not found.');if(isInactiveDocument(row.status))fail(409,'Restore the document before retrieving or reconciling it.');if(b.action==='drive-document-download'&&row.status!=='ready')fail(409,'Document not verified.');if(b.revision!==undefined&&driveMailRevision(row)!==b.revision)fail(409,'Refresh Drive selection.');return {row,owner:a.id};});
-  let data:Buffer|null=null;try{const token=await pilotToken();if(b.action==='drive-document-download')data=await downloadPilot(token,reservation.row);else if(reservation.row.copy_of)await verifyNamedRegistered(token,reservation.row);else await verifyRegistered(token,reservation.row);}catch{fail(502,'Drive content could not be verified. No file was changed.');}
+  let data:RangeData|null=null;try{const token=await pilotToken();if(b.action==='drive-document-download'){await verifyRegistered(token,reservation.row);data=await registeredRange(r,token,reservation.row)}else if(reservation.row.copy_of)await verifyNamedRegistered(token,reservation.row);else await verifyRegistered(token,reservation.row);}catch{fail(502,'Drive content could not be verified. No file was changed.');}
   await transaction(async c=>{const a=await actor(c,r);if(a.id!==reservation.owner||!canAccessDocuments(a)||!pilotEnabled())fail(403,'Access changed.');const current=(await c.query('select status,name,folder_id,subfolder_id,sha256 from welmity_admin.drive_document_registry where id=$1 for update nowait',[id])).rows[0];if(!current||isInactiveDocument(current.status)||current.name!==reservation.row.name||current.folder_id!==reservation.row.folder_id||(current.subfolder_id??null)!==(reservation.row.subfolder_id??null)||current.sha256!==reservation.row.sha256||(b.action==='drive-document-download'&&current.status!=='ready'))fail(409,'Document changed during verification. Refresh before retrying.');if(b.action==='drive-document-reconcile'){await c.query("update welmity_admin.drive_document_registry set status='ready',updated_at=now() where id=$1",[id]);await log(c,a.id,'drive_upload_reconciled','document-management',id);}else {await log(c,a.id,'drive_download_verified','document-management',id);if(publicFolders().some(f=>f.id===current.folder_id&&(departmentEnabled()||f.name==='16 Templates'))){await c.query("select set_config('welmity.document_actor',$1,true)",[a.id]);await c.query("insert into welmity_admin.drive_document_preferences as p (user_id,document_id,last_accessed_at,access_count) values($1,$2,now(),1) on conflict(user_id,document_id) do update set last_accessed_at=now(),access_count=case when p.access_count<2147483647 then p.access_count+1 else p.access_count end",[a.id,id]);}}});
   documentSnapshotCache.invalidate();
   if(!data)return out({id,status:'ready'});
-  return new NextResponse(new Uint8Array(data),{headers:{'Content-Type':'application/octet-stream','Content-Disposition':'attachment; filename="'+reservation.row.name+'"','Cache-Control':'no-store, private','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; sandbox",'Referrer-Policy':'no-referrer','Vary':'Cookie'}});
+  return new NextResponse(new Uint8Array(data.bytes),{headers:{'X-File-Size':String(data.size),'X-File-Digest':data.digest,'Content-Type':'application/octet-stream','Content-Disposition':'attachment; filename="'+reservation.row.name+'"','Cache-Control':'no-store, private','X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'; sandbox",'Referrer-Policy':'no-referrer','Vary':'Cookie'}});
  }
 
  if(b.action==='drive-status')return out(await transaction(async c=>{const a=await actor(c,r);if(!canAccessDocuments(a))fail(403,'Owner access required.');if(Object.keys(b).length!==1)fail(400,'Invalid storage request.');return driveStatus();}));
@@ -2660,27 +2670,6 @@ async function delegatedSubfolderCreate(r:NextRequest,b:Record<string,unknown>){
   await log(c,owner,verified?'drive_delegated_subfolder_verified':'drive_delegated_subfolder_uncertain','document-management',reserved);return verified;
  });documentSnapshotCache.invalidate();
  await transaction(async c=>{await authorizeSubfolderWrite(c,r,q.policyRevision,q.folderId,reserved,owner);});return out({status:ready?'ready':'uncertain'},ready?201:202);
-}
-async function delegatedSubfolderUpload(r:NextRequest){
- if(!r.headers.get('content-type')?.startsWith('application/json'))fail(415,'JSON required.');
- await transaction(async c=>{const a=await actor(c,r);if(!await delegatedSubfolderWriteScope(c,a))fail(403,'Subfolder upload unavailable.');});
- let raw:unknown;try{raw=JSON.parse((await readLimited(r,3*1024*1024)).toString('utf8'));}catch{fail(400,'Invalid or oversized upload.');}
- const q=delegatedSubfolderUploadRequest(raw);if(!q)fail(400,'Invalid or unconfirmed upload.');
- let file:ReturnType<typeof validatePilotFile>;try{file=validatePilotFile(q.file);}catch{fail(400,'Only approved non-confidential PDF, PNG or JPEG up to 2 MiB.');}
- const source=await transaction(async c=>{const {a,folder}=await authorizeSubfolderWrite(c,r,q.policyRevision,file.folderId,q.subfolderId);if(!folder)fail(403,'Destination unavailable.');return {owner:a.id,folder};});
- file.subfolderId=source.folder.id;file.subfolderName=source.folder.name;
- let token:string,driveId:string;try{token=await pilotToken();driveId=await reserveDriveId(token,fetch,file.folderId);}catch{fail(502,'Storage unavailable.');}
- const id=driveRegistryUUID();const authorize=async(c:PoolClient)=>{const {folder}=await authorizeSubfolderWrite(c,r,q.policyRevision,file.folderId,q.subfolderId,source.owner);if(!folder||folder.name!==file.subfolderName||folder.id!==file.subfolderId)fail(409,'Destination changed.');};
- await transaction(async c=>{await c.query('select pg_advisory_xact_lock(61702842)');await authorize(c);await c.query('select pg_advisory_xact_lock(61702831)');
-  if((await c.query('select 1 from welmity_admin.drive_document_registry where sha256=$1 union all select 1 from welmity_admin.drive_document_versions where sha256=$1 limit 1',[file.sha])).rowCount)fail(409,'Upload could not be reserved. Ask the owner to review.');
-  const inserted=await c.query('insert into welmity_admin.drive_document_registry(id,drive_id,name,mime,sha256,size_bytes,created_by,folder_id,subfolder_id,subfolder_name) values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) on conflict(sha256) where copy_of is null do nothing returning id',[id,driveId,file.name,file.mime,file.sha,file.bytes.length,source.owner,file.folderId,file.subfolderId,file.subfolderName]);if(!inserted.rowCount)fail(409,'Upload could not be reserved. Ask the owner to review.');await log(c,source.owner,'drive_delegated_subfolder_upload_reserved','document-management',id);
- });documentSnapshotCache.invalidate();
- const ready=await transaction(async c=>{await c.query('select pg_advisory_xact_lock(61702842)');await authorize(c);
-  const row=(await c.query("select id,drive_id,name,mime,sha256,size_bytes,folder_id,subfolder_id,subfolder_name from welmity_admin.drive_document_registry where id=$1 and status='pending' and created_by=$2 and folder_id=$3 and subfolder_id=$4 and welmity_admin.drive_subfolder_operation_allowed(folder_id,subfolder_id,subfolder_name,'upload') for update nowait",[id,source.owner,file.folderId,file.subfolderId])).rows[0];
-  if(!row||row.drive_id!==driveId||row.name!==file.name||row.sha256!==file.sha||row.mime!==file.mime||Number(row.size_bytes)!==file.bytes.length||row.subfolder_id!==file.subfolderId||row.subfolder_name!==file.subfolderName)fail(409,'Reservation changed. Ask the owner to review.');
-  await authorize(c);let verified=false;try{await writePilot(token,driveId,file);await verifyNamedRegistered(token,row);verified=true;}catch{}
-  const changed=await c.query("update welmity_admin.drive_document_registry set status=$2,updated_at=now() where id=$1 and welmity_admin.drive_subfolder_operation_allowed(folder_id,subfolder_id,subfolder_name,'upload') returning id",[id,verified?'ready':'uncertain']);if(!changed.rowCount)fail(409,'Upload outcome requires owner review.');await log(c,source.owner,verified?'drive_delegated_subfolder_upload_verified':'drive_delegated_subfolder_upload_uncertain','document-management',id);return verified;
- });documentSnapshotCache.invalidate();await transaction(authorize);return out({id,status:ready?'ready':'uncertain'},ready?201:202);
 }
 
 // G9C.3B: registered subfolder transfers, separate from existing root-only transfer routes.

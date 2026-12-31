@@ -594,7 +594,7 @@ export async function liveMessage(address:string,c:Credential,request:typeof fet
   const rows=info.attachments.map(x=>{if(!object(x)||!providerId(x.attachmentId)||typeof x.attachmentName!=='string'||!Number.isSafeInteger(Number(x.attachmentSize)))throw Error('Attachment');const name=attachmentName(x.attachmentName);return {id:x.attachmentId,name,size:Number(x.attachmentSize),mime:attachmentMime(name)}});
   if(new Set(rows.map(f=>f.id)).size!==rows.length)throw Error('Ambiguous file metadata');
   if(op==='files')return {kind:'files' as const,rows};
-  const file=rows.find(x=>x.id===attachment);if(!file||file.size<=0||file.size>attachmentMax||op==='drive'&&file.size>2097152)throw Error('Size');
+  const file=rows.find(x=>x.id===attachment);if(!file||file.size<=0||file.size>attachmentMax)throw Error('Size');
   const response=await request(host+path+'/attachments/'+file.id,{headers:{Authorization:headers.Authorization,Accept:'application/octet-stream'},cache:'no-store',redirect:'error',signal:AbortSignal.timeout(28000)});
   if(!response.ok||!response.body)throw Error('Download');
   const reader=response.body.getReader(),chunks:Uint8Array[]=[];let size=0;

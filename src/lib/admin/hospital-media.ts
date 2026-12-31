@@ -1,25 +1,13 @@
+import {part,readPart,sendPart} from './drive-ranges';
 import type {PoolClient} from 'pg';
 import {networkAccess} from './network-access-db';
-import {hospitalDriveIds,hospitalTransfer,pilotEnabled,pilotToken,validatePilotFile,type HospitalMapping,type PilotFile} from './drive-documents';
+import {hospitalDriveIds,hospitalTransfer,pilotEnabled,pilotToken,type HospitalMapping} from './drive-documents';
 
 type Input=Record<string,unknown>;
 type Actor=Parameters<typeof networkAccess>[1];
 type Run=<T>(work:(c:PoolClient,a:Actor)=>Promise<T>)=>Promise<T>;
 type Fail=(status:number,message:string)=>never;
 const categories=['Logo','Hospital Photographs','Media','General Documents'];
-function content(input:unknown,category:string){
- const file=validatePilotFile(input);
- if(file.subfolderName||Object.keys(input as Input).some(k=>!['name','mime','data','nonConfidential'].includes(k)))throw Error('Unexpected destination.');
- const b=file.bytes;
- if(file.mime==='application/pdf'){
-  const pdf=b.toString('latin1');
-  if(category!=='General Documents'||!/^%PDF-[12]\.\d/.test(pdf)||!pdf.trimEnd().endsWith('%%EOF')||!pdf.includes('startxref')||/\/(?:JS|JavaScript|Launch|OpenAction|EmbeddedFile|RichMedia|Encrypt)\b/i.test(pdf))throw Error('Use a plain, non-encrypted PDF in General Documents.');
- }else if(file.mime==='image/png'){
-  if(b.length<45||b.toString('ascii',12,16)!=='IHDR'||b.toString('ascii',b.length-8,b.length-4)!=='IEND'||!b.readUInt32BE(16)||!b.readUInt32BE(20)||b.readUInt32BE(16)*b.readUInt32BE(20)>25000000)throw Error('Invalid or oversized PNG.');
- }else if(b.length<32||b.readUInt16BE(b.length-2)!==0xffd9||!b.includes(Buffer.from([255,218])))throw Error('Invalid JPEG.');
- return file;
-}
-
 export async function hospitalMedia(b:Input,run:Run,fail:Fail){
  const {op,id,category}=b;
  const site=typeof b.site==='string'?b.site:'';
@@ -45,18 +33,32 @@ export async function hospitalMedia(b:Input,run:Run,fail:Fail){
  if(op==='list')return guarded(async c=>{const {rows}=await list(c);return {rows:rows.slice(0,100),more:rows.length>100,enabled:pilotEnabled()}});
  if(op==='remove'){await mapped('remove',{id});return {ok:true}}
  await guarded(async()=>true);
- let file:PilotFile|undefined;
+ let file:ReturnType<typeof part>|undefined;
  if(write){
   if(typeof category!=='string'||!categories.includes(category))return fail(400,'Choose a permitted category.');
-  try{file=content(b.file,category)}catch(e){return fail(400,(e as Error).message)}
+  const input=b.file as Input;
+  if(input?.nonConfidential!==true||typeof input.name!=='string'||!/^[A-Za-z0-9][A-Za-z0-9 ._()-]{0,119}$/.test(input.name)||input.name.includes('..'))return fail(400,'Confirm non-confidential content and use a simple filename.');
+  file=part(b,input.name);
+  if(input.mime!==file.mime||!['image/png','image/jpeg',...(category==='General Documents'?['application/pdf']:[])].includes(file.mime))return fail(415,'Choose JPEG or PNG. PDFs are allowed only in General Documents.');
  }
  if(!pilotEnabled())return fail(503,'Drive file operations are disabled.');
  const token=await pilotToken().catch(()=>fail(503,'Drive authorization unavailable.'));
- const mapping=file?await mapped('reserve',{id,category,ids:await hospitalDriveIds(token).catch(()=>fail(503,'Drive reservation unavailable.')),name:file.name,sha:file.sha,mime:file.mime,size:file.bytes.length}):await mapped(op,{id});
- const bytes=await hospitalTransfer(token,mapping,file).catch(()=>fail(502,'Drive could not verify the destination or file. Retry the same file; persistent conflicts require administrator review.'));
- if(file){await mapped('finish',{id:mapping.file.id});return {ok:true}}
+ const mapping=file?await mapped('reserve',{id,category,ids:await hospitalDriveIds(token).catch(()=>fail(503,'Drive reservation unavailable.')),name:file.name,sha:file.hash,mime:file.mime,size:file.size}):await mapped(op,{id});
+ const row=mapping.file;
+ const problem=()=>fail(502,'Drive folder or stored file could not be verified. Check access and retry.');
+ if(file){
+  if(Number(row.size_bytes)!==file.size)return fail(409,'Hospital reservation size changed.');
+  const input={...file,sha:file.hash};
+  await hospitalTransfer(token,mapping,input,false,true).catch(problem);
+  const next=await sendPart(guarded,token,row.drive_id,mapping.folders[3].id,file.name,file);
+  if(next<file.size)return {next};
+  await hospitalTransfer(token,mapping,input).catch(problem);
+  await mapped('finish',{id:row.id});return {ok:true};
+ }
+ await hospitalTransfer(token,mapping).catch(problem);
+ const {bytes,size,digest}=await readPart(token,row.drive_id,Number(row.size_bytes),row.sha256,Number(b.offset??0));
  return guarded(async c=>{
   if(!bytes||!(await c.query('select 1 from welmity_admin.site_files f join welmity_admin.site_index i on f.provider=i.id where i.hospital=$1 and f.id=$2',[site,id])).rowCount)return fail(409,'This version is no longer available.');
-  return {mime:mapping.file.mime,name:mapping.file.name,data:bytes.toString('base64')};
+  return {size,digest,mime:mapping.file.mime,name:mapping.file.name,data:bytes.toString('base64')};
  });
 }
