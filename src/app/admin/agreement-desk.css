@@ -18,3 +18,8 @@
 .ag-event code{display:block;padding:10px;background:#f0f6fa;border-radius:8px;white-space:normal;overflow-wrap:anywhere}
 .ag-details{width:min(820px,94vw);max-height:88dvh;box-sizing:border-box;border:0;border-radius:18px;background:#f2f8fa;color:#14344a;padding:18px;overflow-wrap:anywhere;margin:auto}
 .ag-details::backdrop{background:rgba(9,30,48,.6)}
+.ag-upload{background:#f1faf8;padding:18px;border-radius:14px;margin-top:16px}
+.ag-upload label{display:block;padding:18px;border:2px dashed #629c97;border-radius:12px;text-align:center;cursor:pointer}
+.ag-upload small,.ag-upload button{margin-top:12px}.ag-upload progress{accent-color:#086d66}
+.ag-desk .ag-file{background:#dcf4ec;color:#075844}.ag-desk .ag-declared{background:#fff2d6;color:#734909}
+.ag-details .wli-pdf-viewer{max-height:68vh;overflow:auto}

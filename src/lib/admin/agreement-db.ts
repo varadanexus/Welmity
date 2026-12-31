@@ -24,16 +24,24 @@ export async function agreements(c:PoolClient,a:Parameters<typeof emsPolicy>[1],
  const list=async(rows:Record<string,string>[])=>{await log(rows.slice(0,25).map(r=>r.id));return {rows:rows.slice(0,25),more:rows.length>25}};
  await query("select set_config('welmity.agreement_access','allowed',true)");
  const sites=policy.lookupCeiling('hospitals'),ids=policy.ids(page),high=docs&&can(D,'highly-restricted');
- const filter=`($1::text[] is null or r.id::text=any($1)) and ($2::text[] is null or g.party_key=any($2)) and g.party_kind='Hospital' ${docs&&!high?"and r.classification<>'Highly restricted'":''}`;
- const source=docs?'welmity_admin.agreement_documents r join welmity_admin.agreements g on g.id=r.agreement':'welmity_admin.agreements r join welmity_admin.agreements g on g.id=r.id';
- const summary=docs?'r.classification,r.legal_hold,r.archived,r.retain_until::text':`r.agreement_type,r.preparation,r.review,r.expires::text`;
- const cols=`r.id::text,r.reference,r.revision,g.provenance,${summary}`;
+ const filter=`($1::text[] is null or r.id::text=any($1)) and ($2::text[] is null or ${docs?'h.slug':'g.party_key'}=any($2)) and ${docs?"(r.agreement is null or g.party_kind='Hospital')":"g.party_kind='Hospital'"} ${docs&&!high?"and r.classification<>'Highly restricted'":''}`;
+ const source=docs?`welmity_admin.agreement_documents r left join welmity_admin.agreements g on g.id=r.agreement
+  join welmity_admin.hospital_master h on h.slug=coalesce(r.file_hospital,g.party_key) join welmity_admin.site_index i on i.hospital=h.slug`:'welmity_admin.agreements r join welmity_admin.agreements g on g.id=r.id';
+ const summary=docs?`i.provenance,r.classification,r.legal_hold,r.archived,r.retain_until::text,r.title,r.category,r.file_hospital is not null uploaded,
+  'WLM-HSP-'||lpad(h.hospital_number::text,greatest(6,length(h.hospital_number::text)),'0') hospital_ref`:`g.provenance,r.agreement_type,r.preparation,r.review,r.expires::text`;
+ const cols=`r.id::text,r.reference,r.revision,${summary}`;
+ if(docs&&['file-sites','file-partners','file-agreements'].includes(op)){
+  if(ids!==null||!can(D,'upload'))return deny();
+  if(op==='file-sites')return list(await query(`select h.slug id,h.name,i.provenance,'WLM-HSP-'||lpad(h.hospital_number::text,greatest(6,length(h.hospital_number::text)),'0') reference from welmity_admin.hospital_master h join welmity_admin.site_index i on i.hospital=h.slug where ($1::text[] is null or h.slug=any($1)) order by h.hospital_number limit 26 offset $2`,[sites,offset]));
+  if(op==='file-partners')return list(await query(`select p.id::text,p.name,i.provenance from welmity_admin.hospital_partnerships p join welmity_admin.site_index i on i.hospital=p.hospital_slug where p.hospital_slug=$1 and ($2::text[] is null or p.hospital_slug=any($2)) and ($3::text[] is null or p.id::text=any($3)) order by p.id desc limit 26 offset $4`,[text(b.partnership),sites,policy.ids(P),offset]));
+  return list(await query(`select id::text,reference,revision,provenance from welmity_admin.agreements where party_kind='Hospital' and ($1::text[] is null or id::text=any($1)) and ($2::text[] is null or party_key=any($2)) and ($3::text[] is null or partnership::text=any($3)) order by id desc limit 26 offset $4`,[policy.ids(A),sites,policy.ids(P),offset]));
+ }
  if(docs&&op==='list'){
   const term=String(b.term??'').trim().toUpperCase(),level=String(b.level??''),state=String(b.state??'');
-  if(!/^[A-Z0-9-]{0,32}$/.test(term)||(level&&!classifications.includes(level))||!['','active','held','archived'].includes(state))return fail(400,'Check the document reference and filters.');
+  if(term.length>100||(level&&!classifications.includes(level))||!['','active','held','archived','uploaded','declared'].includes(state))return fail(400,'Check search and filters.');
   return list(await query(`select ${cols} from ${source} where ${filter}
-   and ($4='' or strpos(r.reference,$4)>0) and ($5='' or r.classification=$5)
-   and ($6='' or ($6='active' and not r.archived and not r.legal_hold) or ($6='held' and r.legal_hold) or ($6='archived' and r.archived))
+   and ($4='' or strpos(upper(concat_ws(' ',r.reference,r.title,r.category)),$4)>0) and ($5='' or r.classification=$5)
+   and ($6='' or ($6='active' and not r.archived and not r.legal_hold) or ($6='held' and r.legal_hold) or ($6='archived' and r.archived) or ($6='uploaded' and r.file_hospital is not null) or ($6='declared' and r.file_hospital is null))
    order by r.id desc limit 26 offset $3`,[ids,sites,offset,term,level,state]));
  }
  if(op==='list')return list(await query(`select ${cols} from ${source} where ${filter} order by r.id desc limit 26 offset $3`,[ids,sites,offset]));
@@ -83,11 +91,7 @@ export async function agreements(c:PoolClient,a:Parameters<typeof emsPolicy>[1],
    return fail(409,'Registration conflict. Check the agreement and fingerprint with the register manager.');
   return receipt(await one(`insert into welmity_admin.agreement_documents(agreement,classification,retain_until,legal_hold) values($1,$2,$3,$4) returning id::text,reference,revision`,[agreement,level,until,b.legal_hold===true]));
  }
- if(docs&&['upload','download','preview','replace'].includes(op)){
-  if(!can(D,op,key(b.id)))return deny();
-  return fail(409,'Confidential file custody is not enabled.');
- }
- const id=key(b.id),write=!['detail','history'].includes(op);
+ const id=key(b.id),write=!['detail','history'].includes(op)&&!(docs&&op==='activity');
  if(!can(page,'read',id))return deny();
  if(docs&&write){
   const permission=op==='archive'?'archive':op==='fingerprint'?'replace':op==='protect'?'manage':null;
@@ -98,7 +102,7 @@ export async function agreements(c:PoolClient,a:Parameters<typeof emsPolicy>[1],
   if(!['edit','review'].includes(op)||!can(A,op,id))return deny();
   await action();
  }
- const row=await one(`select ${cols},${docs?'g.reference agreement_ref':`g.partnership::text,g.commercial_revision,g.relationship,g.parent::text,g.legal_entity,g.counterparty_entity,g.scope,g.signatories,g.effective::text,g.renewal::text,g.signing,g.execution`} from ${source} where ${filter} and r.id=$3 ${write?'for update of r':''}`,[ids,sites,id]);
+ const row=await one(`select ${cols},${docs?'g.reference agreement_ref,r.description,r.agreement::text,coalesce(r.file_partnership,g.partnership)::text partnership':`g.partnership::text,g.commercial_revision,g.relationship,g.parent::text,g.legal_entity,g.counterparty_entity,g.scope,g.signatories,g.effective::text,g.renewal::text,g.signing,g.execution`} from ${source} where ${filter} and r.id=$3 ${write?'for update of r':''}`,[ids,sites,id]);
  if(!row)return fail(404,'Record not found or outside your current access. Check the register.');
  if(op==='detail'){
   if(!docs){
@@ -106,24 +110,33 @@ export async function agreements(c:PoolClient,a:Parameters<typeof emsPolicy>[1],
    else if(!can(P,'financial',row.partnership)||!can(P,'history',row.partnership))delete row.commercial_revision;
    if(row.parent&&!can(A,'read',row.parent))delete row.parent;
   }else{
-   const version=await one(`select version,sha256,agreement_revision from welmity_admin.agreement_document_versions where document=$1 order by version desc limit 1`,[id]);
+   const version=await one(`select v.version,v.sha256,v.agreement_revision,o.filename,o.mime,o.bytes from welmity_admin.agreement_document_versions v left join welmity_admin.confidential_objects o on o.id=v.custody where v.document=$1 order by v.version desc limit 1`,[id]);
    Object.assign(row,version);
-   if(!can(A,'read',(await one('select agreement::text id from welmity_admin.agreement_documents where id=$1',[id])).id)){delete row.agreement_ref;delete row.agreement_revision}
+   if(!row.agreement||!can(A,'read',row.agreement)){delete row.agreement_ref;delete row.agreement_revision}
+   delete row.agreement;
+   if(!row.partnership||!can(P,'read',row.partnership))delete row.partnership;
   }
   await log([id]);return {item:row};
  }
- if(op==='history'){
+ if(op==='history'||docs&&op==='activity'){
   if(!can(page,'history',id))return deny();
   const events=docs?'agreement_document_events':'agreement_events';
   const ep=a.is_owner?null:await employeeProjection(c);
   const visible=ep?.restricted?(Number(ep.name??0)>0?'u.id is not null and welmity_admin.employee_visible(u.id)':'false'):'u.id is not null';
   const title=['memberships','designations','positions'].every(k=>orgAllows(a,k));
+  if(op==='activity'){
+   await query("select set_config('welmity.file_history',$1,true)",[id]);
+   const rows=await query(`select e.operation action,e.targets[2] version,e.happened,case when ${visible} then u.display_name end employee,
+    case when ${visible} then ${title?'welmity_admin.site_event_title(e.actor,e.happened)':'null::text'} end designation
+    from welmity_admin.agreement_access e left join welmity_admin.users u on u.id=e.actor where resource='hospital-documents' and operation in ('preview','download') and targets[1]=$1 order by happened desc limit 26 offset $2`,[id,offset]);
+   await log([id]);return {rows:rows.slice(0,25),more:rows.length>25};
+  }
   const history=await query(`select e.revision,e.action,e.happened,case when ${visible} then u.display_name end employee,
    case when ${visible} then ${title?'welmity_admin.site_event_title(e.actor,e.happened)':'null::text'} end designation,
-   ${docs?"e.snapshot->>'legal_hold' held,e.snapshot->>'retain_until' retention,v.version,v.sha256":"e.snapshot->>'preparation' preparation,e.snapshot->>'review' review"}
-   from welmity_admin.${events} e left join welmity_admin.users u on u.id=e.actor ${docs?'left join welmity_admin.agreement_document_versions v on v.document=e.document and v.document_revision=e.revision':''}
+   ${docs?"e.snapshot->>'legal_hold' held,e.snapshot->>'retain_until' retention,v.version,v.sha256,o.filename,o.mime":"e.snapshot->>'preparation' preparation,e.snapshot->>'review' review"}
+   from welmity_admin.${events} e left join welmity_admin.users u on u.id=e.actor ${docs?'left join welmity_admin.agreement_document_versions v on v.document=e.document and v.document_revision=e.revision left join welmity_admin.confidential_objects o on o.id=v.custody':''}
    where e.${docs?'document':'agreement'}=$1 order by e.revision desc limit 26 offset $2`,[id,offset]);
-  await log([id]);return {rows:history.slice(0,25),more:history.length>25};
+  await log([id]);return {rows:history.slice(0,25),more:history.length>25,currentRevision:row.revision};
  }
  if(b.revision!==row.revision)return fail(409,'A newer revision exists. Your changes were not saved. Compare with the latest revision before retrying.');
  if(!docs&&op==='edit'){
@@ -135,6 +148,7 @@ export async function agreements(c:PoolClient,a:Parameters<typeof emsPolicy>[1],
  }
  if(docs&&write){
   if(row.archived)return fail(409,'Archived documents cannot be changed.');
+  if(row.uploaded&&op==='fingerprint')return fail(409,'Upload a new version instead of declaring a digest.');
   if(row.legal_hold&&op!=='protect')return fail(409,'Legal hold prevents this change.');
   if(op==='protect'&&row.legal_hold&&b.legal_hold!==true)return fail(409,'An active legal hold cannot be released through this workspace.');
   const until=op==='protect'?date(b.retain_until):row.retain_until;

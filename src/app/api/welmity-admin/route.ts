@@ -111,6 +111,7 @@ import {hospitalDesk} from '../../../lib/admin/site-operations';
 import {outreach} from '../../../lib/admin/outreach-db';
 import {partnerships} from '../../../lib/admin/partnership-db';
 import {agreements} from '../../../lib/admin/agreement-db';
+import {confidentialFiles} from '../../../lib/admin/confidential-files';
 import {hospitalMedia} from '../../../lib/admin/hospital-media';
 import {readOps as siteReads} from '../../../lib/admin/site-fields';
 import {isHospitalModule} from '../../../lib/admin/hospital-fields';
@@ -1270,6 +1271,16 @@ try{
  if(multipart&&Number(r.headers.get('content-length'))>4450000)fail(413,'Upload limit exceeded.');
  const form=multipart?await r.formData():null;const raw=form?String(form.get('payload')):await r.text();if(raw.length>4300000)fail(413,'Request too large.');let b:Record<string,unknown>;try{const v:unknown=JSON.parse(raw);if(!v||typeof v!=='object'||Array.isArray(v))throw Error();b=v as Record<string,unknown>}catch{fail(400,'Invalid request.')}
  if(form&&(b.action!=='mail-live'||b.op!=='send'))fail(400,'Invalid upload.');
+  if(b.action==='hospital-documents'&&['upload','replace','preview','download'].includes(String(b.op))){
+   if(profile==='auth'||form)fail(403,'Document transfer unavailable.');
+   const writing=b.op==='upload'||b.op==='replace';
+   if(raw.length>(writing?2810000:4096))fail(413,'Document request too large.');
+   sensitiveTransfers.add(r);
+   return out(await confidentialFiles(b,work=>transaction(async c=>{
+    if(writing)await lock(c);
+    return work(c,await actor(c,r,'other',writing?'write':'read'));
+   }),fail));
+  }
   if(b.action==='hospital-media'){
    if(profile==='auth'||form)fail(403,'Hospital files unavailable.');
    const writing=['upload','replace','remove'].includes(String(b.op));
@@ -1327,7 +1338,7 @@ try{
    }));
   }
   if(b.action==='hospital-agreements'||b.action==='hospital-documents'){
-   const read=['list','detail','history','parties','versions','parents'].includes(String(b.op));
+   const read=['list','detail','history','parties','versions','parents','file-sites','file-partners','file-agreements','activity'].includes(String(b.op));
    sensitiveTransfers.add(r);
    return out(await transaction(async c=>{
     if(!read)await lock(c);
