@@ -61,11 +61,17 @@ export async function agreements(c:PoolClient,a:Parameters<typeof emsPolicy>[1],
  }
  if(docs&&op==='register'){
   const agreement=key(b.agreement),level=text(b.classification);
-  if(ids!==null||!can(D,'manage')||!can(A,'read',agreement)||!classifications.includes(level)||level==='Highly restricted'&&!high)return deny();
+  if(ids!==null||!can(D,'manage')||!can(A,'read',agreement)||level==='Highly restricted'&&!high)return deny();
+  if(!classifications.includes(level))return fail(400,'Select a valid document classification.');
+  const hash=digest(),until=date(b.retain_until);
+  // FOR SHARE also requires UPDATE visibility under the agreement write policy.
+  await action(hash);
   const parent=await one(`select revision from welmity_admin.agreements where id=$1 and party_kind='Hospital' and ($2::text[] is null or party_key=any($2)) for share`,[agreement,sites]);
-  if(!parent)return deny();
-  await action(digest());
-  return receipt(await one(`insert into welmity_admin.agreement_documents(agreement,classification,retain_until,legal_hold) values($1,$2,$3,$4) returning id::text,reference,revision`,[agreement,level,date(b.retain_until),b.legal_hold===true]));
+  if(!parent)return fail(409,'Agreement unavailable. Check the agreement selection before retrying.');
+  // The route serializes writes with a transaction advisory lock. Include prior versions on retries.
+  if(await one(`select 1 from welmity_admin.agreement_document_versions where agreement=$1 and sha256=$2 limit 1`,[agreement,hash]))
+   return fail(409,'Registration conflict. Check the agreement and fingerprint with the register manager.');
+  return receipt(await one(`insert into welmity_admin.agreement_documents(agreement,classification,retain_until,legal_hold) values($1,$2,$3,$4) returning id::text,reference,revision`,[agreement,level,until,b.legal_hold===true]));
  }
  if(docs&&['upload','download','preview','replace'].includes(op)){
   if(!can(D,op,key(b.id)))return deny();
@@ -73,7 +79,11 @@ export async function agreements(c:PoolClient,a:Parameters<typeof emsPolicy>[1],
  }
  const id=key(b.id),write=!['detail','history'].includes(op);
  if(!can(page,'read',id))return deny();
- if(!docs&&write){
+ if(docs&&write){
+  const permission=op==='archive'?'archive':op==='fingerprint'?'replace':op==='protect'?'manage':null;
+  if(!permission||!can(D,permission,id))return deny();
+  await action(op==='fingerprint'?digest():'');
+ }else if(write){
   // FOR UPDATE applies the write policy even though this is still a SELECT.
   if(!['edit','review'].includes(op)||!can(A,op,id))return deny();
   await action();
@@ -108,11 +118,11 @@ export async function agreements(c:PoolClient,a:Parameters<typeof emsPolicy>[1],
  if(!docs&&op==='review'&&row.preparation==='Prepared'&&['Reviewed','Returned'].includes(String(b.review))){
   return receipt(await one(`update welmity_admin.agreements set review=$2 where id=$1 returning id::text,reference,revision`,[id,b.review]));
  }
- if(docs&&!row.archived&&['protect','archive','fingerprint'].includes(op)&&can(D,op==='archive'?'archive':op==='fingerprint'?'replace':'manage',id)){
+ if(docs&&write){
+  if(row.archived)return fail(409,'Archived documents cannot be changed.');
   if(row.legal_hold&&op!=='protect')return fail(409,'Legal hold prevents this change.');
   const until=op==='protect'?date(b.retain_until):row.retain_until;
   if(row.retain_until&&(!until||until<row.retain_until))return fail(409,'Retention cannot be shortened.');
-  await action(op==='fingerprint'?digest():'');
   return receipt(await one(`update welmity_admin.agreement_documents set archived=$2,retain_until=$3,legal_hold=legal_hold or $4 where id=$1 and (not $2 or retain_until is null or retain_until<current_date) returning id::text,reference,revision`,[id,op==='archive',until,op==='protect'&&b.legal_hold===true]));
  }
  return deny();
