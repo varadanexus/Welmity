@@ -1,5 +1,20 @@
 # WELMITY development roadmap V4.0 — controlling sequence
 
+## M03.10.7–13 · External portal delivery sequence
+
+M03.10.7 — Premium reusable portal UI and architecture. Owner manual acceptance pending, including prior external authentication and administration milestones. Shared external gateway, scoped session reads, reusable shell, design tokens, page registry and existing Partner Connect workflows. Migration 205 extends authorized reads only. No change to EMS, synthetic grants, OTP spending, publication or patient access. Navigation labels and unavailable states are not implemented services.
+
+| Next milestone (planned, not accepted) | Remaining authoritative integration |
+|---|---|
+| M03.10.8 — Complete hospital profile and branch management | Hospital identity, ownership, clinical sections, approved media and branch-specific proposals. |
+| M03.10.9 — Doctor management and affiliations | Doctor master, invitations, confirmed affiliations and schedules with M03.11 Doctor Connect. |
+| M03.10.10 — Partnerships, agreements and documents | Executed versions, controlled media, commercial access and secure document lifecycle. |
+| M03.10.11 — User administration and account security | Delegated user requests, authorized professional profiles, roles, sessions and security history. |
+| M03.10.12 — Operational workflows and module integrations | M03.12 notifications and secure messages, M04 packages/pricing, M07 referrals, opinions, quotations, appointments, admission and discharge, M08 continuity, M09 invoicing, payments and settlements. |
+| M03.10.13 — Dashboard, reporting and consolidated acceptance | Authorized operational, conversion, referral and financial reporting, responsive and accessibility review, isolation and Owner acceptance. |
+
+Every listed capability must ultimately use its owning service, never a parallel portal master. Reuse the shell and authentication gateway across doctor, patient, referral, travel and service portals only when their respective account and data policies are available.
+
 ## 31 December 2026 · M03.10.5 — Dedicated Partner Connect Administration · Owner acceptance pending
 
 Hospital Management → 05 · Portal & Communications: Partner Connect, Portal User Management, Applications & Requests, Communications. Owner-only pages use the existing EMS access catalog, Command Centre and search. Section 06 retains Reports & Analytics. No new delegated authority, publication path or messaging service. Contact feedback and existing approved doctor invitation actions only.

@@ -26,8 +26,8 @@ export async function POST(r:NextRequest){
    const values:Record<string,string>={};
    for(const k of forms[page]){
     const v=String(b.values?.[k]??'').trim();
-    const max=['description','message'].includes(k)?2000:['address','website','schedule'].includes(k)?500:['city','state','hospital_type'].includes(k)?100:150;
-    if(v.length>max)return bad(`${k}: maximum ${max} characters.`);values[k]=v;
+     const max=['description','message'].includes(k)?2000:['address','website','schedule'].includes(k)?500:['city','state','hospital_type'].includes(k)?100:150;
+     if(v.length>max)return bad(`${k.replaceAll('_',' ')}: maximum ${max} characters.`);values[k]=v;
    }
    if(op==='submit'){
     const optional=['branch_name','website','renewal_date','state','hospital_type'];
@@ -46,6 +46,12 @@ export async function POST(r:NextRequest){
     }
    }
    input.values=values;
+  }
+  if(op==='read'){
+   input.requestsOffset=b.requestsOffset;
+   input.filter=String(b.filter??'').trim().slice(0,100);
+   if(['Draft','Submitted','Correction','Approved','Declined'].includes(b.status))input.status=b.status;
+   if(typeof b.history==='string'&&/^[a-f0-9-]{36}$/.test(b.history))input.history=b.history;
   }
   const binding=sessionBinding(token);
   if(op!=='resume'&&b.binding!==binding)return bad('Account changed. Reload to continue.',401);

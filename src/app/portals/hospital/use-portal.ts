@@ -1,0 +1,102 @@
+'use client';
+import {useEffect,useRef,useState} from 'react';
+import {gateway,registration} from '@/lib/external-portals';
+import {navigation,type Row} from './navigation';
+type Upload=(file:File)=>Promise<Row>;
+type Download=(blob:Blob,name:string,preview?:boolean)=>void;
+type Draft={values:Row;item:Row;file?:File;dirty:boolean;version?:number;revision?:number};
+export function usePortal(upload:Upload,download:Download){
+ const [data,set]=useState<Row|null>(null),[active,select]=useState('dashboard'),[busy,wait]=useState(false),[loading,load]=useState(true),[blocked,block]=useState(false);
+ const [error,fail]=useState(''),[notice,note]=useState(''),[paper,view]=useState(''),[alerts,count]=useState<number>(),[timeline,historyRows]=useState<Row[]|null>(null);
+ const [drafts,stash]=useState<Record<string,Draft>>({}),[query,filter]=useState<Row>({});
+ const prefs=useRef(new Map<string,Row>()),positions=useRef(new Map<string,number>()),cache=useRef(new Map<string,{at:number;row:Row}>());
+ const flight=useRef<{key:string;ac:AbortController}|null>(null),writing=useRef(false),last=useRef(0),resume=useRef<string|undefined>(undefined);
+ const scope=data?.scope,base=`${data?.binding}:${scope?.id}:`,draftKey=base+data?.page,draft=drafts[draftKey];
+ const dirty=Object.values(drafts).some(x=>x.dirty);
+ function clear(){flight.current?.ac.abort();cache.current.clear();stash({});view('');historyRows(null);set(null);location.replace(gateway('hospital'))}
+ function start(item:Row={}){
+  if(draft?.dirty&&!confirm('Discard the unsaved changes in this form?'))return;
+  stash({...drafts,[draftKey]:{item,values:{...(data?.page==='registration'?{country:'IN'}:{}),...data?.current,...item.payload},dirty:false,version:data?.current?.version,revision:data?.current?.revision}});
+ }
+ function close(){const next={...drafts};delete next[draftKey];stash(next)}
+ function editName(display:string){stash({...drafts,[draftKey]:{item:{},values:{display},dirty:true}})}
+ function change(values:Row,file?:File){if(draft)stash({...drafts,[draftKey]:{...draft,dirty:true,values:{...draft.values,...values},file:file||draft.file}})}
+ async function request(body:Row,signal:AbortSignal){
+  const response=await fetch('/api/partner-connect',{method:'POST',headers:{'Content-Type':'application/json'},cache:'no-store',body:JSON.stringify(body),signal});
+  if(response.status===401){clear();throw Error('Please sign in again.')}
+  const row=await response.json();if(!response.ok)throw Error(row.error||'Access unavailable.');return row as Row;
+ }
+ function commit(row:Row,id:string,params:Row,restore:boolean){
+  const newBase=`${row.binding}:${row.scope?.id}:`;
+  if(newBase!==base||row.scope?.rights?.join()!==scope?.rights?.join()){cache.current.clear();count(undefined)}
+  if(row.metrics&&!row.metrics.more)count(row.metrics.corrections);
+  set(row);select(id);filter(params);block(false);load(false);prefs.current.set(newBase+id,params);
+  if(restore)requestAnimationFrame(()=>window.scrollTo({top:positions.current.get(newBase+id)||0,behavior:'instant'}));
+ }
+ async function read(id:string,params:Row={},membership?:string,force=false,silent=false){
+  if(writing.current)return;
+  const first=!data,entry=scope?navigation(scope).flatMap(s=>s.items).find(i=>i.id===id):null;
+  if(!first&&(scope?(!entry||entry.reason):!['account','registration'].includes(id)))return;
+  const page=first||membership?'dashboard':entry?.page||id;
+  const body={op:first?'resume':'read',page,membership:membership||scope?.id,binding:data?.binding,...params};
+  const key=JSON.stringify(body);
+  if(flight.current?.key===key&&!flight.current.ac.signal.aborted)return;
+  flight.current?.ac.abort();const ac=new AbortController();flight.current={key,ac};
+  if(!silent){positions.current.set(base+active,window.scrollY);view('');historyRows(null);note('');fail('');load(true)}
+  try{
+   const cached=cache.current.get(key),reuse=!force&&!first&&!membership&&cached&&Date.now()-cached.at<15000;
+   const r=reuse?cached!.row:await request(body,ac.signal);
+   if(ac.signal.aborted)return;
+   if(!reuse)last.current=Date.now();
+   if(!first&&!membership&&r.scope?.id===scope?.id&&page!=='account'&&!params.history){
+    if(cache.current.size>=8)cache.current.delete(cache.current.keys().next().value!);
+    cache.current.set(key,{row:r,at:reuse?cached!.at:last.current});
+   }
+   if(params.history){historyRows(r.timeline||[]);load(false);return}
+   fail('');
+   commit(r,first?r.page:id,params,!silent&&(active!==id||!!membership));
+  }catch(e){if(!ac.signal.aborted){cache.current.clear();load(false);block(silent);fail(e instanceof Error?e.message:'Unable to load this page.')}}
+  finally{if(flight.current?.ac===ac)flight.current=null}
+ }
+ const go=(id:string,params?:Row)=>read(id,params||prefs.current.get(base+id)||{});
+ const retry=()=>read(active,query,undefined,true);
+ const switchTo=(id:string)=>read('dashboard',{},id,true);
+ async function run(op:string,extra:Row={}){
+  if(writing.current||!data)return;
+  const leaving=['logout','everywhere'].includes(op);
+  if(leaving&&(dirty||op==='everywhere')&&!confirm('Sign out and discard any unsaved edits?'))return;
+  writing.current=true;flight.current?.ac.abort();const ac=new AbortController();flight.current={key:'mutation',ac};wait(true);load(false);note('');fail('');
+  try{
+   const submission=op==='submit'||op==='save';
+   const doc=op==='submit'&&data.page==='files'?await upload(draft?.file as File):{};
+   const r=await request({op,page:data.page,binding:data.binding,membership:scope?.id,...extra,...doc,...(submission?{values:draft.values,id:draft.item.id,rev:draft.item.rev,version:draft.version,revision:draft.revision}:{})},ac.signal);
+   if(ac.signal.aborted)return;
+   if(leaving){clear();return}
+   last.current=Date.now();
+   if(op==='agreement'){view(r.text);return}
+   if(op==='file'){download(new Blob([Uint8Array.from(atob(r.data),x=>x.charCodeAt(0))],{type:'application/pdf'}),'submission.pdf',extra.preview);return}
+   cache.current.clear();if(submission||op==='settings')close();commit(r,active,{},false);
+   note(op==='settings'?'Profile saved.':op==='save'?'Draft saved.':'Submitted for WELMITY review. No approval or publication is implied.');
+   if(Object.keys(query).length){writing.current=false;await read(active,query,undefined,true,true)}
+  }catch(e){if(!ac.signal.aborted)fail(e instanceof Error?e.message:'Request interrupted. Check its status before retrying.')}
+  finally{if(flight.current?.ac===ac)flight.current=null;writing.current=false;wait(false)}
+ }
+ useEffect(()=>{
+  if(location.hash==='#register'){location.replace(registration);return}
+  resume.current??=/^#workspace=([a-f0-9-]{36})$/.exec(location.hash)?.[1];
+  if(resume.current)history.replaceState(null,'',location.pathname);
+  void read('dashboard',{},resume.current);
+  const restore=(e:PageTransitionEvent)=>{if(e.persisted)location.reload()};window.addEventListener('pageshow',restore);
+  return()=>{flight.current?.ac.abort();window.removeEventListener('pageshow',restore)};
+ },[]);
+ useEffect(()=>{
+  if(!data)return;
+  const refresh=()=>{if(!flight.current&&Date.now()-last.current>60000)void read(active,query,undefined,true,true)};
+  const leave=(e:BeforeUnloadEvent)=>{if(dirty){e.preventDefault();e.returnValue=true}};
+  const timer=setTimeout(clear,Math.max(0,Math.min(last.current+1800000,scope?.expires_at?Date.parse(scope.expires_at):Infinity)-Date.now()));
+  window.addEventListener('focus',refresh);window.addEventListener('beforeunload',leave);
+  return()=>{clearTimeout(timer);window.removeEventListener('focus',refresh);window.removeEventListener('beforeunload',leave)};
+ },[data,active,query,dirty]);
+ return {data,active,go,run,busy,error,notice,paper,view,alerts,loading,blocked,retry,switchTo,draft,start,close,change,editName,query,timeline,historyRows,history:(id:string)=>read(active,{...query,history:id},undefined,true,true)};
+}
+export type Portal=ReturnType<typeof usePortal>;
