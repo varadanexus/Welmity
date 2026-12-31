@@ -64,9 +64,14 @@ export default function AgreementDesk({page,actor,request,denied}:Props){
   saving.current=true;lock(true);note('');say('');
   try{
    const result=await call({...source,id,op,signatories:people});
-   if(!result.item?.id||!result.item.revision)throw Error('Check the register before retrying.');
+   if(!result.item?.id||!result.item.revision||op==='edit'&&(
+    result.item.id!==id||result.item.reference!==source.reference||result.item.revision!==Number(source.revision)+1
+   ))throw Error('Invalid save receipt');
    go(str(result.item.id));bump(n=>n+1);say(`${result.item.reference} · revision ${result.item.revision} saved`);changed(page);
-  }catch(e){const cause=e as Error&{status?:number};note(cause.status?cause.message:'Save not confirmed. Check the register before retrying.')}
+  }catch(e){
+   const cause=e as Error&{status?:number};
+   note(cause.status&&cause.status<500?cause.message:'Save not confirmed. Check the register and history before retrying.');
+  }
   finally{saving.current=false;lock(false)}
  }
  const high=can('highly-restricted'),create=docs?can('manage')&&canRead(actor,'hospital-agreements'):can('create')&&canRead(actor,'hospital-partnerships');

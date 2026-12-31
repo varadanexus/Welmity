@@ -73,8 +73,13 @@ export async function agreements(c:PoolClient,a:Parameters<typeof emsPolicy>[1],
  }
  const id=key(b.id),write=!['detail','history'].includes(op);
  if(!can(page,'read',id))return deny();
+ if(!docs&&write){
+  // FOR UPDATE applies the write policy even though this is still a SELECT.
+  if(!['edit','review'].includes(op)||!can(A,op,id))return deny();
+  await action();
+ }
  const row=await one(`select ${cols},${docs?'g.reference agreement_ref':`g.partnership::text,g.commercial_revision,g.relationship,g.parent::text,g.legal_entity,g.counterparty_entity,g.scope,g.signatories,g.effective::text,g.renewal::text,g.signing,g.execution`} from ${source} where ${filter} and r.id=$3 ${write?'for update of r':''}`,[ids,sites,id]);
- if(!row)return fail(404,'Record unavailable.');
+ if(!row)return fail(404,'Record not found or outside your current access. Check the register.');
  if(op==='detail'){
   if(!docs){
    if(!can(P,'read',row.partnership)){delete row.commercial_revision;delete row.partnership}
@@ -95,13 +100,13 @@ export async function agreements(c:PoolClient,a:Parameters<typeof emsPolicy>[1],
    where e.${docs?'document':'agreement'}=$1 order by e.revision desc limit 26 offset $2`,[id,offset]);
   await log([id]);return {rows:history.slice(0,25),more:history.length>25};
  }
- if(b.revision!==row.revision)return fail(409,'Record changed. Reopen it.');
- if(!docs&&op==='edit'&&can(A,'edit',id)){
-  const fields=draft(b,fail,text,date);await action();
-  return receipt(await one(`update welmity_admin.agreements set agreement_type=$2,legal_entity=$3,counterparty_entity=$4,scope=$5,effective=$6,expires=$7,renewal=$8,preparation=$9,signatories=$10,review='Pending' where id=$1 returning id::text,reference,revision`,[id,...fields]));
+ if(b.revision!==row.revision)return fail(409,'A newer revision exists. Your changes were not saved. Compare with the latest revision before retrying.');
+ if(!docs&&op==='edit'){
+  const fields=draft(b,fail,text,date);
+  return receipt(await one(`update welmity_admin.agreements set agreement_type=$2,legal_entity=$3,counterparty_entity=$4,scope=$5,effective=$6,expires=$7,renewal=$8,preparation=$9,signatories=$10,review='Pending' where id=$1 and revision=$11 returning id::text,reference,revision`,[id,...fields,row.revision]));
  }
- if(!docs&&op==='review'&&can(A,'review',id)&&row.preparation==='Prepared'&&['Reviewed','Returned'].includes(String(b.review))){
-  await action();return receipt(await one(`update welmity_admin.agreements set review=$2 where id=$1 returning id::text,reference,revision`,[id,b.review]));
+ if(!docs&&op==='review'&&row.preparation==='Prepared'&&['Reviewed','Returned'].includes(String(b.review))){
+  return receipt(await one(`update welmity_admin.agreements set review=$2 where id=$1 returning id::text,reference,revision`,[id,b.review]));
  }
  if(docs&&!row.archived&&['protect','archive','fingerprint'].includes(op)&&can(D,op==='archive'?'archive':op==='fingerprint'?'replace':'manage',id)){
   if(row.legal_hold&&op!=='protect')return fail(409,'Legal hold prevents this change.');
@@ -117,6 +122,9 @@ function draft(b:Row,fail:Fail,text:(v:unknown,n?:number)=>string,date:(v:unknow
  const type=text(b.agreement_type),prep=text(b.preparation),start=date(b.effective),end=date(b.expires),renew=date(b.renewal);
  if(!agreementTypes.includes(type)||!['Draft','Prepared'].includes(prep)||end&&((start&&start>end)||(renew&&renew>end)))fail(400,'Check type, preparation and dates.');
  if(!Array.isArray(b.signatories)||!b.signatories.length||b.signatories.length>12)return fail(400,'Supply 1–12 proposed signatories.');
- const people=b.signatories.map((p,i)=>({identity:text(p?.identity),authority:text(p?.authority),order:i+1}));
+ const people=b.signatories.map((p,i)=>{
+  if(!p?.identity?.trim?.()||!p?.authority?.trim?.())return fail(400,`Signatory ${i+1}: enter both a name and authority or capacity.`);
+  return {identity:text(p.identity),authority:text(p.authority),order:i+1};
+ });
  return [type,text(b.legal_entity),text(b.counterparty_entity),text(b.scope,1200),start,end,renew,prep,JSON.stringify(people)];
 }
