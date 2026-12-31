@@ -23,7 +23,7 @@ export async function supportDrive(run:Run,session:string|null,b:Row){
  }
  const {folders,file:f}=await invoke(op),upload=op==='upload';
  const ids=[...folders.map((x:Row)=>x.id),f.drive_id];
- if(folders.length!==6||new Set(ids).size!==7||ids.some(id=>!/^[-\w]{10,160}$/.test(id)||id===ROOT||folderMap.some(x=>x[1]===id))||folders[0].name!=='Healthcare Network'||folders[1].name!=='Hospitals'||!/^WLM-HSP-\d{6,} — /.test(folders[2].name)||folders[3].name!=='Communications'||folders[4].name!=='Request '+f.ticket||folders[5].name!=='Attachments')throw Error('Destination mismatch');
+ if(folders.length!==6||new Set(ids).size!==7||ids.some(id=>!/^[-\w]{10,160}$/.test(id)||id===ROOT||folderMap.some(x=>x[1]===id))||folders[0].name!=='Healthcare Network'||folders[1].name!=='Hospitals'||!/^WLM-HSP-\d{6,} — /.test(folders[2].name)||!['Communications','Restricted evidence','Institutional documents','Hospital media'].includes(folders[3].name)||folders[4].name!=='Request '+f.ticket||folders[5].name!=='Attachments')throw Error('Destination mismatch');
  const bytes=upload?Buffer.from(String(b.data),'base64'):null;
  if(bytes)inspectSupport(f,bytes);
  const token=await pilotToken(),parent=folders[5].id,name=f.id+'.'+f.name.split('.').pop().toLowerCase();

@@ -4,11 +4,12 @@ import {moduleHref,partnerPages} from './command-navigation';
 import useSafeRefresh from './use-safe-refresh';
 import './partner-desk.css';
 import {label,permissions} from '@/lib/partner';
+import {sections} from '@/lib/institution';
 import {Evidence,type Send} from '@/components/portal/support-files';
 type Row=Record<string,any>;
 type Request=(path?:string,body?:Record<string,unknown>,signal?:AbortSignal)=>Promise<unknown>;
 const show=(v:any):string=>v==null?'—':Array.isArray(v)?v.map(show).join(', '):typeof v==='object'?Object.entries(v).map(([k,x])=>label(k)+': '+show(x)).join(' · '):String(v);
-function Comparison({now,before}:{now:Row;before?:Row}){return <table style={{width:'100%',tableLayout:'fixed',overflowWrap:'anywhere'}}><thead><tr><th>Field</th><th>Previous</th><th>New</th></tr></thead><tbody>{Object.keys(now).map(k=><tr key={k}><td>{label(k)}</td><td>{show(before?.[k])}</td><td>{show(now[k])}</td></tr>)}</tbody></table>}
+function Comparison({now,before}:{now:Row;before?:Row}){return <table style={{width:'100%',tableLayout:'fixed',overflowWrap:'anywhere'}}><thead><tr><th>Field</th><th>Previous</th><th>New</th></tr></thead><tbody>{Object.keys(now).filter(k=>k!=='ref').map(k=><tr key={k}><td>{label(k)}</td><td>{show(before?.[k])}</td><td>{show(now[k])}</td></tr>)}</tbody></table>}
 const stamp=(v:string)=>new Date(v).toLocaleString('en-IN',{dateStyle:'medium',timeStyle:'short'});
 const roles:Record<string,string[]>={'Profile editor':['profile','propose'],'User coordinator':['users','manage'],'Document coordinator':['files','upload'],'Doctor coordinator':['doctors','invite'],'Reporting viewer':['reports']};
 export default function PartnerDesk({request,page,denied}:{request:Request;page:string;denied:()=>void}){
@@ -16,6 +17,7 @@ export default function PartnerDesk({request,page,denied}:{request:Request;page:
  const initial=users?'register':home?'dashboard':comms?'communications':'requests';
  const [data,set]=useState<Row>({}),[scope,select]=useState<Row>({}),[rights,grant]=useState<string[]>([]),[member,choose]=useState<Row>({}),[email,address]=useState(''),[reason,explain]=useState(''),[distinct,check]=useState(false),[busy,wait]=useState(false),[msg,note]=useState(''),[q,search]=useState(''),[filter,filterBy]=useState(comms?'':'Submitted'),[offset,move]=useState(0);
  const [last,remember]=useState<Row>({op:initial,filter:comms?'':'Submitted'});
+ const [section,category]=useState(''),[hospital,branch]=useState('');
  const row=data.item,test=scope.test||member.test;
  const read=(params:Row,signal?:AbortSignal)=>request('',{action:'partner-desk',...params},signal) as Promise<Row>;
  const evidence:Send=(params,signal)=>read({...params,op:'supportFile'},signal);
@@ -43,7 +45,7 @@ export default function PartnerDesk({request,page,denied}:{request:Request;page:
   if(write&&!confirm(`Confirm ${op} ${extra.state??''} for ${extra.email||member.email||data.email||extra.site||extra.id}?`))return;
   wait(true);note('');
   try{
-   const params={op,q,filter,...extra};
+   const params={op,q,filter,...(op==='requests'?{hospital,section}:{}),...extra};
    const r=await read(write?{...params,reason,distinct}:params);
    if(op==='evidence'){
     const bytes=Uint8Array.from(atob(r.data),x=>x.charCodeAt(0));
@@ -70,6 +72,7 @@ export default function PartnerDesk({request,page,denied}:{request:Request;page:
  <section><h2>Hospital applications</h2>{['Draft','Submitted','Correction','Approved','Declined'].map(k=><span key={k}>{k} · {data.applications?.[k]??0}</span>)}<h2>Operational memberships</h2>{['active','pending','suspended','expired','revoked'].map(k=><span key={k}>{label(k)} · {data.access?.[k]??0}</span>)}<p>Access eligibility includes invitations. Test accounts and practice requests are counted separately.</p></section>{activity}</>}<button onClick={()=>list()}>Refresh dashboard</button></>:<>
  <section className="pd-tools"><label>{users?'User, hospital or branch':'Email, site or request type'}<input type="search" maxLength={100} value={q} onChange={e=>search(e.target.value)}/></label>
  {!users&&<label>Status<select value={filter} onChange={e=>filterBy(e.target.value)}>{['Submitted','Correction','Approved','Declined',''].map(k=><option key={k} value={k}>{k||'All non-draft'}</option>)}</select></label>}
+ {initial==='requests'&&<><label>Hospital or branch<input value={hospital} onChange={e=>branch(e.target.value)}/></label><label>Category & section<select value={section} onChange={e=>category(e.target.value)}><option value="">All requests</option>{['registration','profile','doctors','users','files','contact'].map(k=><option key={k}>{k}</option>)}{Object.entries(sections).filter(([k])=>k!=='preview').map(([k,v])=><option key={k} value={'Hospital:'+k}>{v}</option>)}</select></label><b>{data.pending??'—'} pending</b></>}
  <button onClick={()=>list()}>{users?'Search register':'Find requests'}</button>
  {!comms&&<button onClick={()=>call('scope')}>Find access scopes</button>}
  {users&&<button className="pd-go" onClick={()=>call('scope',{q:'',practice:true})}>Create test user</button>}
@@ -80,17 +83,18 @@ export default function PartnerDesk({request,page,denied}:{request:Request;page:
  {data.waControl&&<section><h2>WhatsApp authentication · {data.waControl}</h2><p>Provider: {data.waProvider} · Shared limits apply. Acceptance is not delivery.</p>{data.waHistory?.map((x:Row,i:number)=><p key={i}>{stamp(x.created)} · {x.purpose} · {x.outcome} {x.error_code&&`Twilio ${x.error_code}`}</p>)}</section>}
  {('register' in data||('rows' in data&&!data.waControl))&&!member.id&&<section><h2>{users?'Individual memberships':comms?'Communication requests':'Review queue'}</h2>
  {!(data.register??data.rows)?.length&&<p>No matching records.</p>}
- {(data.register??data.rows)?.map((x:Row)=><article key={x.id}>{x.test&&<b>TEST · </b>}<button onClick={()=>users?edit(x):call('detail',{id:x.id})}>{x.email}</button> {users?<>{x.name} · {x.branch_name} · {x.status} · {x.eligible?'Eligible':'No current access'} · {x.activated?'Activated':'Awaiting activation'} · expires {stamp(x.expires_at)} · {x.sessions} sessions<p>{show(x.rights)}</p></>:<>{label(x.area)} · {x.site} · {x.state} · R{x.rev} · {stamp(x.happened)}</>}</article>)}
+ {(data.register??data.rows)?.map((x:Row)=><article key={x.id}>{x.test&&<b>TEST · </b>}<button onClick={()=>users?edit(x):call('detail',{id:x.id})}>{x.email}</button> {users?<>{x.name} · {x.branch_name} · {x.status} · {x.eligible?'Eligible':'No current access'} · {x.activated?'Activated':'Awaiting activation'} · expires {stamp(x.expires_at)} · {x.sessions} sessions<p>{show(x.rights)}</p></>:<>{label(x.area)} · {x.name||x.site} {x.branch_name} · {x.state} · R{x.rev} · {stamp(x.happened)}</>}</article>)}
  {offset>0&&<button onClick={()=>list(offset-25)}>Previous</button>}{(data.register??data.rows)?.length===25&&<button onClick={()=>list(offset+25)}>Next</button>}</section>}
  {!users&&data.events&&!data.waControl&&activity}
  {(row||member.id||data.sites||scope.site||scope.organization)&&<label>Reason · decision feedback is visible to the sender<textarea maxLength={500} value={reason} onChange={e=>explain(e.target.value)}/></label>}
  {row&&<><h3>{data.test?'TEST · ':''}{row.area} · {row.site} · {data.email} · {row.state}</h3><Comparison now={row.payload} before={row.baseline||data.history?.[1]?.payload}/>
- {row.area==='contact'&&<Evidence send={evidence} ticket={row.id} rev={row.rev}/>}
+ {(row.area==='contact'||row.area.startsWith('Hospital:'))&&<Evidence send={evidence} ticket={row.id} rev={row.rev}/>}
  {data.preview?.map((x:Row)=><p key={x.slug}>{x.resume?'Exact match · reuse '+x.resume:x.candidate?'Possible duplicate. Review the existing register first.':'No matching registration found.'}{x.candidate&&!x.resume&&<label><input type="checkbox" checked={distinct} onChange={e=>check(e.target.checked)}/>Confirmed distinct branch</label>}</p>)}
  {data.test?<p>Practice only. Return for correction or decline. No approval or downstream action.</p>:<p>Approval accepts a request for processing, not verification or publication. Registration reuses or creates an intake draft. Apply all other approved changes separately in the authoritative EMS workspace.</p>}
- {row.state==='Submitted'&&<>{(data.test?['Correction','Declined']:['Correction','Declined','Approved']).map(x=><button key={x} onClick={()=>decision(x)}>{x}</button>)}</>}
+  {row.state==='Submitted'&&row.area.startsWith('Hospital:')&&<aside>{!row.reviewer&&<button onClick={()=>decision('Review')}>Start review</button>} {data.test?'Practice only · no Register changes.':'Approval applies supported Register fields. Branch intake, legal corrections and existing contact edits require separate Register reconciliation.'}{row.area==='Hospital:representatives'&&<label><input type="checkbox" checked={distinct} onChange={e=>check(e.target.checked)}/>Business directory entry checked and authorized</label>}</aside>}
+ {row.state==='Submitted'&&<>{(data.test&&!row.area.startsWith('Hospital:')?['Correction','Declined']:['Correction','Declined','Approved']).map(x=><button key={x} onClick={()=>decision(x)}>{x}</button>)}</>}
  {row.area==='doctors'&&row.state==='Approved'&&<button onClick={()=>call('invite',{id:row.id,rev:row.rev})}>Identity, recipient and consent checked · send invitation email</button>}
- {data.history.map((x:Row,i:number)=><details key={x.rev}><summary>R{x.rev} · {x.state} · {x.reviewer||data.email} · {stamp(x.happened)}</summary><p>{x.feedback}</p><Comparison now={x.payload} before={data.history[i+1]?.payload}/>{row.area==='contact'&&<Evidence send={evidence} ticket={row.id} rev={x.rev}/>}{row.area==='files'&&x.state==='Submitted'&&<button onClick={()=>call('evidence',{id:row.id,rev:x.rev})}>Download unreviewed PDF</button>}</details>)}</>}
+ {data.history.map((x:Row,i:number)=><details key={x.rev}><summary>R{x.rev} · {x.state} · {x.reviewer||data.email} · {stamp(x.happened)}</summary><p>{x.feedback}</p><Comparison now={x.payload} before={data.history[i+1]?.payload}/>{(row.area==='contact'||row.area.startsWith('Hospital:'))&&<Evidence send={evidence} ticket={row.id} rev={x.rev}/>}{row.area==='files'&&x.state==='Submitted'&&<button onClick={()=>call('evidence',{id:row.id,rev:x.rev})}>Download unreviewed PDF</button>}</details>)}</>}
  {last.op==='scope'&&!scope.site&&!scope.organization&&<section><h2>Access scopes</h2>
  <p>Search by hospital, branch or organization above. Only registered genuine sites can enable operational access.</p>
  {data.sites?.map((s:Row)=><article key={s.site}><strong>{s.name} · {s.branch_name}</strong> {s.registration} · {s.provenance} · {s.portal}

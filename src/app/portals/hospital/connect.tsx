@@ -18,13 +18,15 @@ import {Modal,stamp} from '@/components/portal/ui';
 import {nameOf,navigation} from './navigation';
 import {usePortal} from './use-portal';
 const Dashboard=dynamic(()=>import('./dashboard'),{loading:()=><p role="status">Loading overview…</p>});
+import {sections as institutions} from '@/lib/institution';
+const Institution=dynamic(()=>import('./institution'),{loading:()=><p role="status">Opening hospital register…</p>});
 const Workspace=dynamic(()=>import('./workspace'),{loading:()=><p role="status">Opening workspace…</p>});
 export default function Connect({language}:{language:React.ReactNode}){
  const c=usePortal(upload,download),{data:d,active,go,run,busy,error,notice}=c;
  const status=<>{error&&<div role="alert" className="ep-notice">{error} <button disabled={busy} onClick={c.retry}>Refresh records</button></div>}{notice&&<div className="ep-notice" role="status">{notice}</div>}{busy&&<small role="status">Updating workspace…</small>}</>;
  if(!d)return <div className="ep"><div className="pc-wait">{status}{error?<a href={gateway('hospital')}>Return to login</a>:<p>Opening your secure workspace…</p>}</div></div>;
  const g=d.scope;
- const body=<>{status}{c.loading?<p role="status">Loading records…</p>:c.blocked?null:active==='dashboard'?<Dashboard d={d} go={go}/>:<Workspace key={active} c={c}/>}
+ const body=<>{status}{c.loading?<p role="status">Loading records…</p>:c.blocked?null:active==='dashboard'?<Dashboard d={d} go={go}/>:d.scope?.site&&Object.hasOwn(institutions,active)?<Institution key={`${d.binding}:${d.scope.id}:${active}`} c={c}/>:<Workspace key={active} c={c}/>}
  {c.paper&&<Modal title="Executed agreement" close={()=>c.view('')}><button onClick={()=>download(new Blob([c.paper],{type:'text/plain'}),'agreement.txt')}>Download text</button><pre>{c.paper}</pre></Modal>}</>;
  if(!g)return <SiteShell>{language}<AccountLinks signedIn/><div className="ep" dir="ltr" lang="en"><div className="pc-application"><div className="ep-row"><h1>{titles[d.page]}</h1><div className="ep-tools"><button onClick={()=>go(d.page==='account'?'registration':'account')}>{d.page==='account'?'Application':'Account'}</button><button onClick={()=>run('logout')}>Sign out</button></div></div>{body}</div></div></SiteShell>;
  const sections=navigation(g),locations:Row[]=d.scopes||[];

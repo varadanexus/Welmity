@@ -4,7 +4,7 @@ export type Row=Record<string,any>;
 const registry:[string,string,[string,string,string?,string?][]][]=[
  ['Overview','grid',[
   ['dashboard','Executive Dashboard'],['actions','Action Centre','dashboard'],['notifications','Notifications','dashboard']]],
- ['Hospital Management','hospital',[
+ ['Hospital Management','hospital',[['representatives','Contacts & Representatives','profile'],
   ['profile','Hospital Profile'],['legal','Legal Entities & Ownership','groups'],['groups','Groups & Branches'],['clinical','Departments & Specialties'],['capacity','Infrastructure & Facilities'],['international','International Patient Services'],['credentials','Accreditations & Licences'],['files','Photos & Documents'],['preview','Public Profile Preview']]],
  ['Doctor Management','doctor',[
   ['doctors','Doctor Register'],['invite','Invite Doctors','doctors'],['affiliations','Doctor Affiliations','doctors'],['schedules','Consultation Schedules','','Doctor Connect']]],
@@ -23,11 +23,11 @@ const registry:[string,string,[string,string,string?,string?][]][]=[
 ];
 export function navigation(g:Row):Section[]{
  return registry.map(([name,icon,items],i)=>({name,icon,number:String(i+1).padStart(2,'0'),items:items.map(([id,title,source,planned])=>{
-  const page=source||id;
+  const page=i===1&&g.site?'profile':source||id;
   const right=['clinical','profile','international','capacity','credentials'].includes(page)?'profile':['doctors','files','contracts','users','reports'].includes(page)?page:'';
-  const restricted=g.test&&!['dashboard','actions','notifications','profile','contact','history','me','account','rights','sessions'].includes(id);
+  const restricted=g.test&&i!==1&&!['dashboard','actions','notifications','profile','contact','history','me','account','rights','sessions'].includes(id);
   const branch=!g.site&&!['dashboard','groups','account','users'].includes(page);
-  const reason=planned?`${planned} · Not yet available`:restricted?'Outside practice access':branch?'Select a hospital branch':right&&!g.rights.includes(right)||id==='invite'&&!g.rights.includes('invite')?'Permission required':id==='terms'&&!g.rights.includes('files')?'Document permission required':undefined;
+  const reason=id==='files'&&g.site&&!g.test&&!g.rights.includes('files')?'Document permission required':planned?`${planned} · Not yet available`:restricted?'Outside practice access':branch?'Select a hospital branch':right&&!g.rights.includes(right)||id==='invite'&&!g.rights.includes('invite')?'Permission required':id==='terms'&&!g.rights.includes('files')?'Document permission required':undefined;
   return {id,title,page,reason};
  })}));
 }

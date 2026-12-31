@@ -5,6 +5,7 @@ import {eligibleEmail} from '@/lib/admin/email-otp';
 import {parseUpload} from '@/lib/admin/confidential-drive';
 import {forms,pages} from '@/lib/partner';
 import {supportDrive} from '@/lib/server/support-drive';
+import {fields,sections,validate} from '@/lib/institution';
 import {readLimited} from '@/lib/admin/drive-documents';
 
 const reply=(v:unknown,status=200)=>NextResponse.json(v,{status,headers:{'Cache-Control':'private, no-store','Referrer-Policy':'no-referrer','X-Robots-Tag':'noindex','X-Content-Type-Options':'nosniff'}});
@@ -28,6 +29,18 @@ export async function POST(r:NextRequest){
   if(op==='issue'||op==='verify')return bad('Use the external login gateway.',403);
   const token=r.cookies.get(cookie)?.value;
   if(!token)return bad('Sign in required.',401);
+  if(op==='institution'){
+   if(sessionBinding(token)!==b.binding)return bad('Sign in again.',401);
+   const {section,task}=b;
+   if(typeof section!=='string'||!Object.hasOwn(sections,section)||!['read','save','submit','withdraw'].includes(task))return bad('Unknown section.');
+   const values:Record<string,string>={};
+   if(task==='save'||task==='submit'){
+    for(const key of [...(fields[section]||[]),'ref'])values[key]=String(b.values?.[key]??'').trim();
+    const problem=validate(section,values,task==='submit');if(problem)return bad(problem);
+   }
+   const result=await transaction(async c=>(await c.query('select welmity_admin.institution($1,$2,$3::jsonb) result',[hash(token),task,JSON.stringify({...b,values})])).rows[0].result);
+   return reply(result);
+  }
   if(!Object.hasOwn(pages,page)&&page!=='registration')return bad('Unknown page.');
   const input:Record<string,unknown>={page,id:b.id,rev:b.rev,membership:b.membership,version:b.version,revision:b.revision,q:String(b.q??'').trim().slice(0,100),offset:b.offset,reference:b.reference,display:String(b.display??'').trim()};
   if(op==='submit'||op==='save'){

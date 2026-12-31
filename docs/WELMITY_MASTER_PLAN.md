@@ -2,15 +2,22 @@
 
 ## M03.10.7–13 · External portal delivery sequence
 
-### M03.10.7.1 — Partner Connect Header & Request Attachments · Owner acceptance pending
+### M03.10.8 — Hospital Profile & Branch Management · Implementation delivered for Owner acceptance (pending)
 
-Shared external masthead uses EMS presentation only. Migration 206 binds support drafts to the registered Healthcare Network hospital/branch identity, then Communications / Request ID / Attachments. Private Drive only; five distinct files per request, 2 MiB each, 25 reservations per author per rolling day. No patient data. Practice files must be fictional. Review through Owner-authorized Applications & Requests or Communications, including submitted revision snapshots. Office previews are text extracts; format checks are not malware scanning. Removed or abandoned draft-only registrations may be quarantined after 30 days under retention review; no automatic provider disposal. Manual acceptance: responsive navigation, upload/retry, draft recovery, correction/resubmission, historical integrity, scope isolation and retention. No M03.10.8 work authorized.
+Migration 207 extends Partner Connect request revisions and the registered hospital Drive path. Ten private workspaces, including branch intake, section comparisons, protected media, corrections, withdrawal and Owner review. Practice proposals stay private and never mutate the genuine Register. Registration, access, independent credential verification and release remain separate. No new public routes or SEO changes.
+
+Acceptance scope: check responsive cards, scoped branch search, draft recovery, duplicate and stale handling, correction and review, immutable evidence, fictional file uploads and TEST preview. Limits: branch intake is not provisioning; legal and shared directory corrections need manual EMS reconciliation. Supplementary proposal-only fields and portal media do not replace existing authoritative records. Private preview is not publication parity. No malware service; existing Drive limits apply. No downstream milestone started.
+
+### M03.10.7.1 — Partner Connect Header & Request Attachments · Accepted and closed
+
+Owner confirmed all 10 manual acceptance checks passed.
+
+Shared external masthead uses EMS presentation only. Migration 206 binds support drafts to the registered Healthcare Network hospital/branch identity, then Communications / Request ID / Attachments. Private Drive only; five distinct files per request, 2 MiB each, 25 reservations per author per rolling day. No patient data. Practice files must be fictional. Review through Owner-authorized Applications & Requests or Communications, including submitted revision snapshots. Office previews are text extracts; format checks are not malware scanning. Removed or abandoned draft-only registrations may be quarantined after 30 days under retention review; no automatic provider disposal. Manual acceptance: responsive navigation, upload/retry, draft recovery, correction/resubmission, historical integrity, scope isolation and retention.
 
 M03.10.7 — Premium reusable portal UI and architecture. Owner manual acceptance pending, including prior external authentication and administration milestones. Shared external gateway, scoped session reads, reusable shell, design tokens, page registry and existing Partner Connect workflows. Migration 205 extends authorized reads only. No change to EMS, synthetic grants, OTP spending, publication or patient access. Navigation labels and unavailable states are not implemented services.
 
 | Next milestone (planned, not accepted) | Remaining authoritative integration |
 |---|---|
-| M03.10.8 — Complete hospital profile and branch management | Hospital identity, ownership, clinical sections, approved media and branch-specific proposals. |
 | M03.10.9 — Doctor management and affiliations | Doctor master, invitations, confirmed affiliations and schedules with M03.11 Doctor Connect. |
 | M03.10.10 — Partnerships, agreements and documents | Executed versions, controlled media, commercial access and secure document lifecycle. |
 | M03.10.11 — User administration and account security | Delegated user requests, authorized professional profiles, roles, sessions and security history. |

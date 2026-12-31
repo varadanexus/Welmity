@@ -61,18 +61,18 @@ export function useAttachments(data:Payload|null,key:string,item:Payload|undefin
  }
  useEffect(()=>{if(data?.page==='contact'&&ticket&&!jobs.current.has(key))void work('list')},[key,ticket,rev]);
  const blocked=!!batch.pending||!!ticket&&!batch.loaded||batch.files.some(f=>!f.uploaded);
- return {batch,work,reset,patch,blocked,uploading:Object.values(batches).some(b=>b.pending)};
+ return {batch,work,reset,patch,blocked,cancel:()=>jobs.current.get(key)?.abort(),uploading:Object.values(batches).some(b=>b.pending)};
 }
 function Thumb({file}:{file:File}){
  const [url,set]=useState('');useEffect(()=>{const u=URL.createObjectURL(file);set(u);return()=>URL.revokeObjectURL(u)},[file]);
  return url?<img className="sf-thumb" loading="lazy" src={url} alt="Selected image"/>:null;
 }
-export function Attachments({c}:{c:Portal}){
+export function Attachments({c}:{c:{attachments:ReturnType<typeof useAttachments>;data:Payload|null;busy:boolean;draft:{item:Payload}}}){
  const {batch:b,work}=c.attachments,[ok,confirm]=useState(false),input=useRef<HTMLInputElement>(null),retry=useRef<SupportFile|undefined>(undefined);
  const item=c.draft.item,disabled=b.pending||c.busy;
  function pick(files:FileList|null){if(files?.length&&ok&&!disabled)void work(retry.current?'retry':'add',Array.from(files),retry.current);retry.current=undefined}
  return <div className="sf-files"><div className="sf-drop" onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();retry.current=undefined;pick(e.dataTransfer.files)}}>
- <strong>Attachments · {b.files.length} / 5</strong><small>JPG, JPEG, PNG, WebP, PDF, DOC, DOCX, XLS or XLSX · 2 MiB each. No macros. Adding files saves a new request as a draft.</small>
+ <strong>Attachments · {b.files.length} / 5</strong>{b.pending&&<button type="button" onClick={c.attachments.cancel}>Cancel transfer</button>}<small>JPG, JPEG, PNG, WebP, PDF, DOC, DOCX, XLS or XLSX · 2 MiB each. No macros. Adding files saves a new request as a draft.</small>
  <label><input type="checkbox" checked={ok} onChange={e=>confirm(e.target.checked)}/>No medical records or patient-identifiable information. {c.data?.test?'All content is fictional.':''}</label>
  <input hidden type="file" multiple accept={Object.keys(formats).map(x=>'.'+x).join(',')} ref={input} onChange={e=>{pick(e.target.files);e.target.value=''}}/>
  <button type="button" disabled={!ok||disabled||b.files.length>=5} onClick={()=>{retry.current=undefined;input.current?.click()}}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true"><path d="M21 11 12 20a6 6 0 0 1-9-9l9-9a4 4 0 0 1 6 6l-9 9a2 2 0 0 1-3-3l8-8"/></svg>Attach files or drop here</button></div>
