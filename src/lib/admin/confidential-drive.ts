@@ -19,7 +19,7 @@ const valid=(id:string)=>/^[A-Za-z0-9_-]{10,200}$/.test(id);
 function verify(v:FileInfo,id:string,name:string,mime:string,parent:string){
  if(!valid(id)||v.id!==id||v.driveId!==DRIVE||v.name!==name||v.mimeType!==mime||v.trashed!==false||v.parents?.length!==1||v.parents[0]!==parent)throw Error('Binding mismatch');
 }
-async function privateAccess(token:string,id:string){
+export async function privateAccess(token:string,id:string){
  const p=await googleDriveMetadata(token,`files/${id}/permissions`,{supportsAllDrives:'true',fields:'nextPageToken,permissions(type,deleted)',pageSize:'100'},fetch);
  if(p.nextPageToken||!Array.isArray(p.permissions)||!p.permissions.length||p.permissions.some(x=>x.type!=='user'||x.deleted))throw Error('Review Drive membership');
 }

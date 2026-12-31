@@ -111,6 +111,7 @@ import {changeHospital} from '../../../lib/admin/hospitals';
 import {hospitalTransfer} from '../../../lib/admin/drive-documents';
 import {hospitalDesk} from '../../../lib/admin/site-operations';
 import {partnerDesk} from '../../../lib/admin/partner-desk';
+import {supportDrive} from '../../../lib/server/support-drive';
 import {doctorDesk} from '../../../lib/admin/doctor-desk-db';
 import {doctorOperations} from '../../../lib/admin/doctor-operations-db';
 import {doctorFiles} from '../../../lib/admin/doctor-files';
@@ -1411,6 +1412,14 @@ try{
    }));
   }
   if(b.action==='partner-desk'){
+   if(b.op==='supportFile'){
+    sensitiveTransfers.add(r);
+    return out(await supportDrive(fn=>transaction(async c=>{
+     const a=await actor(c,r,'other','read');
+     if(!a.is_owner||a.qa_account||a.must_change_password)fail(403,'Owner access required.');
+     return fn(c);
+    }),null,b));
+   }
    const result=await transaction(async c=>{
     const reading=['dashboard','register','requests','communications','queue','detail','scope','evidence'].includes(String(b.op));
     if(!reading)await lock(c);

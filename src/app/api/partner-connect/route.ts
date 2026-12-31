@@ -4,6 +4,8 @@ import {adminOrigin,transaction} from '@/lib/admin/db';
 import {eligibleEmail} from '@/lib/admin/email-otp';
 import {parseUpload} from '@/lib/admin/confidential-drive';
 import {forms,pages} from '@/lib/partner';
+import {supportDrive} from '@/lib/server/support-drive';
+import {readLimited} from '@/lib/admin/drive-documents';
 
 const reply=(v:unknown,status=200)=>NextResponse.json(v,{status,headers:{'Cache-Control':'private, no-store','Referrer-Policy':'no-referrer','X-Robots-Tag':'noindex','X-Content-Type-Options':'nosniff'}});
 const bad=(error:string,status=400)=>reply({error},status);
@@ -12,9 +14,16 @@ function session(v:unknown,token:string){
 }
 export async function POST(r:NextRequest){
  try{
-  if(r.headers.get('origin')!==adminOrigin().origin||r.headers.get('content-type')!=='application/json'||Number(r.headers.get('content-length'))>740000)return bad('Unavailable.',403);
-  const raw=await r.text();if(raw.length>740000)return bad('Request too large.');
+  const transfer=r.headers.get('x-support-file')==='1';
+  if(r.headers.get('origin')!==adminOrigin().origin||r.headers.get('content-type')!=='application/json')return bad('Unavailable.',403);
+  const raw=(await readLimited(r,transfer?2810000:740000)).toString('utf8');
   const b=JSON.parse(raw),op=String(b.op),page=String(b.page);
+  if(transfer){
+   const sessionToken=r.cookies.get(cookie)?.value;
+   if(!sessionToken||sessionBinding(sessionToken)!==b.binding)return bad('Sign in required.',401);
+   if(op!=='supportFile'||page!=='contact'||b.task!=='upload'&&raw.length>18000)return bad('Invalid attachment request.');
+   return reply(await supportDrive(transaction,hash(sessionToken),b));
+  }
   if(raw.length>18000&&!(op==='submit'&&page==='files'))return bad('Request too large.');
   if(op==='issue'||op==='verify')return bad('Use the external login gateway.',403);
   const token=r.cookies.get(cookie)?.value;
@@ -55,7 +64,16 @@ export async function POST(r:NextRequest){
   }
   const binding=sessionBinding(token);
   if(op!=='resume'&&b.binding!==binding)return bad('Account changed. Reload to continue.',401);
-  const data=await transaction(async c=>(await c.query('select welmity_admin.partner_portal($1,$2,$3::jsonb) result',[op,hash(token),JSON.stringify(input)])).rows[0].result);
+  const data=await transaction(async c=>{
+   if(op==='submit'&&page==='contact'){
+    const manifest=b.manifest??[];
+    if(!Array.isArray(manifest)||manifest.length>5||manifest.some(x=>typeof x!=='string'||!/^[a-f0-9-]{36}$/.test(x)))throw Error();
+    await c.query("select set_config('welmity.support_manifest',$1,true)",[JSON.stringify(manifest)]);
+   }
+   const row=(await c.query('select welmity_admin.partner_portal($1,$2,$3::jsonb) result',[op,hash(token),JSON.stringify(input)])).rows[0].result;
+   if(row?.timeline&&page==='contact'&&input.history)row.timeline=(await c.query("select welmity_admin.support_file($1,'history',$2::jsonb) result",[hash(token),JSON.stringify({ticket:input.history,membership:input.membership,rev:b.historyRev})])).rows[0].result;
+   return row;
+  });
   if(!data)return bad('Session expired or access changed.',401);
   if(op==='agreement'&&(!data.text||hash(data.text)!==data.digest))return bad('Frozen agreement unavailable.');
   if(op==='file'&&hash(Buffer.from(data.data,'base64'))!==data.digest)return bad('Unavailable version.');

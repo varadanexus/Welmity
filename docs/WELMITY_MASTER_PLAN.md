@@ -2,6 +2,10 @@
 
 ## M03.10.7–13 · External portal delivery sequence
 
+### M03.10.7.1 — Partner Connect Header & Request Attachments · Owner acceptance pending
+
+Shared external masthead uses EMS presentation only. Migration 206 binds support drafts to the registered Healthcare Network hospital/branch identity, then Communications / Request ID / Attachments. Private Drive only; five distinct files per request, 2 MiB each, 25 reservations per author per rolling day. No patient data. Practice files must be fictional. Review through Owner-authorized Applications & Requests or Communications, including submitted revision snapshots. Office previews are text extracts; format checks are not malware scanning. Removed or abandoned draft-only registrations may be quarantined after 30 days under retention review; no automatic provider disposal. Manual acceptance: responsive navigation, upload/retry, draft recovery, correction/resubmission, historical integrity, scope isolation and retention. No M03.10.8 work authorized.
+
 M03.10.7 — Premium reusable portal UI and architecture. Owner manual acceptance pending, including prior external authentication and administration milestones. Shared external gateway, scoped session reads, reusable shell, design tokens, page registry and existing Partner Connect workflows. Migration 205 extends authorized reads only. No change to EMS, synthetic grants, OTP spending, publication or patient access. Navigation labels and unavailable states are not implemented services.
 
 | Next milestone (planned, not accepted) | Remaining authoritative integration |

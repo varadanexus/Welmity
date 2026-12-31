@@ -33,34 +33,16 @@ export async function uploadParent(token:string,folder:string,subfolder_id?:stri
  return verifySubfolder(token,folder,{subfolder_id,subfolder_name},fetch,true);
 }
 export type HospitalMapping={folders:{id:string;name:string;ready:boolean}[];file:RegisteredFile&{id:string;name:string;category:string}};
-export async function hospitalDriveIds(token:string){
- const v=await googleDriveMetadata(token,'files/generateIds',{count:'5',space:'drive',type:'files'},fetch);
- if(!Array.isArray(v.ids)||v.ids.length!==5||!v.ids.every(idOk))throw Error('Drive reservation unavailable.');
+export async function hospitalDriveIds(token:string,count=5){
+ const v=await googleDriveMetadata(token,'files/generateIds',{count:String(count),space:'drive',type:'files'},fetch);
+ if(!Array.isArray(v.ids)||v.ids.length!==count||!v.ids.every(idOk))throw Error('Drive reservation unavailable.');
  return v.ids;
 }
 export async function hospitalTransfer(token:string,{folders,file}:HospitalMapping,input?:Pick<PilotFile,'sha'|'mime'|'name'>,trash=false,prepare=false){
  if(!pilotEnabled()||folders.length!==4||folders[0].name!=='Healthcare Network'||folders[1].name!=='Hospitals'||!/^WLM-HSP-\d{6,} — /.test(folders[2].name)||folders[3].name!==file.category||!['Logo','Hospital Photographs','Media','General Documents'].includes(file.category))throw Error('Invalid healthcare destination.');
  const ids=[...folders.map(f=>f.id),file.drive_id];
  if(new Set(ids).size!==5||ids.some(id=>!idOk(id)||id===ROOT||folderMap.some(x=>x[1]===id)))throw Error('Invalid mapping.');
- const root=await get(token,ROOT,fetch);
- if(!isFolder(root,ROOT)||String(root.name).toLowerCase()!=='welmity')throw Error('Root changed.');
- async function ensure(i:number){
-  const {id,name,ready}=folders[i],parent=i?folders[i-1].id:ROOT;
-  if(!ready){
-   if(!input)throw Error('Incomplete destination.');
-   const escaped=name.replaceAll('\\','\\\\').replaceAll("'","\\'");
-   const v=await googleDriveMetadata(token,'files',{q:`'${parent}' in parents and trashed=false and name='${escaped}'`,driveId:DRIVE,corpora:'drive',supportsAllDrives:'true',includeItemsFromAllDrives:'true',pageSize:'2',fields:'nextPageToken,incompleteSearch,files(id)'},fetch);
-   if(v.nextPageToken||v.incompleteSearch||!Array.isArray(v.files)||v.files.some(x=>x?.id!==id))throw Error('Ambiguous destination.');
-   if(!v.files.length){
-    const res=await fetch('https://www.googleapis.com/drive/v3/files?supportsAllDrives=true&fields=id',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({id,name,parents:[parent],mimeType:'application/vnd.google-apps.folder'}),cache:'no-store',redirect:'error',signal:AbortSignal.timeout(8000)});
-    await res.body?.cancel();if(!res.ok&&res.status!==409)throw Error('Provisioning unavailable.');
-   }
-  }
-  const item=await get(token,id,fetch);
-  if(!isFolder(item,id)||item.name!==name||!Array.isArray(item.parents)||item.parents.length!==1||item.parents[0]!==parent||input&&i===3&&(item.capabilities as Record<string,unknown>)?.canAddChildren!==true)throw Error('Folder changed.');
- }
- if(folders.every(f=>f.ready))await Promise.all(folders.map((_,i)=>ensure(i)));
- else for(let i=0;i<4;i++)await ensure(i);
+ await hospitalPath(token,folders,!!input);
  const parent=folders[3].id;
  if(input){
   if(input.sha!==file.sha256||input.mime!==file.mime||input.name!==file.name)throw Error('File changed.');
@@ -78,9 +60,28 @@ export async function hospitalTransfer(token:string,{folders,file}:HospitalMappi
   if(!response.ok)throw Error('Drive cleanup unavailable.');
   const result=await response.json();
   if(result.id!==file.drive_id||result.trashed!==true)throw Error('Drive cleanup incomplete.');
-  return;
  }
-
+}
+export async function hospitalPath(token:string,folders:HospitalMapping['folders'],input:boolean){
+ const root=await get(token,ROOT,fetch);
+ if(!isFolder(root,ROOT)||String(root.name).toLowerCase()!=='welmity')throw Error('Root changed.');
+ async function ensure(i:number){
+  const {id,name,ready}=folders[i],parent=i?folders[i-1].id:ROOT;
+  if(!ready){
+   if(!input)throw Error('Incomplete destination.');
+   const escaped=name.replaceAll('\\','\\\\').replaceAll("'","\\'");
+   const v=await googleDriveMetadata(token,'files',{q:`'${parent}' in parents and trashed=false and name='${escaped}'`,driveId:DRIVE,corpora:'drive',supportsAllDrives:'true',includeItemsFromAllDrives:'true',pageSize:'2',fields:'nextPageToken,incompleteSearch,files(id)'},fetch);
+   if(v.nextPageToken||v.incompleteSearch||!Array.isArray(v.files)||v.files.some(x=>x?.id!==id))throw Error('Ambiguous destination.');
+   if(!v.files.length){
+    const res=await fetch('https://www.googleapis.com/drive/v3/files?supportsAllDrives=true&fields=id',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({id,name,parents:[parent],mimeType:'application/vnd.google-apps.folder'}),cache:'no-store',redirect:'error',signal:AbortSignal.timeout(8000)});
+    await res.body?.cancel();if(!res.ok&&res.status!==409)throw Error('Provisioning unavailable.');
+   }
+  }
+  const item=await get(token,id,fetch);
+  if(!isFolder(item,id)||item.name!==name||!Array.isArray(item.parents)||item.parents.length!==1||item.parents[0]!==parent||input&&i===folders.length-1&&(item.capabilities as Record<string,unknown>)?.canAddChildren!==true)throw Error('Folder changed.');
+ }
+ if(folders.every(f=>f.ready))await Promise.all(folders.map((_,i)=>ensure(i)));
+ else for(let i=0;i<folders.length;i++)await ensure(i);
 }
 export const pilotEnabled=()=>driveEnabled()&&process.env.WELMITY_GDRIVE_PILOT_ENABLED==='true'&&!!driveCredential();
 const idOk=(v:unknown):v is string=>typeof v==='string'&&/^[a-zA-Z0-9_-]{10,160}$/.test(v);

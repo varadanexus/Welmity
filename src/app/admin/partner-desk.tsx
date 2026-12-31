@@ -4,6 +4,7 @@ import {moduleHref,partnerPages} from './command-navigation';
 import useSafeRefresh from './use-safe-refresh';
 import './partner-desk.css';
 import {label,permissions} from '@/lib/partner';
+import {Evidence,type Send} from '@/components/portal/support-files';
 type Row=Record<string,any>;
 type Request=(path?:string,body?:Record<string,unknown>,signal?:AbortSignal)=>Promise<unknown>;
 const show=(v:any):string=>v==null?'—':Array.isArray(v)?v.map(show).join(', '):typeof v==='object'?Object.entries(v).map(([k,x])=>label(k)+': '+show(x)).join(' · '):String(v);
@@ -17,6 +18,11 @@ export default function PartnerDesk({request,page,denied}:{request:Request;page:
  const [last,remember]=useState<Row>({op:initial,filter:comms?'':'Submitted'});
  const row=data.item,test=scope.test||member.test;
  const read=(params:Row,signal?:AbortSignal)=>request('',{action:'partner-desk',...params},signal) as Promise<Row>;
+ const evidence:Send=(params,signal)=>read({...params,op:'supportFile'},signal);
+ async function retention(apply=false){
+  if(busy||apply&&!confirm('Quarantine up to 25 eligible draft-only registrations older than 30 days? No Drive content will be deleted.'))return;
+  wait(true);try{const r=await read({op:apply?'retentionApply':'retentionReview'});note(r.held?'Retention rules or holds require separate review.':`${r.count} draft-only attachments ${apply?'quarantined':'eligible for quarantine'}.`)}catch(e){failure(e)}finally{wait(false)}
+ }
  function failure(e:unknown){
   if([401,403].includes((e as Row)?.status)){set({});choose({});select({});denied()}
   note(e instanceof Error?e.message:'Request failed. Reload before retrying.');
@@ -67,7 +73,7 @@ export default function PartnerDesk({request,page,denied}:{request:Request;page:
  <button onClick={()=>list()}>{users?'Search register':'Find requests'}</button>
  {!comms&&<button onClick={()=>call('scope')}>Find access scopes</button>}
  {users&&<button className="pd-go" onClick={()=>call('scope',{q:'',practice:true})}>Create test user</button>}
- {comms&&<button onClick={()=>call('queue')}>Authentication delivery status</button>}</section>
+ {comms&&<><button onClick={()=>call('queue')}>Authentication delivery status</button><button onClick={()=>retention()}>Review stale draft files</button><button onClick={()=>retention(true)}>Quarantine stale draft files</button></>}</section>
  {comms&&<p>Portal contact requests and approved doctor invitations only. Record feedback on the request. No direct chat or bulk messaging.</p>}
  {data.key&&<aside>Share once via a separate secure channel with the verified recipient. Activate with First-time user at /login. <code>{data.key}</code><button onClick={()=>set({done:true})}>Clear key</button></aside>}
  {data.done&&<button onClick={()=>list()}>Return to {users?'register':'requests'}</button>}
@@ -79,11 +85,12 @@ export default function PartnerDesk({request,page,denied}:{request:Request;page:
  {!users&&data.events&&!data.waControl&&activity}
  {(row||member.id||data.sites||scope.site||scope.organization)&&<label>Reason · decision feedback is visible to the sender<textarea maxLength={500} value={reason} onChange={e=>explain(e.target.value)}/></label>}
  {row&&<><h3>{data.test?'TEST · ':''}{row.area} · {row.site} · {data.email} · {row.state}</h3><Comparison now={row.payload} before={row.baseline||data.history?.[1]?.payload}/>
+ {row.area==='contact'&&<Evidence send={evidence} ticket={row.id} rev={row.rev}/>}
  {data.preview?.map((x:Row)=><p key={x.slug}>{x.resume?'Exact match · reuse '+x.resume:x.candidate?'Possible duplicate. Review the existing register first.':'No matching registration found.'}{x.candidate&&!x.resume&&<label><input type="checkbox" checked={distinct} onChange={e=>check(e.target.checked)}/>Confirmed distinct branch</label>}</p>)}
  {data.test?<p>Practice only. Return for correction or decline. No approval or downstream action.</p>:<p>Approval accepts a request for processing, not verification or publication. Registration reuses or creates an intake draft. Apply all other approved changes separately in the authoritative EMS workspace.</p>}
  {row.state==='Submitted'&&<>{(data.test?['Correction','Declined']:['Correction','Declined','Approved']).map(x=><button key={x} onClick={()=>decision(x)}>{x}</button>)}</>}
  {row.area==='doctors'&&row.state==='Approved'&&<button onClick={()=>call('invite',{id:row.id,rev:row.rev})}>Identity, recipient and consent checked · send invitation email</button>}
- {data.history.map((x:Row,i:number)=><details key={x.rev}><summary>R{x.rev} · {x.state} · {x.reviewer||data.email} · {x.happened}</summary><p>{x.feedback}</p><Comparison now={x.payload} before={data.history[i+1]?.payload}/>{row.area==='files'&&x.state==='Submitted'&&<button onClick={()=>call('evidence',{id:row.id,rev:x.rev})}>Download unreviewed PDF</button>}</details>)}</>}
+ {data.history.map((x:Row,i:number)=><details key={x.rev}><summary>R{x.rev} · {x.state} · {x.reviewer||data.email} · {stamp(x.happened)}</summary><p>{x.feedback}</p><Comparison now={x.payload} before={data.history[i+1]?.payload}/>{row.area==='contact'&&<Evidence send={evidence} ticket={row.id} rev={x.rev}/>}{row.area==='files'&&x.state==='Submitted'&&<button onClick={()=>call('evidence',{id:row.id,rev:x.rev})}>Download unreviewed PDF</button>}</details>)}</>}
  {last.op==='scope'&&!scope.site&&!scope.organization&&<section><h2>Access scopes</h2>
  <p>Search by hospital, branch or organization above. Only registered genuine sites can enable operational access.</p>
  {data.sites?.map((s:Row)=><article key={s.site}><strong>{s.name} · {s.branch_name}</strong> {s.registration} · {s.provenance} · {s.portal}

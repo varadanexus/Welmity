@@ -2,6 +2,7 @@
 import {useEffect,useRef,useState} from 'react';
 import {gateway,registration} from '@/lib/external-portals';
 import {navigation,type Row} from './navigation';
+import {useAttachments} from './attachments';
 type Upload=(file:File)=>Promise<Row>;
 type Download=(blob:Blob,name:string,preview?:boolean)=>void;
 type Draft={values:Row;item:Row;file?:File;dirty:boolean;version?:number;revision?:number};
@@ -12,13 +13,16 @@ export function usePortal(upload:Upload,download:Download){
  const prefs=useRef(new Map<string,Row>()),positions=useRef(new Map<string,number>()),cache=useRef(new Map<string,{at:number;row:Row}>());
  const flight=useRef<{key:string;ac:AbortController}|null>(null),writing=useRef(false),last=useRef(0),resume=useRef<string|undefined>(undefined);
  const scope=data?.scope,base=`${data?.binding}:${scope?.id}:`,draftKey=base+data?.page,draft=drafts[draftKey];
- const dirty=Object.values(drafts).some(x=>x.dirty);
+ const attachments=useAttachments(data,draftKey,draft?.item,()=>run('save',{},true));
+ const dirty=attachments.uploading||Object.values(drafts).some(x=>x.dirty);
  function clear(){flight.current?.ac.abort();cache.current.clear();stash({});view('');historyRows(null);set(null);location.replace(gateway('hospital'))}
  function start(item:Row={}){
+  if(attachments.batch.pending){attachments.patch({hidden:false});return}
   if(draft?.dirty&&!confirm('Discard the unsaved changes in this form?'))return;
+  attachments.reset();
   stash({...drafts,[draftKey]:{item,values:{...(data?.page==='registration'?{country:'IN'}:{}),...data?.current,...item.payload},dirty:false,version:data?.current?.version,revision:data?.current?.revision}});
  }
- function close(){const next={...drafts};delete next[draftKey];stash(next)}
+ function close(){attachments.reset();const next={...drafts};delete next[draftKey];stash(next)}
  function editName(display:string){stash({...drafts,[draftKey]:{item:{},values:{display},dirty:true}})}
  function change(values:Row,file?:File){if(draft)stash({...drafts,[draftKey]:{...draft,dirty:true,values:{...draft.values,...values},file:file||draft.file}})}
  async function request(body:Row,signal:AbortSignal){
@@ -61,13 +65,17 @@ export function usePortal(upload:Upload,download:Download){
  const go=(id:string,params?:Row)=>read(id,params||prefs.current.get(base+id)||{});
  const retry=()=>read(active,query,undefined,true);
  const switchTo=(id:string)=>read('dashboard',{},id,true);
- async function run(op:string,extra:Row={}){
+ async function run(op:string,extra:Row={},keep=false):Promise<Row|undefined>{
   if(writing.current||!data)return;
   const leaving=['logout','everywhere'].includes(op);
   if(leaving&&(dirty||op==='everywhere')&&!confirm('Sign out and discard any unsaved edits?'))return;
   writing.current=true;flight.current?.ac.abort();const ac=new AbortController();flight.current={key:'mutation',ac};wait(true);load(false);note('');fail('');
   try{
    const submission=op==='submit'||op==='save';
+   if(op==='submit'&&data.page==='contact'){
+    if(attachments.blocked)throw Error('Resolve incomplete uploads before submitting.');
+    extra.manifest=attachments.batch.files.map(f=>f.id);
+   }
    const doc=op==='submit'&&data.page==='files'?await upload(draft?.file as File):{};
    const r=await request({op,page:data.page,binding:data.binding,membership:scope?.id,...extra,...doc,...(submission?{values:draft.values,id:draft.item.id,rev:draft.item.rev,version:draft.version,revision:draft.revision}:{})},ac.signal);
    if(ac.signal.aborted)return;
@@ -75,7 +83,13 @@ export function usePortal(upload:Upload,download:Download){
    last.current=Date.now();
    if(op==='agreement'){view(r.text);return}
    if(op==='file'){download(new Blob([Uint8Array.from(atob(r.data),x=>x.charCodeAt(0))],{type:'application/pdf'}),'submission.pdf',extra.preview);return}
-   cache.current.clear();if(submission||op==='settings')close();commit(r,active,{},false);
+   cache.current.clear();
+   if(keep){
+    const item=r.requests?.find((x:Row)=>x.id===r.saved);
+    if(!item)throw Error('Reload the saved draft before attaching files.');
+    stash(prev=>({...prev,[draftKey]:{...prev[draftKey],item,dirty:false}}));set(r);filter({});return item as Row;
+   }
+   if(submission||op==='settings')close();commit(r,active,{},false);
    note(op==='settings'?'Profile saved.':op==='save'?'Draft saved.':'Submitted for WELMITY review. No approval or publication is implied.');
    if(Object.keys(query).length){writing.current=false;await read(active,query,undefined,true,true)}
   }catch(e){if(!ac.signal.aborted)fail(e instanceof Error?e.message:'Request interrupted. Check its status before retrying.')}
@@ -97,6 +111,7 @@ export function usePortal(upload:Upload,download:Download){
   window.addEventListener('focus',refresh);window.addEventListener('beforeunload',leave);
   return()=>{clearTimeout(timer);window.removeEventListener('focus',refresh);window.removeEventListener('beforeunload',leave)};
  },[data,active,query,dirty]);
- return {data,active,go,run,busy,error,notice,paper,view,alerts,loading,blocked,retry,switchTo,draft,start,close,change,editName,query,timeline,historyRows,history:(id:string)=>read(active,{...query,history:id},undefined,true,true)};
+ const [historyId,identify]=useState('');
+ return {attachments,data,active,go,run,busy,error,notice,paper,view,alerts,loading,blocked,retry,switchTo,draft,start,close,change,editName,query,timeline,historyRows,historyId,history:(id:string,historyRev:number)=>{identify(id);return read(active,{...query,history:id,historyRev},undefined,true,true)}};
 }
 export type Portal=ReturnType<typeof usePortal>;

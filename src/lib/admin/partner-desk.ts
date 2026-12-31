@@ -7,6 +7,7 @@ import type {PoolClient} from 'pg';
 type Input=Record<string,unknown>;
 export async function partnerDesk(c:PoolClient,a:Parameters<typeof hospitalDesk>[1],b:Input,fail:(status:number,message:string)=>never){
  const op=String(b.op);
+ if(op==='retentionReview'||op==='retentionApply')return (await c.query('select welmity_admin.support_retention($1) result',[op==='retentionApply'])).rows[0].result;
  const invoke=async(action:string,data:Input)=>(await c.query('select welmity_admin.partner_staff($1,$2::jsonb) result',[action,JSON.stringify(data)])).rows[0].result;
  if(op==='grant'||op==='testGrant'||op==='rotate'){
   const email=String(b.email??'').trim().toLowerCase();
