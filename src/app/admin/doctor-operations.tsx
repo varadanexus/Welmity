@@ -3,6 +3,8 @@ import {useEffect,useRef,useState} from 'react';
 import {useSearchParams} from 'next/navigation';
 import {clinicalFields,clinicalPages,operations,right,appointments,qualifications,weekdays,modes,exception,experience,exceptionTypes} from '../../lib/admin/clinical-fields';
 import {specialities} from '../../lib/specialities';
+import DoctorSpecialties from './doctor-specialties';
+import {reconcile} from '../../lib/admin/doctor-specialties';
 import {useRegisterActions} from './register-authority';
 import {RegisterRow,SelectionTools,useSelectionMode} from './responsive-register';
 import {changed,useResumeRead} from './use-safe-refresh';
@@ -76,9 +78,13 @@ function Panel(props:Props){
  const {data,status}=useRead(props.call,{op:'open'});
  return data?<Editor {...props} data={data}/>:<RecordModal title={props.record.name||'Doctor operations'} eyebrow={clinicalPages[props.page]} busy={false} write={false} close={props.close} saveLabel="">{status}</RecordModal>;
 }
-function History({call}:{call:Call}){
+function History({call,area}:{call:Call;area:string}){
  const [page,turn]=useState(0),{data,status}=useRead(call,{op:'history',page});
- return <section><h3>Decision history</h3>{status}{data&&<>{!data.rows.length&&'No decisions recorded.'}{data.rows.map((x:Row,i:number)=><details key={i}><summary>{x.operation} · v{x.version} · {x.reviewer} · {new Date(x.created_at).toLocaleString()}</summary>{x.details?<><p>{x.details.reason} · {x.details.source} {x.details.evidence&&`· Evidence #${x.details.evidence}`}</p><pre>{JSON.stringify(x.details.snapshot,null,2)}</pre></>:'Restricted review details'}</details>)}<Pages page={page} turn={turn} more={data.more}/></>}</section>;
+ return <section><h3>Decision history</h3>{status}{data&&<>{!data.rows.length&&'No decisions recorded.'}{data.rows.map((x:Row,i:number)=><details key={x.created_at+i}>
+  <summary>{operations[area][x.operation]||'Review'} · Revision {x.version} · {x.reviewer} · {new Date(x.created_at).toLocaleString()}</summary>
+  {x.details?<><p>Reason: {x.details.reason}</p><p>Source: {x.details.source} {x.details.evidence&&`· Evidence version ${x.details.evidence}`}</p>
+   {x.details.changes.length?<table className="co-history"><thead><tr><th>Field</th><th>Previous</th><th>New</th></tr></thead><tbody>{x.details.changes.map((c:Row)=><tr key={c.field}><th scope="row">{c.field}</th><td>{c.previous}</td><td>{c.next}</td></tr>)}</tbody></table>:<p>No field changes are available to display.</p>}</>:'Restricted review details'}
+ </details>)}<Pages page={page} turn={turn} more={data.more}/></>}</section>;
 }
 const options:Record<string,string[]>={category:qualifications,type:appointments,principal:['No','Yes'],day:weekdays,mode:modes};
 function Evidence({call,request,record,data,choose}:{call:Call;request:Request;record:Row;data:Row;choose:(id:string)=>void}){
@@ -92,9 +98,8 @@ function Editor({page,call,request,record,close,saved,data}:Props&{data:Row}){
  const can=useRegisterActions(page),[input,set]=useState<Row>(data.input),[periods,replace]=useState<Row[]>(data.periods),[selector,show]=useState('');
  const [source,from]=useState(''),[reason,note]=useState(''),[evidence,link]=useState(''),[busy,wait]=useState(false),[error,warn]=useState(''),[history,expand]=useState(false),[custody,list]=useState(false);
  const [file,pick]=useState<File>(),[uploadRevision,bump]=useState(0),transfer=useRef<AbortController|null>(null);
- const [additional,add]=useState('');
  const edited=JSON.stringify(input)!==JSON.stringify(data.input)||JSON.stringify(periods)!==JSON.stringify(data.periods);
- const dirty=!!(edited||file||reason||source||evidence||additional);
+ const dirty=!!(edited||file||reason||source||evidence);
  useEffect(()=>()=>transfer.current?.abort(),[]);
  useEffect(()=>{if(!dirty)return;const block=(e:BeforeUnloadEvent)=>{e.preventDefault();e.returnValue=''};window.addEventListener('beforeunload',block);return()=>window.removeEventListener('beforeunload',block)},[dirty]);
  const expertise=page==='doctor-expertise',aff=page==='doctor-affiliations',calendar=page==='doctor-schedules',credential=page==='doctor-credentials';
@@ -111,10 +116,10 @@ function Editor({page,call,request,record,close,saved,data}:Props&{data:Row}){
  });
  async function run(job:()=>Promise<void>){if(busy)return;wait(true);warn('');try{await job()}catch(e){warn((e as Error).message)}finally{wait(false)}}
  function commit(decision:string){
-  if(file||additional)return warn('Upload or clear the selected file and add or clear the specialty first.');
+  if(file)return warn('Upload or clear the selected file first.');
   if(edited&&decision!=='save')return warn('Save amendments before making a separate review decision.');
   if(!confirm(`${operations[page][decision]} · ${data.reference}? This creates an attributed revision.`))return;
-  void run(async()=>{await call({op:'commit',input,periods,decision,version:data.version,revision:data.revision,stamp:data.stamp,reason,source,evidence,confirm:true});saved()});
+  void run(async()=>{await call({op:'commit',input:expertise?{...input,...reconcile(input).wire}:input,periods,decision,version:data.version,revision:data.revision,stamp:data.stamp,reason,source,evidence,confirm:true});saved()});
  }
  const upload=()=>void run(async()=>{if(!file)return;const ac=new AbortController();transfer.current=ac;
   await uploadFile(file,{action:'doctor-files',op:'upload',slug:record.slug,filename:file.name,classification:'Restricted',category:'Professional evidence',until:'',hold:false},ac.signal);
@@ -132,16 +137,16 @@ function Editor({page,call,request,record,close,saved,data}:Props&{data:Row}){
  {calendar&&<p>One recurring window per record. Add another for split days. Exceptions apply only to this rule. End dates must be within 366 days. Draft or active configuration is not live availability.</p>}
  <datalist id="co-specialties">{specialities.map(x=><option key={x.slug} value={x.name}/>)}</datalist>
  <datalist id="co-zones">{['UTC','Asia/Kolkata','Asia/Dubai','Europe/London','America/New_York','Asia/Singapore'].map(x=><option key={x}>{x}</option>)}</datalist>
- {!record.review&&<fieldset disabled={busy||!edit}><div className="co-fields">{Object.entries(labels).map(([k,label])=>k==='site'||k==='affiliation'?<div key={k}>{label}<p>{input[k]||'Not chosen'}</p>{!(k==='site'&&record.id)&&<button onClick={()=>show(selector?'':k)}>{selector?'Cancel search':'Choose '+label}</button>}</div>:<Field key={k} k={k} label={label} value={input[k]} change={v=>set({...input,[k]:v})}/>)}</div>
+ {!record.review&&<fieldset disabled={busy||!edit}>{expertise&&<DoctorSpecialties value={input} change={v=>set({...input,...v})}/>}
+ <div className="co-fields">{Object.entries(labels).filter(([k])=>k!=='primary'&&k!=='additional').map(([k,label])=>k==='site'||k==='affiliation'?<div key={k}>{label}<p>{input[k]||'Not chosen'}</p>{!(k==='site'&&record.id)&&<button onClick={()=>show(selector?'':k)}>{selector?'Cancel search':'Choose '+label}</button>}</div>:<Field key={k} k={k} label={label} value={input[k]} change={v=>set({...input,[k]:v})}/>)}</div>
  {selector&&<Picker op={aff?'sites':'appointments'} call={call} choose={x=>{set({...input,[selector]:x.id});show('')}}/>}
- {expertise&&<div className="dr-tools"><input aria-label="Search additional specialty" list="co-specialties" value={additional} onChange={e=>add(e.target.value)}/><button disabled={!additional} onClick={()=>{set({...input,additional:[input.additional,additional].filter(Boolean).join(', ')});add('')}}>Add specialty</button></div>}
  {(calendar||expertise)&&<><h3>{calendar?'Holidays, leave and temporary changes':'Professional appointments and experience'}</h3>{periods.map((item,i)=><article key={i}><div className="co-fields">{Object.entries(repeat).map(([k,label])=><Field key={k} k={k} label={label} value={item[k]} choices={k==='type'?exceptionTypes:undefined} change={v=>replace(periods.map((o,j)=>i===j?{...o,[k]:v}:o))}/>)}</div><button onClick={()=>replace(periods.filter((_,j)=>i!==j))}>Remove period</button></article>)}<button disabled={periods.length>=40} onClick={()=>replace([...periods,{}])}>{calendar?'Add exception':'Add experience'}</button></>}
  </fieldset>}
  {data.files&&!calendar&&<><div className="dr-tools"><button onClick={()=>list(!custody)}>{custody?'Close evidence':'Review private evidence'}</button>{evidence&&<button onClick={()=>link('')}>Linked #{evidence} ×</button>}</div>
  {custody&&<><Evidence key={uploadRevision} call={call} request={request} record={record} data={data} choose={link}/>{data.upload&&<fieldset disabled={busy}>Restricted professional evidence · uploaded independently, never auto-verified.<input key={uploadRevision} type="file" onChange={e=>pick(e.target.files?.[0])}/><button disabled={!file} onClick={upload}>Upload evidence</button></fieldset>}</>}</>}
  {actions.length>0&&<fieldset disabled={busy}><div className="co-fields"><Field k="source" label="Source / authority reference" value={source} change={from}/><Field k="reason" label="Reason, findings or correction instructions (10–600 characters)" value={reason} change={note}/></div>
  <div className="dr-tools">{actions.map(([k,label])=><button key={k} className={k==='save'?'co-save':''} onClick={()=>commit(k)}>{label}</button>)}</div></fieldset>}
- {can('history')&&<button onClick={()=>expand(!history)}>{history?'Hide history':'Decision history'}</button>}{history&&<History call={call}/>}</div></RecordModal>;
+ {can('history')&&<button onClick={()=>expand(!history)}>{history?'Hide history':'Decision history'}</button>}{history&&<History call={call} area={page}/>}</div></RecordModal>;
 }
 function Field({k,label,value,change,choices=options[k]}:{k:string;label:string;value:string;change:(v:string)=>void;choices?:string[]}){
  const type=['starts_on','expires_on','valid_from','issued','renewal','from','until'].includes(k)?'date':['start_time','end_time','start','end'].includes(k)?'time':['warning','duration_minutes','experience_years','specialty_years','year'].includes(k)?'number':'text';

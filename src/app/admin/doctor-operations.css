@@ -7,5 +7,6 @@
 .co-editor fieldset {margin:0;padding:0;border:none}
 .co-editor :is(article,details) {margin:8px 0;padding:10px;border:1px solid #d4e6e8;border-radius:10px;background:#f9fcfc}
 .co-editor summary {cursor:pointer;font-weight:600;color:#006963}
-.co-editor pre {white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px}
+.co-editor .co-history {width:100%;min-width:0;table-layout:fixed;border-collapse:collapse;font-size:14px}
+.co-editor .co-history :is(th,td) {padding:8px;text-align:left;vertical-align:top;white-space:pre-wrap;overflow-wrap:anywhere;border-bottom:1px solid #d4e6e8}
 .co-editor .co-save {color:white;background:#006963;border-color:#006963}

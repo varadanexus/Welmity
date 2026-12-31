@@ -2,6 +2,7 @@ import type {PoolClient} from 'pg';
 import {emsPolicy} from './ems-access-db';
 import {fields,issue,missing,validDates,type Profile} from './doctor-intake';
 import {sha} from './confidential-drive';
+import {reconcile,savedSpecialties,specialtyIssue} from './doctor-specialties';
 type Row=Record<string,unknown>;
 type Fail=(n:number,s:string)=>never;
 const base=`from welmity_admin.doctor_master d join welmity_admin.doctor_network n on n.doctor=d.slug
@@ -64,10 +65,11 @@ export async function doctorDesk(c:PoolClient,a:Parameters<typeof emsPolicy>[1],
   await audit('doctor_file_list',slug);
   return {rows:await q(`select id::text,coalesce(document,id)::text ref,version,category,classification,filename,mime,bytes,sha256,retain_until,legal_hold,verified from welmity_admin.doctor_files where doctor=$1 and verified is not null and ($2 or classification<>'Highly restricted') order by id desc limit 25 offset $3`,[slug,can('file-highly-restricted',slug),page*25])};
  }
- const load=`select d.slug,d.version,d.onboarding,n.registration,coalesce(i.managers,n.managers) managers,coalesce(i.proposals,'[]') proposals,
+ const load=`select d.slug,d.version,d.onboarding,d.specialty_slugs,n.registration,coalesce(i.managers,n.managers) managers,coalesce(i.proposals,'[]') proposals,
  coalesce(i.profile,jsonb_build_object('name',d.name,'city',d.city,'state',d.state,'description',d.description,'designation',d.designation,'qualifications',d.qualifications,'experience_years',d.experience_years::text,'clinical_expertise',d.clinical_expertise,'website',d.website,'languages',d.languages,'primary',d.specialty_slugs[1])) profile ${base}`;
  const old=slug?(await q(`${load} where d.slug=$1`,[slug]))[0]:null;
  if(slug&&!old)return fail(409,'Doctor unavailable.');
+ if(old){Object.assign(old.profile,savedSpecialties(old.profile,old.specialty_slugs));delete old.specialty_slugs}
  if(op==='detail'&&old){
   const proposals=old.proposals.filter((v:Profile)=>policy.allows('hospitals','read',v.site));
   const appointments=await q(`select h.name,h.branch_name from welmity_admin.current_appointments x join welmity_admin.hospital_master h on h.slug=x.hospital_slug where doctor_slug=$1 and ($2::text[] is null or x.id::text=any($2)) and ($3::text[] is null or h.slug=any($3)) limit 50`,[slug,policy.ids('doctor-affiliations'),sites]);
@@ -111,7 +113,8 @@ export async function doctorDesk(c:PoolClient,a:Parameters<typeof emsPolicy>[1],
   }
   for(const item of input){
    const profile=Object.fromEntries(Object.keys(fields).map(k=>[k,clean(item?.[k])])) as Profile;
-   const problem=issue(profile);if(problem)return bad(`Row ${batch.length+1}: ${problem}`);
+   const problem=specialtyIssue(profile,old?.profile,submit)||issue(profile);if(problem)return bad(`Row ${batch.length+1}: ${problem}`);
+   Object.assign(profile,reconcile(profile).display);
    if(submit&&missing(profile).length)return bad('Complete required sections before submission.');
    batch.push({slug,version:old?.version??0,profile:{...old?.profile,...profile},managers,proposals,event:submit?'Submitted':importing?'Imported':'Draft saved'});
   }
@@ -123,13 +126,13 @@ export async function doctorDesk(c:PoolClient,a:Parameters<typeof emsPolicy>[1],
   if(duplicates.length)return fail(409,'Possible duplicate doctor. Review identity before saving.');
   if(importing&&(b.digest!==digest||b.confirm!==true))return fail(409,'Review the current mapping first.');
  }
- const data=JSON.stringify(batch.map(x=>({...x,slug:x.slug||'dr-'+crypto.randomUUID()})));
- const result=await q(`with input as materialized (select x.slug key,x.* from jsonb_to_recordset($1::jsonb) x(slug text,version int,profile jsonb,managers uuid[],proposals jsonb,event text)),
- saved as (insert into welmity_admin.doctor_master as d(slug,name,city,state,description,designation,qualifications,experience_years,clinical_expertise,languages,website,onboarding,updated_by)
- select key,profile->>'name',profile->>'city',profile->>'state',profile->>'description',profile->>'designation',profile->>'qualifications',nullif(profile->>'experience_years','')::int,profile->>'clinical_expertise',profile->>'languages',nullif(profile->>'website',''),case when event='Submitted' then 'submitted' else 'draft' end,$2 from input
- on conflict(slug) do update set name=excluded.name,city=excluded.city,state=excluded.state,description=excluded.description,designation=excluded.designation,qualifications=excluded.qualifications,experience_years=excluded.experience_years,clinical_expertise=excluded.clinical_expertise,languages=excluded.languages,website=excluded.website,onboarding=excluded.onboarding,updated_by=$2,updated_at=now(),version=d.version+1,verified_version=null,verified_at=null,verified_by=null,verification_note=''
+ const data=JSON.stringify(batch.map(x=>({...x,slug:x.slug||'dr-'+crypto.randomUUID(),specialties:reconcile(x.profile).ids})));
+ const result=await q(`with input as materialized (select x.slug key,x.* from jsonb_to_recordset($1::jsonb) x(slug text,version int,profile jsonb,managers uuid[],proposals jsonb,event text,specialties text[])),
+ saved as (insert into welmity_admin.doctor_master as d(slug,name,city,state,description,designation,qualifications,experience_years,clinical_expertise,languages,website,onboarding,updated_by,specialty_slugs)
+ select key,profile->>'name',profile->>'city',profile->>'state',profile->>'description',profile->>'designation',profile->>'qualifications',nullif(profile->>'experience_years','')::int,profile->>'clinical_expertise',profile->>'languages',nullif(profile->>'website',''),case when event='Submitted' then 'submitted' else 'draft' end,$2,specialties from input
+ on conflict(slug) do update set specialty_slugs=case when $3::boolean then d.specialty_slugs else excluded.specialty_slugs end,name=excluded.name,city=excluded.city,state=excluded.state,description=excluded.description,designation=excluded.designation,qualifications=excluded.qualifications,experience_years=excluded.experience_years,clinical_expertise=excluded.clinical_expertise,languages=excluded.languages,website=excluded.website,onboarding=excluded.onboarding,updated_by=$2,updated_at=now(),version=d.version+1,verified_version=null,verified_at=null,verified_by=null,verification_note=''
  where d.version=(select version from input where key=d.slug) returning slug,version)
- select slug as doctor,version from saved`,[data,a.id]);
+ select slug as doctor,version from saved`,[data,a.id,bulk]);
  if(result.length!==batch.length)return fail(409,'Registration changed. Reload before saving.');
  await q(`insert into welmity_admin.doctor_intake(doctor,version,profile,managers,proposals,event)
  select slug,version+1,profile,managers,proposals,event from jsonb_to_recordset($1::jsonb) x(slug text,version int,profile jsonb,managers uuid[],proposals jsonb,event text)`,[data]);

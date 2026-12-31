@@ -1,7 +1,8 @@
 import type {PoolClient} from 'pg';
 import {emsPolicy} from './ems-access-db';
 import {clinicalFields,clinicalPages,operations,right,qualifications,appointments,weekdays,modes,exceptionTypes} from './clinical-fields';
-import {specialities} from '../specialities';
+import {matchSpecialty,reconcile,savedSpecialties,specialtyIssue} from './doctor-specialties';
+import {decisionChanges} from './doctor-decision-history';
 type Row=Record<string,any>;
 type Fail=(n:number,s:string)=>never;
 const tables:Record<string,string>={'doctor-credentials':'doctor_credentials','doctor-affiliations':'doctor_affiliations','doctor-schedules':'doctor_schedules'};
@@ -65,7 +66,16 @@ export async function doctorOperations(c:PoolClient,a:Parameters<typeof emsPolic
  const fileSql=`from welmity_admin.doctor_files where doctor=$1 and verified is not null and category<>'Profile photo' and ($2 or classification<>'Highly restricted')`;
  if(op==='files'&&files){await audit();return slice(await q(`select id::text,filename,category,classification,version,bytes,mime,sha256 ${fileSql} order by id desc limit 26 offset $3`,[slug,high,offset]))}
  if(op==='history'&&can('history',expertise?slug:id||undefined)){
-  await audit();return slice(await q(`select e.version,e.operation,e.created_at,u.display_name reviewer,case when $4 and (e.evidence is null or $5 or f.classification<>'Highly restricted') then jsonb_build_object('source',e.source,'reason',e.reason,'evidence',e.evidence::text,'snapshot',e.snapshot) end details from welmity_admin.doctor_events e join welmity_admin.users u on u.id=e.actor left join welmity_admin.doctor_files f on f.id=e.evidence where e.doctor=$1 and e.area=$2 and e.target is not distinct from $3::uuid order by e.created_at desc,e.id limit 26 offset $6`,[slug,area,id||null,files,high,offset]));
+  await audit();
+  const rows=await q(`select e.version,e.operation,e.created_at,u.display_name reviewer,
+   case when $4 and (e.evidence is null or $5 or f.classification<>'Highly restricted') then jsonb_build_object('source',e.source,'reason',e.reason,'evidence',f.version,'snapshot',e.snapshot,
+    'prior',case when e.area='doctor-expertise' and e.operation='save' and not (e.snapshot?'before') then (select i.profile from welmity_admin.doctor_intake i where i.doctor=e.doctor and i.version<e.version order by i.version desc limit 1) end) end details
+   from welmity_admin.doctor_events e join welmity_admin.users u on u.id=e.actor left join welmity_admin.doctor_files f on f.id=e.evidence where e.doctor=$1 and e.area=$2 and e.target is not distinct from $3::uuid order by e.created_at desc,e.id limit 26 offset $6`,[slug,area,id||null,files,high,offset]);
+  return slice(rows.map(row=>{
+   if(!row.details)return row;
+   const {snapshot,prior,...details}=row.details;
+   return {...row,details:{...details,changes:decisionChanges(area,row.operation,snapshot,prior)}};
+  }));
  }
  if(op==='appointments'&&calendar)return slice(await q(`select a.id,concat_ws(' · ',h.name,h.branch_name,a.designation,a.appointment->>'department') name from welmity_admin.current_appointments ca join welmity_admin.doctor_affiliations a on a.id=ca.id join welmity_admin.hospital_master h on h.slug=a.hospital_slug where ca.doctor_slug=$1 and ($2::text[] is null or h.slug=any($2)) and ($3::text[] is null or a.id::text=any($3)) and strpos(lower(concat_ws(' ',h.name,h.branch_name,a.designation)),lower($4))>0 order by name,a.id limit 26 offset $5`,[slug,sites,links,search,offset]));
  const sides=aff&&id?await q(`select operation,actor=$3 mine from welmity_admin.doctor_events where target=$1 and version=$2 and operation in ('hospital-side','doctor-side') order by operation`,[id,r.version,a.id]):[];
@@ -76,6 +86,7 @@ export async function doctorOperations(c:PoolClient,a:Parameters<typeof emsPolic
   await audit();
   const source:Row=expertise?p:credential?id?{...r,...r.professional}:{issuer:p.council,reference:p.registration,jurisdiction:p.jurisdiction,valid_from:p.valid_from,expires_on:p.expires_on,category:'Medical registration',warning:'90'}:aff?{...r,...r.appointment,site:r.hospital_slug||site}:id?{...r,...r.calendar}:{zone:p.timezone,duration_minutes:'30'};
   const input=Object.fromEntries(Object.keys(fields).map(k=>[k,String(source[k]??'')]));
+  if(expertise)Object.assign(input,savedSpecialties(p,d.specialty_slugs));
   return {name:d.name,reference:d.reference,version:d.version,revision:r.version,registration:d.registration,provenance:d.provenance,verified:d.verified_version===d.version,claims:d.claims,eligible:d.eligible,checklist,sides,files,download:files&&file('download'),upload:files&&file('upload'),input,
    stamp,state:r.appointment?.state||r.professional?.state||r.calendar?.state||r.status,periods:expertise?p.periods??[]:calendar?r.calendar?.periods??[]:[],
    declared:full&&credential?{qualification:p.qualifications,institution:p.institution,year:p.year,education:p.education,licences:p.licences,council:p.council,registration:p.registration,verification:p.verification}:calendar?{mode:p.mode,availability:p.availability}:null,
@@ -100,21 +111,26 @@ export async function doctorOperations(c:PoolClient,a:Parameters<typeof emsPolic
  if(expertise){
   if(!d.intake)return bad('Complete an intake first.');
   const claims=act==='save'?input:p;
-  const names=[clean(claims.primary),...clean(claims.additional).split(',').map(k=>k.trim()).filter(Boolean)];
-  const keys=names.map(name=>specialities.find(s=>s.name===name||s.slug===name)?.slug);
-  if(act!=='correction'&&(keys.some(k=>!k)||new Set(keys).size!==keys.length||keys.length>50))return bad('Choose distinct catalogue specialties.');
+  const {ids:keys,display}=reconcile(claims);
+  const issue=specialtyIssue(claims,savedSpecialties(p,d.specialty_slugs),true,act==='verify');
+  if(act!=='correction'&&issue)return bad(issue);
   if(act==='save'){
+   Object.assign(input,display);
    required('primary','clinical_expertise','description','experience_years','languages');
    if(!/^\d{1,3}$/.test(input.experience_years)||+input.experience_years>100||input.specialty_years&&(!/^\d{1,3}$/.test(input.specialty_years)||+input.specialty_years>+input.experience_years))return bad('Check total and specialty experience.');
-   if(periods.some(x=>!clean(x.role)||!clean(x.institution)||x.from>d.today||x.specialty&&!specialities.some(s=>s.name===x.specialty)))return bad('Check experience, appointment dates and specialty.');
-   const history=periods.map(x=>({institution:clean(x.institution),role:clean(x.role),from:x.from,until:clean(x.until),specialty:clean(x.specialty)}));
+   for(const [index,x] of periods.entries()){
+    if(!clean(x.role)||!clean(x.institution)||x.from>d.today)return bad(`Appointment ${index+1}: enter an institution, role and non-future start date.`);
+    if(x.specialty&&!matchSpecialty(clean(x.specialty)))return bad(`Appointment ${index+1}: select a catalogue specialty or clear the optional specialty.`);
+   }
+   const history=periods.map(x=>({institution:clean(x.institution),role:clean(x.role),from:x.from,until:clean(x.until),specialty:matchSpecialty(clean(x.specialty))?.name||''}));
    await q(`update welmity_admin.doctor_master set specialty_slugs=$2,description=$3,clinical_expertise=$4,languages=$5,experience_years=$6 where slug=$1`,[slug,keys,input.description,input.clinical_expertise,input.languages,input.experience_years]);
    await invalidate();
    await q(`insert into welmity_admin.doctor_intake(doctor,version,profile,managers,proposals,event) select doctor,$3,profile||$4::jsonb,managers,proposals,'Clinical claims' from welmity_admin.doctor_intake where doctor=$1 and version=$2`,[slug,d.intake,d.version+1,JSON.stringify({...input,periods:history})]);
-   return event(null,d.version+1,{...input,periods:history,intake:d.version+1});
+   const before=Object.fromEntries([...Object.keys(fields),'periods'].map(k=>[k,p[k]]));
+   return event(null,d.version+1,{before,after:{...input,periods:history},intake:d.version+1});
   }
   if(act==='verify'&&(d.provenance!=='genuine'||d.registration!=='registered'||d.verification_hold||!p.clinical_expertise||!p.description||keys.join()!==d.specialty_slugs.join()))return bad('Complete identity review and save catalogue claims before verification.');
-  await invalidate();return event(null,d.version+1,{intake:d.intake,claims:Object.fromEntries(Object.keys(fields).map(k=>[k,p[k]])),periods:p.periods});
+  await invalidate();return event(null,d.version+1,{intake:d.intake,previousReview:d.claims?'Verified':'Declared',claims:Object.fromEntries(Object.keys(fields).map(k=>[k,p[k]])),periods:p.periods});
  }
  if(credential&&['identity','professional','return'].includes(act)){
   if(!full||id||!can('verify')||!d.intake)return deny();
@@ -126,7 +142,7 @@ export async function doctorOperations(c:PoolClient,a:Parameters<typeof emsPolic
    if(!checklist||!Object.values(checklist).slice(0,-1).every(Boolean))return bad('Resolve professional review requirements first.');
    await q(`update welmity_admin.doctor_master set version=version+1,verified_version=version+1,verified_by=$2,verified_at=now(),verification_note=$3,onboarding='approved',updated_at=now(),updated_by=$2 where slug=$1`,[slug,a.id,reason]);
   }else await invalidate();
-  return event(null,d.version+1,{checklist,intake:d.intake});
+  return event(null,d.version+1,{checklist,intake:d.intake,previousReview:d.verified_version===d.version?'Approved':'Not approved'});
  }
  if(!id&&act!=='save'||act==='save'&&!id&&!full)return deny();
  const saving=act==='save';

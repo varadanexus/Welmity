@@ -6,7 +6,8 @@ import RecordModal,{recordFormId} from './record-modal';
 import {useRegisterActions} from './register-authority';
 import {FileActions} from './confidential-transfer';
 import {uploadFile} from './file-transfer';
-import {specialities} from '../../lib/specialities';
+import DoctorSpecialties from './doctor-specialties';
+import {reconcile} from '../../lib/admin/doctor-specialties';
 import {moduleHref} from './command-navigation';
 import {clinicalPages} from '../../lib/admin/clinical-fields';
 
@@ -33,7 +34,7 @@ export default function DoctorProfile({record,call,close,saved}:{record:Result;c
   if(file)throw Error('Upload or clear the selected file first.');
   const invalid=issue(Object.fromEntries(Object.entries(p).filter(([k])=>Object.hasOwn(fields,k))));if(invalid)throw Error(invalid);
   if(submit&&!confirm('Submit this revision for professional review? This does not verify or publish it.'))return;
-  const r=await call({op:submit?'submit':'save',slug,version,profile:p,...(siteChange?{proposals:sites}:{}),...(managerChange?{managers}:{}),confirm:submit});saved(`${submit?'Submitted':'Draft saved'} · revision ${r.version}`);
+  const r=await call({op:submit?'submit':'save',slug,version,profile:{...p,...reconcile(p).wire},...(siteChange?{proposals:sites}:{}),...(managerChange?{managers}:{}),confirm:submit});saved(`${submit?'Submitted':'Draft saved'} · revision ${r.version}`);
  })}
  const select=(items:Result[]=[],v:string,change:(x:string)=>void)=><select value={v} onChange={e=>change(e.target.value)}><option value="">Choose…</option>{v&&!items.some(x=>x.id===v)&&<option value={v}>{v}</option>}{items.map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select>;
  const upload=()=>void run(async()=>{if(!file)return;const ac=new AbortController();transfer.current=ac;
@@ -47,9 +48,9 @@ export default function DoctorProfile({record,call,close,saved}:{record:Result;c
  <div className="dr-guide"><nav>{substages.map((s,i)=><button key={s} disabled={busy} aria-current={step===i?'step':undefined} onClick={()=>go(i)}>{done[i]?'✓':i+1} · {s}</button>)}</nav><section>
  <h3>{step+1}. {sections[step][0]}</h3><p>Intake declarations · verification is independent. * Required for submission.</p>
  {slug&&access('read')&&<a href={moduleHref(pageKey)+'&doctor='+encodeURIComponent(record.reference)} target="_blank" rel="noopener">{clinicalPages[pageKey]} · saved version ↗</a>}
- <datalist id="dr-primary">{specialities.map(s=><option value={s.name} key={s.slug}/>)}</datalist>
  <form id={recordFormId} onSubmit={e=>{e.preventDefault();if(edit)save()}}><fieldset disabled={!edit||busy} className="dr-fields">
- {Object.entries(sections[step][1]).map(([k,label])=>{const props={value:p[k]??'',maxLength:k==='name'?150:3000,onChange:(e:{target:{value:string}})=>set({...p,[k]:e.target.value})};return <label key={k}>{label}{needs[step].includes(k)?' *':''}{['description','education','clinical_expertise','licences','verification','source','availability'].includes(k)?<textarea {...props}/>:<input {...props} list={k==='primary'?'dr-primary':undefined} type={['valid_from','expires_on'].includes(k)?'date':'text'}/>}</label>})}
+ {step===3&&<DoctorSpecialties value={p} change={v=>set({...p,...v})}/>}
+ {Object.entries(sections[step][1]).filter(([k])=>k!=='primary'&&k!=='additional').map(([k,label])=>{const props={value:p[k]??'',maxLength:k==='name'?150:3000,onChange:(e:{target:{value:string}})=>set({...p,[k]:e.target.value})};return <label key={k}>{label}{needs[step].includes(k)?' *':''}{['description','education','clinical_expertise','licences','verification','source','availability'].includes(k)?<textarea {...props}/>:<input {...props} type={['valid_from','expires_on'].includes(k)?'date':'text'}/>}</label>})}
  </fieldset></form>
  {(step===5||step===10)&&edit&&<input placeholder="Search authorized options" value={search} onChange={e=>find(e.target.value)}/>}
  {step===5&&<><p>Proposals only. No automatic confirmation, scheduling or portal access.</p>{record.appointments?.map((x:Result,i:number)=><p key={i}>Confirmed · {x.name} {x.branch_name}</p>)}

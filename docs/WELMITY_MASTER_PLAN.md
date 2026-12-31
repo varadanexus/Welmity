@@ -1,5 +1,9 @@
 # WELMITY development roadmap V4.0 — controlling sequence
 
+## 31 December 2026 · M03.9.1 — Doctor specialty catalogue correction · Owner acceptance pending
+
+Registration and clinical claims share a searchable selector and slug reconciliation. General Medicine maps to General & Internal Medicine. Preserve unmatched declarations until explicitly resolved; block verification while unresolved. Review primary/additional duplicate prevention, unrelated amendments, retained subspecialties, validation recovery and attributed Field / Previous / New history. No migration or record backfill. M03.10 remains on hold.
+
 ## 31 December 2026 · M03.9 — Advanced Doctor Operations · Owner acceptance pending
 
 Forward migration 200 (`20261231230000_doctor_operations.sql`) extends existing child records, with append-only private evidence events and revision-bound network decisions. No data backfill. Preserve migration 199. Doctor Management now covers Qualifications & Registrations, Specialties & Clinical Expertise, Hospital Affiliations and Consultation & Availability. Hospital profiles link to the scoped branch register. Clinical claims are versioned intake amendments, not a second doctor master.

@@ -3,7 +3,7 @@ export const sections:[string,Profile][]=[
  ['Personal & Professional Information',{title:'Professional title',name:'Full name',designation:'Designation',city:'City',state:'State / province',country:'Country'}],
  ['Qualifications & Education',{qualifications:'Qualifications',institution:'Awarding institution',year:'Graduation year',education:'Additional degrees · institution · year'}],
  ['Medical Registrations & Licences',{council:'Medical council',jurisdiction:'Registration jurisdiction',registration:'Registration number',valid_from:'Valid from',expires_on:'Valid until',licences:'Additional licences',source:'Evidence provenance / issuing source'}],
- ['Specialties & Subspecialties',{primary:'Primary specialty',additional:'Additional specialties (comma separated)',subspecialties:'Subspecialties',interests:'Clinical interests'}],
+ ['Specialties & Subspecialties',{primary:'Primary specialty',additional:'Additional specialties',subspecialties:'Subspecialties',interests:'Clinical interests'}],
  ['Clinical Expertise & Experience',{clinical_expertise:'Clinical expertise',experience_years:'Years of experience',fellowships:'Fellowships',memberships:'Memberships',certifications:'Certifications',description:'Professional biography'}],
  ['Hospital Affiliations',{}],['Consultation & Availability',{mode:'Preferred consultation mode',availability:'Availability notes (not scheduled)',timezone:'Time zone'}],
  ['International Patient Services',{languages:'Languages spoken',international:'International patient experience',services:'International services'}],
