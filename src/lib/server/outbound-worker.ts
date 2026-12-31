@@ -8,7 +8,10 @@ import {provider,status,released,productionWeb,embedded,type Transport,type Enve
 
 export async function service(c:PoolClient){await c.query("set local welmity.om_service='dispatch'")}
 export async function usage(c:PoolClient,channel:Channel){
- return (await c.query(`select coalesce(sum(units) filter(where stamp>=date_trunc('day',now(),'UTC')),0)::int today,coalesce(sum(units),0)::int total,coalesce(sum(cost),0)::text spent from welmity_admin.om_attempt where channel=$1 and stamp>=date_trunc('month',now(),'UTC')`,[channel])).rows[0];
+ return (await c.query(`select coalesce(sum(units) filter(where stamp>=date_trunc('day',now(),'UTC')),0)::int today,coalesce(sum(units),0)::int total,coalesce(sum(cost),0)::text spent from (
+  select units,cost,stamp from welmity_admin.om_attempt where channel=$1
+  union all select 1,cost,stamp from welmity_admin.external_mail_usage where $1='zepto'
+ ) attempts where stamp>=date_trunc('month',now(),'UTC')`,[channel])).rows[0];
 }
 async function finish(c:PoolClient,item:string){
  await c.query(`update welmity_admin.om_item set state='finished',revision=revision+1,updated=now() where id=$1 and state in ('queued','paused') and not exists(select from welmity_admin.om_job where item=$1 and state in ('sending','waiting'))`,[item]);

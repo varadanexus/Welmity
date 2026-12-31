@@ -10,7 +10,8 @@ export default function PartnerDesk({request}:{request:Request}){
  const row=data.item;
  async function call(op:string,extra:Row={}){
   if(busy)return;
-  const write=['grant','change','gate','decide','rotate','invite'].includes(op);
+  const write=['grant','change','gate','decide','rotate','invite','confirmMobile','removeMobile','signout'].includes(op);
+  if(op==='confirmMobile'&&(reason.trim().length<12||!confirm(`Independently verified control of ${member.mobile} for ${member.email}? Record evidence reference only. Never record a code.`))){note('Document independent verification in the reason.');return}
   if(write&&reason.trim().length<4){note('Enter a reason first.');return}
   if(write&&!confirm(`Confirm ${op} ${extra.state??''} for ${extra.site||extra.organization||extra.id||email}?`))return;
   wait(true);note('');
@@ -46,10 +47,14 @@ export default function PartnerDesk({request}:{request:Request}){
  {data.sites?.map((s:Row)=><p key={s.site}><button onClick={()=>call('scope',{site:s.site})}>{s.name} · {s.branch_name} · {s.site}</button> {s.registration} · {s.provenance} · {s.portal} {['enabled','suspended','revoked'].map(state=><button key={state} disabled={s.portal==='revoked'||s.portal===state} onClick={()=>call('gate',{site:s.site,rev:s.revision,state})}>{state==='revoked'?'Revoke permanently':state}</button>)}</p>)}
  {data.organizations?.map((o:Row)=><button key={o.id} onClick={()=>call('scope',{organization:o.id})}>{o.kind} · {o.name}</button>)}
  {(scope.site||scope.organization)&&<><h3>Access · {scope.site||scope.organization}</h3><p>Individual grants last 180 days. Organization access never expands to branches. Select profile + propose, doctors + invite, users + manage or files + upload for requests. Executed text requires contracts + files.</p>
- {data.members?.map((m:Row)=><p key={m.id}><button disabled={m.status==='revoked'} onClick={()=>{choose(m);grant(m.rights);address(m.email)}}>{m.email} · {m.status}</button> {m.expires_at} · {show(m.rights)}</p>)}
+ {data.members?.map((m:Row)=><p key={m.id}><button disabled={m.status==='revoked'} onClick={()=>{choose(m);grant(m.rights);address(m.email)}}>{m.email} · {m.status}</button> {m.expires_at} · {show(m.rights)}<br/>Account: {m.account} · {m.activated?`Email verified and activated ${m.activated} · Password set ${m.changed}`:'Invitation issued · activation pending'} · {m.sessions} live sessions · {m.mobile?`${m.mobile} · ${m.verified?'verified for login':'pending independent verification'}`:'No mobile'}</p>)}
  {offset>0&&<button onClick={()=>call('scope',{...scope,offset:offset-50})}>Previous</button>}{data.members?.length===50&&<button onClick={()=>call('scope',{...scope,offset:offset+50})}>Next</button>}
  <label>Independently verified work email<input disabled={!!member.id} type="email" value={email} onChange={e=>address(e.target.value)}/></label>
  {permissions.map(k=><label key={k}><input type="checkbox" checked={rights.includes(k)} onChange={e=>grant(e.target.checked?[...rights,k]:rights.filter(x=>x!==k))}/>{label(k)}</label>)}
- {member.id?<>{['active','suspended','revoked'].map(state=><button key={state} onClick={()=>call('change',{id:member.id,rev:member.revision,state,rights})}>{state==='active'?'Update / reinstate / renew':state}</button>)}<button onClick={()=>call('rotate',{id:member.id,rev:member.revision})}>Replace key · all scopes</button></>:<button onClick={()=>call('grant',{...scope,email,rights})}>Provision individual access</button>}</>}
+ {member.id?<>{['active','suspended','revoked'].map(state=><button key={state} onClick={()=>call('change',{id:member.id,rev:member.revision,state,rights})}>{state==='active'?'Update / reinstate / renew':state}</button>)}
+ <p>All scopes: resetting credentials removes the password and mobile and requires activation with a new key. Mobile changes revoke sessions. Never record passwords or codes.</p>
+ <button onClick={()=>call('rotate',{id:member.id,rev:member.revision})}>{member.activated?'Reset credentials':'Replace invitation key'}</button>
+ <button onClick={()=>call('signout',{id:member.id,rev:member.revision})}>Revoke sessions</button>
+ {member.mobile&&<>{!member.verified&&<button onClick={()=>call('confirmMobile',{id:member.id,rev:member.revision,mobile:member.mobile})}>Confirm independently verified mobile</button>}<button onClick={()=>call('removeMobile',{id:member.id,rev:member.revision,mobile:member.mobile})}>Remove mobile</button></>}</>:<button onClick={()=>call('grant',{...scope,email,rights})}>Provision individual access</button>}</>}
  </fieldset></details>
 }

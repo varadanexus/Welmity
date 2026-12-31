@@ -10,9 +10,8 @@ export default async function Page({searchParams}:{searchParams:Promise<Record<s
  const query=await searchParams;
  const intent=portals.find(p=>p.id===query.portal);
  return <SiteShell><AccessLanguage path="/login"/><div className="wl-login" lang="en" dir="ltr">
-  <section className="wl-access">
-   <aside><small>WELMITY &nbsp; / &nbsp; PORTAL ACCESS</small><h1>Welcome to <br/>WELMITY.</h1><p>Sign in to your workspace, start an application or check its status.</p><div>For your security, never share a verification code or access key.</div></aside>
-   <div className="wl-form"><Gateway unavailable={intent&&!intent.enabled?intent.title:''} register={query.register==='hospital'?'hospital':query.register?'choose':''}/></div>
+  <section className="wl-access" aria-labelledby="access-heading">
+   <Gateway unavailable={intent&&!intent.enabled?intent.title:''} register={query.register==='hospital'?'applicant':query.register?'choose':''}/>
   </section>
  </div></SiteShell>;
 }

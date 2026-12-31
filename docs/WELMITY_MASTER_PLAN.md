@@ -1,5 +1,13 @@
 # WELMITY development roadmap V4.0 — controlling sequence
 
+## 31 December 2026 · M03.10.3 — Premium external authentication, activation and recovery · Owner acceptance pending
+
+Shared public shell and compact gateway: password sign-in by registered email or independently verified E.164 mobile, email OTP, first-use key + registered email proof, password reset with session revocation and notification, independent applicant verification and existing live workspace resolver. Remember me persists only the secure session cookie within the existing 8-hour maximum and 30-minute idle limits. No new portal, provider approval, membership grants or EMS authentication changes.
+
+Migration 202 (`20261231235500_external_activation.sql`) extends the existing principal, login, challenge, browser and attributed event model. Salted scrypt, 15-character minimum, bounded attempts, 10-minute codes, 90-second resend interval and five-minute single-use completion grants. Owner Partner Connect controls include invitation replacement, credential reset, session revocation and documented independent mobile ownership checks. Optional activation mobile remains pending until confirmed; it is not WhatsApp consent.
+
+Use the released transactional ZeptoMail provider and existing limits with metadata-only reservations. Public status is intentionally non-enumerating; provider acceptance is not inbox delivery. WhatsApp unavailable: no production WELMITY_TWILIO_VERIFY_SERVICE_SID, confirmed external authentication template release or charge authorization. No fallback messages. No automated QA, local build, lint, typecheck or test delivery. Owner to review real authorized activation, recovery, email delivery, mobile verification, expiry, revocation, workspace isolation, applicant separation, responsive layout and languages. Earlier acceptance gates unchanged. M03.11 not authorized.
+
 ## 31 December 2026 · M03.10.2 — Unified Login Public Website Layout Integration · Owner acceptance pending
 
 Reuse SiteShell for the login card, category choice, registration, recovery and applicant registration/tracking view. Keep operational dashboards and EMS independent. Account controls reuse resolved session state. English forms use neutral sign-in copy and “Registered email address”; other language choices open published website homepages, not translated access routes. No change to indexing, authorization, migration 201 or dependencies.

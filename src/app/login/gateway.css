@@ -1,10 +1,33 @@
-.signature .wl-login{display:grid;grid-template-columns:minmax(0,1fr);padding-block:clamp(24px,5vw,72px);background:radial-gradient(ellipse at 15% 75%,var(--mint),transparent 60%),#f4f8fa;color:var(--ink);overflow-wrap:anywhere}
 .signature main .wl-login{
-& a,& button{color:var(--sea);font-weight:700}& button{background:none;padding:0;border:0}& :is(button,a):hover{text-decoration:underline}& button:disabled{opacity:.6;cursor:wait}
-.wl-access{width:min(92%,1020px);margin:auto;align-self:center;display:grid;grid-template-columns:45fr 55fr;background:white;box-shadow:0 22px 65px #092e481c;border-radius:26px;overflow:hidden}
-.wl-access aside,.wl-form{padding:clamp(26px,5vw,64px);min-width:0}.wl-access aside{display:flex;flex-direction:column;background:repeating-radial-gradient(circle at 120% 95%,transparent 0 38px,#ffffff10 39px 40px),linear-gradient(150deg,var(--ink) 32%,#006664);color:white;border-top:5px solid var(--brass)}
-.wl-access aside small{letter-spacing:.14em;color:#f3d596;font-weight:750}.wl-access h1{font-size:clamp(36px,4vw,56px);margin-top:48px;color:white}.wl-access aside p{color:#e0f1f3}.wl-access aside div{margin-top:auto;padding:14px 0 0;border-top:1px solid #ffffff45;font-size:14px}
-.wl-form h2{font-size:32px}.wl-form p{font-size:15px;color:#496273}.wl-form fieldset{border:none;padding:0;margin:0;min-width:0}.wl-form label{display:block;font-size:14px;font-weight:650;margin:16px 0}.wl-form input:not([type=checkbox]){display:block;width:100%;margin-top:6px;font-size:16px;padding:13px;border:1px solid #abc3cb;border-radius:10px;color:var(--ink);background:#fbfdfe}.wl-form .wl-remember{display:flex;gap:8px;align-items:center;font-weight:500}.wl-remember input{accent-color:var(--sea);width:17px;height:17px}
-.wl-form .wl-submit{background:var(--sea);border-radius:11px;color:white;padding:15px;width:100%;margin:6px 0 18px}.wl-form hr{border:none;border-top:1px solid #dce8eb;margin:22px 0}.wl-form .wl-alert{border-left:3px solid #b78130;background:#fff7e7;padding:12px;color:#693f12}.wl-option{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;border:1px solid #cce2e0;padding:12px 14px;border-radius:10px;margin:12px 0;background:#f3faf9}.wl-option[aria-disabled]{background:white;color:#566774;border-color:#e3eaec}
-@media(max-width:720px){.wl-access{grid-template-columns:1fr;margin:auto}.wl-access h1{font-size:28px;margin:12px 0}.wl-access aside br{display:none}.wl-access h1 br:before{content:' '}.wl-access aside p{display:none}.wl-access aside div{padding-top:8px}.wl-form h2{font-size:27px}}
+ display:grid;place-items:center;padding:clamp(24px,4vw,60px) 16px;background:radial-gradient(ellipse at 18% 5%,#d9f1ed,transparent 52%),linear-gradient(128deg,#f6f8fa,#edf3f5 70%,#f8f4ed);color:var(--ink);overflow-wrap:anywhere;
+ & .wl-access{width:min(100%,468px);min-width:0;padding:clamp(22px,4vw,40px);border:1px solid #d6e3e5;border-top:4px solid var(--brass);border-radius:22px;background:linear-gradient(165deg,#f5fcfb,white 28%);box-shadow:0 22px 55px #102e4714,0 3px 8px #102e4708;font:500 15px/1.55 var(--sans)}
+ & .wl-cap{display:flex;gap:8px;align-items:center;font-size:11px;font-weight:800;letter-spacing:.14em;text-transform:uppercase;color:var(--sea)}
+ & h1{font-size:clamp(32px,4vw,42px);margin:14px 0 20px;letter-spacing:-.035em}
+ & p{font-size:14px;color:#465e6f;margin:0 0 14px;line-height:1.55}
+ & p:is([role=alert],[role=status]){background:#edf8f6;padding:12px;border-radius:9px;color:var(--ink)}
+ & p[role=alert]{background:#fff4eb;color:#803710}
+ & fieldset{margin:0;padding:0;border:0;min-width:0}
+ & :is(button,a){font:700 14px/1.5 var(--sans);color:var(--sea);cursor:pointer;text-underline-offset:4px}
+ & button:where(:not(.wphone button)){padding:0;min-height:40px;border:0;background:transparent}
+ & :is(button,a):hover{text-decoration:underline}
+ & :disabled{opacity:.65;cursor:not-allowed}
+ & .wl-switch{display:grid;grid-template-columns:1fr 1fr;padding:4px;background:#edf3f5;border-radius:12px;margin-bottom:18px}
+ & .wl-switch button[aria-pressed=true]{background:white;box-shadow:0 1px 5px #0a24391f;border-radius:9px;color:var(--ink)}
+ & :is(.wl-field,.wphone){display:grid;gap:6px;margin:0 0 14px;font-size:14px;font-weight:700}
+ & input:not([type=checkbox]){box-sizing:border-box;width:100%;min-width:0;background:white;border:1px solid #a7bec5;border-radius:10px;color:var(--ink);font:500 16px/1.5 var(--sans);padding:11px 13px}
+ & .wl-secret{position:relative}
+ & .wl-secret input:not([type=checkbox]){padding-right:74px}
+ & .wl-secret button{position:absolute;right:4px;top:4px;width:62px}
+ & input.wl-pin{letter-spacing:.4em;text-align:center;font-size:22px;font-variant-numeric:tabular-nums}
+ & .wl-row,.wl-choice{display:flex;align-items:center;justify-content:space-between;gap:4px 12px;flex-wrap:wrap}
+ & .wl-row label{font-size:14px;display:flex;align-items:center;gap:7px;min-height:40px;cursor:pointer}
+ & input[type=checkbox]{width:17px;height:17px;margin:0;accent-color:var(--sea)}
+ & button.wl-primary{background:linear-gradient(110deg,#0a504f,var(--sea));color:white;width:100%;min-height:48px;border-radius:11px;font-size:16px;margin:12px 0 8px;box-shadow:0 5px 14px #106b6826}
+ & button.wl-primary:hover{background:var(--ink);text-decoration:none}
+ & .wl-bottom{margin-top:12px;padding-top:16px;border-top:1px solid var(--rule)}
+ & .wl-bottom a{padding-block:8px}
+ & .wl-choice{background:#edf8f6;border:1px solid #cde6e1;border-radius:10px;padding:14px;margin:10px 0}
+ & small,.wl-choice[aria-disabled]{color:#526574;font-size:13px}
+ & .wl-choice[aria-disabled]{background:white;border-color:#dee6eb}
+ @media(max-width:400px){padding:18px 10px;& .wl-access{padding:20px 16px}& .wl-row :is(label,button,a){font-size:13px}}
 }
