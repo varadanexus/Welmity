@@ -1325,7 +1325,7 @@ try{
    }));
   }
   if(b.action==='hospital-outreach'){
-   const reading=['list','summary','detail','lookup','preview','export','recipients','handover'].includes(String(b.op));
+   const reading=['list','summary','detail','history','lookup','preview','export','recipients','handover'].includes(String(b.op));
    if(['import','export','preview','recipients'].includes(String(b.op)))sensitiveTransfers.add(r);
    return out(await transaction(async c=>{
     if(!reading)await lock(c);

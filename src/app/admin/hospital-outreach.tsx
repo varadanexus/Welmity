@@ -30,7 +30,7 @@ export default function Outreach({actor,request,denied}:{actor:CommandActor;requ
  const [cols,columnsSet]=useState(['id','name','city','state','status','priority','employee','next']),[version,bump]=useState(0),[stats,summary]=useState<Result>(),[data,list]=useState<Result>();
  const pending=useRef(new Map<string,Promise<Result>>()),cache=useRef(new Map<string,{until:number;data:Result}>());
  const call:Call=useCallback((body:Row)=>{
-  const read=['summary','list','lookup','detail'].includes(String(body.op)),key=JSON.stringify(body),flight=pending.current.get(key),hit=cache.current.get(key);
+  const read=['summary','list','lookup','detail','history'].includes(String(body.op)),key=JSON.stringify(body),flight=pending.current.get(key),hit=cache.current.get(key);
   if(read&&flight)return flight;if(read&&hit&&hit.until>Date.now())return Promise.resolve(hit.data);
   const job:Promise<Result>=(request('',{action:page,...body},read?AbortSignal.timeout(20000):undefined) as Promise<Result>).then(value=>{if(read&&pending.current.get(key)===job){if(cache.current.size>=8)cache.current.clear();cache.current.set(key,{data:value,until:Date.now()+12000})}return value}).catch(e=>{if([401,403].includes(e.status)){cache.current.clear();pending.current.clear();list(undefined);summary(undefined);open('');denied()}if(e.name==='TimeoutError')throw Error('Outreach took too long to respond.');throw e}).finally(()=>{if(pending.current.get(key)===job)pending.current.delete(key)});
   if(read)pending.current.set(key,job);return job;

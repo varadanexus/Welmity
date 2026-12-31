@@ -10,15 +10,30 @@ type Option={id:string;name:string;organization?:string;revision?:number};
 function Finder({kind,call,pick}:{kind:string;call:Call;pick:(o:Option)=>void}){
  const [query,search]=useState(''),[items,list]=useState<Option[]>([]),[error,say]=useState('');
  const read=useRef(call);read.current=call;
- useEffect(()=>{let live=true;const t=setTimeout(()=>void read.current({op:'lookup',kind,q:query}).then(v=>{if(live)list(v.rows as unknown as Option[])},e=>{if(live)say(e.message)}),300);return()=>{live=false;clearTimeout(t)}},[kind,query]);
- return <div className="op-tools"><input placeholder={'Find '+kind} maxLength={120} value={query} onChange={e=>search(e.target.value)}/><select aria-label={kind} value="" onChange={e=>{const o=items.find(x=>x.id===e.target.value);if(o)pick(o)}}><option value="">Select {kind}</option>{items.map(o=><option value={o.id} key={o.id}>{o.name} {o.organization}</option>)}</select>{error}</div>;
+ const [attempt,retry]=useState(0);
+ useEffect(()=>{let live=true;const t=setTimeout(()=>void read.current({op:'lookup',kind,q:query}).then(v=>{if(live){list(v.rows as unknown as Option[]);say('')}},e=>{if(live)say(e.message)}),300);return()=>{live=false;clearTimeout(t)}},[kind,query,attempt]);
+ return <div className="op-tools"><input placeholder={'Find '+kind} maxLength={120} value={query} onChange={e=>{list([]);say('');search(e.target.value)}}/><select aria-label={kind} value="" onChange={e=>{const o=items.find(x=>x.id===e.target.value);if(o)pick(o)}}><option value="">Select {kind}</option>{items.map(o=><option key={o.id} value={o.id}>{o.name} {o.organization}</option>)}</select>{error&&<>{error} <button type="button" onClick={()=>retry(n=>n+1)}>Retry lookup</button></>}</div>;
+}
+function History({id,call}:{id:string;call:Call}){
+ const [offset,more]=useState(0),[page,set]=useState<Result&{more?:boolean}>(),[error,say]=useState(''),[attempt,retry]=useState(0);
+ const read=useRef(call);read.current=call;
+ useEffect(()=>{
+  let live=true;
+  void read.current({op:'history',id,offset}).then(v=>{if(live)set(v)},e=>{if(live)say(e.message||'History unavailable.')});
+  return()=>{live=false};
+ },[id,offset,attempt]);
+ function move(next:number){set(undefined);say('');more(next)}
+ if(error)return <p role="alert">{error} <button type="button" onClick={()=>{say('');retry(n=>n+1)}}>Retry history</button></p>;
+ if(!page)return <p role="status">Loading history…</p>;
+ return <><h3>Communication & revision log</h3>{page.events.map(r=><details key={r.revision}><summary>v{r.revision} · {r.event} · {r.actor||'Restricted'} · {new Date(r.happened).toLocaleString()} · {r.fields.status}</summary><p>{r.note}</p>{Object.entries(r.fields).map(([k,v])=><p key={k}><b>{labels[k]}:</b> {v}</p>)}</details>)}
+ <button type="button" disabled={!offset} onClick={()=>move(offset-20)}>Newer</button><button type="button" disabled={!page.more} onClick={()=>move(offset+20)}>Older</button></>;
 }
 const templates=[['Introduction','Partnership enquiry · {hospital}','Dear {contact},\n\nCould you direct us to the partnerships team at {hospital} in {city}? We would like to discuss international patient coordination.\n\nRegards,\n{employee}'],['Meeting','Meeting with {hospital}','Hello {contact},\n\nWould your team be available to discuss patient referrals and coordination at {campus}? Please suggest a time.\n\n{employee}'],['Follow-up','Following up · {hospital}','Hello {contact}, I am following up about our partnership enquiry for {hospital}. Is there a preferred next step? — {employee}']];
 export default function Profile({id,actor,call,busy,lock,done}:{id:string;actor:CommandActor;call:Call;busy:boolean;lock:(b:boolean)=>void;done:(message:string)=>void}){
- const fresh=id==='New',can=useRegisterActions(page),[data,set]=useState<Result>(),[f,edit]=useState<Fields>({status:stages[0]}),[message,say]=useState(''),[tab,choose]=useState('Campus'),[distinct,confirm]=useState(false),[lead,link]=useState<Option>(),[contact,select]=useState<Option>(),[offset,more]=useState(0),[template,pick]=useState(0),[recipient,to]=useState(''),[phone,number]=useState('');
+ const fresh=id==='New',can=useRegisterActions(page),[data,set]=useState<Result>(),[f,edit]=useState<Fields>({status:stages[0]}),[message,say]=useState(''),[tab,choose]=useState('Campus'),[distinct,confirm]=useState(false),[lead,link]=useState<Option>(),[contact,select]=useState<Option>(),[template,pick]=useState(0),[recipient,to]=useState(''),[phone,number]=useState('');
   const handoff=useOutreachTransfer(actor),read=useRef(call);read.current=call;
   const [attempt,retry]=useState(0);
-  useEffect(()=>{if(fresh)return;let live=true;void read.current({op:'detail',id,offset}).then(v=>{if(live){set(v);edit(v.item.fields);say('')}},e=>{if(live)say(e.message)});return()=>{live=false}},[id,offset,fresh,attempt]);
+  useEffect(()=>{if(fresh)return;let live=true;void read.current({op:'detail',id}).then(v=>{if(live){set(v);edit(v.item.fields);say('')}},e=>{if(live)say(e.message||'Prospect unavailable.')});return()=>{live=false}},[id,fresh,attempt]);
  const item=data?.item,closed=item?.archived||!!item?.hospital,writable=!closed&&can(fresh?'create':'edit'),eligible=['Interested','Meeting scheduled','Negotiation'].includes(item?.fields.status||''),active=!fresh&&!closed;
  const emails=addresses([item?.fields.email,item?.fields.deskEmail,data?.contact?.email].join(' '));
  const phones=[item?.fields.phone,item?.fields.deskPhone,data?.contact?.phone].filter(Boolean) as string[];
@@ -48,7 +63,7 @@ export default function Profile({id,actor,call,busy,lock,done}:{id:string;actor:
  {tab==='Registration'&&<>{item?.hospital?<><h3>Linked draft · {item.hospital}</h3>{canRead(actor,'hospitals')&&<a href={moduleHref('hospitals')}>Hospital Register · authorized media & Drive documents</a>}</>:<><p>Save an interested, meeting or negotiation stage and a registration description or clinical focus. Claims remain unverified. No partnership, portal or listing will be activated.</p>
  {active&&eligible&&can('convert')&&!dirty&&<><p>Optional CRM hospital lead · {lead?.name||'Not linked'}</p>{canRead(actor,'leads-hospitals')&&<Finder kind="lead" call={call} pick={link}/>}
  <form onSubmit={e=>{e.preventDefault();void run('convert',{confirm:true,lead:lead?.id,leadRevision:lead?.revision})}}><label><input required type="checkbox"/> Confirm registration draft for this campus</label><button className="hd-primary">Convert to Hospital Registration</button></form></>}</>}</>}
- {['Activity','History'].includes(tab)&&<><h3>Communication & revision log</h3>{data?.events.map(r=><details key={r.revision}><summary>v{r.revision} · {r.event} · {r.actor||'Restricted'} · {new Date(r.happened).toLocaleString()} · {r.fields.status}</summary><p>{r.note}</p>{Object.entries(r.fields).map(([k,v])=><p key={k}><b>{labels[k]}:</b> {v}</p>)}</details>)}<button disabled={!offset||dirty} onClick={()=>more(offset-20)}>Newer</button><button disabled={data?.events.length!==20||dirty} onClick={()=>more(offset+20)}>Older</button></>}
+  {['Activity','History'].includes(tab)&&<History key={id} id={id} call={call}/>}
  </fieldset>
  <footer><p role="status">{message||dirty&&'Save changes before a separate action.'}</p>
  {(writable||tab==='Registration'&&active&&can('convert'))&&<label><input type="checkbox" checked={distinct} onChange={e=>confirm(e.target.checked)}/> Reviewed similar entries; distinct campus</label>}

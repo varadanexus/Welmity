@@ -1,5 +1,9 @@
 # WELMITY development roadmap V4.0 — controlling sequence
 
+## M03.5.8.3 — Outreach profiles and history · Owner acceptance pending
+
+Owner passed Overview and Register; Pipeline rendered. Opening a profile failed because the revision SQL accepted one parameter but received two. Register and Pipeline now use a single scoped profile read. Activity and History request separately authorized, retryable pages of 20 revisions with bound offsets, without replacing edits. Consolidate duplicate reads per input, reject incomplete candidate sets above 500 per source, retain revision checks and distinct-campus review. Keep the eight-second statement timeout, scoped cache and silent refresh. No migration or recovery write. Production baseline: 108 prospects, 108 revisions, WH-001 through WH-108 present, WH-065 recovered as WLM-PR-108. Owner to confirm both entry points, history and authorized actions.
+
 ## M03.5.8.2 — Outreach overview availability · Owner acceptance pending
 
 Resolve the authorized organization date once for overview metrics and outside per-row reminder comparisons. Keep the eight-second database limit, existing access checks and M03.5.8.1 campus matching. Load only the active view; retain authorized results during background refresh and offer retry on failed reads. No migration or record recovery. Baseline: 107 prospects, 107 revisions, WH-065 absent. Owner to check Overview, Register, Pipeline, profile and prospect actions, and import before closing this milestone.
