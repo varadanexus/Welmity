@@ -24,6 +24,7 @@ import HospitalDesk from './hospital-desk';
 import loadOutreach from 'next/dynamic';
 const Outreach=loadOutreach(()=>import('./hospital-outreach'));
 const Partnerships=loadOutreach(()=>import('./hospital-partnerships'));
+const Agreements=loadOutreach(()=>import('./agreement-desk'));
 import DoctorWorkspace from './doctor-workspace';
 import {orgAllows} from '../../lib/admin/org-grants';
 import {organizationPages} from '../../lib/admin/organization-pages';
@@ -378,7 +379,8 @@ export default function AdminConsole({workspaceId="command",initialPage:requeste
 }
 function RegisterSkeleton(){return <div className="wa-panel wc-register-skeleton" role="status" aria-live="polite"><div className="wc-register-loading-label"><span className="wc-loading-dot" aria-hidden="true"/>Retrieving records…</div><div className="wc-skeleton-head" aria-hidden="true"><span/><span/><span/><span/></div>{Array.from({length:5},(_,i)=><div className="wc-skeleton-row" key={i} aria-hidden="true"><span/><span/><span/><span/></div>)}</div>}
 function WorkspaceContent({actor,workspaceId,module,onAccessDenied}:{actor:Actor;workspaceId:string;module:string;onAccessDenied:()=>void}){
- const target=isHospitalModule(module)||module==='hospital-outreach'||module==='hospital-partnerships'?'':module;
+ const agreements=module==='hospital-agreements'||module==='hospital-documents';
+ const target=isHospitalModule(module)||module==='hospital-outreach'||module==='hospital-partnerships'||agreements?'':module;
  const [notice,setNotice]=useState(''),[cmsSelected,setCmsSelected]=useState(''),[rows,setRows]=useState<Row[]>([]),[roles,setRoles]=useState<Row[]>([]),[search,setSearch]=useState(''),[busy,setBusy]=useState(!!target),[loaded,setLoaded]=useState(false),[editor,setEditor]=useState<Row|null|undefined>(undefined);
  const [qaOnly,setQaOnly]=useState(false);
  const seq=useRef(0),pending=useRef<AbortController|null>(null),mounted=useRef(false);
@@ -404,6 +406,7 @@ const can=(p:string)=>actor.is_owner||actor.permissions.includes(p);const write=
    if(actor.is_owner)setWorkspaceCache(cacheKey,v);setLoaded(true);setNotice('');
   }catch(e){if(!mayApply()||current!==seq.current||!mounted.current)return;const status=(e as {status?:number}).status;if(status===401||status===403||status===404){setRows([]);setRoles([]);setLoaded(false);if(status===401){window.location.replace('/admin?sessionExpired=1');return;}setNotice((e as Error).message);onAccessDenied();return;}throw e;}
  },!busy&&editor===undefined&&!!target,workspaceId+':'+module+':'+actor.id);
+ if(agreements)return <main className="wa-main"><div className="wa-content"><Agreements actor={actor} page={module} request={request} denied={onAccessDenied}/></div></main>;
  if(module==='hospital-partnerships')return <main className="wa-main"><div className="wa-content"><Partnerships actor={actor} request={request} denied={onAccessDenied}/></div></main>;
  if(module==='hospital-outreach')return <main className="wa-main"><div className="wa-content"><Outreach key={JSON.stringify([actor.id,actor.permissions])} actor={actor} request={request} denied={onAccessDenied}/></div></main>;
  if(isHospitalModule(module))return <main className="wa-main"><div className="wa-content"><HospitalDesk actor={actor} page={module} request={request} denied={onAccessDenied}/></div></main>;

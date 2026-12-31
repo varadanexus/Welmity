@@ -1,5 +1,15 @@
 # WELMITY · M03 — Hospital & Doctor Management
 
+## 31 December 2026 · M03.6 closed by Owner demonstration
+
+Owner demonstrated commercial versioning, independent legal, ethics and tax clearances, agreement preparation, final review, lifecycle transition, renewal scheduling and previous/revised audit comparisons. Synthetic WLM-PT-000001 at inspection: Negotiation, revision 11, eight commercial rows (Percentage, Fixed service fee, Tiered and Hybrid including V2 Revised, V3 Agreed with legal cleared, V4 Agreed with all three cleared). The demonstration is not a separate persisted stage event in this snapshot. No assertion of execution, activation, security, concurrency or unperformed acceptance tests. Supersedes earlier pending M03.6 notes.
+
+## M03.7.1 · Agreement foundations · Owner acceptance pending
+
+Hospital Management uses the existing sidebar preferences and authorized registry. Register keeps `hospitals`; Reports shares its permission. Empty groups and future pages are omitted. WLM-AGR references pin the party, provenance and optional exact commercial event revision. Relations describe prospective renewals, amendments or termination, not execution. Signatory order is the array order. Edits reset review. Only hospital drafts are enabled; other party kinds are reserved. Signing, evidence attachment, execution and activation are disabled for all parties.
+
+WLM-DOC is a metadata-only register. Declared SHA-256 versions pin an agreement revision and are not evidence of custody. Classifications never publish content. Existing Drive identity, parent and checksum checks do not establish an exclusive inherited ACL or immutable custody. No Drive binding, file upload, preview, download or file replacement until those controls are established. Separate page/action and record ceilings; highly restricted requires an extra grant. Management registers fingerprints and extends retention/hold; replacement permits a new digest only. No hold release or destructive removal. Successful reads and writes are attributed; access logs are not an audit of rejected attempts. No confidential fields in navigation, public output or exports. Stop before M03.7.2.
+
 ## M03.6.3 · Guided partnership save feedback & validation · Owner acceptance pending
 
 Use returned partnership ID, revision and inserted commercial version to confirm writes. Leave edit mode on success and advance only when requested. Failed saves retain inputs. Scope conflicts remain enforced; detail is limited to authorized financial records. Calculator inputs are temporary. No schema change. Read-only inspection before release found only the original V1 percentage draft on WLM-PT-000001, not a persisted fixed fee.

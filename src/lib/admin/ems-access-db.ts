@@ -6,6 +6,7 @@ type Actor={id:string;is_owner:boolean;qa_account?:boolean;must_change_password:
 type Row=Record<string,unknown>;
 type Reject=(status:number,message:string)=>never;
 const catalogs:Record<string,string>={
+ 'hospital-agreements':'agreements','hospital-documents':'agreement_documents',
  'hospital-partnerships':'hospital_partnerships',
  'hospital-outreach':'hospital_prospects',
  hospitals:'hospital_master',doctors:'doctor_master','hospital-credentials':'hospital_credentials','hospital-commercial':'hospital_commercial',
@@ -29,6 +30,7 @@ export async function emsAdmin(c:PoolClient,a:Actor,b:Row,fail:Reject){
  const offset=Number(b.offset??0);if(!Number.isSafeInteger(offset)||offset<0||offset>1000000)fail(400,'Invalid page.');
  if(!(await c.query("select to_regprocedure('welmity_admin.ems_limits_v1(uuid,jsonb)') is not null ready")).rows[0].ready)fail(409,'EMS scope proposal required.');
  const options=emsOptions(m);
+ if(m==='hospital-agreements'||m==='hospital-documents')await c.query("select set_config('welmity.agreement_access','allowed',true)");
  let change:Row|null=null;
  if(b.op==='save'){
   const {mode,resources,operations,generation,ends,confirm}=b;
@@ -39,7 +41,9 @@ export async function emsAdmin(c:PoolClient,a:Actor,b:Row,fail:Reject){
  }else if(b.op!=='read')fail(400,'Invalid action.');
  const scope=(await limits(c,emp,change))[m]??null;
  if(scope)scope.operations=scope.operations.filter(k=>k!=='selected');
- const items=m==='cms'?cmsFields.map(f=>({id:f.key,name:f.group+' / '+f.label})).filter(f=>(f.name+' '+f.id).toLowerCase().includes(q.toLowerCase())).slice(offset,offset+50):
+ const items=m==='hospital-agreements'||m==='hospital-documents'?
+  (await c.query(`select id::text id,reference name from ${table(m)} where strpos(lower(reference),lower($1))>0 order by id desc limit 50 offset $2`,[q,offset])).rows:
+  m==='cms'?cmsFields.map(f=>({id:f.key,name:f.group+' / '+f.label})).filter(f=>(f.name+' '+f.id).toLowerCase().includes(q.toLowerCase())).slice(offset,offset+50):
  (await c.query(`select * from (select ${key(m)}::text id,coalesce(j->>'test_code',j->>'name',j->>'title',j->>'doctor_slug',j->>'hospital_slug',j->>'treatment_slug',j->>'status','Record') name from ${table(m)} t cross join lateral (select to_jsonb(t) j) x where ${condition(m)}) y where strpos(lower(name||' '||id),lower($1))>0 order by name,id limit 50 offset $2`,[q,offset])).rows;
  return {scope,items};
 }

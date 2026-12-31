@@ -1,5 +1,11 @@
 # WELMITY development roadmap V4.0 — controlling sequence
 
+## 31 December 2026 · M03.6 closed · M03.7.1 Owner acceptance pending
+
+Owner demonstrated versioned commercial proposals, independent review clearances, agreement preparation, final review, lifecycle transition, renewal scheduling and previous/revised audit comparisons. This supersedes earlier M03.6 pending notes; no unperformed checks inferred. Preserve synthetic revision 11 and all eight commercial versions.
+
+Hospital sidebar restructured around authorized implemented views. M03.7.1 introduces draft agreements and classified document metadata, immutable revision history and retention controls. Confidential Drive transfers blocked pending verified private custody. No signing, execution or activation. See M03 blueprint. M03.7.2 requires Owner acceptance.
+
 ## M03.6.3 — Guided Partnership Save Feedback & Validation Correction · Owner acceptance pending
 
 Confirmed save receipts, viewing mode after persistence, contextual validation and temporary calculator inputs. Source only. M03.6 remains open; stop before M03.7.

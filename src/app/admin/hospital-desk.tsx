@@ -1,4 +1,5 @@
 'use client';
+import {useSearchParams} from 'next/navigation';
 import {useResumeRead,changed} from './use-safe-refresh';
 import {createContext,useContext,useEffect,useRef,useState,type ReactNode} from 'react';
 import ProviderRemoval from './provider-removal';
@@ -334,7 +335,8 @@ function Profile(props:FormProps&{allowed:string[];jump:(k:string,edit?:boolean)
  {(offset>0||data.more)&&<Pages offset={offset} more={data.more} set={set}/>}</section>;
 }
 export default function HospitalDesk({page,actor,request,denied}:Props){
- const [tab,setTab]=useState(page==='hospitals'?'overview':page),[site,select]=useState(''),[message,note]=useState(''),[busy,wait]=useState(false),[revision,bump]=useState(0),[editing,dirty]=useState(false);
+ const params=useSearchParams(),view=params?.get('view'),linked=params?.get('hospital');
+ const [tab,setTab]=useState(page==='hospitals'?(view==='reports'?'reports':'register'):page),[site,select]=useState(''),[message,note]=useState(''),[busy,wait]=useState(false),[revision,bump]=useState(0),[editing,dirty]=useState(false);
  const [home,setHome]=useState(tab),[header,present]=useState<Row>({}),[editable,edit]=useState(false);
  const flights=useHospitalImages(),[pending,queue]=useState<Batch[]>([]);
  const drafts=useRef<Record<string,Row>>({}),scroll=useRef<Record<string,number>>({}),article=useRef<HTMLElement>(null);
@@ -379,10 +381,12 @@ export default function HospitalDesk({page,actor,request,denied}:Props){
  const advance=useRef(false),saving=useRef(false),opened=useRef(false);
  const hint='welmity.hospital.step:'+actor.id+':'+site;
  useEffect(()=>{
-  if(page!=='hospitals'||opened.current)return;opened.current=true;
+  if(page!=='hospitals')return;
+  if(opened.current){const id=linked&&/^[a-z0-9-]{1,100}$/.test(linked)?linked:'';go(id?'general':view==='reports'?'reports':'register',id);if(id)setHome('register');return}
+  opened.current=true;
   const slug=new URLSearchParams(window.location.search).get('hospital');
   if(slug&&/^[a-z0-9-]{1,100}$/.test(slug)){setHome('register');select(slug);setTab('general')}
- },[page]);
+ },[page,view,linked]);
  useEffect(()=>{
   if(!site)return;
   dialog.current?.querySelector('nav [aria-current=step]')?.scrollIntoView({block:'nearest',inline:'nearest'});
@@ -435,7 +439,7 @@ export default function HospitalDesk({page,actor,request,denied}:Props){
  const regular=tab==='create'||writable&&editable&&!['review','onboarding'].includes(tab);
  const notice=message&&<p role="status" className="hd-note">{message}</p>;
  return <Images.Provider value={flights}><ReadEpoch.Provider value={revision}><div className="hd" data-welmity-editing={editing?'true':'false'}>
- <header><div><small>WELMITY / HEALTHCARE NETWORK</small><h1>Hospital Management</h1><p>{title[home]} · Internal operations</p></div></header>
+ <header><div><small>WELMITY / HEALTHCARE NETWORK</small><h1>{title[home]||'Hospital Register'}</h1><p>{title[home]} · Internal operations</p></div></header>
  {page==='hospitals'&&<nav>{['overview','register',...(can('create')?['create']:[]),'reports'].map(k=><button key={k} aria-pressed={home===k} onClick={()=>go(k)}>{title[k]}</button>)}</nav>}
  {!modal&&notice}
  <fieldset className="hd-body" disabled={busy}>{page==='hospital-commercial'&&canRead(actor,'hospital-partnerships')&&<p><a href={moduleHref('hospital-partnerships')}>Commercial versions &amp; negotiation workspace →</a></p>}{home==='register'?<Register request={request} complete={refresh} removable={actor.removalPages?.includes('hospitals')} call={call} open={open} save={save}/>:page!=='hospitals'?<Children page={page} call={call} site="" request={request} refresh={refresh}/>:<><div className="hd-metrics">{['summary','coverage','renewals'].map(op=><Metrics key={op} op={op} call={call}/>)}</div>{home==='reports'&&<Report call={call} op="distribution"/>}<Report call={call} op="activity" open={open}/></>}</fieldset>

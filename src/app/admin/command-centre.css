@@ -60,3 +60,6 @@
 .wc-context-help p{margin:7px 0;color:#475569}.wc-context-help ol{margin:0 0 12px;padding-left:21px}.wc-context-help li{padding-left:3px;margin:5px 0}
 .wc-context-help .wc-help-note{border-left:3px solid #c6a86b;background:#f9f6ed;padding:9px 11px;border-radius:5px;color:#4d4430}
 .wc-context-help .wc-help-sync{border-top:1px solid #dbe7e9;padding-top:10px;font-size:11px;margin:12px 0}.wc-context-help button{cursor:pointer}.wc-context-help button:focus-visible{outline:2px solid #0b2d4a;outline-offset:3px}
+.wc-sidebar[data-workspace=hospitals] nav{gap:6px}
+.wc-sidebar[data-workspace=hospitals] .wc-nav-section h2 button{font-size:11px;letter-spacing:.035em;line-height:1.4;color:#95ded5;gap:6px;white-space:normal}
+.wc-sidebar[data-workspace=hospitals] .wc-group-body a{padding-block:7px}

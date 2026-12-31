@@ -1,0 +1,122 @@
+import type {PoolClient} from 'pg';
+import {emsPolicy} from './ems-access-db';
+import {classifications,agreementTypes,relationships} from './agreements';
+
+type Row=Record<string,unknown>;
+type Fail=(status:number,message:string)=>never;
+const A='hospital-agreements',D='hospital-documents',P='hospital-partnerships';
+export async function agreements(c:PoolClient,a:Parameters<typeof emsPolicy>[1],b:Row,fail:Fail){
+ const docs=b.action===D,page=docs?D:A,op=String(b.op),policy=await emsPolicy(c,a);
+ const deny=()=>fail(403,'Access unavailable.');
+ const can=(m:string,k:string,id?:string)=>policy.allows(m,'read',id)&&policy.allows(m,k,id)&&
+  (a.is_owner||k==='read'||a.permissions.includes(m+'.selected')&&a.permissions.includes(m+'.'+k)&&
+   (!['create','edit','review','upload','replace','archive','manage'].includes(k)||a.permissions.includes(m+'.write')));
+ if(a.qa_account||a.must_change_password||!can(page,'read'))return deny();
+ const query=async(sql:string,args:unknown[]=[])=>(await c.query(sql,args)).rows;
+ const one=async(sql:string,args:unknown[]=[])=> (await query(sql,args))[0];
+ const text=(v:unknown,n=160)=>typeof v==='string'&&v.trim()&&v.length<=n&&!/[\u0000-\u001f]|https?:|www\.|drive\.google/i.test(v)?v.trim():fail(400,'Check required text, length and remove links.');
+ const key=(v:unknown)=>typeof v==='string'&&/^[1-9]\d{0,16}$/.test(v)?v:fail(400,'Select a record.');
+ const date=(v:unknown)=>{if(!v)return null;const d=text(v,10);if(!/^\d{4}-\d\d-\d\d$/.test(d)||d<'1900-01-01'||!Number.isFinite(Date.parse(d))||new Date(d).toISOString().slice(0,10)!==d)fail(400,'Check dates.');return d};
+ const offset=Number(b.offset??0);if(!Number.isSafeInteger(offset)||offset<0||offset>100000)fail(400,'Invalid window.');
+ const log=async(targets:string[])=>{await query('insert into welmity_admin.agreement_access(resource,operation,targets) values($1,$2,$3)',[page,op,targets])};
+ const list=async(rows:Record<string,string>[])=>{await log(rows.slice(0,25).map(r=>r.id));return {rows:rows.slice(0,25),more:rows.length>25}};
+ await query("select set_config('welmity.agreement_access','allowed',true)");
+ const sites=policy.lookupCeiling('hospitals'),ids=policy.ids(page),high=docs&&can(D,'highly-restricted');
+ const filter=`($1::text[] is null or r.id::text=any($1)) and ($2::text[] is null or g.party_key=any($2)) and g.party_kind='Hospital' ${docs&&!high?"and r.classification<>'Highly restricted'":''}`;
+ const source=docs?'welmity_admin.agreement_documents r join welmity_admin.agreements g on g.id=r.agreement':'welmity_admin.agreements r join welmity_admin.agreements g on g.id=r.id';
+ const summary=docs?'r.classification,r.legal_hold,r.archived,r.retain_until::text':`r.agreement_type,r.preparation,r.review,r.expires::text`;
+ const cols=`r.id::text,r.reference,r.revision,g.provenance,${summary}`;
+ if(op==='list')return list(await query(`select ${cols} from ${source} where ${filter} order by r.id desc limit 26 offset $3`,[ids,sites,offset]));
+ const partySource=`from welmity_admin.hospital_partnerships p join welmity_admin.site_index i on i.hospital=p.hospital_slug where ($1::text[] is null or p.id::text=any($1)) and ($2::text[] is null or p.hospital_slug=any($2)) and p.stage not in ('Terminated','Expired')`;
+ const partyArgs=[policy.ids(P),sites];
+ if(!docs&&['parties','versions','create'].includes(op)){
+  if(!can(A,'create')||!can(P,'read'))return deny();
+  if(op==='parties')return list(await query(`select p.id::text,p.name,i.provenance ${partySource} order by p.id desc limit 26 offset $3`,[...partyArgs,offset]));
+  const pt=key(b.partnership);
+  if(!can(P,'read',pt))return deny();
+  const party=await one(`select p.hospital_slug,i.provenance ${partySource} and p.id=$3 for share of p`,[...partyArgs,pt]);
+  if(!party)return deny();
+  let revision=null;
+  if(op==='versions'||b.commercial){
+   if(!can(P,'financial',pt))return deny();
+   await query("select set_config('welmity.partnership_financial','allowed',true)");
+   const terms=`from welmity_admin.partnership_terms t where partnership=$1 ${can(P,'history',pt)?'':'and not exists(select from welmity_admin.partnership_terms n where n.partnership=t.partnership and n.arrangement=t.arrangement and n.version>t.version)'}`;
+   if(op==='versions')return list(await query(`select revision::text id,version,state,terms->>'model' model ${terms} order by revision desc limit 26 offset $2`,[pt,offset]));
+   revision=key(b.commercial);if(!await one(`select 1 ${terms} and revision::text=$2`,[pt,revision]))return deny();
+  }
+  const relation=text(b.relationship),parent=relation==='Original'?null:key(b.parent);
+  if(!relationships.includes(relation))fail(400,'Choose a relationship.');
+  if(parent&&(!can(A,'read',parent)||!await one('select 1 from welmity_admin.agreements where id=$1 and partnership=$2',[parent,pt])))return deny();
+  const fields=draft(b,fail,text,date);
+  await action();
+  return receipt(await one(`insert into welmity_admin.agreements(party_kind,party_key,provenance,partnership,commercial_revision,relationship,parent,agreement_type,legal_entity,counterparty_entity,scope,effective,expires,renewal,preparation,signatories)
+   values('Hospital',$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15) returning id::text,reference,revision`,[party.hospital_slug,party.provenance,pt,revision,relation,parent,...fields]));
+ }
+ async function action(hash=''){await query("select set_config('welmity.agreement_action',$1,true),set_config('welmity.agreement_digest',$2,true)",[op,hash])}
+ async function receipt(row:{id:string;reference:string;revision:number}){if(!row)return fail(409,'Record changed. Reopen it.');await log([row.id]);return {item:row}}
+ const digest=()=>{const value=text(b.sha256,64).toLowerCase();return /^[a-f0-9]{64}$/.test(value)?value:fail(400,'Provide a SHA-256 digest (64 hexadecimal characters).')};
+ if(op==='parents'){
+  if(!can(page,docs?'manage':'create')||!can(A,'read'))return deny();
+  return list(await query(`select id::text,reference,provenance from welmity_admin.agreements where party_kind='Hospital' and ($1::text[] is null or id::text=any($1)) and ($2::text[] is null or party_key=any($2)) and ($3::bigint is null or partnership=$3) order by id desc limit 26 offset $4`,[policy.ids(A),sites,docs?null:key(b.partnership),offset]));
+ }
+ if(docs&&op==='register'){
+  const agreement=key(b.agreement),level=text(b.classification);
+  if(ids!==null||!can(D,'manage')||!can(A,'read',agreement)||!classifications.includes(level)||level==='Highly restricted'&&!high)return deny();
+  const parent=await one(`select revision from welmity_admin.agreements where id=$1 and party_kind='Hospital' and ($2::text[] is null or party_key=any($2)) for share`,[agreement,sites]);
+  if(!parent)return deny();
+  await action(digest());
+  return receipt(await one(`insert into welmity_admin.agreement_documents(agreement,classification,retain_until,legal_hold) values($1,$2,$3,$4) returning id::text,reference,revision`,[agreement,level,date(b.retain_until),b.legal_hold===true]));
+ }
+ if(docs&&['upload','download','preview','replace'].includes(op)){
+  if(!can(D,op,key(b.id)))return deny();
+  return fail(409,'Confidential file custody is not enabled.');
+ }
+ const id=key(b.id),write=!['detail','history'].includes(op);
+ if(!can(page,'read',id))return deny();
+ const row=await one(`select ${cols},${docs?'g.reference agreement_ref':`g.partnership::text,g.commercial_revision,g.relationship,g.parent::text,g.legal_entity,g.counterparty_entity,g.scope,g.signatories,g.effective::text,g.renewal::text,g.signing,g.execution`} from ${source} where ${filter} and r.id=$3 ${write?'for update of r':''}`,[ids,sites,id]);
+ if(!row)return fail(404,'Record unavailable.');
+ if(op==='detail'){
+  if(!docs){
+   if(!can(P,'read',row.partnership)){delete row.commercial_revision;delete row.partnership}
+   else if(!can(P,'financial',row.partnership)||!can(P,'history',row.partnership))delete row.commercial_revision;
+   if(row.parent&&!can(A,'read',row.parent))delete row.parent;
+  }else{
+   const version=await one(`select version,sha256,agreement_revision from welmity_admin.agreement_document_versions where document=$1 order by version desc limit 1`,[id]);
+   Object.assign(row,version);
+   if(!can(A,'read',(await one('select agreement::text id from welmity_admin.agreement_documents where id=$1',[id])).id)){delete row.agreement_ref;delete row.agreement_revision}
+  }
+  await log([id]);return {item:row};
+ }
+ if(op==='history'){
+  if(!can(page,'history',id))return deny();
+  const events=docs?'agreement_document_events':'agreement_events';
+  const history=await query(`select e.revision,e.action,e.happened,e.actor,${docs?"snapshot->>'legal_hold' held,snapshot->>'retain_until' retention,v.version,v.sha256":"snapshot->>'preparation' preparation,snapshot->>'review' review"}
+   from welmity_admin.${events} e ${docs?'left join welmity_admin.agreement_document_versions v on v.document=e.document and v.document_revision=e.revision':''}
+   where e.${docs?'document':'agreement'}=$1 order by e.revision desc limit 26 offset $2`,[id,offset]);
+  await log([id]);return {rows:history.slice(0,25),more:history.length>25};
+ }
+ if(b.revision!==row.revision)return fail(409,'Record changed. Reopen it.');
+ if(!docs&&op==='edit'&&can(A,'edit',id)){
+  const fields=draft(b,fail,text,date);await action();
+  return receipt(await one(`update welmity_admin.agreements set agreement_type=$2,legal_entity=$3,counterparty_entity=$4,scope=$5,effective=$6,expires=$7,renewal=$8,preparation=$9,signatories=$10,review='Pending' where id=$1 returning id::text,reference,revision`,[id,...fields]));
+ }
+ if(!docs&&op==='review'&&can(A,'review',id)&&row.preparation==='Prepared'&&['Reviewed','Returned'].includes(String(b.review))){
+  await action();return receipt(await one(`update welmity_admin.agreements set review=$2 where id=$1 returning id::text,reference,revision`,[id,b.review]));
+ }
+ if(docs&&!row.archived&&['protect','archive','fingerprint'].includes(op)&&can(D,op==='archive'?'archive':op==='fingerprint'?'replace':'manage',id)){
+  if(row.legal_hold&&op!=='protect')return fail(409,'Legal hold prevents this change.');
+  const until=op==='protect'?date(b.retain_until):row.retain_until;
+  if(row.retain_until&&(!until||until<row.retain_until))return fail(409,'Retention cannot be shortened.');
+  await action(op==='fingerprint'?digest():'');
+  return receipt(await one(`update welmity_admin.agreement_documents set archived=$2,retain_until=$3,legal_hold=legal_hold or $4 where id=$1 and (not $2 or retain_until is null or retain_until<current_date) returning id::text,reference,revision`,[id,op==='archive',until,op==='protect'&&b.legal_hold===true]));
+ }
+ return deny();
+}
+
+function draft(b:Row,fail:Fail,text:(v:unknown,n?:number)=>string,date:(v:unknown)=>string|null){
+ const type=text(b.agreement_type),prep=text(b.preparation),start=date(b.effective),end=date(b.expires),renew=date(b.renewal);
+ if(!agreementTypes.includes(type)||!['Draft','Prepared'].includes(prep)||end&&((start&&start>end)||(renew&&renew>end)))fail(400,'Check type, preparation and dates.');
+ if(!Array.isArray(b.signatories)||!b.signatories.length||b.signatories.length>12)return fail(400,'Supply 1–12 proposed signatories.');
+ const people=b.signatories.map((p,i)=>({identity:text(p?.identity),authority:text(p?.authority),order:i+1}));
+ return [type,text(b.legal_entity),text(b.counterparty_entity),text(b.scope,1200),start,end,renew,prep,JSON.stringify(people)];
+}

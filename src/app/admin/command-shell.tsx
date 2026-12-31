@@ -5,7 +5,7 @@ import {groupPage} from '../../lib/lead-groups';
 import {Fragment} from 'react';
 import Link from 'next/link';
 import {useEffect,useRef,useState,type ReactNode,type FormEvent} from 'react';
-import {usePathname,useRouter} from 'next/navigation';
+import {useSearchParams,usePathname,useRouter} from 'next/navigation';
 import {accountItems,securityItems,departments,departmentHref,workspaceItems as departmentItems,visibleDepartments, type CommandActor,type NavItem} from './command-navigation';
 import './admin.css';
 import './command-centre.css';
@@ -25,7 +25,14 @@ function useSpecialLinks(actor:CommandActor,workspace:string){
  useEffect(()=>{const ac=new AbortController();setAllowed([]);const items=source.filter(i=>(!i.ownerOnly||actor.is_owner)&&accessible(actor,i.href));void(async()=>{for(const item of items){if(ac.signal.aborted)return;if(!item.probe)continue;try{const r=await fetch(item.probe,{credentials:'same-origin',cache:'no-store',signal:ac.signal});if(r.ok&&!ac.signal.aborted)setAllowed(a=>[...a,item.id]);void r.body?.cancel().catch(()=>{});}catch{/* unavailable until server confirms */}}})();return()=>ac.abort();},[workspace,actor.id,actor.is_owner,actor.permissions.join(",")]);
  return source.filter(i=>(!i.securityCheck||actor.securityPages?.includes(i.href.slice(7)))&&accessible(actor,i.href)&&(!i.ownerOnly||actor.is_owner)&&(!i.probe||allowed.includes(i.id)));
 }
-export default function CommandShell({actor,workspace,page='',children,onLogout,onPassword}:Props){
+export default function CommandShell(props:Props){
+ return props.workspace==='hospitals'?<HospitalShell {...props}/>:<Shell {...props}/>;
+}
+function HospitalShell(props:Props){
+ const params=useSearchParams();
+ return <Shell {...props} hospitalReports={props.page==='hospitals'&&params?.get('view')==='reports'&&!params.has('hospital')}/>;
+}
+function Shell({actor,workspace,page='',children,onLogout,onPassword,hospitalReports=false}:Props&{hospitalReports?:boolean}){
  const pathname=usePathname();
  useEffect(()=>{
   if(page!=='__unavailable__'&&workspace!=='command')remember(actor,pathname?.startsWith('/admin/security')?'security':workspace);
@@ -38,12 +45,12 @@ export default function CommandShell({actor,workspace,page='',children,onLogout,
  useEffect(()=>{function outside(e:PointerEvent){if(e.target instanceof Node){if(!searchRef.current?.contains(e.target))setSearchOpen(false);if(!profileRef.current?.contains(e.target))setProfileOpen(false)}}function esc(e:KeyboardEvent){if(e.key==='Escape'){setSearchOpen(false);setProfileOpen(false);setHelpOpen(false);if(mobile){setMobile(false);navRef.current?.focus()}}}document.addEventListener('pointerdown',outside);document.addEventListener('keydown',esc);return()=>{document.removeEventListener('pointerdown',outside);document.removeEventListener('keydown',esc)}},[mobile]);
  const visible=visibleDepartments(actor),special=useSpecialLinks(actor,workspace==='administration'?'security':workspace),extraSearch=useSpecialLinks(actor,searchOpen&&query.trim().length>1?(workspace==='administration'?'account':'all'):'none'),department=departments.find(d=>d.id===workspace);
 
-   const navItems:NavItem[]=workspace==='administration'?administrationItems(actor):workspace==='command'?[home,...visible.map(d=>({id:d.id,label:d.title,href:departmentHref(d.id),icon:d.icon,group:d.category}))]:workspace==='security'||workspace==='account'?[home,...special]:[home,...(department&&workspace==='whatsapp-assigned'?departmentItems(actor,workspace):department?[...(workspace==='leads'?[]:[{id:'overview',label:department.title+' overview',href:departmentHref(workspace),icon:'◈',group:'Home'}]),...departmentItems(actor,workspace)]:[])];
- const active=(i:NavItem)=>i.id==='command'?workspace==='command':workspace==='command'?false:workspace==='security'||workspace==='account'?pathname===i.href:workspace==='administration'&&i.id==='org'?(page==='org'||!!page?.startsWith('org-')):i.id===(page||'overview');
+   const navItems:NavItem[]=workspace==='administration'?administrationItems(actor):workspace==='command'?[home,...visible.map(d=>({id:d.id,label:d.title,href:departmentHref(d.id),icon:d.icon,group:d.category}))]:workspace==='security'||workspace==='account'?[home,...special]:[home,...(department&&workspace==='whatsapp-assigned'?departmentItems(actor,workspace):department?[...(workspace==='leads'?[]:[{id:'overview',label:workspace==='hospitals'?'Hospital Management Overview':department.title+' overview',href:departmentHref(workspace),icon:'◈',group:workspace==='hospitals'?'Overview':'Home'}]),...departmentItems(actor,workspace)]:[])];
+ const active=(i:NavItem)=>i.id==='command'?workspace==='command':workspace==='command'?false:workspace==='security'||workspace==='account'?pathname===i.href:workspace==='administration'&&i.id==='org'?(page==='org'||!!page?.startsWith('org-')):i.id===(hospitalReports?'hospital-reports':page||'overview');
  const pageHelp=resolvePageHelp(workspace,page,pathname ?? '');
  const verified=[...special,...extraSearch];const available=(i:NavItem)=>!i.probe||verified.some(v=>v.href===i.href);
  const grouped=navItems.filter(i=>i.id!=='command'&&accessible(actor,i.href));
- const searchable=[home,...administrationItems(actor).filter(i=>!i.planned&&available(i)),...visible.flatMap(d=>[{id:d.id,label:d.title,href:departmentHref(d.id),icon:d.icon,group:d.category},...departmentItems(actor,d.id)]),{id:'account',label:'My Account',href:'/admin/account',icon:'AD',group:'Account'},...verified];
+ const searchable=[home,...administrationItems(actor).filter(i=>!i.planned&&available(i)),...visible.flatMap(d=>[{id:d.id,label:d.id==='hospitals'?'Hospital Management Overview':d.title,href:departmentHref(d.id),icon:d.icon,group:d.category},...departmentItems(actor,d.id)]),{id:'account',label:'My Account',href:'/admin/account',icon:'AD',group:'Account'},...verified];
  const searchResults=searchable.filter((i,n,a)=>accessible(actor,i.href)&&a.findIndex(x=>x.href===i.href)===n).filter(i=>!query.trim()||(`${i.label} ${i.group}`).toLowerCase().includes(query.trim().toLowerCase())).slice(0,10);
  const searchScroll=useRef(new Map<string,number>());
  useEffect(()=>{setMobile(false);setSearchOpen(false);setProfileOpen(false);setHelpOpen(false);
@@ -61,7 +68,7 @@ export default function CommandShell({actor,workspace,page='',children,onLogout,
   {helpOpen&&<div id="wc-context-help" className="wc-help-panel wc-context-help" role="region" aria-label={"Help for "+pageHelp.title}><span className="wc-help-kicker"><CommandIcon name="help" size={15}/> PAGE HELP</span><h2>{pageHelp.title}</h2><p>{pageHelp.purpose}</p><h3>How to use this page</h3><ol>{pageHelp.actions.map(action=><li key={action}>{action}</li>)}</ol>{pageHelp.note&&<p className="wc-help-note">{pageHelp.note}</p>}<p className="wc-help-sync">Data updates automatically when it is safe to do so; editing is protected. Available actions depend on your permissions.</p><button type="button" onClick={()=>setHelpOpen(false)}>Close</button></div>}
   </header>
   {showSidebar&&narrow&&mobile&&<button className="wc-backdrop" type="button" aria-label="Close navigation" onClick={()=>{setMobile(false);navRef.current?.focus()}}/>}
-  {showSidebar&&<aside id="wc-sidebar" className={'wc-sidebar'+(mobile?' wc-mobile-open':'')}><Link className="wc-pinned-home" href="/admin" prefetch={false} title="Command Centre" aria-label="Command Centre"><i><CommandIcon name="command" size={18}/></i><span>Command Centre</span></Link><nav aria-label="Workspace navigation">{[...new Set(grouped.map(i=>i.group))].map(g=><SidebarGroup key={[actor.id,workspace,g].join(':')} user={actor.id} workspace={workspace} name={g} rail={collapsed&&!narrow} active={grouped.find(i=>i.group===g&&active(i))?.id??''}>{grouped.filter(i=>i.group===g&&(expanded||!groupPage(i.id))).map(item=>{
+  {showSidebar&&<aside data-workspace={workspace} id="wc-sidebar" className={'wc-sidebar'+(mobile?' wc-mobile-open':'')}><Link className="wc-pinned-home" href="/admin" prefetch={false} title="Command Centre" aria-label="Command Centre"><i><CommandIcon name="command" size={18}/></i><span>Command Centre</span></Link><nav aria-label="Workspace navigation">{[...new Set(grouped.map(i=>i.group))].map(g=><SidebarGroup key={[actor.id,workspace,g].join(':')} user={actor.id} workspace={workspace} name={g} rail={collapsed&&!narrow} active={grouped.find(i=>i.group===g&&active(i))?.id??''}>{grouped.filter(i=>i.group===g&&(expanded||!groupPage(i.id))).map(item=>{
     const i=item.probe&&!available(item)?{...item,planned:true,detail:'Unavailable for this session'}:item;
     const title=[i.label,i.detail].filter(Boolean).join(' · ');
     const content=<><i aria-hidden="true"><CommandIcon name={workspace==='administration'?i.icon:i.id} size={18}/></i><span>{i.label}{i.detail&&<small className="adm-nav-detail">{i.detail}</small>}</span></>;
