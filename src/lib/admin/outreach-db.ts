@@ -16,7 +16,16 @@ export async function outreach(c:PoolClient,a:Actor,b:Row,fail:Reject){
  const can=(action:string,id?:string)=>p.can(page,action,id)&&(a.is_owner||a.permissions.includes(page+'.selected')&&(action==='read'||a.permissions.includes(page+'.write')));
  const requireAction=(action:string,id?:string)=>{if(!can(action,id))fail(403,'Outreach action unavailable.')};
  if(a.qa_account||a.must_change_password)fail(403,'Outreach unavailable.');requireAction('read');
- const rows=async(sql:string,args:unknown[]=[])=>(await c.query(sql,args)).rows;
+ const rows=async(sql:string,args:unknown[]=[])=>{
+  try{return (await c.query(sql,args)).rows}
+  catch(e){
+   if(['summary','list','detail','lookup'].includes(op)&&(e as {code?:string})?.code==='57014'){
+    console.error('Outreach read cancelled',{op,sqlstate:'57014'});
+    fail(503,'Outreach read interrupted. Please retry.');
+   }
+   throw e;
+  }
+ };
  const one=async(sql:string,args:unknown[]=[])=>(await rows(sql,args))[0];
  const text=(v:unknown,n=150)=>v==null?'':typeof v==='string'&&v.length<=n&&!v.includes('\0')?v.trim():fail(400,'Check field length.');
  const idOf=(v:unknown)=>typeof v==='string'&&/^\d{1,17}$/.test(v)?v:fail(400,'Invalid prospect.');
@@ -43,16 +52,18 @@ export async function outreach(c:PoolClient,a:Actor,b:Row,fail:Reject){
   const sort=text(b.sort),order=Object.hasOwn(labels,sort)?`lower(t.fields->>'${sort}')`:sort==='employee'?'employee':sort==='id'?'t.id':'t.updated_at';
   const where=`from ${table} t where ${scoped} and t.archived=$2 and strpos(lower(t.fields::text||' '||coalesce(${manager},'')||' WLM-PR-'||t.id),lower($3))>0
    and ($4='' or t.fields->>'status'=$4) and ($5='' or t.fields->>'priority'=$5 or t.fields->>'wave'=$5)
-   and ($6='' or (t.fields->>'status' not in ('Converted','Not interested') and nullif(t.fields->>'next','') is not null and case when $6='today' then t.fields->>'next'=${today} else t.fields->>'next'<${today} end))`;
+   and ($6='' or (t.fields->>'status' not in ('Converted','Not interested') and nullif(t.fields->>'next','') is not null and case when $6='today' then t.fields->>'next'=(select ${today}) else t.fields->>'next'<(select ${today}) end))`;
   const args=[scope,b.archived===true,q,text(b.status),text(b.priority),text(b.due)];
   const data=await rows(`select ${projection},count(*) over()::int total ${where} order by ${order} ${b.asc===true?'asc':'desc'} nulls last,t.id limit 25 offset ${offset}`,args);
   return {rows:data,total:data[0]?.total??(await one(`select count(*)::int total ${where}`,args)).total,directory};
  }
  if(op==='summary'){
-  const metric=await one(`with s as (select fields f,fields->>'status' stage,fields->>'next' due,${manager} employee from ${table} t where ${scoped} and not archived),
+  // site_clock resolves the authorized organization time zone. Never scan it per prospect.
+  const metric=await one(`with clock as materialized (select ${today} as day),
+   s as (select fields f,fields->>'status' stage,fields->>'next' due,${manager} employee from ${table} t where ${scoped} and not archived),
    g as (select k,coalesce(nullif(v,''),'Unknown / unassigned') label,count(*) n,count(*) filter(where stage='Converted') won,count(*) filter(where stage='Interested') interested from s cross join lateral (values ('City',f->>'city'),('State',f->>'state'),('Employee',employee),('Stage',stage),('Priority',coalesce(nullif(f->>'priority',''),f->>'wave'))) x(k,v) group by 1,2)
-   select ${today} today,count(*)::int total,count(*) filter(where stage not in ('Not interested','Converted') and due=${today})::int due,
-   count(*) filter(where stage not in ('Not interested','Converted') and nullif(due,'')<${today})::int late,
+   select (select day from clock) today,count(*)::int total,count(*) filter(where stage not in ('Not interested','Converted') and due=(select day from clock))::int due,
+   count(*) filter(where stage not in ('Not interested','Converted') and nullif(due,'')<(select day from clock))::int late,
    count(*) filter(where coalesce(nullif(f->>'certificate',''),nullif(f->>'evidence','')) is not null)::int evidence,
    count(*) filter(where coalesce(nullif(f->>'deskPhone',''),nullif(f->>'deskEmail','')) is not null)::int desk,
    (select jsonb_agg(to_jsonb(g) order by n desc,label) from g) groups from s`,[scope]);return metric;

@@ -1,5 +1,9 @@
 # WELMITY development roadmap V4.0 — controlling sequence
 
+## M03.5.8.2 — Outreach overview availability · Owner acceptance pending
+
+Resolve the authorized organization date once for overview metrics and outside per-row reminder comparisons. Keep the eight-second database limit, existing access checks and M03.5.8.1 campus matching. Load only the active view; retain authorized results during background refresh and offer retry on failed reads. No migration or record recovery. Baseline: 107 prospects, 107 revisions, WH-065 absent. Owner to check Overview, Register, Pipeline, profile and prospect actions, and import before closing this milestone.
+
 ## M03.5.8.1 — Outreach import conflict correction · Owner acceptance pending
 
 Preview and commit compare campus identity, not shared communication routes. The previous workbook preview missed a city/area match that appeared after an earlier row was inserted. Show matching records and fields, distinguish shared localities from premises, and require review of ambiguous matches. Preserve exact and registered-campus guards. A reviewed link records the source identity in the existing prospect revision history, without replacing its details. Failed-only review and retry retain prior outcomes while the modal is open. For an earlier import, reopen the workbook and leave exact matches skipped. No consent, verification, registration or publication follows from importing.

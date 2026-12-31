@@ -16,8 +16,9 @@ function Finder({kind,call,pick}:{kind:string;call:Call;pick:(o:Option)=>void}){
 const templates=[['Introduction','Partnership enquiry · {hospital}','Dear {contact},\n\nCould you direct us to the partnerships team at {hospital} in {city}? We would like to discuss international patient coordination.\n\nRegards,\n{employee}'],['Meeting','Meeting with {hospital}','Hello {contact},\n\nWould your team be available to discuss patient referrals and coordination at {campus}? Please suggest a time.\n\n{employee}'],['Follow-up','Following up · {hospital}','Hello {contact}, I am following up about our partnership enquiry for {hospital}. Is there a preferred next step? — {employee}']];
 export default function Profile({id,actor,call,busy,lock,done}:{id:string;actor:CommandActor;call:Call;busy:boolean;lock:(b:boolean)=>void;done:(message:string)=>void}){
  const fresh=id==='New',can=useRegisterActions(page),[data,set]=useState<Result>(),[f,edit]=useState<Fields>({status:stages[0]}),[message,say]=useState(''),[tab,choose]=useState('Campus'),[distinct,confirm]=useState(false),[lead,link]=useState<Option>(),[contact,select]=useState<Option>(),[offset,more]=useState(0),[template,pick]=useState(0),[recipient,to]=useState(''),[phone,number]=useState('');
- const handoff=useOutreachTransfer(actor),read=useRef(call);read.current=call;
- useEffect(()=>{if(fresh)return;let live=true;void read.current({op:'detail',id,offset}).then(v=>{if(live){set(v);edit(v.item.fields)}},e=>{if(live)say(e.message)});return()=>{live=false}},[id,offset,fresh]);
+  const handoff=useOutreachTransfer(actor),read=useRef(call);read.current=call;
+  const [attempt,retry]=useState(0);
+  useEffect(()=>{if(fresh)return;let live=true;void read.current({op:'detail',id,offset}).then(v=>{if(live){set(v);edit(v.item.fields);say('')}},e=>{if(live)say(e.message)});return()=>{live=false}},[id,offset,fresh,attempt]);
  const item=data?.item,closed=item?.archived||!!item?.hospital,writable=!closed&&can(fresh?'create':'edit'),eligible=['Interested','Meeting scheduled','Negotiation'].includes(item?.fields.status||''),active=!fresh&&!closed;
  const emails=addresses([item?.fields.email,item?.fields.deskEmail,data?.contact?.email].join(' '));
  const phones=[item?.fields.phone,item?.fields.deskPhone,data?.contact?.phone].filter(Boolean) as string[];
@@ -29,7 +30,7 @@ export default function Profile({id,actor,call,busy,lock,done}:{id:string;actor:
    if(op==='convert')changed('hospitals');done(op==='convert'?'Registration draft created · '+result.hospital:'Prospect saved.');
   }catch(e){say((e as Error).message)}finally{lock(false)}
  }
- if(!fresh&&!data)return <p role="status">{message||'Opening prospect…'}</p>;
+  if(!fresh&&!data)return <p role="status">{message?<>{message} <button onClick={()=>{say('');retry(n=>n+1)}}>Retry</button></>:'Opening prospect…'}</p>;
  const tabs=[...Object.keys(sections),...(!fresh?['Team','Activity','Communicate','Registration','History']:[])];
  const dirty=!!item&&JSON.stringify(f)!==JSON.stringify(item.fields)||!!contact;
  const options=Object.entries(sections[tab]||{});
