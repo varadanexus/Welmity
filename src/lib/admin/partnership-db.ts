@@ -198,4 +198,3 @@ export async function partnerships(c:PoolClient,a:Parameters<typeof networkAcces
  if(append)await c.query(`insert into ${terms}(partnership,revision,arrangement,version,commercial,state,terms) values($1,$2,$3,$4,$5,$6,$7)`,[id,saved.revision,...append]);
  return saved;
 }
- }
