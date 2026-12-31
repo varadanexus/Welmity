@@ -88,7 +88,8 @@ function EmployeeAccessPanel({request}:{request:Request}){
  const business=items.filter(x=>x.business!==pool.includes(x.id)).map(x=>x.id);
  function differs(v:Review){return !!v.mail&&(v.mail.wide!==entire||!same(v.mail.items.filter(x=>x.assigned).map(x=>x.id),ids)||!same(v.permissions.filter(emailKey),draft.filter(emailKey)));}
  const group=Object.entries(others).filter(([,v])=>differs(v)).map(([id,v])=>({id,version:v.version,mailVersion:v.mailVersion}));
- const mailChange=!!review?.mail&&(differs(review)||group.length>0||pool.length>0);
+ const mailChange=!!review?.mail&&(group.length>0||pool.length>0||
+  (wide!==undefined||boxes.length>0||!same(review.permissions.filter(emailKey),draft.filter(emailKey)))&&differs(review));
  const toggle=(old:string[],id:string)=>old.includes(id)?old.filter(k=>k!==id):[...old,id];
   const selectedIds=new Set(entire?items.filter(x=>x.business!==pool.includes(x.id)).map(x=>x.id):items.filter(x=>x.assigned!==boxes.includes(x.id)).map(x=>x.id));
   const businessSelected=new Set(items.filter(x=>x.business!==pool.includes(x.id)).map(x=>x.id));
@@ -104,7 +105,8 @@ function EmployeeAccessPanel({request}:{request:Request}){
   };
   const mailboxCount=(group:{items:Box[]})=>group.items.filter(x=>selectedIds.has(x.id)).length;
 
- const delta=review?[...new Set([...draft,...review.permissions])].filter(k=>draft.includes(k)!==review.permissions.includes(k)):[];
+ const savedKeys=new Set(review?.permissions),draftKeys=new Set(draft);
+ const delta=[...draftKeys].filter(k=>!savedKeys.has(k)).concat([...savedKeys].filter(k=>!draftKeys.has(k)));
  const campaignEdit=delta.some(k=>k.startsWith('whatsapp-campaigns.')||k==='page:whatsapp/whatsapp-campaigns.open')&&draft.includes('whatsapp-campaigns.view');
 
  const dirty=drive.length>0||delta.length>0||mailChange||Object.keys(members).length>0;
@@ -195,7 +197,7 @@ function EmployeeAccessPanel({request}:{request:Request}){
      <form id={recordFormId} onSubmit={e=>{e.preventDefault();if(dialog==='discard')switchEmployee(switchTo);else void submit('save')}}>
       <h3>{people.find(x=>x.id===employee)?.name}</h3>
       {mailChange&&addressChanges(review)}
-      {delta.map(k=><div key={k}>{draft.includes(k)?'＋ Grant':'− Revoke'} · {permissionName(k)}</div>)}
+      {delta.map(k=><div key={k}>{!draftKeys.has(k)?'− Revoke':/\.(selected|explicit)$/.test(k)?'Restrict':'＋ Grant'} · {permissionName(k)}</div>)}
       {group.map(x=><section key={x.id}><h3>{people.find(p=>p.id===x.id)?.name} · replace Email settings</h3>{addressChanges(others[x.id])}</section>)}
       {!!pool.length&&<><h3>All Entire Inbox employees</h3>{items.filter(x=>pool.includes(x.id)).map(x=><div key={x.id}>{x.business?'− Remove':'＋ Add'} · {x.name}</div>)}</>}
       {campaignEdit&&<p>Campaigns: grant selected actions across all campaigns.</p>}

@@ -69,7 +69,16 @@ export default function PermissionMatrix({value,onChange,disabled=false,owner=fa
  const count=(ids:string[])=>ids.filter(k=>grants.has(k)).length;
  function apply(next:string[],ids:string[],on:boolean){
   if(disabled)return;
-  for(const marker of draft)if(marker.endsWith('.selected')&&!next.includes(marker))next.push(marker);
+  // Keep persisted narrowing markers. A canceled new grant must not leave a marker behind.
+  for(const marker of draft)if(marker.endsWith('.selected')&&!next.includes(marker)&&
+   (baseline.includes(marker)||next.includes(marker.replace(/\.selected$/,'.read'))))next.push(marker);
+  const touched=new Set([...ids,...draft.filter(k=>!next.includes(k))].map(k=>k.split('.')[0]).filter(scopedRegister));
+  for(const m of touched){
+   const write=m+'.write';
+   if(!next.includes(write)||!selectable(write)||!draft.some(k=>k.startsWith(m+'.')&&!next.includes(k)))continue;
+   const remaining=new Set(next);
+   if(!next.some(k=>roleDependencies(k,remaining).includes(write)))next=next.filter(k=>k!==write);
+  }
   if(on)for(const k of [...ids,...next.filter(x=>!grants.has(x))]){
    const m=k.split('.')[0];
    if(!scopedRegister(m)||m==='cases'&&['assign','view_all','view_assigned','stage','review','close','history_assignments'].includes(k.split('.')[1])||!next.includes(m+'.read')||!selectable(m+'.selected'))continue;
@@ -101,9 +110,26 @@ export default function PermissionMatrix({value,onChange,disabled=false,owner=fa
   const full=[...bulkKeys(ids),...selectedScopes];
   if(!full.length)return null;
   const legacyDrive=ids.some(k=>k.startsWith('document_ops.'))&&!grants.has(documentExplicit);
-  const status=full.every(k=>grants.has(k))?'full':legacyDrive||ids.some(k=>grants.has(k))?'custom':'none';
+  const reads=ids.filter(k=>k.endsWith('.read')&&scopedRegister(k.split('.')[0]));
+  const registers=reads.length>0&&ids.every(k=>k.startsWith('page:')||reads.includes(k.split('.')[0]+'.read'));
+  const writes=reads.map(k=>k.replace(/\.read$/,'.write'));
+  const viewOnly=registers&&reads.every(k=>grants.has(k)&&grants.has(k.replace(/\.read$/,'.selected')))&&
+   !writes.some(k=>grants.has(k))&&ids.every(k=>grants.has(k)===(reads.includes(k)||k.startsWith('page:')));
+  const status=full.every(k=>grants.has(k))?'full':viewOnly?'view':legacyDrive||ids.some(k=>grants.has(k))||writes.some(k=>grants.has(k))?'custom':'none';
   return <select aria-label={label+' access'} disabled={disabled} value={status} onChange={e=>{
    const mode=e.target.value;
+   if(registers&&mode==='custom'&&status!=='full')return warn('Select individual actions below. No additional permissions selected.');
+   if(registers&&(mode==='view'||mode==='custom')){
+    const keep=ids.filter(k=>k.startsWith('page:')||reads.includes(k));
+    const clear=[...ids.filter(k=>!keep.includes(k)),...writes.filter(k=>grants.has(k))];
+    const next=selection(selection(draft,clear,false),reads,true);
+    for(const read of reads){
+     const marker=read.replace(/\.read$/,'.selected');
+     if(!next.includes(marker))next.push(marker);
+    }
+    apply(next,ids,true);
+    return;
+   }
    if(mode==='custom'){
      if(ids.includes('whatsapp-campaigns.view')&&ids.every(k=>k.startsWith('whatsapp-campaigns.')||k==='page:whatsapp/whatsapp-campaigns.open')){
       apply(selection(selection(draft,ids,false),['whatsapp-campaigns.view'],true),ids,true);
@@ -118,7 +144,7 @@ export default function PermissionMatrix({value,onChange,disabled=false,owner=fa
 
    if(on&&full.some(k=>!next.includes(k)))return warn('Some actions are outside the reviewed scope.');
    apply(next,ids,on);
-  }}><option value="none">No Access</option><option value="custom">Custom Access</option><option value="full">Full Access</option></select>;
+  }}><option value="none">No Access</option><option value="custom">Custom Access</option>{registers&&<option value="view">View only</option>}<option value="full">Full Access</option></select>;
  }
  function check(k:string,label:string){return <label key={k} title={permissionName(k)+' · '+grantDescription(k)}><input type="checkbox" aria-label={label+' · '+permissionName(k)} checked={grants.has(k)} disabled={disabled} onChange={e=>change([k],e.target.checked)}/></label>}
 
