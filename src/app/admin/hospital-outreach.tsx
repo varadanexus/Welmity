@@ -2,7 +2,7 @@
 import {useCallback,useEffect,useRef,useState,type ReactNode} from 'react';
 import dynamic from 'next/dynamic';
 import {labels,page,stages,type Fields} from '../../lib/admin/outreach-fields';
-import {RegisterRow} from './responsive-register';
+import {RegisterRow,SelectionTools,useSelectionMode} from './responsive-register';
 import {canRead,type CommandActor} from './command-navigation';
 import {changed,useResumeRead} from './use-safe-refresh';
 import {useRegisterActions} from './register-authority';
@@ -65,6 +65,8 @@ export default function Outreach({actor,request,denied}:{actor:CommandActor;requ
  const update=(patch:Partial<typeof initial>)=>{list(undefined);failList('');set({...filter,offset:0,...patch});if(patch.offset===undefined||patch.q!==undefined)select([])};
  const rows=data?.rows||[],groups=stats?.groups||[],won=groups.find(x=>x.label==='Converted'&&x.k==='Stage')?.n||0;
  const toggle=(ids:string[],on:boolean)=>select(on?[...new Set([...selected,...ids])].slice(0,100):selected.filter(id=>!ids.includes(id)));
+ const mode=useSelectionMode(()=>select([]));
+ const selectable=can('export')||(can('communicate')&&canRead(actor,'email-campaign-create'));
  const show=(patch:Partial<typeof initial>)=>{update({...initial,...patch});tab('Register')};
  const button=(r:Prospect)=><button className="op-link" onClick={()=>open(r.id)}>{r.fields.name}</button>;
  async function transfer(op:string){lock(true);try{const res=await call({op,ids:selected});if(op==='export')download(res.rows);else{if(!res.emails.length||res.emails.length>100)throw Error('Select between 1 and 100 general email addresses.');handoff('email-campaign-create',{emails:res.emails})}}catch(e){say((e as Error).message)}finally{lock(false)}}
@@ -78,14 +80,15 @@ export default function Outreach({actor,request,denied}:{actor:CommandActor;requ
  <div className="op-grid">{['City','State','Employee'].map(k=><section key={k}><h3>{k} performance</h3><div className="op-scroll"><table><thead><tr><th>{k}</th><th>Total</th><th>Interested</th><th>Won</th></tr></thead><tbody>{groups.filter(g=>g.k===k).map(g=><tr key={g.label}><td>{g.label}</td><td>{g.n}</td><td>{g.interested}</td><td>{g.won}</td></tr>)}</tbody></table></div></section>)}</div></>:overviewError?null:<p>Loading overview…</p>:<>
  <div className="op-tools"><input type="search" placeholder="Find campus, city, contact…" value={filter.q} onChange={e=>update({q:e.target.value})}/><select aria-label="Status" value={filter.status} onChange={e=>update({status:e.target.value})}><option value="">All stages</option>{stages.map(s=><option key={s}>{s}</option>)}</select><input aria-label="Priority" placeholder="Priority or wave" value={filter.priority} onChange={e=>update({priority:e.target.value})}/><select aria-label="Reminders" value={filter.due} onChange={e=>update({due:e.target.value})}><option value="">All follow-ups</option><option value="today">Due today</option><option value="late">Overdue</option></select><label><input type="checkbox" checked={filter.archived} onChange={e=>update({archived:e.target.checked})}/> Archived</label></div>
  {view==='Register'&&<><details><summary>Visible columns</summary><div className="op-grid">{Object.entries(columns).map(([k,v])=><label key={k}><input type="checkbox" disabled={k==='name'} checked={cols.includes(k)} onChange={e=>columnsSet(e.target.checked?[...cols,k]:cols.filter(x=>x!==k))}/>{v}</label>)}</div></details>
- <div className="op-tools">{selected.length} / 100 selected {can('export')&&<button disabled={busy||!selected.length} onClick={()=>void transfer('export')}>Export selected</button>}{can('communicate')&&canRead(actor,'email-campaign-create')&&<button disabled={busy||!selected.length} onClick={()=>void transfer('recipients')}>Review in Campaigns</button>}</div></>}
+ {selectable&&<SelectionTools mode={mode} count={selected.length} limit={100} busy={busy} page={!!rows.length&&rows.every(r=>selected.includes(r.id))} onPage={on=>toggle(rows.map(r=>r.id),on)}>
+ {can('export')&&<button disabled={busy} onClick={()=>void transfer('export')}>Export selected</button>}{can('communicate')&&canRead(actor,'email-campaign-create')&&<button disabled={busy} onClick={()=>void transfer('recipients')}>Review in Campaigns</button>}</SelectionTools>}</>}
  {!data?listError?null:<p>Loading prospects…</p>:!rows.length?<p>No matching prospects.</p>:view==='Register'?<div className="op-scroll">
- <div className="op-tools"><label><input type="checkbox" checked={rows.every(r=>selected.includes(r.id))} onChange={e=>toggle(rows.map(r=>r.id),e.target.checked)}/> Select page</label>
+ <div className="op-tools">
  <select aria-label="Sort prospects by" value={filter.sort} onChange={e=>update({sort:e.target.value,asc:true})}>{!cols.includes(filter.sort)&&<option value={filter.sort}>{columns[filter.sort]||'Current order'}</option>}{cols.map(k=><option key={k} value={k}>{columns[k]}</option>)}</select>
  <button onClick={()=>update({sort:filter.sort,asc:!filter.asc})}>{filter.asc?'Ascending ↑':'Descending ↓'}</button></div>
- <div className="er-list" role="list" aria-label="Prospects">{rows.map(r=><RegisterRow key={r.id} detailLabel={r.fields.name} columns={[...cols,'revision']} label={k=>k==='revision'?'Revision':columns[k]} secondary={['revision']}
- actions={<label><input type="checkbox" aria-label={'Select '+r.fields.name} checked={selected.includes(r.id)} onChange={e=>toggle([r.id],e.target.checked)}/> Select</label>}
- render={k=>k==='name'?button(r):k==='revision'?r.revision:value(r,k)||'—'}/>)}</div></div>:<div className="op-board">{stages.map(s=><section key={s}><h3>{s}</h3>{rows.filter(r=>r.fields.status===s).map(r=><article key={r.id}>{button(r)}<p>WLM-PR-{r.id} · {r.fields.city}</p>{r.employee||'Unassigned'}<p>{r.fields.next&&'Follow up '+r.fields.next}</p></article>)}</section>)}</div>}
+ <div className="er-list" role="list" aria-label="Prospects">{rows.map(r=><RegisterRow key={r.id} kind="prospect" name={r.fields.name} reference={cols.includes('id')?'WLM-PR-'+r.id:undefined} open={()=>open(r.id)} columns={[...cols.filter(k=>k!=='name'&&k!=='id'),'revision']} label={k=>k==='revision'?'Revision':columns[k]}
+ choice={selectable&&mode.active?{checked:selected.includes(r.id),disabled:busy||(!selected.includes(r.id)&&selected.length>=100),change:on=>toggle([r.id],on)}:undefined}
+ render={k=>k==='revision'?r.revision:value(r,k)||'—'}/>)}</div></div>:<div className="op-board">{stages.map(s=><section key={s}><h3>{s}</h3>{rows.filter(r=>r.fields.status===s).map(r=><article key={r.id}>{button(r)}<p>WLM-PR-{r.id} · {r.fields.city}</p>{r.employee||'Unassigned'}<p>{r.fields.next&&'Follow up '+r.fields.next}</p></article>)}</section>)}</div>}
  {data&&<div className="op-tools"><button disabled={!filter.offset} onClick={()=>update({offset:filter.offset-25})}>Previous</button>Page {1+filter.offset/25} · {data.total} matches · 25 per page<button disabled={filter.offset+25>=data.total} onClick={()=>update({offset:filter.offset+25})}>Next</button></div>}</>}
  {modal&&<Modal title={modal==='Import'?'Import campuses':modal==='New'?'New prospect':'WLM-PR-'+modal} close={()=>open('')} busy={busy}>{modal==='Import'?<Importer call={call} lock={lock} done={()=>complete()}/>:<Profile id={modal} actor={actor} call={call} lock={lock} busy={busy} done={complete}/>}</Modal>}
  </div>;

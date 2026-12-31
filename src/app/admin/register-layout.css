@@ -6,23 +6,37 @@
  min-width:0;max-width:100%;box-sizing:border-box;white-space:normal;overflow-wrap:anywhere;height:auto;
 }
 .wc-main .er-list {container:register / inline-size;margin-block:12px;color:#12334b;font-size:14px;line-height:1.45}
-.wc-main .er-row {border:1px solid #d5e5e9;border-radius:14px;background:white;padding:16px;margin-bottom:10px;box-shadow:0 2px 6px #10385206}
-.wc-main .er-row:focus-within {border-color:#258681}
-.er-actions {display:flex;align-items:center;gap:8px;margin-block:6px}
-.wc-main .er-groups,.wc-main .er-row>details dl {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,13rem),1fr));gap:16px}
-.wc-main .er-group>strong {display:block;text-transform:uppercase;letter-spacing:.07em;color:#076964;font-size:12px;margin-bottom:6px}
-.wc-main .er-row dl {display:grid;gap:5px;margin:0;padding:0}
-.wc-main .er-group dl {grid-template-columns:minmax(0,1fr)}
-.wc-main .er-row :is(.er-group,dl,dd,.er-actions>*) {min-inline-size:0;max-inline-size:100%;white-space:normal;overflow-wrap:anywhere}
-.wc-main .er-row .op-link {text-overflow:initial;overflow:visible;white-space:normal}
+.wc-main .er-row {display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.1fr) fit-content(22%);align-items:center;gap:3px 16px;border:1px solid #d7e5e9;border-radius:12px;background:white;padding:10px 14px;margin-bottom:7px}
+.wc-main .er-row:is(:hover,:focus-within) {border-color:#89bcb9;box-shadow:0 2px 9px #1038520c}
+.wc-main .er-row:has(.er-check input:checked) {background:#f3fbfa;border-color:#258681}
+.wc-main .er-row :is(div,span,dl,dd,details,.er-actions>*) {min-inline-size:0;max-inline-size:100%;white-space:normal;overflow-wrap:anywhere}
+.wc-main :is(.er-head,.er-select,.er-actions,.er-profile,.er-states) {display:flex;align-items:center;gap:5px 9px}
+.wc-main :is(.er-select,.er-actions,.er-profile,.er-states) {flex-wrap:wrap}
+.wc-main .er-select {margin:7px 0;color:#25465c;font-size:14px}
+.wc-main :is(.er-select,.er-actions) :is(button,a) {padding:6px 10px;font-size:13px;line-height:1.4;min-height:32px;max-width:100%;white-space:normal}
+.wc-main .er-select label,.wc-main .er-head .er-check {display:inline-flex;flex-flow:row nowrap;align-items:center;gap:6px;cursor:pointer;padding:0;margin:0;min-height:32px;flex:none}
+.wc-main :is(.er-select,.er-check) input[type=checkbox] {accent-color:#006e68;width:17px;height:17px;margin:0;padding:0;cursor:pointer}
+.wc-main .er-head .er-icon {display:grid;place-items:center;flex:0 0 38px;height:38px;border-radius:11px;background:#edf7f6;color:#086f6a}
+.wc-main .er-row .er-head .er-name,.wc-main :is(.ox-table,.cd-table,.wa-table-scroll) table[data-register] tbody td:first-child :is(button.link,b,strong) {display:block;font:inherit;font-size:16px;font-weight:750;line-height:1.32;color:#075b61;text-align:left;background:none;border:0;padding:0;margin:0;letter-spacing:-.01em;overflow-wrap:anywhere;white-space:normal}
+.wc-main .er-row .er-head button.er-name:is(:hover,:focus-visible) {color:#102f4a;text-decoration:underline;text-underline-offset:3px;cursor:pointer;background:none}
+.wc-main .er-ref,.wc-main .er-scope {display:block;font-size:13px;color:#506979;margin-top:2px}
+.wc-main .er-scope {color:#173856;font-weight:600}
+.wc-main .er-profile {color:#345266;gap:1px 7px;font-size:14px}
+.wc-main .er-profile span+span::before {content:'· ';color:#60858a}
+.wc-main .er-states {gap:4px}
+.wc-main .er-profile:not(:empty)+.er-states:not(:empty) {margin-top:4px}
+.wc-main .er-states span {padding:2px 8px;border-radius:8px;font-size:13px;font-weight:600;color:#185e5b;background:#eaf6f3}
+.wc-main .er-states span+span {color:#354f69;background:#eff4f9}
+.wc-main .er-actions:empty,.wc-main .er-meta:not(:has(span)) {display:none}
+.wc-main .er-row dl {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,13rem),1fr));gap:6px 12px;margin:0;padding:0}
 .wc-main :is(.op-scroll,.wa-table-scroll,.ox-table,.hd-scroll,.pt-scroll,.wwa-table-wrap) {min-width:0;max-width:100%;box-sizing:border-box}
 .wc-main .er-row dl>div {display:flex;flex-wrap:wrap;align-items:baseline;gap:0 7px;min-width:0;padding:0;border:0;background:none}
 .wc-main .er-row dt {color:#51697a;font-size:13px;font-weight:500}
 .wc-main .er-row dd {margin:0;font-weight:600;min-width:0}
-.wc-main .er-row>details {margin:12px 0 0;border:0;border-top:1px solid #e1ebed;padding:0;background:none}
-.wc-main .er-row summary {cursor:pointer;font-weight:600;color:#006963;padding:10px 0 0;min-height:32px}
-.wc-main .er-row>details[open] dl {margin-top:10px}
-.wc-main .er-list :focus-visible {outline:2px solid #087c77;outline-offset:2px}
+.wc-main .er-row>details {grid-column:1/-1;margin:0;border:0;padding:0;background:none}
+.wc-main .er-row summary {cursor:pointer;font-weight:600;font-size:13px;color:#006963;padding:3px 0;width:fit-content;max-width:100%;min-height:24px}
+.wc-main .er-row>details[open] dl {border-top:1px solid #e1ebed;padding-top:8px;margin-top:4px}
+.wc-main :is(.er-list,.er-select) :focus-visible {outline:2px solid #087c77;outline-offset:2px}
 .wc-main table[data-register="legacy"] {
  display:block!important;container:legacy / inline-size;width:100%!important;min-width:0!important;max-width:100%;box-sizing:border-box;
 }
@@ -42,10 +56,18 @@
 @container legacy (width < 40rem) {
  .wc-main table[data-register] tbody tr {border:1px solid #d3e2e8;border-radius:12px;margin-bottom:10px;grid-template-columns:minmax(0,1fr)}
 }
-@container register (32rem <= width < 60rem) {
- .wc-main .er-groups {grid-template-columns:repeat(2,minmax(0,1fr))}
+@container register (width >= 42rem) {
+ .wc-main .er-row:not(:has(.er-actions>*))>details:not([open]) {grid-column:3;grid-row:1}
+ .wc-main .er-row:has(.er-actions>*) .er-actions {justify-content:end}
 }
-@container register (width < 32rem) {
- .wc-main .er-groups {grid-template-columns:minmax(0,1fr);gap:12px}
- .wc-main .er-row {padding:12px}
+@container register (width < 42rem) {
+ .wc-main .er-row {grid-template-columns:minmax(0,1fr);gap:6px;padding:10px}
+}
+@container legacy (width < 40rem) {
+ .wc-main :is(.ox-table,.cd-table,.wa-table-scroll) table[data-register] tbody tr>td {padding:5px 10px}
+}
+.wc-main :is(.ox-table,.cd-table,.wa-table-scroll) table[data-register] tbody tr:hover {background:#f6fbfa}
+.wc-main :is(.ox-table,.cd-table,.wa-table-scroll) table[data-register] tbody td:first-child:has(button.link,b,strong)::before {display:none}
+@container register (width < 18rem) {
+ .wc-main .er-head .er-icon {flex-basis:28px}
 }

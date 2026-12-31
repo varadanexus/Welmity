@@ -16,7 +16,7 @@ import './hospital-desk.css';
 import {Journey,Review,steps,progress,destination} from './hospital-guide';
 import './hospital-guide.css';
 import {labels as outreachLabels} from '../../lib/admin/outreach-fields';
-import {RegisterRow} from './responsive-register';
+import {RegisterRow,SelectionTools,useSelectionMode} from './responsive-register';
 function Acquisition({site,request}:{site:string;request:Request}){
  const [entry,set]=useState<{id:string;fields:Record<string,string>}>();
  useEffect(()=>{const ac=new AbortController();void request('',{action:'hospital-outreach',op:'handover',site},ac.signal).then(v=>{if(!ac.signal.aborted)set((v as {item?:typeof entry}).item)},()=>set(undefined));return()=>ac.abort()},[site,request]);
@@ -122,9 +122,6 @@ function History({rows}:{rows:Row[]}){
  })}</div>
 }
 function Table({rows,columns,action}:{rows:Row[];columns:string[];action?:(r:Row)=>ReactNode}){
- if(rows.length&&columns.includes('group_label'))return <div className="er-list" role="list" aria-label="Hospitals">{rows.map(r=><RegisterRow key={String(r.slug)} detailLabel={value(r.hospital_id)}
-  columns={[...columns,'state','branch_name','hospital_type','partnership','portal','listing','revision']} label={k=>captions[k]??label(k)}
-  actions={action?.(r)} render={k=>display(k,r[k])}/>)}</div>;
  return !rows.length?<p className="hd-empty">No records in this view.</p>:<div className="hd-scroll"><table><thead><tr>{action&&<th>Action</th>}{columns.map(k=><th key={k}>{captions[k]??label(k)}</th>)}</tr></thead><tbody>{rows.map((r,i)=><tr key={i}>{action&&<td>{action(r)}</td>}{columns.map(k=><td key={k}>{k==='created_at'?eventTime(r[k],r.zone):k==='employee'?byline(r):display(k,r[k])}</td>)}</tr>)}</tbody></table></div>;
 }
 function Metrics({call,op}:{call:Call;op:string}){const {status,data}=useRead(call,{op});return <>{status}{Object.entries(data??{}).map(([k,v])=><div className="hd-metric" key={k}><strong>{value(v)||'—'}</strong><span>{metricNames[k]??label(k)}</span></div>)}</>}
@@ -155,6 +152,8 @@ function Register({call,open,save,request,complete,removable}:{request:Request;c
  const {rows,data,status}=useRead(call,{op:'list',filters,q,offset,size});
  const selected=rows.filter(r=>ids.includes(String(r.slug))).map(r=>({site:r.slug,slug:r.slug,version:r.version,revision:r.revision}));
  const [download,stage]=useState<Row[]>([]);
+ const mode=useSelectionMode(()=>{pick([]);stage([])});
+ const selectable=can('edit')||can('verify');
  function reset(n=0){set(n);pick([]);stage([])}
  function bulk(op:string){const reason=prompt(`${label(op)} ${selected.length} site(s) · give a reason`);if(reason)void save({op,rows:selected,data:{reason}},()=>pick([]))}
  return <section><div className="hd-line"><input type="search" placeholder="Hospital ID, name, city or branch" aria-label="Search hospitals" value={q} onChange={e=>{search(e.target.value);reset()}}/><select aria-label="Page size" value={size} onChange={e=>{limit(+e.target.value);reset()}}>{[25,40,60].map(n=><option key={n}>{n}</option>)}</select><button onClick={()=>{filter({});search('');reset()}}>Reset filters</button></div>
@@ -163,9 +162,12 @@ function Register({call,open,save,request,complete,removable}:{request:Request;c
   return <label key={k}>{label(k)}{k==='specialty'?<select {...props}><option value="">All specialties</option>{specialities.map(s=><option key={s.slug} value={s.slug}>{s.name}</option>)}</select>:filterOptions[k]?<select {...props}><option value="">Any</option>{filterOptions[k].map(x=><option key={x}>{x}</option>)}</select>:<input {...props} placeholder={k==='country'?'ISO code':''}/>}</label>})}</div></details>
  {can('create')&&<details><summary>CSV intake · preview before import</summary><button onClick={()=>csv([])}>Download template</button> <input type="file" accept=".csv" onChange={async e=>{const file=e.target.files?.[0];show([]);note('');if(!file)return;try{if(file.size>16000)throw Error('Split into smaller files (16 KB maximum).');show((await call({op:'preview',rows:parseCSV(await file.text())})).rows??[])}catch(error){note((error as Error).message)}}}/>{err&&<p role="alert">{err}</p>}{preview.length>0&&<><Table rows={preview} columns={['name','city','candidate','conflict']}/><button disabled={preview.some(r=>r.conflict)} onClick={()=>{if(confirm('I reviewed possible duplicates and confirm these are distinct operating sites.'))void save({op:'import',distinct:true,rows:preview.map(r=>Object.fromEntries(intake.map(k=>[k,r[k]])))},()=>show([]))}}>Import drafts</button></>}</details>}
  {removable&&<div className="hd-line"><ProviderRemoval page="hospitals" keys={selected.map(r=>String(r.slug))} request={request} complete={()=>{reset();show([]);complete()}}/></div>}
- {!!selected.length&&<div className="hd-line">{selected.length} selected {can('edit')&&<button onClick={()=>bulk('submit')}>Submit</button>}{can('verify')&&<><button onClick={()=>bulk('suspend')}>Suspend</button><button onClick={()=>bulk('restore')}>Reinstate for review</button></>}{['edit','verify','publish','unpublish'].every(can)&&<button onClick={()=>void save({op:'export',rows:selected},d=>stage(d.rows??[]))}>Preview CSV export</button>}</div>}
+ {selectable&&<SelectionTools mode={mode} count={selected.length} page={!!rows.length&&selected.length===rows.length} onPage={on=>{stage([]);pick(on?rows.map(r=>String(r.slug)):[])}}>
+ {can('edit')&&<button onClick={()=>bulk('submit')}>Submit</button>}{can('verify')&&<><button onClick={()=>bulk('suspend')}>Suspend</button><button onClick={()=>bulk('restore')}>Reinstate for review</button></>}{['edit','verify','publish','unpublish'].every(can)&&<button onClick={()=>void save({op:'export',rows:selected},d=>stage(d.rows??[]))}>Preview CSV export</button>}</SelectionTools>}
  {download.length>0&&<details open><summary>Export preview · {download.length} sites</summary><Table rows={download} columns={intake}/><button onClick={()=>{csv(download);stage([])}}>Download CSV</button> <button onClick={()=>stage([])}>Cancel</button></details>}
- {status??<Table rows={rows} columns={['hospital_id','name','city','country','group_label','registration','verified','provenance','incomplete']} action={r=><div className="hd-line"><Logo row={r}/><input type="checkbox" aria-label={'Select '+value(r.name)} checked={ids.includes(String(r.slug))} onChange={e=>{stage([]);pick(e.target.checked?[...ids,String(r.slug)]:ids.filter(s=>s!==r.slug))}}/><button onClick={()=>open(r)}>Open</button></div>}/>}
+ {status??(rows.length?<div className="er-list" role="list" aria-label="Hospitals">{rows.map(r=><RegisterRow key={String(r.slug)} kind="hospital" name={value(r.name)} reference={value(r.hospital_id)} open={()=>open(r)} logo={!!r.logo_id&&<Logo row={r}/>}
+  columns={['branch_name','hospital_type','city','state','country','group_label','registration','verified','partnership','portal','listing','provenance','incomplete','revision']} label={k=>captions[k]??label(k)} render={k=>display(k,r[k])}
+  choice={selectable&&mode.active?{checked:ids.includes(String(r.slug)),change:on=>{stage([]);pick(on?[...ids,String(r.slug)]:ids.filter(s=>s!==r.slug))}}:undefined}/>)}</div>:<p className="hd-empty">No records in this view.</p>)}
  <Pages offset={offset} size={size} set={reset} more={data?.more}/></section>;
 }
 function Picker({call,kind,site,choose,filterKind}:{filterKind?:string;call:Call;kind:string;site?:string;choose:(r:Row)=>void}){

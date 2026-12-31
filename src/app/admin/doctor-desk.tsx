@@ -7,7 +7,7 @@ import {useRegisterActions} from './register-authority';
 import RecordModal from './record-modal';
 import DoctorProfile from './doctor-profile';
 import './doctor-desk.css';
-import {RegisterRow} from './responsive-register';
+import {RegisterRow,SelectionTools,useSelectionMode} from './responsive-register';
 export type Result=Record<string,any>;
 export type Call=(body:Result,signal?:AbortSignal)=>Promise<Result>;
 const metrics:Profile={total:'Doctor identities',registered:'Registered',drafts:'Registration drafts',pending:'Pending verification',verified:'Verified doctors',affiliations:'Active hospital affiliations',independent:'Awaiting affiliation',partners:'Partners',nonpartners:'Non-partners',unknown:'Partnership unknown',expiring:'Credentials expiring · 90 days',published:'Published profiles',assigned:'With managers',unassigned:'Manager required'};
@@ -40,6 +40,7 @@ export default function DoctorDesk({overview,request}:{overview:boolean;request:
   const link=document.createElement('a');link.href=URL.createObjectURL(new Blob(['\ufeff',text],{type:'text/csv'}));link.download='doctor-register.csv';link.click();setTimeout(()=>URL.revokeObjectURL(link.href),2000);
  }
  const bulk=can('bulk')&&can('edit')&&can('assign');
+ const mode=useSelectionMode(()=>{pick([]);assign('')});
  return <section className="dr-desk"><header><small>WELMITY / HEALTHCARE NETWORK</small><h1>{overview?'Doctor Management Overview':'Doctor Register'}</h1><span>{overview?'Authorized network snapshot · distributions show up to 12 groups':'One clinician · multiple hospital affiliations'}</span></header>
  {error&&<p role="alert">{error}</p>}{notice&&<p role="status">{notice}</p>}
  {overview?data?.metrics?<Overview data={data}/>:!error&&'Loading overview…':<>
@@ -49,11 +50,12 @@ export default function DoctorDesk({overview,request}:{overview:boolean;request:
  {can('create')&&<button onClick={()=>open({})}>+ Register doctor</button>}{can('import')&&can('create')&&<button onClick={()=>show(true)}>Import Excel / CSV</button>}{can('export')&&<button disabled={!data?.rows?.length} onClick={()=>void run(download)}>Export {selected.length?'selection':'page'}</button>}</fieldset>
  <details><summary>Configure columns</summary>{Object.keys(columns).map(k=><label key={k}><input type="checkbox" disabled={k==='reference'} checked={visible.includes(k)} onChange={e=>choose(e.target.checked?[...visible,k]:visible.filter(v=>v!==k))}/>{columns[k]}</label>)}</details>
  {selected.length>0&&bulk&&<div className="dr-tools"><button onClick={()=>void run(async()=>list((await call({op:'options'})).employees))}>Load managers</button><select aria-label="Primary manager" value={manager} onChange={e=>assign(e.target.value)}><option value="">Primary manager</option>{staff.map(x=><option key={x.id} value={x.id}>{x.name}</option>)}</select><button disabled={!manager||busy} onClick={()=>confirm(`Replace primary manager on ${selected.length} drafts?`)&&void run(async()=>{await call({op:'bulk',selected,managers:[manager],confirm:true});saved('Primary manager assigned.')})}>Assign to {selected.length} drafts</button></div>}
- {(bulk||can('export'))&&<label><input type="checkbox" checked={!!selected.length&&selected.length===data?.rows?.length} onChange={e=>pick(e.target.checked?data?.rows??[]:[])}/> Select page</label>}
- <div className="er-list" role="list" aria-label="Doctors">{data?.rows?.map((r:Result)=><RegisterRow key={r.slug} detailLabel={r.reference}
-  columns={visible} label={k=>columns[k]} secondary={['updated']}
-  actions={(bulk||can('export'))&&<label><input type="checkbox" aria-label={'Select '+r.reference} checked={selected.some(x=>x.slug===r.slug)} onChange={e=>pick(e.target.checked?[...selected,r]:selected.filter(x=>x.slug!==r.slug))}/> Select</label>}
-  render={k=>k==='reference'?<button disabled={busy} onClick={()=>void run(async()=>open({...await call({op:'detail',slug:r.slug}),reference:r.reference}))}>{r.reference}</button>:k==='updated'?new Date(r[k]).toLocaleString():r[k]||'—'}/>)}</div>
+ {(bulk||can('export'))&&<SelectionTools mode={mode} busy={busy} count={selected.length} page={!!selected.length&&selected.length===data?.rows?.length} onPage={on=>pick(on?data?.rows??[]:[])}/>}
+ <div className="er-list" role="list" aria-label="Doctors">{data?.rows?.map((r:Result)=><RegisterRow key={r.slug} kind="doctor" name={visible.includes('name')?r.name:''} reference={r.reference}
+  columns={visible.filter(k=>k!=='name'&&k!=='reference')} label={k=>columns[k]} disabled={busy}
+  open={()=>void run(async()=>open({...await call({op:'detail',slug:r.slug}),reference:r.reference}))}
+  choice={mode.active&&(bulk||can('export'))?{disabled:busy,checked:selected.some(x=>x.slug===r.slug),change:on=>pick(on?[...selected,r]:selected.filter(x=>x.slug!==r.slug))}:undefined}
+  render={k=>k==='updated'?new Date(r[k]).toLocaleString():r[k]??'—'}/>)}</div>
  {!data?.rows?.length&&<p>{data?'No matching doctors':!error&&'Loading…'}</p>}<button disabled={!query.page} onClick={()=>change({page:query.page-1})}>Previous</button> Page {query.page+1} <button disabled={!data?.more} onClick={()=>change({page:query.page+1})}>Next</button></>}
  {form&&<DoctorProfile record={form} call={call} close={()=>open(undefined)} saved={saved}/>}
  {importing&&<Import call={call} close={()=>show(false)} saved={saved}/>}</section>;

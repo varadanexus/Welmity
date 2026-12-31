@@ -5,7 +5,7 @@ import {canRead,moduleHref,type CommandActor} from './command-navigation';
 import {changed,useResumeRead} from './use-safe-refresh';
 import PartnershipEditor from './partnership-editor';
 import './partnership.css';
-import {RegisterRow} from './responsive-register';
+import {RegisterRow,SelectionTools,useSelectionMode} from './responsive-register';
 import './partnership-guide.css';
 import {Portfolio,Board} from './partnership-portfolio';
 
@@ -49,6 +49,9 @@ function Desk({actor,request,denied}:Props){
  };
  const overview=view==='Overview',body={site,all,q:query,stage,dimension,label:metric,sort,asc,offset};
  const {data,rows,status,retry}=useData(call,blocked?null:overview?{op:'overview',site,all}:{...body,op:'list'});
+ const mode=useSelectionMode(()=>select([]));
+ const pageIds=rows.map(r=>text(r.id)).filter(Boolean);
+ const chooseRows=(keys:string[],on:boolean)=>select(on?Array.from(new Set([...selection,...keys])).slice(0,100):selection.filter(x=>!keys.includes(x)));
  function reload(){cache.current.clear();pending.current.clear();retry()}
  useResumeRead(reload,!id&&!blocked,page);
  function drill(k='',v=''){group(k);choose(v);filter(k==='Lifecycle'?v:'');set(0);search('');apply('');show('Register')}
@@ -66,11 +69,13 @@ function Desk({actor,request,denied}:Props){
 
  <div className="pt-bar"><input aria-label="Search register" placeholder="Hospital, reference, scope…" value={q} onChange={e=>{search(e.target.value);set(0)}}/><select aria-label="Stage" value={stage} onChange={e=>{filter(e.target.value);set(0)}}><option value="">All statuses</option>{[...stages,'Unknown','Pending classification'].map(x=><option key={x}>{x}</option>)}</select>{metric&&<button onClick={()=>drill()}>{metric} ×</button>}<select aria-label="Sort" value={sort} onChange={e=>{order(e.target.value);set(0)}}>{['created_at','hospital','name','stage','city','state','expires','renewal','follow_up'].map(x=><option key={x} value={x}>{label(x)}</option>)}</select><button onClick={()=>direction(!asc)}>{asc?'Ascending':'Descending'}</button></div>
  {view==='Register'&&<details><summary>Visible columns</summary>{fields.map(k=><label key={k}><input type="checkbox" checked={columns.includes(k)} onChange={e=>configure(e.target.checked?[...columns,k]:columns.filter(x=>x!==k))}/>{label(k)} </label>)}</details>}
- <div className="pt-bar"><button onClick={()=>select(Array.from(new Set([...selection,...rows.map(x=>text(x.id)).filter(Boolean)])).slice(0,100))}>Select page</button><button onClick={()=>select([])}>Clear ({selection.length})</button>{can('export')&&<button disabled={!selection.length} onClick={download}>Export selected</button>}</div>
+ {can('export')&&<SelectionTools mode={mode} count={selection.length} limit={100} page={!!pageIds.length&&pageIds.every(k=>selection.includes(k))} onPage={on=>chooseRows(pageIds,on)}><button onClick={()=>select([])}>Clear</button><button onClick={download}>Export selected</button></SelectionTools>}
  {data&&!rows.length&&<p>No matching relationships. Check filters or start a new discussion.</p>}
- {view==='Pipeline'?<Board rows={rows} stage={stage} open={open} transition={['edit','suspend','terminate'].some(can)?transition:undefined}/>:<div className="er-list" role="list" aria-label="Relationships">{rows.map(r=>{const key=text(r.id);return <RegisterRow key={key||text(r.site)} detailLabel={key?reference(key):text(r.hospital_id)} columns={columns} label={label} render={k=>text(r[k])||'—'}
- actions={<>{key&&<><input type="checkbox" aria-label={'Select '+reference(key)} checked={selection.includes(key)} onChange={e=>select(e.target.checked?[...selection,key].slice(0,100):selection.filter(x=>x!==key))}/><button onClick={()=>open(key)}>{reference(key)}</button></>} <small>{text(r.hospital_id)}</small> {text(r.name)}{r.provenance!=='genuine'&&<b> · {text(r.provenance)}</b>}{!!r.late&&<b> · Follow-up overdue</b>}{!!r.upcoming&&<b> · Renewal due</b>}
- {canRead(actor,'hospitals')&&<a href={moduleHref('hospitals')+'&hospital='+encodeURIComponent(text(r.site))} target="_blank" rel="noopener">Profile ↗</a>}{can('create')&&<button onClick={()=>open('new:'+r.site)}>New scope</button>}</>}/>})}</div>}<Pager offset={offset} set={set} more={data?.more}/></>}
+ {view==='Pipeline'?<Board rows={rows} stage={stage} open={open} transition={['edit','suspend','terminate'].some(can)?transition:undefined}/>:<div className="er-list" role="list" aria-label="Relationships">{rows.map(r=>{const key=text(r.id);return <RegisterRow key={key||text(r.site)} kind="partnership" name={columns.includes('hospital')?text(r.hospital):''} reference={key?reference(key):text(r.hospital_id)} scope={text(r.name)||'Not classified'} open={key?()=>open(key):undefined}
+ columns={columns.filter(k=>k!=='hospital')} label={label} render={k=>text(r[k])||'—'}
+ choice={key&&mode.active&&can('export')?{checked:selection.includes(key),disabled:selection.length>=100&&!selection.includes(key),change:on=>chooseRows([key],on)}:undefined}
+ alerts={<>{r.provenance!=='genuine'&&!!r.provenance&&<span>{text(r.provenance)}</span>}{!!r.late&&<span>Follow-up overdue</span>}{!!r.upcoming&&<span>Renewal due</span>}</>}
+ actions={<>{canRead(actor,'hospitals')&&<a href={moduleHref('hospitals')+'&hospital='+encodeURIComponent(text(r.site))} target="_blank" rel="noopener">Hospital ↗</a>}{can('create')&&<button onClick={()=>open('new:'+r.site)}>New scope</button>}</>}/>})}</div>}<Pager offset={offset} set={set} more={data?.more}/></>}
  {id&&<PartnershipEditor receipt={receipt} initial={initial} key={id} id={id} site={id.split(':')[1]||site} actor={actor} call={call} can={can} close={()=>{start(0);confirmSave('');open('')}} saved={(key,message,target)=>{if(key!==id){start(target);confirmSave(message);open(key)}reload();changed(page)}}/>}</section>;
 }
 export function reference(id:unknown){return 'WLM-PT-'+String(id).padStart(6,'0')}

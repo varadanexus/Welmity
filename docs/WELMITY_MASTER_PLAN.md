@@ -1,6 +1,10 @@
 # WELMITY development roadmap V4.0 — controlling sequence
 
-## 31 December 2026 · EMS responsive register standard (all modules)
+## 31 December 2026 · Permanent compact EMS register standard (all modules)
+
+Lead with a bold teal/navy, keyboard-operable entity name opening the authorized profile. Put the smaller permanent reference below; fall back to the reference if the name is hidden. For partnerships distinguish hospital, relationship reference and scope. Reuse only authorized list thumbnails or an entity icon, never confidential originals. Avoid redundant Open controls and group headings. Keep concise location and primary status indicators inline; disclose secondary statuses, assignments and timestamps under More details. Respect visible columns. Use compact spacing, subtle hover/focus borders and natural wrapping at every container width.
+
+Use `useSelectionMode` and `SelectionTools` for selectable registers. Default to Select only; reveal aligned independent checkboxes, Select page and live count in selection mode. Show authorized bulk actions only with a selection. Preserve limits, confirmations and revision checks. Done clears selection and related previews. Never bind profile opening to the whole row. Preserve specialized permission matrices and complex operational workflows where generic conversion is unsafe.
 
 Owner confirmed registration and submission of WLM-DR-000001 revision 2: verification pending, awaiting affiliation, portal disabled and unpublished. This is a partial M03.8 result, not full acceptance. Responsive refinement awaits live Owner review; M03.9 remains on hold.
 
