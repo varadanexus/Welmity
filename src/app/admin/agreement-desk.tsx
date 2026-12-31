@@ -1,5 +1,5 @@
 'use client';
-import {useRef,useState} from 'react';
+import {useEffect,useRef,useState,type ReactNode} from 'react';
 import {agreementTypes,classifications,relationships} from '../../lib/admin/agreements';
 import {canRead,type CommandActor} from './command-navigation';
 import {changed,useSnapshotRead} from './use-safe-refresh';
@@ -10,6 +10,23 @@ type Result={rows?:Row[];item?:Row;more?:boolean};
 type Props={page:string;actor:CommandActor;request:(path?:string,body?:Row,signal?:AbortSignal)=>Promise<unknown>;denied:()=>void};
 type Call=(body:Row)=>Promise<Result>;
 const str=(v:unknown)=>String(v??'');
+const emptyFilters={term:'',level:'',state:''};
+const actions:Record<string,string>={register:'Fingerprint registered',fingerprint:'Fingerprint version added',protect:'Retention and hold settings',archive:'Archived',create:'Draft created',edit:'Draft revised',review:'Review recorded'};
+function Details({modal,close,children}:{modal:boolean;close:()=>void;children:ReactNode}){
+ const dialog=useRef<HTMLDialogElement>(null);
+ useEffect(()=>{const el=dialog.current;if(!el)return;el.showModal();return ()=>el.close()},[modal]);
+ return modal?<dialog ref={dialog} className="ag-details" aria-label="Document details" onCancel={e=>{e.preventDefault();close()}}>
+  <button onClick={close}>Close details</button>{children}</dialog>:<>{children}</>;
+}
+function Timeline({row:r,docs}:{row:Row;docs:boolean}){
+ const when=new Date(str(r.happened)).toLocaleString('en-IN',{timeZone:'Asia/Kolkata',dateStyle:'medium',timeStyle:'short'});
+ return <article className="ag-event"><small>{when} IST · Revision {str(r.revision)}</small>
+  <h3>{actions[str(r.action)]||label(str(r.action))}</h3>
+  <p>{str(r.employee)||'Employee details unavailable'}{r.designation?` · ${r.designation}`:''}</p>
+  {docs?<><p>{r.held==='true'?'Legal hold active':'No hold'} · Retain through {str(r.retention)||'—'}</p>
+   {r.version?<div><b>Declared fingerprint · V{str(r.version)}</b><code>{str(r.sha256)}</code></div>:null}</>:<p>{str(r.preparation)} · {str(r.review)}</p>}
+ </article>;
+}
 const ref=(v:unknown)=>'WLM-PT-'+str(v).padStart(6,'0');
 const names:Record<string,string>={legal_entity:'Our legal entity',counterparty_entity:'Counterparty legal entity',effective:'Effective date',expires:'Expires',renewal:'Renewal reminder',retain_until:'Retain through',sha256:'Declared SHA-256 · 64 hexadecimal characters',agreement_type:'Agreement type',commercial_revision:'Commercial event revision',identity:'Name / identity reference',authority:'Authority / capacity'};
 const label=(k:string)=>names[k]||k.replaceAll('_',' ').replace(/^./,s=>s.toUpperCase());
@@ -47,8 +64,9 @@ export default function AgreementDesk({page,actor,request,denied}:Props){
   }).finally(()=>{if(pending.current.get(key)===job)pending.current.delete(key)});
   pending.current.set(key,job);return job;
  };
- const editing=!!mode&&mode!=='history';
- const {data,status}=useRows(call,blocked||editing?null:{op:mode|| (id?'detail':'list'),id,offset,epoch},page,!busy);
+ const [filters,filterBy]=useState(emptyFilters),[term,search]=useState('');
+ const editing=!!mode&&mode!=='history',register=docs&&!mode&&!id;
+ const {data,status}=useRows(call,blocked||editing?null:{op:mode|| (id?'detail':'list'),id,offset,epoch,...(register?filters:{})},page,!busy);
  if(blocked)return <p role="alert">Access changed. Reopen this workspace.</p>;
  const item=data?.item,pt=str(form.partnership);
  function go(key='',next='',row:Row={}){
@@ -87,13 +105,20 @@ export default function AgreementDesk({page,actor,request,denied}:Props){
    <div className="ag-line">{(id||mode)&&<button onClick={()=>{if(!editing||confirm('Discard this edit?'))go(mode?id:'')}}>{editing?'Cancel':mode?'Back to record':'Register'}</button>}
    {!id&&!mode&&create&&<button className="ag-primary" onClick={()=>go('',docs?'register':'create')}>{docs?'Register fingerprint':'New agreement'}</button>}
    {!editing&&<button onClick={()=>bump(n=>n+1)}>Refresh</button>}</div>
-   {!editing&&data?.rows&&<>{!data.rows.length&&<p>No matching records.</p>}{data.rows.map(r=>mode==='history'?<article key={str(r.revision)}><b>Revision {str(r.revision)} · {str(r.action)}</b><p>{str(r.happened)} · Actor {str(r.actor)}</p><p>{docs?`Hold: ${r.held} · Retain through ${r.retention||'—'} ${r.sha256?'· SHA-256 '+r.sha256:''}`:`${r.preparation} · ${r.review}`}</p></article>:<article key={str(r.id)}><button onClick={()=>go(str(r.id))}>{str(r.reference)}</button> · {str(r.provenance)} · {docs?`${r.classification} · ${r.archived?'Archived':r.legal_hold?'On hold':'Registered'}`:`${r.agreement_type} · ${r.preparation} · ${r.review}`}</article>)}<Pager offset={offset} move={move} more={data.more}/></>}
-   {item&&<article><h2>{str(item.reference)}</h2><div className="ag-grid">{Object.entries(item).filter(([k])=>!['id','reference','signatories'].includes(k)).map(([k,v])=><div key={k}><small>{label(k)}</small><div>{k==='partnership'?ref(v):str(v)||'—'}</div></div>)}</div>
+   {register&&<><div className="ag-grid ag-summary">
+    <div>On this page<strong>{data?.rows?.length??'—'}</strong></div><div>Legal holds · page<strong>{data?.rows?.filter(r=>r.legal_hold).length??'—'}</strong></div>
+    <div>Archived · page<strong>{data?.rows?.filter(r=>r.archived).length??'—'}</strong></div></div>
+    <div className="ag-line ag-filters"><label>Document reference<input type="search" maxLength={32} placeholder="WLM-DOC-…" value={term} onChange={e=>search(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();filterBy({...filters,term:term.trim()});move(0)}}}/></label>
+     <label>Classification<select value={filters.level} onChange={e=>{filterBy({...filters,level:e.target.value});move(0)}}><option value="">All classifications</option>{classifications.filter(v=>high||v!=='Highly restricted').map(v=><option key={v}>{v}</option>)}</select></label>
+     <label>Status<select value={filters.state} onChange={e=>{filterBy({...filters,state:e.target.value});move(0)}}><option value="">All statuses</option><option value="active">Registered without hold</option><option value="held">Legal hold</option><option value="archived">Archived</option></select></label>
+     <button onClick={()=>{filterBy({...filters,term:term.trim()});move(0)}}>Search</button><button onClick={()=>{search('');filterBy(emptyFilters);move(0)}}>Reset</button></div></>}
+   {!editing&&data?.rows&&<>{!data.rows.length&&<p>No matching records.</p>}{data.rows.map(r=>mode==='history'?<Timeline key={str(r.revision)} row={r} docs={docs}/>:<article key={str(r.id)} className="ag-line"><button onClick={()=>go(str(r.id))}>{str(r.reference)}</button>{str(r.provenance)}{docs?<><b className="ag-level">{str(r.classification)}</b><span>{r.archived?'Archived':r.legal_hold?'Legal hold active':'Registered'}</span><span>Retain through {str(r.retain_until)||'—'}</span></>:`${r.agreement_type} · ${r.preparation} · ${r.review}`}</article>)}<Pager offset={offset} move={move} more={data.more}/></>}
+   {item&&<Details modal={docs} close={()=>{if(!busy)go()}}><article><h2>{str(item.reference)}</h2>{docs&&<p>Declared fingerprint only · No verified file in custody</p>}<div className="ag-grid">{Object.entries(item).filter(([k])=>!['id','reference','signatories'].includes(k)).map(([k,v])=><div key={k}><small>{label(k)}</small><div>{k==='partnership'?ref(v):typeof v==='boolean'?(v?'Yes':'No'):str(v)||'—'}</div></div>)}</div>
     {(item.signatories as Row[]|undefined)?.map(p=><p key={str(p.order)}>{str(p.order)} · {str(p.identity)} — {str(p.authority)}</p>)}
     <div className="ag-line">{can('history')&&<button onClick={()=>go(id,'history')}>History</button>}
     {!docs&&can('edit')&&<button onClick={()=>go(id,'edit',item)}>Revise draft</button>}
     {!docs&&can('review')&&item.preparation==='Prepared'&&['Reviewed','Returned'].map(review=><button key={review} onClick={()=>save('review',{revision:item.revision,review})}>{review}</button>)}
-    {docs&&!item.archived&&<>{can('manage')&&<button onClick={()=>go(id,'protect',item)}>Retention & hold</button>}{!item.legal_hold&&can('replace')&&<button onClick={()=>go(id,'fingerprint',{revision:item.revision})}>New digest version</button>}{!item.legal_hold&&can('archive')&&<button onClick={()=>save('archive',{revision:item.revision})}>Archive</button>}</>}</div></article>}
+    {docs&&!item.archived&&<>{can('manage')&&<button onClick={()=>go(id,'protect',item)}>Retention & hold</button>}{!item.legal_hold&&can('replace')&&<button onClick={()=>go(id,'fingerprint',{revision:item.revision})}>New digest version</button>}{!item.legal_hold&&can('archive')&&<button onClick={()=>save('archive',{revision:item.revision})}>Archive</button>}</>}</div>{docs&&error&&<p role="alert">{error}</p>}{docs&&notice&&<p role="status">{notice}</p>}</article></Details>}
    {editing&&<article><h2>{label(mode)}</h2>
     {mode==='create'&&<div className="ag-grid"><Picker call={call} page={page} op="parties" title="Hospital partnership" value={pt} pick={partnership=>set({...form,partnership,commercial:'',parent:''})}/>
     {pt&&(actor.is_owner||actor.permissions.includes('hospital-partnerships.financial'))&&<Picker key={pt} call={call} page={page} op="versions" title="Commercial version (optional)" pt={pt} value={str(form.commercial)} pick={v=>change('commercial',v)}/>}

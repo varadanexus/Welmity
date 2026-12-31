@@ -1,5 +1,7 @@
 import type {PoolClient} from 'pg';
 import {emsPolicy} from './ems-access-db';
+import {employeeProjection} from './employee-projection';
+import {orgAllows} from './org-grants';
 import {classifications,agreementTypes,relationships} from './agreements';
 
 type Row=Record<string,unknown>;
@@ -26,6 +28,14 @@ export async function agreements(c:PoolClient,a:Parameters<typeof emsPolicy>[1],
  const source=docs?'welmity_admin.agreement_documents r join welmity_admin.agreements g on g.id=r.agreement':'welmity_admin.agreements r join welmity_admin.agreements g on g.id=r.id';
  const summary=docs?'r.classification,r.legal_hold,r.archived,r.retain_until::text':`r.agreement_type,r.preparation,r.review,r.expires::text`;
  const cols=`r.id::text,r.reference,r.revision,g.provenance,${summary}`;
+ if(docs&&op==='list'){
+  const term=String(b.term??'').trim().toUpperCase(),level=String(b.level??''),state=String(b.state??'');
+  if(!/^[A-Z0-9-]{0,32}$/.test(term)||(level&&!classifications.includes(level))||!['','active','held','archived'].includes(state))return fail(400,'Check the document reference and filters.');
+  return list(await query(`select ${cols} from ${source} where ${filter}
+   and ($4='' or strpos(r.reference,$4)>0) and ($5='' or r.classification=$5)
+   and ($6='' or ($6='active' and not r.archived and not r.legal_hold) or ($6='held' and r.legal_hold) or ($6='archived' and r.archived))
+   order by r.id desc limit 26 offset $3`,[ids,sites,offset,term,level,state]));
+ }
  if(op==='list')return list(await query(`select ${cols} from ${source} where ${filter} order by r.id desc limit 26 offset $3`,[ids,sites,offset]));
  const partySource=`from welmity_admin.hospital_partnerships p join welmity_admin.site_index i on i.hospital=p.hospital_slug where ($1::text[] is null or p.id::text=any($1)) and ($2::text[] is null or p.hospital_slug=any($2)) and p.stage not in ('Terminated','Expired')`;
  const partyArgs=[policy.ids(P),sites];
@@ -105,8 +115,13 @@ export async function agreements(c:PoolClient,a:Parameters<typeof emsPolicy>[1],
  if(op==='history'){
   if(!can(page,'history',id))return deny();
   const events=docs?'agreement_document_events':'agreement_events';
-  const history=await query(`select e.revision,e.action,e.happened,e.actor,${docs?"snapshot->>'legal_hold' held,snapshot->>'retain_until' retention,v.version,v.sha256":"snapshot->>'preparation' preparation,snapshot->>'review' review"}
-   from welmity_admin.${events} e ${docs?'left join welmity_admin.agreement_document_versions v on v.document=e.document and v.document_revision=e.revision':''}
+  const ep=a.is_owner?null:await employeeProjection(c);
+  const visible=ep?.restricted?(Number(ep.name??0)>0?'u.id is not null and welmity_admin.employee_visible(u.id)':'false'):'u.id is not null';
+  const title=['memberships','designations','positions'].every(k=>orgAllows(a,k));
+  const history=await query(`select e.revision,e.action,e.happened,case when ${visible} then u.display_name end employee,
+   case when ${visible} then ${title?'welmity_admin.site_event_title(e.actor,e.happened)':'null::text'} end designation,
+   ${docs?"e.snapshot->>'legal_hold' held,e.snapshot->>'retain_until' retention,v.version,v.sha256":"e.snapshot->>'preparation' preparation,e.snapshot->>'review' review"}
+   from welmity_admin.${events} e left join welmity_admin.users u on u.id=e.actor ${docs?'left join welmity_admin.agreement_document_versions v on v.document=e.document and v.document_revision=e.revision':''}
    where e.${docs?'document':'agreement'}=$1 order by e.revision desc limit 26 offset $2`,[id,offset]);
   await log([id]);return {rows:history.slice(0,25),more:history.length>25};
  }
