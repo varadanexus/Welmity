@@ -19,5 +19,5 @@ export function RecordLifecycle({module:m,row,request,refresh,close,disabled,syn
 export function useRegisterActions(module:string){
  const actor=useContext(RegisterAuthority);
  return (op:string)=>!!actor&&(actor.is_owner||actor.permissions.includes(module+'.'+op)&&
-  (module==='hospitals'&&op.startsWith('file-')||['read','financial','history','detail','purge'].includes(op)||actor.permissions.includes(module+'.write')));
+  (module==='doctors'&&['file-view','file-download','file-highly-restricted','export'].includes(op)||module==='hospitals'&&op.startsWith('file-')||['read','financial','history','detail','purge'].includes(op)||actor.permissions.includes(module+'.write')));
 }

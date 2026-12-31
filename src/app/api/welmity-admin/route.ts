@@ -110,6 +110,8 @@ import {isDoctorModule} from '../../../lib/admin/doctor-fields';
 import {changeHospital} from '../../../lib/admin/hospitals';
 import {hospitalTransfer} from '../../../lib/admin/drive-documents';
 import {hospitalDesk} from '../../../lib/admin/site-operations';
+import {doctorDesk} from '../../../lib/admin/doctor-desk-db';
+import {doctorFiles} from '../../../lib/admin/doctor-files';
 import {outreach} from '../../../lib/admin/outreach-db';
 import {partnerships} from '../../../lib/admin/partnership-db';
 import {agreements} from '../../../lib/admin/agreement-db';
@@ -1282,6 +1284,11 @@ try{
  if(multipart&&Number(r.headers.get('content-length'))>4450000)fail(413,'Upload limit exceeded.');
  const form=multipart?await r.formData():null;const raw=form?String(form.get('payload')):await r.text();if(raw.length>4300000)fail(413,'Request too large.');let b:Record<string,unknown>;try{const v:unknown=JSON.parse(raw);if(!v||typeof v!=='object'||Array.isArray(v))throw Error();b=v as Record<string,unknown>}catch{fail(400,'Invalid request.')}
  if(form&&(b.action!=='mail-live'||b.op!=='send'))fail(400,'Invalid upload.');
+  if(b.action==='doctor-files'){
+   if(profile==='auth'||form)fail(403,'File service unavailable.');
+   sensitiveTransfers.add(r);
+   return out(await doctorFiles(b,work=>transaction(async c=>work(c,await actor(c,r,'other',b.op==='download'?'read':'write'))),fail));
+  }
   if(b.action==='hospital-documents'&&['upload','replace','preview','download'].includes(String(b.op))){
    if(profile==='auth'||form)fail(403,'Document transfer unavailable.');
    const writing=b.op==='upload'||b.op==='replace';
@@ -1302,7 +1309,9 @@ try{
     return work(c,await actor(c,r,'other',writing?'write':'read'));
    }),fail));
   }
-  if(b.action==='translations'&&b.op==='write'){
+  if(b.action==='doctor-desk'){
+   if(raw.length>600000)fail(413,'Reduce the doctor import batch size.');
+  }else if(b.action==='translations'&&b.op==='write'){
   if(new TextEncoder().encode(raw).byteLength>256*1024)fail(413,'Translation draft exceeds 256 KiB.');
  }else if(b.action==='hospital-agreements'?raw.length>150000:b.action==='outbound'?raw.length>3100000:b.action==='mail-live'?raw.length>60000:raw.length>20000&&(b.action!=='zoho-send-mail'||!zohoLocalAttachmentsEnabled()||!Array.isArray(b.localAttachments)||JSON.stringify({...b,localAttachments:null}).length>20000))fail(413,'Request too large.');
  if(b.action==='zoho-attachment-download'||b.action==='zoho-send-mail'&&b.localAttachments)sensitiveTransfers.add(r);
@@ -1379,6 +1388,14 @@ try{
     if(!reading)await lock(c);
     const a=await actor(c,r,'other',reading?'read':'write');
     return outreach(c,a,b,fail);
+   }));
+  }
+  if(b.action==='doctor-desk'){
+   const writing=['save','submit','import','bulk'].includes(String(b.op));
+   sensitiveTransfers.add(r);
+   return out(await transaction(async c=>{
+    if(writing)await lock(c);
+    return doctorDesk(c,await actor(c,r,'other',writing?'write':'read'),b,fail);
    }));
   }
   if(b.action==='hospital-desk'){
@@ -2422,6 +2439,7 @@ try{
   }
   const m=str(b.module,40);
   if(scopedRegister(m)){
+   if(m==='doctors')fail(409,'Use the Doctor Register.');
    if(m==='hospitals'||m==='hospital-outreach'||m==='hospital-partnerships'||m==='hospital-agreements'||m==='hospital-documents')fail(409,'Use the Hospital Management workspace.');
    requirePermission(a,m,true);
    const policy=await emsPolicy(c,a);

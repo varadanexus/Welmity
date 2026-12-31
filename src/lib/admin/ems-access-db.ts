@@ -47,6 +47,7 @@ export async function emsAdmin(c:PoolClient,a:Actor,b:Row,fail:Reject){
  (await c.query(`select * from (select ${key(m)}::text id,coalesce(j->>'test_code',j->>'name',j->>'title',j->>'doctor_slug',j->>'hospital_slug',j->>'treatment_slug',j->>'status','Record') name from ${table(m)} t cross join lateral (select to_jsonb(t) j) x where ${condition(m)}) y where strpos(lower(name||' '||id),lower($1))>0 order by name,id limit 50 offset $2`,[q,offset])).rows;
  return {scope,items};
 }
+import {doctorOps} from './doctor-intake';
 export async function emsPolicy(c:PoolClient,a:Actor){
  const state=a.is_owner||a.qa_account||a.must_change_password?{} as Record<string,Limit>:await limits(c,a.id);
  if(a.administratorRevision&&a.administratorResources&&!a.is_owner&&!a.qa_account&&!a.must_change_password){
@@ -74,6 +75,7 @@ export async function emsPolicy(c:PoolClient,a:Actor){
  }
  function allows(m:string,op='read',id?:unknown){
   if(a.is_owner)return true;
+  if(m==='doctors'&&doctorOps.includes(op)&&!a.permissions.includes('doctors.selected'))return false;
   if(m==='hospitals'&&op.startsWith('file-')&&(!a.permissions.includes('hospitals.selected')||!a.permissions.includes('hospitals.file-view')))return false;
   const s=state[m];
   const requested=op;

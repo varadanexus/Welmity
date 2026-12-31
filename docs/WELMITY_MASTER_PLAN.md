@@ -1,5 +1,11 @@
 # WELMITY development roadmap V4.0 — controlling sequence
 
+## 31 December 2026 · M03.7 and M03.7.1 closed · M03.8 manual acceptance pending
+
+Owner confirms manual functional acceptance of M03.7 agreement execution and confidential documents (including reuse and frozen evidence) and M03.7.1 Employee Access authorization correction. This supersedes earlier pending entries. Functional closure is not a security certification: exhaustive negative authorization, concurrency, direct Drive access and external signature authenticity remain unverified. Application retention and hold controls cannot constrain an independent storage administrator.
+
+M03.8 covers Doctor Management overview and register only. No automatic credential or affiliation confirmation, portal entitlement or publication. Stop before M03.9 pending Owner acceptance.
+
 ## 31 December 2026 · M03.6 closed · M03.7.1 Owner acceptance pending
 
 Owner demonstrated versioned commercial proposals, independent review clearances, agreement preparation, final review, lifecycle transition, renewal scheduling and previous/revised audit comparisons. This supersedes earlier M03.6 pending notes; no unperformed checks inferred. Preserve synthetic revision 11 and all eight commercial versions.

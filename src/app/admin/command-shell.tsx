@@ -49,7 +49,12 @@ function Shell({actor,workspace,page='',children,onLogout,onPassword,hospitalRep
  const active=(i:NavItem)=>i.id==='command'?workspace==='command':workspace==='command'?false:workspace==='security'||workspace==='account'?pathname===i.href:workspace==='administration'&&i.id==='org'?(page==='org'||!!page?.startsWith('org-')):i.id===(hospitalReports?'hospital-reports':page||'overview');
  const pageHelp=resolvePageHelp(workspace,page,pathname ?? '');
  const verified=[...special,...extraSearch];const available=(i:NavItem)=>!i.probe||verified.some(v=>v.href===i.href);
- const grouped=navItems.filter(i=>i.id!=='command'&&accessible(actor,i.href));
+ const doctorGroups=[['Acquisition & Onboarding','Doctor Outreach','Doctor Register'],['Professional Verification','Qualifications & Registrations','Specialties & Clinical Expertise'],['Hospital Affiliations','Hospital Affiliations','Consultation & Availability'],['Partnerships & Commercial','Partnership Management','Commercial Information'],['Agreements & Documents','Agreement Management','Confidential Documents'],['Portal & Communications','Doctor Connect','Communications'],['Publication & Intelligence','Public Profiles','Reports & Analytics']];
+ const register=navItems.find(i=>i.id==='doctors');
+ const grouped:NavItem[]=workspace==='doctors'&&register?[
+  {...navItems[0],label:'Doctor Management Overview',group:'Overview'},
+  ...doctorGroups.flatMap(([heading,...labels],n)=>labels.map((label,j)=>({...(label==='Doctor Register'?register:{id:`doctor-next-${n}-${j}`,planned:true,detail:'Subsequent phase',href:'',icon:'◇'}),label,group:`0${n+1} — ${heading}`})))
+ ]:navItems.filter(i=>i.id!=='command'&&accessible(actor,i.href));
  const searchable=[home,...administrationItems(actor).filter(i=>!i.planned&&available(i)),...visible.flatMap(d=>[{id:d.id,label:d.id==='hospitals'?'Hospital Management Overview':d.title,href:departmentHref(d.id),icon:d.icon,group:d.category},...departmentItems(actor,d.id)]),{id:'account',label:'My Account',href:'/admin/account',icon:'AD',group:'Account'},...verified];
  const searchResults=searchable.filter((i,n,a)=>accessible(actor,i.href)&&a.findIndex(x=>x.href===i.href)===n).filter(i=>!query.trim()||(`${i.label} ${i.group}`).toLowerCase().includes(query.trim().toLowerCase())).slice(0,10);
  const searchScroll=useRef(new Map<string,number>());

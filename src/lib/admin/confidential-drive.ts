@@ -29,11 +29,12 @@ async function pinned(token:string,parent:string,name:string){
  const v=r.files[0];verify(v,v.id,name,folder,parent);return String(v.id);
 }
 const ref=(kind:string,id:string)=>`WLM-${kind}-${String(id).padStart(6,'0')}`;
-export async function transfer(token:string,o:ObjectRow,upload?:boolean){
+export async function transfer(token:string,o:ObjectRow,upload?:boolean,doctorNumber?:string){
  if(!valid(o.drive_object)||!valid(o.folder_object))throw Error('Invalid binding');
  const area=['Agreement','MoU','NDA','Commercial agreement'].includes(o.category)?'Hospital Agreements':o.category==='Accreditation evidence'?'Hospital Accreditation Evidence':['Hospital licence','Legal document'].includes(o.category)?'Hospital Legal Documents':'Hospital Documents';
- const parent=await pinned(token,await pinned(token,ROOT,'Confidential Documents'),area);
- const doc=ref('DOC',o.document),name=[ref('HSP',o.hospital_number),o.agreement?ref('AGR',o.agreement):o.partnership?ref('PT',o.partnership):'',doc].filter(Boolean).join(' · ');
+ const root=await pinned(token,ROOT,'Confidential Documents');
+ const parent=doctorNumber?root:await pinned(token,root,area);
+ const doc=ref(doctorNumber?'DRF':'DOC',o.document),name=doctorNumber?`${ref('DR',doctorNumber)} · ${doc}`:[ref('HSP',o.hospital_number),o.agreement?ref('AGR',o.agreement):o.partnership?ref('PT',o.partnership):'',doc].filter(Boolean).join(' · ');
  const file=`${doc}-V${o.version}.${o.filename.split('.').pop()!.toLowerCase()}`;
  const get=async(id:string)=>await googleDriveMetadata(token,'files/'+id,{supportsAllDrives:'true',fields},fetch) as unknown as FileInfo;
  if(upload&&o.version===1){

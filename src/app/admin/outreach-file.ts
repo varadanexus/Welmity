@@ -66,11 +66,11 @@ async function workbook(buf:ArrayBuffer){
 }
 const aliases:Fields={name:'name',hospital:'name',hospitalname:'name',hospitalgroup:'group',group:'group',campus:'campus',branchname:'campus',address:'address',state:'state',specialties:'focus',phone:'phone',status:'status',outreachpriority:'priority',internationaldeskphone:'deskPhone'};
 for(const [k,v] of Object.entries(labels))aliases[normalize(v)]=k;
-export async function parseFile(file:File){
+export async function parseFile(file:File,doctor=false){
  check(file.size>0&&file.size<=4*1024*1024,'Choose a CSV or XLSX up to 4 MB');
  const data=/\.xlsx$/i.test(file.name)?await workbook(await file.arrayBuffer()):{rows:csv(await file.text()),sheet:'CSV',epoch:25569};
  const scores=data.rows.slice(0,32).map(r=>r.cells.filter(c=>Object.hasOwn(aliases,normalize(c))).length);
- const index=scores.indexOf(Math.max(...scores));check(index>=0&&scores[index]>=1,'No recognizable header row');
+ const index=doctor?0:scores.indexOf(Math.max(...scores));check(index>=0&&(doctor||scores[index]>=1),'No recognizable header row');
  const header=data.rows[index],rows=data.rows.slice(index+1).filter(r=>r.cells.some(Boolean));
  check(rows.length>0&&rows.length<=500,'Supply 1–500 data rows');
  return {...data,rows,header,map:header.cells.map(c=>Object.hasOwn(aliases,normalize(c))?aliases[normalize(c)]:'')};

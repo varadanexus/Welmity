@@ -1,3 +1,4 @@
+import {doctorOps} from './doctor-intake';
 export const emsAreas:Record<string,string>={
  'hospital-agreements':'hospitals','hospital-documents':'hospitals',
  'hospital-partnerships':'hospitals',
@@ -23,6 +24,7 @@ export function emsOptions(m:string){
  if(m==='hospital-partnerships')return ['read','create','edit','negotiate','assign','commercial','financial','calculate','review','renew','suspend','terminate','export','history','communicate'];
  if(m==='hospital-outreach')return ['read','create','edit','import','export','assign','communicate','convert','archive'];
  const ops=['read','edit'];
+ if(m==='doctors')ops.push(...doctorOps);
  if(m==='hospitals')ops.push('file-view','file-upload','file-replace','file-download','file-remove');
  if(m!=='cms')ops.push('create');
  if(['cms','directory-business'].includes(m))ops.push('history');
@@ -46,6 +48,7 @@ export function registerDependencies(k:string){
  const [m,op]=k.split('.');
  if(!Object.hasOwn(registerActions,m))return;
  if(op==='selected')return [m+'.read'];
+ if(m==='doctors'&&doctorOps.includes(op))return ['doctors.read','doctors.selected',...(['import','assign','submit','bulk','affiliation-proposal','file-upload','file-replace','file-manage'].includes(op)?['doctors.write']:[]),...(op==='import'?['doctors.create']:[]),...(op.startsWith('file-')&&op!=='file-view'?['doctors.file-view']:[])];
  if(!registerActions[m].includes(op))return;
  if(m==='hospital-agreements'||m==='hospital-documents')return [m+'.read',m+'.selected',...(['create','edit','review','upload','replace','archive','manage','templates','invite','execute','activate','renew','terminate'].includes(op)?[m+'.write']:[])];
  if(m==='hospital-partnerships')return [m+'.read',m+'.selected',...(['financial','history'].includes(op)?[]:[m+'.write']),...(['commercial','calculate','review'].includes(op)?[m+'.financial']:[])];
