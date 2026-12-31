@@ -1,10 +1,22 @@
 # WELMITY development roadmap V4.0 — controlling sequence
 
-## 31 December 2026 · M03.9.1 — Doctor specialty catalogue correction · Owner acceptance pending
+## 31 December 2026 · M03.10 — WELMITY Partner Connect · Owner acceptance pending
+
+Production publication authorized before acceptance. `/portals/hospital` and `/portals/hospital#register` are private/noindex application surfaces. Migration 201 (`20261231235000_partner_connect.sql`) adds private partner authentication, requests, grant rights, PDF intake and event history over existing principal/membership and provider identities. No backfill, automatic grants, clinical changes, signing or publication. Email code for applicants; individual EMS-issued key plus email code for representatives. Eight-hour maximum / thirty-minute idle session, 180-day explicit scoped grants; organization access never expands into branch grants. Enable only registered genuine sites. Confirm representative authority independently and distribute keys out of band. Owner-only Hospital Management review and provisioning. Requests and submissions do not grant access.
+
+Acceptance: review free application, correction and duplicate handoff, scope separation, draft recovery, conflict handling, suspension, key rotation, revocation, frozen agreement access, document integrity, contact routing, doctor invitation and attributed history. Preserve all synthetic records as non-operational. No agent QA, local build, lint or typecheck. Deployment status is not functional acceptance.
+
+Limits: registration approval reuses or creates an EMS intake, not a verified provider. Other approvals are processing decisions: apply in the existing owning register. Doctor invitations are Owner-released emails after review; registration and bilateral evidence/override stay in Doctor Management. Publicly released eligible doctors only in search. Partner PDFs (512 KiB, eight/site/day) are private submission evidence, not automatic Drive filing or malware clearance. Only digest-matched executed text with embedded terms, not private signature artifacts. Communications use manager-routed requests rather than employee addresses or mailbox access. Future clinical and financial services disabled. Stop after M03.10 publication. M03.11 not started.
+
+## 31 December 2026 · M03.9 and M03.9.1 formally closed
+
+Owner manual acceptance recorded on instruction to proceed to M03.10. Publication confirmed through GitHub and Netlify (8657a00a and 46f8f8e0). Diagnostic record inspection was read-only. No automated QA, local build, lint, typecheck or agent acceptance run claimed; individual manual scenarios and coverage not reported. Earlier holds and review checklists below are historical, not test results.
+
+## 31 December 2026 · M03.9.1 — Doctor specialty catalogue correction · Accepted
 
 Registration and clinical claims share a searchable selector and slug reconciliation. General Medicine maps to General & Internal Medicine. Preserve unmatched declarations until explicitly resolved; block verification while unresolved. Review primary/additional duplicate prevention, unrelated amendments, retained subspecialties, validation recovery and attributed Field / Previous / New history. No migration or record backfill. M03.10 remains on hold.
 
-## 31 December 2026 · M03.9 — Advanced Doctor Operations · Owner acceptance pending
+## 31 December 2026 · M03.9 — Advanced Doctor Operations · Accepted
 
 Forward migration 200 (`20261231230000_doctor_operations.sql`) extends existing child records, with append-only private evidence events and revision-bound network decisions. No data backfill. Preserve migration 199. Doctor Management now covers Qualifications & Registrations, Specialties & Clinical Expertise, Hospital Affiliations and Consultation & Availability. Hospital profiles link to the scoped branch register. Clinical claims are versioned intake amendments, not a second doctor master.
 

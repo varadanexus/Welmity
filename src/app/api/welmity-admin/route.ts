@@ -110,13 +110,14 @@ import {isDoctorModule} from '../../../lib/admin/doctor-fields';
 import {changeHospital} from '../../../lib/admin/hospitals';
 import {hospitalTransfer} from '../../../lib/admin/drive-documents';
 import {hospitalDesk} from '../../../lib/admin/site-operations';
+import {partnerDesk} from '../../../lib/admin/partner-desk';
 import {doctorDesk} from '../../../lib/admin/doctor-desk-db';
 import {doctorOperations} from '../../../lib/admin/doctor-operations-db';
 import {doctorFiles} from '../../../lib/admin/doctor-files';
 import {outreach} from '../../../lib/admin/outreach-db';
 import {partnerships} from '../../../lib/admin/partnership-db';
 import {agreements} from '../../../lib/admin/agreement-db';
-import {agreementNotice} from '../../../lib/server/messaging';
+import {agreementNotice,partnerInvitation} from '../../../lib/server/messaging';
 import {confidentialFiles} from '../../../lib/admin/confidential-files';
 import {hospitalMedia} from '../../../lib/admin/hospital-media';
 import {readOps as siteReads} from '../../../lib/admin/site-fields';
@@ -1408,6 +1409,20 @@ try{
     if(writing)await lock(c);
     return doctorDesk(c,await actor(c,r,'other',writing?'write':'read'),b,fail);
    }));
+  }
+  if(b.action==='partner-desk'){
+   const result=await transaction(async c=>{
+    const reading=['queue','detail','scope','evidence'].includes(String(b.op));
+    if(!reading)await lock(c);
+    const a=await actor(c,r,'other',reading?'read':'write');
+    if(!a.is_owner||a.qa_account||a.must_change_password)fail(403,'Owner access required.');
+    return partnerDesk(c,a,b,fail);
+   });
+   if(b.op==='invite'){
+    try{await partnerInvitation(result.recipient,result.reference)}catch{fail(502,'Invitation attempt recorded. Delivery unconfirmed. Check before retrying.');}
+    return out({sent:true});
+   }
+   return out(result);
   }
   if(b.action==='hospital-desk'){
    if(typeof b.op!=='string')fail(400,'Invalid site request.');

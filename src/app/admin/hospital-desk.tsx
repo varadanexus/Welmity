@@ -3,6 +3,7 @@ import {useSearchParams} from 'next/navigation';
 import {useResumeRead,changed} from './use-safe-refresh';
 import {createContext,useContext,useEffect,useRef,useState,type ReactNode} from 'react';
 import ProviderRemoval from './provider-removal';
+import PartnerDesk from './partner-desk';
 import Link from 'next/link';
 import PartnershipSummary from './partnership-summary';
 import {canRead,moduleHref,type CommandActor} from './command-navigation';
@@ -448,6 +449,7 @@ export default function HospitalDesk({page,actor,request,denied}:Props){
  <header><div><small>WELMITY / HEALTHCARE NETWORK</small><h1>{title[home]||'Hospital Register'}</h1><p>{title[home]} · Internal operations</p></div></header>
  {page==='hospitals'&&<nav>{['overview','register',...(can('create')?['create']:[]),'reports'].map(k=><button key={k} aria-pressed={home===k} onClick={()=>go(k)}>{title[k]}</button>)}</nav>}
  {!modal&&notice}
+  {page==='hospitals'&&actor.is_owner&&!actor.qa_account&&!modal&&<PartnerDesk request={request}/>}
  <fieldset className="hd-body" disabled={busy}>{page==='hospital-commercial'&&canRead(actor,'hospital-partnerships')&&<p><a href={moduleHref('hospital-partnerships')}>Commercial versions &amp; negotiation workspace →</a></p>}{home==='register'?<Register request={request} complete={refresh} removable={actor.removalPages?.includes('hospitals')} call={call} open={open} save={save}/>:page!=='hospitals'?<Children page={page} call={call} site="" request={request} refresh={refresh}/>:<><div className="hd-metrics">{['summary','coverage','renewals'].map(op=><Metrics key={op} op={op} call={call}/>)}</div>{home==='reports'&&<Report call={call} op="distribution"/>}<Report call={call} op="activity" open={open}/></>}</fieldset>
  {modal&&<dialog ref={dialog} className="hd-sheet hg" aria-labelledby="hd-title" onCancel={e=>{e.preventDefault();close()}}>
  <header><Logo row={header}/><div><small>{value(header.hospital_id)||'WELMITY / REGISTRATION'}</small><h2 id="hd-title">{value(header.name)||(site?'Hospital profile':'Register a hospital')}</h2>
