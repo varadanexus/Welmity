@@ -16,6 +16,7 @@ import './hospital-desk.css';
 import {Journey,Review,steps,progress,destination} from './hospital-guide';
 import './hospital-guide.css';
 import {labels as outreachLabels} from '../../lib/admin/outreach-fields';
+import {RegisterRow} from './responsive-register';
 function Acquisition({site,request}:{site:string;request:Request}){
  const [entry,set]=useState<{id:string;fields:Record<string,string>}>();
  useEffect(()=>{const ac=new AbortController();void request('',{action:'hospital-outreach',op:'handover',site},ac.signal).then(v=>{if(!ac.signal.aborted)set((v as {item?:typeof entry}).item)},()=>set(undefined));return()=>ac.abort()},[site,request]);
@@ -121,6 +122,9 @@ function History({rows}:{rows:Row[]}){
  })}</div>
 }
 function Table({rows,columns,action}:{rows:Row[];columns:string[];action?:(r:Row)=>ReactNode}){
+ if(rows.length&&columns.includes('group_label'))return <div className="er-list" role="list" aria-label="Hospitals">{rows.map(r=><RegisterRow key={String(r.slug)} detailLabel={value(r.hospital_id)}
+  columns={[...columns,'state','branch_name','hospital_type','partnership','portal','listing','revision']} label={k=>captions[k]??label(k)}
+  actions={action?.(r)} render={k=>display(k,r[k])}/>)}</div>;
  return !rows.length?<p className="hd-empty">No records in this view.</p>:<div className="hd-scroll"><table><thead><tr>{action&&<th>Action</th>}{columns.map(k=><th key={k}>{captions[k]??label(k)}</th>)}</tr></thead><tbody>{rows.map((r,i)=><tr key={i}>{action&&<td>{action(r)}</td>}{columns.map(k=><td key={k}>{k==='created_at'?eventTime(r[k],r.zone):k==='employee'?byline(r):display(k,r[k])}</td>)}</tr>)}</tbody></table></div>;
 }
 function Metrics({call,op}:{call:Call;op:string}){const {status,data}=useRead(call,{op});return <>{status}{Object.entries(data??{}).map(([k,v])=><div className="hd-metric" key={k}><strong>{value(v)||'—'}</strong><span>{metricNames[k]??label(k)}</span></div>)}</>}

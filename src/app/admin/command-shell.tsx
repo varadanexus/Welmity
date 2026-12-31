@@ -9,6 +9,8 @@ import {useSearchParams,usePathname,useRouter} from 'next/navigation';
 import {accountItems,securityItems,departments,departmentHref,workspaceItems as departmentItems,visibleDepartments, type CommandActor,type NavItem} from './command-navigation';
 import './admin.css';
 import './command-centre.css';
+import './register-layout.css';
+import {observeRegisterTables} from './register-tables';
 import CommandIcon from './command-icons';
 import SidebarGroup from './sidebar-group';
 import {administrationItems} from './administration-navigation';
@@ -65,6 +67,10 @@ function Shell({actor,workspace,page='',children,onLogout,onPassword,hospitalRep
   const save=()=>searchScroll.current.set(key,main.scrollTop);
   main.addEventListener('scroll',save);return()=>main.removeEventListener('scroll',save);
  },[pathname,workspace,page]);
+ useEffect(()=>{
+  const main=mainRef.current;
+  if(main)return observeRegisterTables(main);
+ },[]);
  function searchSubmit(e:FormEvent){e.preventDefault();if(query.trim()&&searchResults[0]){setSearchOpen(false);router.push(searchResults[0].href);}}
  return <OwnerProvider id={actor.id} card={actor.is_owner&&!actor.must_change_password&&!actor.qa_account?actor.ownerCard:undefined}><div className={'wa-shell wc-shell'+(!showSidebar?' wc-command-home':'')+(showSidebar&&collapsed?' wc-collapsed':'')}>{actor.managedSession&&<SessionTimeoutMonitor/>}
   <header className="wc-header"><div className="wc-header-brand">{showSidebar&&<button ref={navRef} type="button" className="wc-icon-button" aria-label={(narrow?mobile:!collapsed)?'Collapse navigation':'Expand navigation'} aria-expanded={narrow?mobile:!collapsed} aria-controls="wc-sidebar" onClick={()=>narrow?setMobile(v=>!v):setCollapsed(v=>!v)}><CommandIcon name="menu"/></button>}<Link className="wc-brand" href="/admin" aria-label="Welmity Command Centre" prefetch={false}><img src="/brand/Welmity_Logo_Admin_HiRes.png" alt="WELMITY" width={1598} height={424}/></Link></div>

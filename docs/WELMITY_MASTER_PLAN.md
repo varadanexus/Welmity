@@ -1,5 +1,13 @@
 # WELMITY development roadmap V4.0 — controlling sequence
 
+## 31 December 2026 · EMS responsive register standard (all modules)
+
+Owner confirmed registration and submission of WLM-DR-000001 revision 2: verification pending, awaiting affiliation, portal disabled and unpublished. This is a partial M03.8 result, not full acceptance. Responsive refinement awaits live Owner review; M03.9 remains on hold.
+
+Use `RegisterRow` in `src/app/admin/responsive-register.tsx` inside an accessible `.er-list` for new registers. Pass stable record keys, authorized visible field keys, labels, renderers and existing actions. Group identity (name, reference, designation), profile (specialty, location, classification), independent lifecycle states and management (employees, revision, updated). Use native disclosures for secondary fields. Never enumerate raw records or fetch restricted details for layout.
+
+Size against the available container, not viewport or sidebar state. Wrap tools, labels, values and actions; stack groups as width contracts. No sideways scrolling, clipping, ellipses as the only representation, or shrinking type to fit. Preserve keyboard focus, accessible names, configuration, search, filters, sorting, paging, selection, exports and opening. Keep refresh/cache, scroll ownership and unsaved edits independent of layout. Review wide and narrow containers, both sidebar states, long values and keyboard use during Owner acceptance.
+
 ## 31 December 2026 · M03.7 and M03.7.1 closed · M03.8 manual acceptance pending
 
 Owner confirms manual functional acceptance of M03.7 agreement execution and confidential documents (including reuse and frozen evidence) and M03.7.1 Employee Access authorization correction. This supersedes earlier pending entries. Functional closure is not a security certification: exhaustive negative authorization, concurrency, direct Drive access and external signature authenticity remain unverified. Application retention and hold controls cannot constrain an independent storage administrator.

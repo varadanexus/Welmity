@@ -1,0 +1,51 @@
+.wc-main :is(.dr-desk,.op,.hd,.pt,.wa-panel,.wa-toolbar,.op-tools,.hd-line,.dr-tools,.pt-chips,.er-list,.er-actions,.er-row) {
+ min-inline-size:0;max-inline-size:100%;box-sizing:border-box;overflow-wrap:anywhere;
+}
+.wc-main :is(.wa-toolbar,.op-tools,.hd-line,.dr-tools,.pt-chips,.er-actions,.hd>nav) {flex-wrap:wrap;white-space:normal}
+.wc-main :is(.wa-toolbar,.op-tools,.hd-line,.dr-tools,.pt-chips,.er-actions,.hd>nav,.er-list) :is(button,input,select,label,a) {
+ min-width:0;max-width:100%;box-sizing:border-box;white-space:normal;overflow-wrap:anywhere;height:auto;
+}
+.wc-main .er-list {container:register / inline-size;margin-block:12px;color:#12334b;font-size:14px;line-height:1.45}
+.wc-main .er-row {border:1px solid #d5e5e9;border-radius:14px;background:white;padding:16px;margin-bottom:10px;box-shadow:0 2px 6px #10385206}
+.wc-main .er-row:focus-within {border-color:#258681}
+.er-actions {display:flex;align-items:center;gap:8px;margin-block:6px}
+.wc-main .er-groups,.wc-main .er-row>details dl {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,13rem),1fr));gap:16px}
+.wc-main .er-group>strong {display:block;text-transform:uppercase;letter-spacing:.07em;color:#076964;font-size:12px;margin-bottom:6px}
+.wc-main .er-row dl {display:grid;gap:5px;margin:0;padding:0}
+.wc-main .er-group dl {grid-template-columns:minmax(0,1fr)}
+.wc-main .er-row :is(.er-group,dl,dd,.er-actions>*) {min-inline-size:0;max-inline-size:100%;white-space:normal;overflow-wrap:anywhere}
+.wc-main .er-row .op-link {text-overflow:initial;overflow:visible;white-space:normal}
+.wc-main :is(.op-scroll,.wa-table-scroll,.ox-table,.hd-scroll,.pt-scroll,.wwa-table-wrap) {min-width:0;max-width:100%;box-sizing:border-box}
+.wc-main .er-row dl>div {display:flex;flex-wrap:wrap;align-items:baseline;gap:0 7px;min-width:0;padding:0;border:0;background:none}
+.wc-main .er-row dt {color:#51697a;font-size:13px;font-weight:500}
+.wc-main .er-row dd {margin:0;font-weight:600;min-width:0}
+.wc-main .er-row>details {margin:12px 0 0;border:0;border-top:1px solid #e1ebed;padding:0;background:none}
+.wc-main .er-row summary {cursor:pointer;font-weight:600;color:#006963;padding:10px 0 0;min-height:32px}
+.wc-main .er-row>details[open] dl {margin-top:10px}
+.wc-main .er-list :focus-visible {outline:2px solid #087c77;outline-offset:2px}
+.wc-main table[data-register="legacy"] {
+ display:block!important;container:legacy / inline-size;width:100%!important;min-width:0!important;max-width:100%;box-sizing:border-box;
+}
+.wc-main table[data-register] :is(thead,tbody,tfoot) {display:block!important;width:100%;min-width:0}
+.wc-main table[data-register] tr {display:grid!important;grid-template-columns:repeat(auto-fit,minmax(min(100%,11rem),1fr));min-width:0;margin:0;border-bottom:1px solid #d3e2e8}
+.wc-main table[data-register] tr>:is(th,td) {
+ display:block!important;position:static!important;width:auto!important;max-width:100%!important;min-width:0!important;
+ white-space:normal!important;overflow-wrap:anywhere;box-sizing:border-box;padding:10px;text-align:left;
+}
+.wc-main table[data-register] tr>[colspan] {grid-column:1/-1}
+.wc-main table[data-register] :is(button,input,select,textarea,a,pre,details,td>*) {
+ box-sizing:border-box;max-width:100%;min-width:0;white-space:normal;overflow-wrap:anywhere;
+}
+.wc-main table[data-register] pre {white-space:pre-wrap}
+.wc-main table[data-register] tbody [data-register-label]::before {content:attr(data-register-label);display:block;font-size:13px;color:#426376;font-weight:600;margin-bottom:5px}
+.wc-main table[data-register] thead:not(:has(:is(button,a,input,select,summary,[tabindex],[role=button]))) {position:absolute;inline-size:1px;block-size:1px;clip-path:inset(50%);overflow:hidden}
+@container legacy (width < 40rem) {
+ .wc-main table[data-register] tbody tr {border:1px solid #d3e2e8;border-radius:12px;margin-bottom:10px;grid-template-columns:minmax(0,1fr)}
+}
+@container register (32rem <= width < 60rem) {
+ .wc-main .er-groups {grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+@container register (width < 32rem) {
+ .wc-main .er-groups {grid-template-columns:minmax(0,1fr);gap:12px}
+ .wc-main .er-row {padding:12px}
+}
