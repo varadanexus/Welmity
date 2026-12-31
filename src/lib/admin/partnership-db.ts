@@ -81,7 +81,7 @@ export async function partnerships(c:PoolClient,a:Parameters<typeof networkAcces
  if(!create&&!p)return fail(404,'Relationship unavailable.');
  const slug:string=p?.hospital_slug??site;
  const people=(keys:string[])=>rows(`select u.id,u.display_name name ${employee} and u.id=any($1::uuid[]) order by array_position($1,u.id)`,[keys]);
- const reps=(keys:string[])=>rows(`select d.id,d.name,d.organization${can('communicate',id)?',d.email,d.phone,d.permission':''} ${contact} and d.id=any($1::uuid[]) and ($2::text[] is null or d.id::text=any($2)) order by array_position($1,d.id)`,[keys,contacts]);
+ const reps=(keys:string[])=>rows(`select d.id,d.name,d.organization${can('communicate',id)?',d.email,d.phone,d.permission,d.method':''} ${contact} and d.id=any($1::uuid[]) and ($2::text[] is null or d.id::text=any($2)) order by array_position($1,d.id)`,[keys,contacts]);
  const links=`from ${S}site_links where site=$1 and current_link`;
  const prior=`select distinct on (arrangement) * from ${terms} where partnership=$1 order by arrangement,version desc`;
  if(op==='lookup'){

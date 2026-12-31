@@ -18,7 +18,7 @@ export function statusChoices(key:string,values:readonly string[]|undefined,curr
 }
 export type Limit={mode:'none'|'assigned'|'full';resources:string[];operations:string[];generation:string;ends:string|null;active:boolean};
 export function emsOptions(m:string){
- if(m==='hospital-agreements')return ['read','create','edit','review','history'];
+ if(m==='hospital-agreements')return ['read','create','edit','review','history','templates','invite','execute','commercial','documents','activate','renew','terminate'];
  if(m==='hospital-documents')return ['read','upload','preview','download','replace','archive','manage','history','highly-restricted'];
  if(m==='hospital-partnerships')return ['read','create','edit','negotiate','assign','commercial','financial','calculate','review','renew','suspend','terminate','export','history','communicate'];
  if(m==='hospital-outreach')return ['read','create','edit','import','export','assign','communicate','convert','archive'];
@@ -47,7 +47,7 @@ export function registerDependencies(k:string){
  if(!Object.hasOwn(registerActions,m))return;
  if(op==='selected')return [m+'.read'];
  if(!registerActions[m].includes(op))return;
- if(m==='hospital-agreements'||m==='hospital-documents')return [m+'.read',m+'.selected',...(['create','edit','review','upload','replace','archive','manage'].includes(op)?[m+'.write']:[])];
+ if(m==='hospital-agreements'||m==='hospital-documents')return [m+'.read',m+'.selected',...(['create','edit','review','upload','replace','archive','manage','templates','invite','execute','activate','renew','terminate'].includes(op)?[m+'.write']:[])];
  if(m==='hospital-partnerships')return [m+'.read',m+'.selected',...(['financial','history'].includes(op)?[]:[m+'.write']),...(['commercial','calculate','review'].includes(op)?[m+'.financial']:[])];
  if(m==='hospital-outreach')return [m+'.read',m+'.write',m+'.selected',...(op==='convert'?['hospitals.create']:[])];
  if(m==='hospitals'&&op.startsWith('file-'))return ['hospitals.read','hospitals.selected',...(op==='file-view'?[]:['hospitals.file-view'])];

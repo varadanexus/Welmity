@@ -113,6 +113,7 @@ import {hospitalDesk} from '../../../lib/admin/site-operations';
 import {outreach} from '../../../lib/admin/outreach-db';
 import {partnerships} from '../../../lib/admin/partnership-db';
 import {agreements} from '../../../lib/admin/agreement-db';
+import {agreementNotice} from '../../../lib/server/messaging';
 import {confidentialFiles} from '../../../lib/admin/confidential-files';
 import {hospitalMedia} from '../../../lib/admin/hospital-media';
 import {readOps as siteReads} from '../../../lib/admin/site-fields';
@@ -1303,7 +1304,7 @@ try{
   }
   if(b.action==='translations'&&b.op==='write'){
   if(new TextEncoder().encode(raw).byteLength>256*1024)fail(413,'Translation draft exceeds 256 KiB.');
- }else if(b.action==='outbound'?raw.length>3100000:b.action==='mail-live'?raw.length>60000:raw.length>20000&&(b.action!=='zoho-send-mail'||!zohoLocalAttachmentsEnabled()||!Array.isArray(b.localAttachments)||JSON.stringify({...b,localAttachments:null}).length>20000))fail(413,'Request too large.');
+ }else if(b.action==='hospital-agreements'?raw.length>150000:b.action==='outbound'?raw.length>3100000:b.action==='mail-live'?raw.length>60000:raw.length>20000&&(b.action!=='zoho-send-mail'||!zohoLocalAttachmentsEnabled()||!Array.isArray(b.localAttachments)||JSON.stringify({...b,localAttachments:null}).length>20000))fail(413,'Request too large.');
  if(b.action==='zoho-attachment-download'||b.action==='zoho-send-mail'&&b.localAttachments)sensitiveTransfers.add(r);
  const authAction=['login','password','logout'].includes(String(b.action));
  if(b.action==='leads'&&(b.op==='export'||b.export===true))sensitiveTransfers.add(r);
@@ -1348,13 +1349,19 @@ try{
    }));
   }
   if(b.action==='hospital-agreements'||b.action==='hospital-documents'){
-   const read=['list','detail','history','parties','versions','parents','file-sites','file-partners','file-agreements','activity'].includes(String(b.op));
+   const read=['list','detail','history','parties','versions','parents','file-sites','file-partners','file-agreements','activity','register-view','workspace','library','files','party-info','journal'].includes(String(b.op));
    sensitiveTransfers.add(r);
-   return out(await transaction(async c=>{
+   const result=await transaction(async c=>{
     if(!read)await lock(c);
     const a=await actor(c,r,'other',read?'read':'write');
     return agreements(c,a,b,fail);
-   }));
+   });
+   if('delivery' in result&&result.delivery){
+    const {email,link}=result.delivery as {email:string;link:string};
+    try{await agreementNotice(email,link)}catch{return fail(502,'Delivery uncertain. Revoke or resend to invalidate this invitation.')}
+    return out({accepted:true});
+   }
+   return out(result);
   }
   if(b.action==='hospital-partnerships'){
    const read=['overview','list','lookup','detail','history','terms','export','calculate'].includes(String(b.op));

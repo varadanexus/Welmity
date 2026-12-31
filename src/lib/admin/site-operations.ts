@@ -15,7 +15,7 @@ type Reject=(status:number,message:string)=>never;
 type Actor=Parameters<typeof networkAccess>[1];
 const S='welmity_admin.';
 const base=` from ${S}hospital_master h join ${S}site_index i on i.hospital=h.slug `;
-const verified=`(h.verified_version is not distinct from h.version and h.verified_at is not null and not i.verification_hold
+export const verified=`(h.verified_version is not distinct from h.version and h.verified_at is not null and not i.verification_hold
  and i.provenance='genuine' and i.registration='registered' and cardinality(i.missing)=0
  and exists(select from ${S}hospital_credentials hc where hc.hospital_slug=h.slug and hc.status='confirmed' and daterange(hc.valid_from,hc.expires_on,'[]') @> current_date)
  and not exists(select from unnest(i.required_credentials) req where not exists(select from ${S}hospital_credentials hc where hc.hospital_slug=h.slug and hc.status='confirmed'

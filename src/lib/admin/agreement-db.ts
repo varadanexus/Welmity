@@ -3,6 +3,7 @@ import {emsPolicy} from './ems-access-db';
 import {employeeProjection} from './employee-projection';
 import {orgAllows} from './org-grants';
 import {classifications,agreementTypes,relationships} from './agreements';
+import {executionDesk} from './execution-db';
 
 type Row=Record<string,unknown>;
 type Fail=(status:number,message:string)=>never;
@@ -12,7 +13,7 @@ export async function agreements(c:PoolClient,a:Parameters<typeof emsPolicy>[1],
  const deny=()=>fail(403,'Access unavailable.');
  const can=(m:string,k:string,id?:string)=>policy.allows(m,'read',id)&&policy.allows(m,k,id)&&
   (a.is_owner||k==='read'||a.permissions.includes(m+'.selected')&&a.permissions.includes(m+'.'+k)&&
-   (!['create','edit','review','upload','replace','archive','manage'].includes(k)||a.permissions.includes(m+'.write')));
+   (!['create','edit','review','upload','replace','archive','manage','templates','invite','execute','activate','renew','terminate','communicate'].includes(k)||a.permissions.includes(m+'.write')));
  if(a.qa_account||a.must_change_password||!can(page,'read'))return deny();
  const query=async(sql:string,args:unknown[]=[])=>(await c.query(sql,args)).rows;
  const one=async(sql:string,args:unknown[]=[])=> (await query(sql,args))[0];
@@ -24,6 +25,8 @@ export async function agreements(c:PoolClient,a:Parameters<typeof emsPolicy>[1],
  const list=async(rows:Record<string,string>[])=>{await log(rows.slice(0,25).map(r=>r.id));return {rows:rows.slice(0,25),more:rows.length>25}};
  await query("select set_config('welmity.agreement_access','allowed',true)");
  const sites=policy.lookupCeiling('hospitals'),ids=policy.ids(page),high=docs&&can(D,'highly-restricted');
+ if(!docs&&!['history','parties','versions','parents'].includes(op))return executionDesk(c,a,b,{can,policy,fail,log,key,date,offset,sites,ids});
+ if(!docs&&op==='versions'&&!can(A,'commercial'))return deny();
  const filter=`($1::text[] is null or r.id::text=any($1)) and ($2::text[] is null or ${docs?'h.slug':'g.party_key'}=any($2)) and ${docs?"(r.agreement is null or g.party_kind='Hospital')":"g.party_kind='Hospital'"} ${docs&&!high?"and r.classification<>'Highly restricted'":''}`;
  const source=docs?`welmity_admin.agreement_documents r left join welmity_admin.agreements g on g.id=r.agreement
   join welmity_admin.hospital_master h on h.slug=coalesce(r.file_hospital,g.party_key) join welmity_admin.site_index i on i.hospital=h.slug`:'welmity_admin.agreements r join welmity_admin.agreements g on g.id=r.id';

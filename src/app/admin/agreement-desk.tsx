@@ -5,6 +5,7 @@ import {FileActions,Uploader} from './confidential-transfer';
 import {canRead,type CommandActor} from './command-navigation';
 import {changed,useSnapshotRead} from './use-safe-refresh';
 import './agreement-desk.css';
+import ExecutionDesk from './execution-desk';
 
 type Row=Record<string,unknown>;
 type Result={rows?:Row[];item?:Row;more?:boolean;currentRevision?:number;data?:string;filename?:string;mime?:string};
@@ -49,7 +50,10 @@ function Picker({call,page,op,pt,pick,value,title}:{call:Call;page:string;op:str
  const [offset,move]=useState(0),{data,status}=useRows(call,{op,partnership:pt,offset},page,false);
  return <div><label>{title}<select value={value} onChange={e=>pick(e.target.value,data?.rows?.find(r=>str(r.id)===e.target.value))}><option value="">Choose…</option>{data?.rows?.map(r=><option key={str(r.id)} value={str(r.id)}>{op==='versions'?`Revision ${r.id} · V${r.version} · ${r.model} · ${r.state}`:`${r.reference||ref(r.id)} · ${r.name||''} ${r.provenance}${r.revision?' · R'+r.revision:''}`}</option>)}</select></label>{status}{data&&!data.rows?.length&&<small>No available records.</small>}<Pager offset={offset} move={n=>{pick('');move(n)}} more={data?.more}/></div>;
 }
-export default function AgreementDesk({page,actor,request,denied}:Props){
+export default function AgreementDesk(props:Props){
+ return props.page==='hospital-agreements'?<ExecutionDesk {...props}/>:<DocumentDesk {...props}/>;
+}
+function DocumentDesk({page,actor,request,denied}:Props){
  const docs=page==='hospital-documents',can=(k:string)=>actor.is_owner||actor.permissions.includes(page+'.'+k);
  const [id,open]=useState(''),[mode,show]=useState(''),[offset,move]=useState(0),[epoch,bump]=useState(0),[busy,lock]=useState(false),[blocked,block]=useState(false);
  const [form,set]=useState<Row>({}),[people,sign]=useState<Row[]>([]),[error,note]=useState(''),[notice,say]=useState('');

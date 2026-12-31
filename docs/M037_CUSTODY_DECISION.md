@@ -1,5 +1,9 @@
 # M03.7 — Owner-approved EMS Drive storage
 
+## Storage acceptance — 31 December 2026
+
+Owner reported successful completion of all eight manual storage stages (8/8) following `9e320a0c665814d314bce7fd04ff0a668ebb688b`, deployment `6b3649f6d2bb2eb97ac0e0d6`. Confidential storage acceptance is closed. Independent authorization checks remain outstanding; this is not an independent security assessment or acceptance of signing. Direct Drive access bypasses EMS; retention and legal holds are application-enforced only. No provider immutability, recovery, malware or signature verification guarantee.
+
 ## Formal acceptance — confidential document metadata workspace
 
 On 31 December 2026 the Owner confirmed all eight manual checks passed (8/8). The metadata workspace is **accepted and closed** at commit `76d1d38f03fcaab8021b1d49e80fe073141305b2`, production deployment `6b36339cc16990295b61d39e`. This accepts the declared-fingerprint register and its metadata controls only, not file storage, retrieval, recovery or provider-enforced retention.
