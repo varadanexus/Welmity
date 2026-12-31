@@ -1,4 +1,5 @@
 import type { Metadata } from 'next';
+import AccessLanguage from '@/components/access-language';
 import Connect from './connect';
 import {cookies} from 'next/headers';
 import {redirect} from 'next/navigation';
@@ -9,5 +10,5 @@ export const metadata:Metadata={title:'WELMITY Partner Connect',robots:{index:fa
 export default async function Page(){
  // Browsers carry the legacy #register fragment across this redirect.
  if(!(await cookies()).has(cookie))redirect(gateway('hospital'));
- return <Connect/>;
+ return <Connect language={<AccessLanguage path="/portals/hospital"/>}/>;
 }

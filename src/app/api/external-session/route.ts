@@ -20,7 +20,7 @@ export async function POST(r:NextRequest){
   const auth=(payload:object)=>transaction(async c=>(await c.query('select welmity_admin.partner_auth($1,$2::jsonb) ok',[op,JSON.stringify(payload)])).rows[0].ok);
   if(op==='issue'){
    const email=String(b.email??'').trim().toLowerCase(),applicant=b.register==='hospital';
-   if(!eligibleEmail('live',email,false))return error('Enter a valid work email address.');
+   if(!eligibleEmail('live',email,false))return error('Enter a valid email address.');
    if(b.register&&!applicant)return error('Registration unavailable.');
    if(!applicant&&(typeof b.secret!=='string'||!b.secret.trim()))return error('Enter your individual access key.');
    const ticket=random(),code=makeOtp();

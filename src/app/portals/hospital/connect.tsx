@@ -1,4 +1,6 @@
 'use client';
+import SiteShell from '@/components/site-chrome';
+import AccountLinks from '@/components/external-account-links';
 import {useEffect,useRef,useState} from 'react';
 import {deferred,forms,label,pages} from '@/lib/partner';
 import {gateway,registration} from '@/lib/external-portals';
@@ -20,7 +22,7 @@ function allowed(p:string,g:Row){
  if(['profile','clinical','capacity','international','credentials'].includes(p))return g.rights.includes('profile');
  return !['users','files','contracts','reports','doctors'].includes(p)||g.rights.includes(p);
 }
-export default function Connect(){
+export default function Connect({language}:{language:React.ReactNode}){
  const [d,set]=useState<Row|null>(null),[busy,wait]=useState(false),[msg,note]=useState(''),[values,edit]=useState<Row>({}),[item,pick]=useState<Row>({}),[q,search]=useState(''),[paper,view]=useState('');
  const active=useRef(false),dirty=useRef(false),last=useRef(0),file=useRef<HTMLInputElement>(null);
  const p=d?.page??'dashboard',g=d?.scope,rights:string[]=g?.rights??[],offset=d?.offset??0;
@@ -70,9 +72,11 @@ export default function Connect(){
  const requirements:Record<string,string>={profile:'propose',doctors:'invite',users:'manage',files:'upload'};
  const editable=forms[p]&&(!requirements[p]||g?.site&&rights.includes(requirements[p]));
  const send=(op:string)=>run(op,{values,id:item.id,rev:item.rev,version:d?.current?.version,revision:d?.current?.revision});
- return <div className="pc"><header><div><strong>WELMITY</strong><span>Partner Connect</span></div>{d&&<div>{d.display||d.email} <button onClick={()=>run('logout')}>Sign out</button></div>}</header><div role="status">{msg}</div>
+ const applicant=!!d&&!g&&p==='registration';
+ const Body=applicant?'div':'main';
+ const content=<div className="pc">{applicant?<div className="pc-applicant"><button onClick={()=>run('logout')}>Sign out</button></div>:<header><div><strong>WELMITY</strong><span>Partner Connect</span></div>{d&&<div>{d.display||d.email} <button onClick={()=>run('logout')}>Sign out</button></div>}</header>}<div role="status">{msg}</div>
  {!d?<main><p>{msg?'Cannot open your workspace.':'Checking access…'} <a href={gateway('hospital')}>Continue to login</a></p></main>:
- <main><div>{g&&<label>Authorized scope<select value={g.id} onChange={e=>run('read',{page:'dashboard',membership:e.target.value})}>{d.scopes.map((s:Row)=><option key={s.id} value={s.id}>{[s.name,s.branch_name,s.organization_name].filter(Boolean).join(' · ')}</option>)}</select></label>}
+ <Body className="pc-body"><div>{g&&<label>Authorized scope<select value={g.id} onChange={e=>run('read',{page:'dashboard',membership:e.target.value})}>{d.scopes.map((s:Row)=><option key={s.id} value={s.id}>{[s.name,s.branch_name,s.organization_name].filter(Boolean).join(' · ')}</option>)}</select></label>}
  <nav>{Object.entries(titles).filter(([k])=>allowed(k,g)).map(([k,t])=><button disabled={busy} key={k} aria-current={p===k} onClick={()=>run('read',{page:k})}>{t}</button>)}</nav>{g&&<details><summary>Future services</summary>{Object.values(deferred).map(x=><p key={x}>{x} · Not active</p>)}</details>}</div>
  <section><small>{g?.name||g?.organization_name||'Applicant'} · {g?.branch_name||d.email}</small><h1>{titles[p]}</h1>
  {d.overview&&<article><Facts row={d.overview}/></article>}
@@ -88,5 +92,6 @@ export default function Connect(){
  {editable&&<form onSubmit={e=>{e.preventDefault();void send('submit')}}><h2>{item.id?`${item.state} · R${item.rev}`:p==='registration'?'Free application':p==='profile'?'Propose changes':p==='files'?'Submit a private PDF':'New request'}</h2><p>No patient data. WELMITY reviews all submissions separately from verification, execution and publication.</p>
  {forms[p].map((k,i)=><div key={k}>{p==='registration'&&[0,3,12].includes(i)&&<h3>{i===0?'1 · Representative':i===3?'2 · Hospital and branch':'3 · Authority'}</h3>}<label>{hints[k]||label(k)}{k==='authority'?<input type="checkbox" checked={values[k]==='Confirmed'} onChange={e=>change(k,e.target.checked?'Confirmed':'')}/>:['description','message','schedule','responsibility'].includes(k)?<textarea rows={4} value={values[k]??''} onChange={e=>change(k,e.target.value)}/>:<input type={k==='renewal_date'?'date':'text'} readOnly={k==='doctor'} value={values[k]??''} onChange={e=>change(k,e.target.value)}/>}</label>{k==='doctor'&&values[k]&&<button type="button" onClick={()=>change(k,'')}>Use new doctor handoff</button>}</div>)}
  {p==='files'?<label>PDF · up to 512 KiB<input required type="file" accept="application/pdf" ref={file} onChange={()=>dirty.current=true}/></label>:<button disabled={busy} type="button" onClick={()=>send('save')}>Save draft</button>}<button disabled={busy} className="primary">Submit for review</button></form>}
- </section></main>}</div>
+ </section></Body>}</div>;
+ return applicant?<SiteShell>{language}<AccountLinks signedIn/><div lang="en" dir="ltr">{content}</div></SiteShell>:content;
 }

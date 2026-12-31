@@ -1,5 +1,11 @@
 # WELMITY development roadmap V4.0 — controlling sequence
 
+## 31 December 2026 · M03.10.2 — Unified Login Public Website Layout Integration · Owner acceptance pending
+
+Reuse SiteShell for the login card, category choice, registration, recovery and applicant registration/tracking view. Keep operational dashboards and EMS independent. Account controls reuse resolved session state. English forms use neutral sign-in copy and “Registered email address”; other language choices open published website homepages, not translated access routes. No change to indexing, authorization, migration 201 or dependencies.
+
+Owner to review desktop/mobile controls, language links including RTL, card presentation, legacy entry, registration, tracking, recovery, routing and sign-out in production. No automated QA, local build, lint or typecheck. M03.10 and M03.10.1 remain acceptance-pending. M03.11 not authorized.
+
 ## 31 December 2026 · M03.10.1 — Unified external gateway · Owner acceptance pending
 
 `/login` is the external entry point; `/login?register=choose` lists categories and `/login?register=hospital` starts or resumes the free applicant workflow. Public shell links use the current language and session status. Only Partner Connect is active. Preserve the legacy hospital registration fragment and allowlisted portal intentions. Use the existing verified external session and live explicit membership grants, not an EMS token, arbitrary redirect or email match. Single workspace continues directly; multiple scopes require selection. Remember email only by opt-in. Key recovery is assisted through WELMITY after independent verification. No schema migration, provider change or EMS authentication change. Publication authorized before manual review; no agent QA, builds, lint or typechecks. Check desktop/mobile, RTL, applicant isolation, code expiry, scope choice, revocation and recovery. M03.10 remains acceptance-pending; M03.11 not started.
