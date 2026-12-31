@@ -1,5 +1,6 @@
 'use client';
 import {useState} from 'react';
+import {Hint} from './partnership-validation';
 import {currencies,models,scopes,states,type Fields} from '../../lib/admin/partnership';
 import {text,type Row} from './hospital-partnerships';
 
@@ -31,7 +32,7 @@ export function CommercialForm({f,change,hospital,organization}:{f:Fields;change
  const required=['state','model','currency','scope','applies','priority','basis','fixed','rate','starts','tiers'];
  function input(k:string){
   if(['legal','ethics','taxReview'].includes(k)||k==='fixed'&&['Percentage','Tiered'].includes(f.model)||k==='rate'&&!percent||k==='tiers'&&!tiered)return null;
-  if(k==='tiers')return <div className="pt-wide" key={k}><strong>Marginal tiers *</strong><p>Each rate applies only to the portion above its lower bound. The final band is unlimited.</p>
+   if(k==='tiers')return <div className="pt-wide" data-pt-field key={k}><strong>Marginal tiers *</strong><Hint name="tiers"/><p>Each rate applies only to the portion above its lower bound. The final band is unlimited.</p>
    {rows.map(([end,rate],i)=><div className="pt-band" key={i}><label>From<input readOnly value={i?rows[i-1][0]:'0'}/></label><label>Up to<input type={end==='*'?'text':'number'} readOnly={end==='*'} value={end==='*'?'No ceiling':end} onChange={e=>{rows[i][0]=e.target.value;write(rows)}}/></label><label>Rate %<input type="number" min="0" max="100" step="0.0001" value={rate||''} onChange={e=>{rows[i][1]=e.target.value;write(rows)}}/></label><button disabled={rows.length===1} onClick={()=>{rows.splice(i,1);rows[rows.length-1][0]='*';write(rows)}}>Remove</button></div>)}
    <button disabled={rows.length>=20} onClick={()=>{rows[rows.length-1][0]='';write([...rows,['*','']])}}>＋ Add band</button></div>;
   const numeric=['priority','fixed','rate','minimum','maximum','taxRate'].includes(k);
@@ -45,6 +46,7 @@ export function CommercialForm({f,change,hospital,organization}:{f:Fields;change
    {lists[k]?<select value={f[k]||''} onChange={e=>set(e.target.value)}><option value="">Choose…</option>{lists[k].filter(v=>v===f[k]||v.toLowerCase().includes((queries[k]||'').toLowerCase())).map(v=><option key={v}>{v}</option>)}</select>:
    ['privateNotes','included','excluded','hospitalExceptions','scopeExceptions'].includes(k)?<textarea value={f[k]||''} onChange={e=>set(e.target.value)}/>:
    <input type={numeric?'number':['starts','expires'].includes(k)?'date':'text'} min={numeric?0:undefined} step={numeric?'any':undefined} readOnly={k==='applies'&&['Campus','Group','Legal entity'].includes(f.scope)} value={f[k]||''} onChange={e=>set(e.target.value)}/>}
+   <Hint name={k}/>
    {k==='basis'&&<small>Describe the eligible base, e.g. net treatment charges, or per consultation for a fixed fee.</small>}
    {k==='applies'&&<small>{['Group','Legal entity'].includes(f.scope)?'Link the corresponding organization in step 02.':f.scope==='Campus'?'Linked hospital':'Draft scope reference, not a new master record.'}</small>}
    {k==='priority'&&<small>Higher priority replaces lower. No stacking.</small>}
@@ -52,7 +54,7 @@ export function CommercialForm({f,change,hospital,organization}:{f:Fields;change
   </label>;
  }
  return <><p>* Required. A saved version is a proposal, not an executed agreement.</p>{sections.map(([title,...keys],i)=>{
-  const body=<>{i===2&&hybrid&&<div className="pt-bar">Variable component {['Percentage','Marginal tiers'].map((v,n)=><button key={v} aria-pressed={tierMode===!!n} onClick={()=>{if(tierMode!==!!n&&(!(f.rate||f.tiers)||confirm('Reset the variable component in this edit?'))){toggle(!!n);change({rate:'',tiers:''})}}}>{v}</button>)}</div>}<div className="pt-grid">{keys.map(input)}</div></>;
+  const body=<>{i===2&&hybrid&&<div className="pt-bar">Variable component {['Percentage','Marginal tiers'].map((v,n)=><button key={v} aria-pressed={tierMode===!!n} onClick={()=>{if(tierMode!==!!n&&(!(f.rate||f.tiers&&f.tiers!=='*:')||confirm('Reset the variable component in this edit?'))){toggle(!!n);change({rate:'',tiers:n?'*:':''})}}}>{v}</button>)}</div>}<div className="pt-grid">{keys.map(input)}</div></>;
   const heading=String.fromCharCode(65+i)+' · '+title;
   return i>=7?<details key={title}><summary>{heading}</summary>{body}</details>:<section className="pt-box" key={title}><h3>{heading}</h3>{body}</section>
  })}</>;

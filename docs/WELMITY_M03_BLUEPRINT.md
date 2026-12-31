@@ -1,5 +1,15 @@
 # WELMITY · M03 — Hospital & Doctor Management
 
+## M03.6.3 · Guided partnership save feedback & validation · Owner acceptance pending
+
+Use returned partnership ID, revision and inserted commercial version to confirm writes. Leave edit mode on success and advance only when requested. Failed saves retain inputs. Scope conflicts remain enforced; detail is limited to authorized financial records. Calculator inputs are temporary. No schema change. Read-only inspection before release found only the original V1 percentage draft on WLM-PT-000001, not a persisted fixed fee.
+
+The existing Campus scope covers 2027 at precedence 0. Changing fee model alone does not permit overlap. The original failed request was not captured. The submission guard prevents concurrent clicks in the editor, not retries across sessions: after a lost response, inspect the register and version history before retrying. Owner production acceptance remains outstanding.
+
+## M03.6.2 · Responsive partnership pipeline · Closed 31 December 2026 — Owner 5/5
+
+Accepted: (1) all four groups without horizontal board scrolling; (2) responsive desktop, tablet and mobile layout; (3) independent stage expansion and collapse; (4) counts, cards, filters and contextual actions; (5) visible columns restricted to Register. Overall M03.6 acceptance remains pending.
+
 ## M03.6.1 · Guided partnership experience · Owner acceptance pending
 
 The existing partnership editor groups relationship setup (01–03), negotiations (04–05), commercial arrangements (06–09), contractual readiness (10–11) and lifecycle (12–14). Actions reuse the scoped partnership endpoint and revision checks. Only a section number is remembered per employee and relationship; edits are in memory and require discard confirmation. Hospital Phase 3 shows a bounded register projection; full terms stay inside the authorized editor. Neither registration progress nor public publication consumes these fields.

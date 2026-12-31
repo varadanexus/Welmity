@@ -9,7 +9,7 @@ import './partnership-guide.css';
 import {Portfolio,Board} from './partnership-portfolio';
 
 export type Row=Record<string,unknown>;
-export type Result={rows:Row[];item:Row;id:string;more:boolean;lines:string[]};
+export type Result={revision:number;commercialVersion?:{version:number;model:string;state:string};rows:Row[];item:Row;id:string;more:boolean;lines:string[]};
 export type Call=(body:Row,signal?:AbortSignal)=>Promise<Result>;
 type Props={actor:CommandActor;request:(path?:string,body?:Row,signal?:AbortSignal)=>Promise<unknown>;denied:()=>void};
 export const text=(x:unknown)=>Array.isArray(x)?x.join(', '):String(x??'');
@@ -28,7 +28,7 @@ export function useData(call:Call,body:Row|null){
 export function Pager({offset,set,more}:{offset:number;set:(n:number)=>void;more?:boolean}){return <div className="pt-bar"><button disabled={!offset} onClick={()=>set(offset-25)}>Previous</button>Page {1+offset/25}<button disabled={!more} onClick={()=>set(offset+25)}>Next</button></div>}
 export default function Partnerships(props:Props){return <Desk key={JSON.stringify([props.actor.id,props.actor.permissions,(props.actor as CommandActor&{emsRevision?:string}).emsRevision])} {...props}/>}
 function Desk({actor,request,denied}:Props){
- const [initial,start]=useState(0);
+ const [initial,start]=useState(0),[receipt,confirmSave]=useState('');
  const [site,scope]=useState(''),[all,include]=useState(false),[view,show]=useState('Overview'),[id,open]=useState(''),[q,search]=useState(''),[query,apply]=useState(''),[stage,filter]=useState(''),[dimension,group]=useState(''),[metric,choose]=useState(''),[sort,order]=useState('created_at'),[asc,direction]=useState(false),[offset,set]=useState(0),[selection,select]=useState<string[]>([]),[columns,configure]=useState(['hospital','stage','city','managers','renewal','follow_up']),[error,note]=useState(''),[blocked,block]=useState(false);
  const pending=useRef(new Map<string,Promise<Result>>()),cache=useRef(new Map<string,{until:number;value:Result}>());
  const can=(k:string)=>actor.is_owner||actor.permissions.includes(page+'.'+k);
@@ -68,6 +68,6 @@ function Desk({actor,request,denied}:Props){
  <div className="pt-bar"><button onClick={()=>select(Array.from(new Set([...selection,...rows.map(x=>text(x.id)).filter(Boolean)])).slice(0,100))}>Select page</button><button onClick={()=>select([])}>Clear ({selection.length})</button>{can('export')&&<button disabled={!selection.length} onClick={download}>Export selected</button>}</div>
  {data&&!rows.length&&<p>No matching relationships. Check filters or start a new discussion.</p>}
  {view==='Pipeline'?<Board rows={rows} stage={stage} open={open} transition={['edit','suspend','terminate'].some(can)?transition:undefined}/>:<div className="pt-scroll">{[''].map(lane=><section key={lane}>{lane&&<h3>{lane}</h3>}<table><thead><tr><th>Relationship</th>{columns.map(x=><th key={x}>{label(x)}</th>)}<th>Actions</th></tr></thead><tbody>{rows.filter(x=>!lane||x.stage===lane).map(r=>{const key=text(r.id);return <tr key={key||text(r.site)}><td>{key&&<><input type="checkbox" checked={selection.includes(key)} onChange={e=>select(e.target.checked?[...selection,key].slice(0,100):selection.filter(x=>x!==key))}/><button onClick={()=>open(key)}>{reference(key)}</button></>} <small>{text(r.hospital_id)}</small> {text(r.name)}{r.provenance!=='genuine'&&<b> · {text(r.provenance)}</b>}{!!r.late&&<b> · Follow-up overdue</b>}{!!r.upcoming&&<b> · Renewal due</b>}</td>{columns.map(k=><td key={k}>{text(r[k])||'—'}</td>)}<td>{canRead(actor,'hospitals')&&<a href={moduleHref('hospitals')+'&hospital='+encodeURIComponent(text(r.site))} target="_blank" rel="noopener">Profile ↗</a>}{can('create')&&<button onClick={()=>open('new:'+r.site)}>New scope</button>}</td></tr>})}</tbody></table></section>)}</div>}<Pager offset={offset} set={set} more={data?.more}/></>}
- {id&&<PartnershipEditor initial={initial} key={id} id={id} site={id.split(':')[1]||site} actor={actor} call={call} can={can} close={()=>{start(0);open('')}} saved={key=>{reload();changed(page);if(key!==id){start(0);open(key)}}}/>}</section>;
+ {id&&<PartnershipEditor receipt={receipt} initial={initial} key={id} id={id} site={id.split(':')[1]||site} actor={actor} call={call} can={can} close={()=>{start(0);confirmSave('');open('')}} saved={(key,message,target)=>{if(key!==id){start(target);confirmSave(message);open(key)}reload();changed(page)}}/>}</section>;
 }
 export function reference(id:unknown){return 'WLM-PT-'+String(id).padStart(6,'0')}

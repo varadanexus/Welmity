@@ -1,5 +1,13 @@
 # WELMITY development roadmap V4.0 — controlling sequence
 
+## M03.6.3 — Guided Partnership Save Feedback & Validation Correction · Owner acceptance pending
+
+Confirmed save receipts, viewing mode after persistence, contextual validation and temporary calculator inputs. Source only. M03.6 remains open; stop before M03.7.
+
+## M03.6.2 — Partnership Pipeline Responsive Layout Correction · Formally closed 31 December 2026
+
+Owner passed all five production checks on `05edd84611f07a3b411afa4b18aab34209dfe658`: four groups without horizontal scrolling, responsive stacking, independent collapse/expand, cards/counts/filters/actions, and Register-only visible columns.
+
 ## M03.6.1 — Premium Guided Partnership & Commercial Management Experience · Owner acceptance pending
 
 31 December 2026. M03.6 acceptance paused for a usability enhancement. Five phases, 14 guided sections, contextual editing, version comparison, structured tiers, illustrative calculator, Kanban and embedded hospital Phase 3 summary. Source only; retain 192 migrations, existing identifiers, records and the execution boundary. M03.6 is not closed. Stop before M03.7.

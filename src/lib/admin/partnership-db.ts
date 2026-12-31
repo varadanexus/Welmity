@@ -198,9 +198,14 @@ export async function partnerships(c:PoolClient,a:Parameters<typeof networkAcces
    // Serialize competing relationships, including shared group / legal scopes.
    await c.query('select pg_advisory_xact_lock(784392637)');
    const conflict=await one(`with latest as (select distinct on (t.partnership,t.arrangement) t.*,p.hospital_slug from ${terms} t join ${table} p on p.id=t.partnership where p.stage not in ('Expired','Terminated') and (p.hospital_slug=$1 or t.terms->>'organization'=$2) order by t.partnership,t.arrangement,t.version desc)
-    select 1 from latest where arrangement<>$3 and state not in ('Terminated','Rejected') and terms->>'starts'<=$4 and coalesce(nullif(terms->>'expires',''),'9999-12-31')>=$5 and
+    select partnership::text id,hospital_slug,version,terms->>'model' model,terms->>'scope' scope,terms->>'applies' applies,terms->>'starts' starts,terms->>'expires' expires,terms->>'priority' priority from latest where arrangement<>$3 and state not in ('Terminated','Rejected') and terms->>'starts'<=$4 and coalesce(nullif(terms->>'expires',''),'9999-12-31')>=$5 and
     ((terms->>'priority')::int=$6 or case when (terms->>'priority')::int<$6 then $7='' else coalesce(terms->>'override','')='' end or (terms->>'scope'=$8 and lower(trim(terms->>'applies'))=lower(trim($9)))) limit 1`,[slug,values.organization||null,arrangement,values.expires||'9999-12-31',values.starts,Number(values.priority),values.override,values.scope,values.applies]);
-   if(conflict)fail(409,'Overlapping scope or precedence. Amend the existing arrangement or use a distinct scope with explicit higher-priority replacement. No stacking.');
+   if(conflict){
+    const visibleConflict=can('read',conflict.id)&&can('financial',conflict.id)&&
+     (conflict.id===id||await one(`select 1 ${join} where ${filter} and p.id=$3`,[ids,sites,conflict.id]));
+    const description=visibleConflict?` WLM-PT-${conflict.id.padStart(6,'0')} · V${conflict.version} ${conflict.model} · ${conflict.scope}: ${conflict.applies} · ${conflict.starts} to ${conflict.expires||'open end'} · precedence ${conflict.priority}.`:'';
+    fail(409,`Overlapping scope or precedence.${description} Amend the existing arrangement or choose non-overlapping dates. A different fee model alone does not create a distinct scope.`);
+   }
   }
   append=[arrangement,(last?.version??0)+1,commercial,state,values];
  }
@@ -208,6 +213,6 @@ export async function partnerships(c:PoolClient,a:Parameters<typeof networkAcces
  const saved=create?await one(`insert into ${table}(hospital_slug,name,stage,details) values($1,$2,$3,$4) returning id::text,revision`,[slug,next.name,next.stage,next.details]):
   await one(`update ${table} set name=$2,stage=$3,details=$4,managers=$5,representatives=$6,starts=$7,expires=$8,follow_up=$9,renewal=$10,warning=$11,revision=revision+1,updated_at=now() where id=$1 and revision=$12 returning id::text,revision`,[id,next.name,next.stage,next.details,next.managers,next.representatives,next.starts,next.expires,next.follow_up,next.renewal,next.warning,b.revision]);
  if(!saved)return fail(409,'Reopen the changed record.');
- if(append)await c.query(`insert into ${terms}(partnership,revision,arrangement,version,commercial,state,terms) values($1,$2,$3,$4,$5,$6,$7)`,[id,saved.revision,...append]);
- return saved;
+ const commercialVersion=append?await one(`insert into ${terms}(partnership,revision,arrangement,version,commercial,state,terms) values($1,$2,$3,$4,$5,$6,$7) returning version,state,terms->>'model' model`,[id,saved.revision,...append]):undefined;
+ return {...saved,commercialVersion};
 }
