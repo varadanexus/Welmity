@@ -3,10 +3,10 @@ import {getMetadata,whatsappProviderProbeConfigured} from './whatsapp-provider-p
 import {productionWeb} from './outbound-provider';
 import {liveRecipientKeyFingerprint} from '../admin/whatsapp-live-recipient-crypto';
 
-const sid='HX6b1aadb617bc101eed4b8b662924b79f';
+const sid=process.env.WELMITY_TWILIO_WHATSAPP_CONTENT_SID?.trim()??'';
 function config(){
  const e=process.env;
- if(!productionWeb()||e.WELMITY_WHATSAPP_ENABLED!=='true'||!whatsappProviderProbeConfigured(e)||e.WELMITY_TWILIO_WHATSAPP_CONTENT_SID?.trim()!==sid)return null;
+ if(!productionWeb()||e.WELMITY_WHATSAPP_ENABLED!=='true'||!whatsappProviderProbeConfigured(e)||!sid||e.WELMITY_TWILIO_WHATSAPP_CONTENT_SID?.trim()!==sid)return null;
  try{liveRecipientKeyFingerprint()}catch{return null}
  return {account:e.WELMITY_TWILIO_ACCOUNT_SID!.trim(),from:e.WELMITY_WHATSAPP_FROM!.trim(),auth:'Basic '+Buffer.from(e.WELMITY_TWILIO_API_KEY_SID!.trim()+':'+e.WELMITY_TWILIO_API_KEY_SECRET!.trim()).toString('base64')};
 }
@@ -19,7 +19,7 @@ async function check(c:NonNullable<ReturnType<typeof config>>){
  if(!approval.ok)return 'approval_'+approval.status;
  if(!sender.ok)return 'sender_'+sender.status;
  const t=content.value,a=approval.value,w=record(a.whatsapp),type=record(record(t.types)['whatsapp/authentication']);
- if(t.account_sid!==c.account||a.account_sid!==c.account||a.sid!==sid||t.sid!==sid||t.language!=='en'||t.friendly_name!=='welmity_otp'||type.body!=='{{1}}'||type.code_expiration_minutes!==5||w.name!=='welmity_otp'||w.status!=='approved'||w.category!=='AUTHENTICATION')return 'template_mismatch';
+ if(t.account_sid!==c.account||a.account_sid!==c.account||a.sid!==sid||t.sid!==sid||t.language!=='en'||t.friendly_name!=='welmity_otp'||!Array.isArray(type.actions)||type.actions.length!==1||record(type.actions[0]).type!=='COPY_CODE'||type.body!=='{{1}}'||type.code_expiration_minutes!==5||w.name!=='welmity_otp'||w.status!=='approved'||w.category!=='AUTHENTICATION')return 'template_mismatch';
  const rows=sender.value.senders;
  return Array.isArray(rows)&&rows.some(s=>record(s).sender_id===c.from&&record(s).status==='ONLINE'&&record(record(s).configuration).waba_id)?'ready':'sender_offline';
 }
