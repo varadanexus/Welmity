@@ -25,6 +25,8 @@ import DoctorDesk from './doctor-desk';
 import DoctorOperations from './doctor-operations';
 import loadOutreach from 'next/dynamic';
 const Outreach=loadOutreach(()=>import('./hospital-outreach'));
+const PartnerDesk=loadOutreach(()=>import('./partner-desk'));
+import {partnerPages} from './command-navigation';
 const Partnerships=loadOutreach(()=>import('./hospital-partnerships'));
 const Agreements=loadOutreach(()=>import('./agreement-desk'));
 import DoctorWorkspace from './doctor-workspace';
@@ -383,7 +385,8 @@ function RegisterSkeleton(){return <div className="wa-panel wc-register-skeleton
 function WorkspaceContent({actor,workspaceId,module,onAccessDenied}:{actor:Actor;workspaceId:string;module:string;onAccessDenied:()=>void}){
  const agreements=module==='hospital-agreements'||module==='hospital-documents';
  const clinical=['doctor-credentials','doctor-expertise','doctor-affiliations','doctor-schedules'].includes(module);
- const target=clinical||module==='doctors'||isHospitalModule(module)||module==='hospital-outreach'||module==='hospital-partnerships'||agreements?'':module;
+ const partner=Object.hasOwn(partnerPages,module);
+ const target=partner||clinical||module==='doctors'||isHospitalModule(module)||module==='hospital-outreach'||module==='hospital-partnerships'||agreements?'':module;
  const [notice,setNotice]=useState(''),[cmsSelected,setCmsSelected]=useState(''),[rows,setRows]=useState<Row[]>([]),[roles,setRoles]=useState<Row[]>([]),[search,setSearch]=useState(''),[busy,setBusy]=useState(!!target),[loaded,setLoaded]=useState(false),[editor,setEditor]=useState<Row|null|undefined>(undefined);
  const [qaOnly,setQaOnly]=useState(false);
  const seq=useRef(0),pending=useRef<AbortController|null>(null),mounted=useRef(false);
@@ -409,6 +412,7 @@ const can=(p:string)=>actor.is_owner||actor.permissions.includes(p);const write=
    if(actor.is_owner)setWorkspaceCache(cacheKey,v);setLoaded(true);setNotice('');
   }catch(e){if(!mayApply()||current!==seq.current||!mounted.current)return;const status=(e as {status?:number}).status;if(status===401||status===403||status===404){setRows([]);setRoles([]);setLoaded(false);if(status===401){window.location.replace('/admin?sessionExpired=1');return;}setNotice((e as Error).message);onAccessDenied();return;}throw e;}
  },!busy&&editor===undefined&&!!target,workspaceId+':'+module+':'+actor.id);
+ if(partner)return canRead(actor,module)?<main className="wa-main"><div className="wa-content"><PartnerDesk key={actor.id+module} page={module} request={request} denied={onAccessDenied}/></div></main>:null;
  if(agreements)return <main className="wa-main"><div className="wa-content"><Agreements actor={actor} page={module} request={request} denied={onAccessDenied}/></div></main>;
  if(module==='hospital-partnerships')return <main className="wa-main"><div className="wa-content"><Partnerships actor={actor} request={request} denied={onAccessDenied}/></div></main>;
  if(module==='hospital-outreach')return <main className="wa-main"><div className="wa-content"><Outreach key={JSON.stringify([actor.id,actor.permissions])} actor={actor} request={request} denied={onAccessDenied}/></div></main>;

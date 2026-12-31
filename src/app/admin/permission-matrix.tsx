@@ -155,6 +155,7 @@ export default function PermissionMatrix({value,onChange,disabled=false,owner=fa
   apply(next,[a,b],false);
  }
  return <section className="wp-matrix">
+  {active==='Hospital Management'&&<details><summary>05 · Portal &amp; Communications — Owner only</summary>{resources.filter(r=>r.workspace===active&&r.group==='05 · Portal & Communications').map(r=><p key={r.route}>{r.label} · Protected, not delegated by Full or Custom access</p>)}</details>}
   <div className="wp-heading"><span>{assigned} employees · {delta.length} additions · {removed.length} removals</span><strong role="status">{value.length} selected</strong></div>
   {warning&&<p role="alert">{warning}</p>}
    <div className="wr-bar"><input type="search" aria-label="Find module" placeholder="Find module" value={workspaceQuery} onChange={e=>findWorkspace(e.target.value)}/><select aria-label="Module" value={active??''} onChange={e=>{select(e.target.value);search('')}}>{spaces.map(w=><option key={w}>{w}</option>)}</select><input type="search" placeholder="Search pages or actions" aria-label="Search pages or actions" value={q} onChange={e=>search(e.target.value)}/></div>

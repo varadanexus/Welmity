@@ -1,5 +1,13 @@
 # WELMITY development roadmap V4.0 — controlling sequence
 
+## 31 December 2026 · M03.10.5 — Dedicated Partner Connect Administration · Owner acceptance pending
+
+Hospital Management → 05 · Portal & Communications: Partner Connect, Portal User Management, Applications & Requests, Communications. Owner-only pages use the existing EMS access catalog, Command Centre and search. Section 06 retains Reports & Analytics. No new delegated authority, publication path or messaging service. Contact feedback and existing approved doctor invitation actions only.
+
+Manual acceptance: Owner → Hospital Management → 05 · Portal & Communications → Portal User Management → Create test user. Supply a fresh controlled real mailbox and an audit reason. Issue the one-time key securely, then use /login → First-time user with the same address, key and genuine email code. Use fictional practice content only. Seven-day non-renewable grant on the designated synthetic hospital; account, dashboard, profile proposals and contact requests only. No production scope, approvals, patient data, commercial rights or verification. Suspend or revoke in the same register. Real OTP limits apply.
+
+Migration 204 links synthetic classification to the existing login and membership model, adds bounded Owner reads, preserves the live portal gate and locks shared WhatsApp rates after OTP reservations. Authentication is a subset of template reservations; operational and authentication estimates are not provider invoices. No budget changes. Previous acceptance gates remain open. M03.11 not started.
+
 ## 31 December 2026 · M03.10.4 — Unified external WhatsApp OTP · Owner acceptance pending
 
 Direct Twilio Content delivery through the existing approved English `welmity_otp` authentication template, not Verify, campaigns or freeform. Verified numbers only for sign-in and reset. Activation first requires registered email, invitation key and email proof; optional WhatsApp proof binds the mobile at completion. Account changes require a live operational session, password and new-number code, then revoke sessions. No manual verification override. Email and applicant boundaries, public shell, workspace authorization and independent EMS authentication retained.

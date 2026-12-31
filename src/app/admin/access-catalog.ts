@@ -1,4 +1,4 @@
-import {accountItems,departments,departmentHref,departmentItems,securityItems} from './command-navigation';
+import {accountItems,departments,departmentHref,workspaceItems as departmentItems,securityItems} from './command-navigation';
 import {administrationItems} from './administration-navigation';
 import {orgKeys} from '../../lib/admin/org-grants';
 import {sections,title} from './org-model';
@@ -11,7 +11,7 @@ import {leadPageAccess} from './command-navigation';
 export type Resource={workspace:string;group:string;label:string;route:string;keys:string[];status:string;operations?:string[]};
 // Enumerate presentation metadata only. Never pass the catalog actor to a request or authorization function.
 const catalogActor={display_name:'',role_name:'',is_owner:true,permissions:[],must_change_password:false,whatsapp_staff_read:true};
-const planned=['Travel & Concierge','Referral Partner Management','Continuity of Care','Finance & Accounting','Legal & Compliance','Human Resources','Customer Support & Quality','Marketing & Business Development','Business Intelligence','Automation & Integration','Patient Portal Administration','Hospital Portal Administration','Referral Partner Portal Administration','Production readiness'];
+const planned=['Travel & Concierge','Referral Partner Management','Continuity of Care','Finance & Accounting','Legal & Compliance','Human Resources','Customer Support & Quality','Marketing & Business Development','Business Intelligence','Automation & Integration','Patient Portal Administration','Referral Partner Portal Administration','Production readiness'];
 export const resources:Resource[]=[];
 for(const d of departments){
  const items=d.id==='administration'?administrationItems(catalogActor):departmentItems(catalogActor,d.id);

@@ -1412,7 +1412,7 @@ try{
   }
   if(b.action==='partner-desk'){
    const result=await transaction(async c=>{
-    const reading=['queue','detail','scope','evidence'].includes(String(b.op));
+    const reading=['dashboard','register','requests','communications','queue','detail','scope','evidence'].includes(String(b.op));
     if(!reading)await lock(c);
     const a=await actor(c,r,'other',reading?'read':'write');
     if(!a.is_owner||a.qa_account||a.must_change_password)fail(403,'Owner access required.');

@@ -1,4 +1,4 @@
-export const countKeys=['total','template','freeform','reserved','accepted','failed','uncertain','provider_linked','delivered_read'] as const;
+export const countKeys=['total','template','otp','freeform','reserved','accepted','failed','uncertain','provider_linked','delivered_read'] as const;
 export type Counts=Record<typeof countKeys[number],number>;
 export type UsageDay=Counts&{date:string};
 export type Period='7'|'30'|'month';
@@ -13,7 +13,7 @@ export function shiftDay(day:string,n:number){return new Date(Date.parse(day+'T0
 function validDay(v:unknown):v is UsageDay{
  if(!record(v)||!dayDate(v.date)||!countKeys.every(k=>natural(v[k])))return false;
  const d=v as unknown as UsageDay;
- return d.template+d.freeform===d.total&&d.reserved+d.accepted+d.failed+d.uncertain===d.total&&
+ return d.otp<=d.template&&d.template+d.freeform===d.total&&d.reserved+d.accepted+d.failed+d.uncertain===d.total&&
  d.provider_linked<=d.total&&d.delivered_read<=d.provider_linked;
 }
 export function validUsage(v:unknown):v is UsageSnapshot{

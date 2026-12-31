@@ -8,11 +8,12 @@ type Input=Record<string,unknown>;
 export async function partnerDesk(c:PoolClient,a:Parameters<typeof hospitalDesk>[1],b:Input,fail:(status:number,message:string)=>never){
  const op=String(b.op);
  const invoke=async(action:string,data:Input)=>(await c.query('select welmity_admin.partner_staff($1,$2::jsonb) result',[action,JSON.stringify(data)])).rows[0].result;
- if(op==='grant'||op==='rotate'){
+ if(op==='grant'||op==='testGrant'||op==='rotate'){
   const email=String(b.email??'').trim().toLowerCase();
-  if(op==='grant'&&!eligibleEmail('live',email,false))fail(400,'Use a verified individual work address.');
+  if(op!=='rotate'&&!eligibleEmail('live',email,false))fail(400,'Use a verified individual work address.');
   const secret=randomBytes(24).toString('base64url');
-  const r=await invoke(op,{...b,email,secret:createHash('sha256').update(secret).digest('hex')});
+  const input=op==='testGrant'?{site:b.site,reason:b.reason}:b;
+  const r=await invoke(op,{...input,email,secret:createHash('sha256').update(secret).digest('hex')});
   return r.created?{key:secret}:r;
  }
  if(op==='detail'||op==='decide'){

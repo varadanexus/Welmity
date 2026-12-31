@@ -17,6 +17,9 @@ const traffic=`with traffic as (
  left join welmity_admin.whatsapp_campaigns x on x.id=j.campaign_id
  left join welmity_admin.whatsapp_live_template_versions v on v.template_id=coalesce(d.approved_template_id,x.template_id) and v.revision=d.template_revision
  where d.dispatch_day between $1 and $2 and (d.campaign_job_id is null or j.owner_id=$8)
+ union all select a.dispatch_day,a.created,'Authentication OTP','welmity_otp','en','authentication','',null,a.outcome,a.outcome,b.template_units
+ from welmity_admin.partner_otp_report($1::date,$2::date) a
+ left join welmity_admin.whatsapp_live_monthly_budgets b on b.month_start=date_trunc('month',a.dispatch_day::timestamp)::date
  union all select (occurred_at at time zone 'Asia/Kolkata')::date,occurred_at,'Inbound','','','','',null,'received','received',0
  from welmity_admin.whatsapp_live_messages where direction='inbound' and occurred_at>=($1::date::timestamp at time zone 'Asia/Kolkata')
  and occurred_at<(($2::date+1)::timestamp at time zone 'Asia/Kolkata')
@@ -32,7 +35,7 @@ const traffic=`with traffic as (
  case when count(units)=count(*) then sum(units) end estimate,
  case when count(*) filter(where outcome in ('reserved','uncertain') and units is null)=0
  then sum(units) filter(where outcome in ('reserved','uncertain')) end outstanding,max(at_time) latest
- from filtered group by grouping sets ((kind,status),(day),(template,category,language),(campaign_id,campaign))
+ from filtered group by grouping sets ((kind,status),(day,kind),(template,category,language),(campaign_id,campaign))
  having (grouping(template)=1 or template<>'') and (grouping(campaign_id)=1 or campaign_id is not null)
  order by section,day,total desc limit 2001`;
 const consent=`with current_preferences as (
@@ -48,7 +51,7 @@ export async function summaryReport(c:PoolClient,owner:string,b:Record<string,an
  const {start,end,kind,template,campaign,category,status,download}=b;
  const day=(s:string)=>typeof s==='string'&&/^20\d\d-\d\d-\d\d$/.test(s)&&Number.isFinite(Date.parse(s))&&new Date(s).toISOString().startsWith(s);
  check(b.group===false&&day(start)&&day(end)&&end>=start&&Date.parse(end)-Date.parse(start)<366*86400000,'Choose up to 366 consecutive days.');
- check(['','Inbound','Free-form','Dynamic','Operational','Campaign'].includes(kind)&&['','utility','marketing','authentication'].includes(category)&&
+ check(['','Inbound','Free-form','Dynamic','Operational','Campaign','Authentication OTP'].includes(kind)&&['','utility','marketing','authentication'].includes(category)&&
   ['','received','queued','accepted','sending','sent','delivered','read','failed','undelivered','uncertain','reserved'].includes(status)&&
   [template,campaign].every(v=>typeof v==='string'&&v.length<=100)&&['','Messaging','Templates','Campaigns','Expenditure','Consent','Print'].includes(download));
  const rows=(await c.query(traffic,[start,end,kind,template,campaign,category,status,owner])).rows;

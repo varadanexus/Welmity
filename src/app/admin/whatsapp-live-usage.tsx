@@ -37,7 +37,7 @@ export default function WhatsAppLiveUsage({reloadKey}:{reloadKey:number}){
  const max=Math.max(1,...(range?.days.map(d=>d.total)??[]));
  const invalidRate=(templateRate.trim()!==''&&parseScenarioRate(templateRate)===null)||(freeformRate.trim()!==''&&parseScenarioRate(freeformRate)===null);
  return <section id="whatsapp-live-usage" className="wk-panel wusage">
-  <div className="wwa-heading-row"><div><h2>Live usage & cost planning</h2><p>Operational dispatch reservations only. Synthetic rehearsals and authentication OTP are excluded.</p></div>
+  <div className="wwa-heading-row"><div><h2>Live usage & cost planning</h2><p>Operational messaging and authentication OTP share one ledger total. Synthetic rehearsals are excluded.</p></div>
    </div>
   {error&&<p role="alert" className="wa-error">{error}</p>}
   {loading&&<p role="status">Loading usage ledger…</p>}
@@ -53,7 +53,7 @@ export default function WhatsAppLiveUsage({reloadKey}:{reloadKey:number}){
   </select></label>{range&&data&&<span>{dateLabel(range.start)} – {dateLabel(data.today)}</span>}</div>
 
   <div className="wusage-kpis">
-   <article><span>Total reservations</span><strong>{count(totals?.total)}</strong><small>{count(totals?.template)} template · {count(totals?.freeform)} free-form</small></article>
+   <article><span>Total reservations</span><strong>{count(totals?.total)}</strong><small>{totals?count(totals.template-totals.otp):'—'} operational template · {count(totals?.otp)} authentication OTP · {count(totals?.freeform)} free-form</small></article>
    <article><span>Linked provider message IDs</span><strong>{count(totals?.provider_linked)}</strong><small>Not a charge or invoice</small></article>
    <article><span>Delivered / read status</span><strong>{count(totals?.delivered_read)}</strong><small>Current recorded provider status</small></article>
    <article><span>Reserved / uncertain</span><strong>{totals?count(totals.reserved+totals.uncertain):'—'}</strong><small>Review reconciliation before retrying</small></article>
@@ -80,7 +80,7 @@ export default function WhatsAppLiveUsage({reloadKey}:{reloadKey:number}){
     <article className="wusage-total"><span>Scenario estimate for period</span><strong>{estimate===null?'—':inr(estimate)}</strong></article>
    </div>
    {invalidRate&&<p role="alert" className="wa-error">Enter a nonnegative rate up to ₹1,000 with at most four decimal places.</p>}
-   <p className="wcom-muted">All recorded reservations are included, even failed or uncertain outcomes. Taxes, inbound charges, OTP, number rental and other provider fees are not calculated. Rates are not saved.</p>
+   <p className="wcom-muted">All recorded reservations are included, even failed or uncertain outcomes. Authentication OTPs use the template rate once. Taxes, inbound charges, number rental and other provider fees are not calculated. Rates are not saved.</p>
   </section>
   {data&&<small className="wcom-muted">Snapshot: {new Date(data.asOf).toLocaleString('en-IN',{timeZone:'Asia/Kolkata'})} IST</small>}
  </section>;

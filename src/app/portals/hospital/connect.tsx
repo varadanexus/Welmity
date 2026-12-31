@@ -17,6 +17,7 @@ async function upload(file:File){
 }
 const hints:Record<string,string>={authority:'I confirm I am authorized to represent this hospital.',country:'Country · two-letter code',doctor:'Existing doctor · use search above',request:'Access request · add, change or remove',responsibility:'Requested responsibilities and reason',appointment:'Appointment type and proposed dates',schedule:'Consultation days, hours and time zone',professional_email:'New doctor work email',website:'Website · HTTPS (optional)'};
 function allowed(p:string,g:Row){
+ if(g?.test)return ['dashboard','profile','contact','account'].includes(p);
  if(!g)return ['registration','account'].includes(p);
  if(!g.site&&!['dashboard','account','groups','users'].includes(p))return false;
  if(['profile','clinical','capacity','international','credentials'].includes(p))return g.rights.includes('profile');
@@ -79,6 +80,7 @@ export default function Connect({language}:{language:React.ReactNode}){
  <Body className="pc-body"><div>{g&&<label>Authorized scope<select value={g.id} onChange={e=>run('read',{page:'dashboard',membership:e.target.value})}>{d.scopes.map((s:Row)=><option key={s.id} value={s.id}>{[s.name,s.branch_name,s.organization_name].filter(Boolean).join(' · ')}</option>)}</select></label>}
  <nav>{Object.entries(titles).filter(([k])=>allowed(k,g)).map(([k,t])=><button disabled={busy} key={k} aria-current={p===k} onClick={()=>run('read',{page:k})}>{t}</button>)}</nav>{g&&<details><summary>Future services</summary>{Object.values(deferred).map(x=><p key={x}>{x} · Not active</p>)}</details>}</div>
  <section><small>{g?.name||g?.organization_name||'Applicant'} · {g?.branch_name||d.email}</small><h1>{titles[p]}</h1>
+ {d.test&&<article><strong>TEST ACCOUNT · Synthetic hospital</strong><p>Practice only. Use fictional details, never patient data. No publication, verification or commercial activation. Access ends {new Date(g.expires_at).toLocaleString()}.</p></article>}
  {d.overview&&<article><Facts row={d.overview}/></article>}
  {g&&['dashboard','groups'].includes(p)&&<article><h2>My authorized locations</h2>{d.scopes.map((s:Row)=><button key={s.id} onClick={()=>run('read',{membership:s.id,page:'dashboard'})}>{s.name||s.organization_name} {s.branch_name}</button>)}<p>Organization access does not include branch data without a separate grant.</p></article>}
  {p==='preview'&&<article><h2>Current public version</h2>{d.published?<Facts row={d.published}/>:<p>No released profile.</p>}</article>}

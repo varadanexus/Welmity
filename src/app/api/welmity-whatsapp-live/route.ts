@@ -719,7 +719,7 @@ async function readLiveBudget(r:NextRequest){
   await actor(c,r);
   const row=(await c.query(budgetSql)).rows[0];
   if(!row)fail(503,'Monthly budget unavailable.');
-  const value={ok:true,month:row.month,revision:row.revision,cap:row.cap,template:row.template,freeform:row.freeform,templates:row.templates,freeforms:row.freeforms,used:row.used===null?null:Number(row.used)};
+  const value={ok:true,month:row.month,revision:row.revision,cap:row.cap,template:row.template,freeform:row.freeform,templates:row.templates,freeforms:row.freeforms,otp:row.otp,used:row.used===null?null:Number(row.used)};
   if(!validBudget(value))fail(503,'Invalid monthly budget snapshot.');
   return value;
  });
@@ -728,7 +728,7 @@ async function readLiveBudget(r:NextRequest){
 async function liveAccounting(c:any){
  const row=(await c.query(budgetSql)).rows[0];
  if(!row)fail(503,'Monthly budget unavailable.');
- const budget={ok:true,month:row.month,revision:row.revision,cap:row.cap,template:row.template,freeform:row.freeform,templates:row.templates,freeforms:row.freeforms,used:row.used===null?null:Number(row.used)};
+ const budget={ok:true,month:row.month,revision:row.revision,cap:row.cap,template:row.template,freeform:row.freeform,templates:row.templates,freeforms:row.freeforms,otp:row.otp,used:row.used===null?null:Number(row.used)};
  if(!validBudget(budget))fail(503,'Invalid monthly budget snapshot.');
  const dates=(await c.query(`select ((now() at time zone 'Asia/Kolkata')::date+1)::timestamp at time zone 'Asia/Kolkata' as "dayReset",
  (date_trunc('month',now() at time zone 'Asia/Kolkata')+interval '1 month') at time zone 'Asia/Kolkata' as "monthReset"`)).rows[0];

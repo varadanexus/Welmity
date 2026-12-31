@@ -12,7 +12,7 @@ import {useCommandPart} from './command-data';
 import './command-dashboard.css';
 
 type Employee=CommandActor&{leadScope:string};
-const quick=[['leads-overview','Leads'],['enquiries','Enquiries'],['cases','Cases'],['hospitals','Hospitals'],['doctors','Doctors'],['referrals','Referrals'],['users','Users'],['settings','Settings']];
+const quick=[['leads-overview','Leads'],['enquiries','Enquiries'],['cases','Cases'],['hospitals','Hospitals'],['partner-connect','Partner Connect'],['doctors','Doctors'],['referrals','Referrals'],['users','Users'],['settings','Settings']];
 const views:View[]=['Dashboard','Grid','List'];
 const toggle=(ids:string[],id:string)=>ids.includes(id)?ids.filter(x=>x!==id):[...ids,id];
 const format=new Intl.DateTimeFormat('en-GB',{weekday:'long',day:'numeric',month:'long',year:'numeric'});

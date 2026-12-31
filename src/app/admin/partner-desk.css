@@ -1,0 +1,17 @@
+.pd{--sea:#05675f;--edge:#d6e4e9;color:#123047;overflow-wrap:anywhere;line-height:1.55;max-width:1320px;margin:auto}
+.pd header{border-radius:20px;padding:clamp(18px,3vw,34px);background:linear-gradient(115deg,#0c2a43,#075955);color:white;box-shadow:0 12px 28px #143a5214}
+.pd header small{letter-spacing:.16em;color:#a2e4dc;font-weight:700}
+.pd header h1{color:white;font-size:clamp(24px,3vw,34px);margin:6px 0 16px}
+.pd nav,.pd-tools,.pd-grid,.pd-rights{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.pd nav a,.pd button{font:inherit;font-size:14px;font-weight:650;border-radius:10px;cursor:pointer;text-decoration:none;padding:10px 14px}
+.pd nav a{color:#fff;background:#ffffff12}.pd nav a[aria-current],.pd nav a:hover{color:#143a52;background:white}
+.pd fieldset{border:0;min-width:0;margin:0;padding:0}.pd section,.pd aside,.pd-grid article,.pd fieldset>details{background:white;border:1px solid var(--edge);border-radius:16px;padding:18px;margin:12px 0}
+.pd-grid article{flex:1 1 152px;margin:0;color:#456273;font-size:14px}.pd-grid strong{display:block;color:var(--sea);font-size:30px}
+.pd section article,.pd details{padding:12px 0;border-top:1px solid var(--edge)}.pd summary{cursor:pointer;font-weight:600}
+.pd section span,.pd b{display:inline-block;padding:5px 11px;background:#e8f6f3;color:#095b55;border-radius:16px;margin:3px}
+.pd aside,.pd b{background:#fff5d9;color:#754500}.pd code{display:block;user-select:all;font-size:17px;margin:12px 0}
+.pd button{color:var(--sea);border:1px solid #b8d5d4;background:#f6fbfa;margin:4px}.pd button:hover,.pd .pd-go{background:var(--sea);color:white}.pd button:disabled{opacity:.52;cursor:default}
+.pd .pd-tools{align-items:end}.pd-tools label{flex:1 1 180px}.pd label{display:block;font-size:14px;font-weight:650;margin:6px 0}
+.pd :is(input:not([type=checkbox]),textarea,select){display:block;box-sizing:border-box;padding:12px;border:1px solid #aec5ce;border-radius:10px;background:white;color:#143a52;width:100%;font:inherit;font-weight:400}
+.pd textarea{min-height:88px}.pd td,.pd th{text-align:left;padding:9px;border-bottom:1px solid var(--edge);vertical-align:top}.pd h2{font-size:19px;margin:12px 0}.pd :focus-visible{outline:3px solid #26b9ab;outline-offset:2px}
+@media(max-width:620px){.pd nav a,.pd-tools button{flex:1 1 125px;text-align:center}.pd-grid article{flex-basis:108px}.pd section,.pd-grid article{padding:12px}.pd td,.pd th{font-size:13px;padding:4px}.pd button{white-space:normal;max-width:96%}}
