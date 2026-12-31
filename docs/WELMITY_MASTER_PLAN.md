@@ -1,18 +1,24 @@
 # WELMITY development roadmap V4.0 — controlling sequence
 
-## M03.5.8.3 — Outreach profiles and history · Owner acceptance pending
+## M03.5.9 — Guided Hospital Onboarding & Lifecycle Experience · Owner acceptance pending
+
+Upgrade the existing hospital desk in place: numbered registration, persisted requirement progress, resumable drafts, section-specific editing, scoped verification and final review. Preserve independent submission, verification, partnership, portal and publication decisions. No migration or historical rewrite. Stop here before M03.6.
+
+## M03.5.8.3 — Outreach profiles and history · Closed with M03.5.8
 
 Owner passed Overview and Register; Pipeline rendered. Opening a profile failed because the revision SQL accepted one parameter but received two. Register and Pipeline now use a single scoped profile read. Activity and History request separately authorized, retryable pages of 20 revisions with bound offsets, without replacing edits. Consolidate duplicate reads per input, reject incomplete candidate sets above 500 per source, retain revision checks and distinct-campus review. Keep the eight-second statement timeout, scoped cache and silent refresh. No migration or recovery write. Production baseline: 108 prospects, 108 revisions, WH-001 through WH-108 present, WH-065 recovered as WLM-PR-108. Owner to confirm both entry points, history and authorized actions.
 
-## M03.5.8.2 — Outreach overview availability · Owner acceptance pending
+## M03.5.8.2 — Outreach overview availability · Closed with M03.5.8
 
 Resolve the authorized organization date once for overview metrics and outside per-row reminder comparisons. Keep the eight-second database limit, existing access checks and M03.5.8.1 campus matching. Load only the active view; retain authorized results during background refresh and offer retry on failed reads. No migration or record recovery. Baseline: 107 prospects, 107 revisions, WH-065 absent. Owner to check Overview, Register, Pipeline, profile and prospect actions, and import before closing this milestone.
 
-## M03.5.8.1 — Outreach import conflict correction · Owner acceptance pending
+## M03.5.8.1 — Outreach import conflict correction · Closed with M03.5.8
 
 Preview and commit compare campus identity, not shared communication routes. The previous workbook preview missed a city/area match that appeared after an earlier row was inserted. Show matching records and fields, distinguish shared localities from premises, and require review of ambiguous matches. Preserve exact and registered-campus guards. A reviewed link records the source identity in the existing prospect revision history, without replacing its details. Failed-only review and retry retain prior outcomes while the modal is open. For an earlier import, reopen the workbook and leave exact matches skipped. No consent, verification, registration or publication follows from importing.
 
-## M03.5.8 — Hospital Outreach & Acquisition · Owner acceptance pending
+## M03.5.8 — Hospital Outreach & Acquisition · Formally closed 31 December 2026
+
+Owner confirmed all 12 manual acceptance checks passed, including the correction releases through M03.5.8.3. Accepted import: 108 prospects including WH-065. Earlier pending notes below are historical, superseded by this closure.
 
 Migration 191 adds private campus prospects and attributed revisions. Hospital Management → Hospital Outreach contains the dashboard, register, pipeline, import review and draft registration handover. The Owner imports the directory manually; existing providers, classifications, files and communication permissions stay independent. Review scope isolation, duplicate decisions, reminders, channel handoffs, conversion and historical linkage before acceptance. M03.6 and M03.7 remain separate future work.
 

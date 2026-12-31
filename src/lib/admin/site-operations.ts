@@ -149,20 +149,42 @@ export async function hospitalDesk(c:PoolClient,a:Actor,b:Row,fail:Reject){
  }
  if(op==='detail'||op==='history'||op==='candidates'){
   check('read',site);
-  const tab=text(b.tab),h=await one(`select ${summary},${logo},i.id,i.jurisdiction,i.registration_source,i.missing,i.decision,i.requirements,i.required_credentials ${base} where h.slug=$1`,[site]);
+  const tab=text(b.tab),review=tab==='review'||tab==='onboarding';
+  const h=await one(`select ${summary},${logo},i.id,i.jurisdiction,i.registration_source,i.missing,i.decision,i.requirements,i.required_credentials,
+   h.verified_at,h.address,h.description,h.website,h.group_name,i.zone,i.currency,i.postal_code,
+   ${tab==='general'?'h.logo_ref,h.photo_refs,':''}
+   ${tab==='clinical'?'d.clinical value,h.specialty_slugs,':tab==='capacity'?'d.capacity value,h.beds,h.icu_beds,h.facilities,':tab==='international'?'d.international value,':''}
+   ${review?'i.evidence,':''}
+   exists(select 1 ${links} and l.kind='group') grouped,
+   exists(select 1 ${links} and l.kind='legal_entity') legal_link,
+   (cardinality(h.specialty_slugs)>0 or coalesce(d.clinical,'[]'::jsonb)<>'[]'::jsonb) has_clinical,
+   (h.beds is not null or h.icu_beds is not null or nullif(h.facilities,'') is not null or exists(select from jsonb_each_text(d.capacity) x where nullif(x.value,'') is not null and x.value<>'false')) has_capacity,
+   exists(select from jsonb_each_text(d.international) x where nullif(x.value,'') is not null) has_international
+   ${base} left join ${S}site_sections d on d.id=i.id where h.slug=$1`,[site]);
   if(!h)return fail(404,'Site unavailable.');
-  if(tab==='group')h.grouped=!!await one(`select 1 from ${S}site_links where site=$1 and kind='group' and current_link`,[site]);
   if(op==='history')return history(site,null);
   if(op==='candidates')return batch(`select h.name,h.slug,h.city,i.country,i.provenance ${scoped} and h.slug<>$2 and (lower(h.name)=lower($3) or (h.website is not null and h.website=(select website from ${S}hospital_master where slug=$2)) or (h.address<>'' and lower(h.city)=lower($4) and lower(h.address)=(select lower(address) from ${S}hospital_master where slug=$2))) order by h.slug`,[scope,site,h.name,h.city]);
   // All profile sections and the summary share this exact set of registration and verification checks.
   {
+   const visible=await employees();
+   const credentialRead=allow('hospital-credentials','read')&&(access.lookupCeiling('hospitals')?.includes(site)??true);
    const credentials=await one(`select exists(select from ${S}hospital_credentials r where r.hospital_slug=$1 and r.status='confirmed' and daterange(r.valid_from,r.expires_on,'[]') @> current_date) as current_credential,
-    array(select req from unnest($2::text[]) req where not exists(select from ${S}hospital_credentials r where r.hospital_slug=$1 and r.status='confirmed' and daterange(r.valid_from,r.expires_on,'[]') @> current_date and lower(req) in (lower(r.kind),lower(r.category)))) as missing_credentials`,[site,h.required_credentials]);
+    array(select req from unnest($2::text[]) req where not exists(select from ${S}hospital_credentials r where r.hospital_slug=$1 and r.status='confirmed' and daterange(r.valid_from,r.expires_on,'[]') @> current_date and lower(req) in (lower(r.kind),lower(r.category)))) as missing_credentials,
+    array(select u.display_name from ${S}site_managers m join ${S}users u on u.id=m.employee where m.provider=$3 and m.current_link and ${visible} order by u.display_name limit 20) managers,
+    array(select d.name from ${S}site_contacts t join ${S}directory_business_contacts d on d.id=t.contact where t.provider=$3 and d.status='active' and d.category='business' and d.expires_at>now() and ($4::uuid[] is null or d.id=any($4)) order by d.name limit 20) representatives,
+    (select jsonb_object_agg(category,n) from (select category,count(*) n from ${S}site_files where provider=$3 and $5::boolean group by category) f) files,
+    (select jsonb_agg(z) from (select r.kind,r.category,r.status,r.valid_from,r.expires_on,${due} renewal,
+      r.expires_on<current_date expired,(r.status='confirmed' and daterange(r.valid_from,r.expires_on,'[]') @> current_date) valid_now
+      ${review?',r.issuer,r.reference,r.evidence_ref,r.reviewed_at':''} from ${S}hospital_credentials r where r.hospital_slug=$1 and ($6::uuid[] is null or r.id=any($6)) order by r.expires_on,r.id limit 20) z) credentials
+    ${review?`,(select jsonb_agg(l) from (select kind,name,role,registration_type,registry_key,jurisdiction from ${S}site_links where site=$1 and current_link order by name limit 20) l) organizations,
+    (select jsonb_build_object('clinical',d.clinical,'capacity',d.capacity,'international',d.international,'beds',h.beds,'icu_beds',h.icu_beds,'facilities',h.facilities,'specialties',h.specialty_slugs) ${base} left join ${S}site_sections d on d.id=i.id where h.slug=$1) sections,
+    (select jsonb_agg(a) from (select action,created_at from ${S}audit where target=$1 and module='hospitals' and action in ('site_submit','site_correct','site_verify','site_hold','site_release','site_restore','site_suspend','site_classify','site_rules') order by created_at desc limit 8) a) decisions`:''}`,
+    [site,h.required_credentials,h.id,directory?contactScope:[],allow('hospitals','file-view',site),credentialRead?cred:[]]);
    const excluded=['synthetic','qa'].includes(h.provenance);
    const missing:string[]=h.missing??[];
    const checks=[
     ...(!credentials.current_credential?['Current confirmed credential']:[]),
-    ...credentials.missing_credentials.map((name:string)=>'Current credential · '+name),
+    ...credentials.missing_credentials.map((name:string)=>credentialRead?'Current credential · '+name:'Required credential outstanding'),
     ...(h.verification_hold?['Resolve verification hold']:[]),
     ...(h.provenance==='unknown'?['Confirm record origin with evidence']:!excluded&&h.provenance!=='genuine'?['Resolve the '+h.provenance.replaceAll('_',' ')+' classification']:[])
    ];
@@ -170,11 +192,9 @@ export async function hospitalDesk(c:PoolClient,a:Actor,b:Row,fail:Reject){
     missing,registrationTotal:4+(h.requirements??[]).length,verification:checks,excluded
    }});
   }
-  if(tab==='general')Object.assign(h,await one(`select h.group_name,h.address,h.website,h.description,h.logo_ref,h.photo_refs,i.zone,i.currency,i.postal_code,i.jurisdiction ${base} where h.slug=$1`,[site]));
-  if(tab==='clinical'||tab==='capacity'||tab==='international')Object.assign(h,await one(`select d.${tab} value${tab==='capacity'?',h.beds,h.icu_beds,h.facilities':tab==='clinical'?',h.specialty_slugs':''} ${base} left join ${S}site_sections d on i.id=d.id where h.slug=$1`,[site]));
   let extra:{rows:Row[];more:boolean}={rows:[],more:false};
   if(tab==='group'||tab==='legal')extra=await batch(`select * from ${S}site_links where site=$1 and kind=$2 order by starts desc,id`,[site,tab==='group'?'group':'legal_entity']);
-  if(tab==='group')h.branches=await rows(`select distinct h.slug,h.name,h.city,h.branch_name,${numberSql} hospital_id from ${S}site_links l join ${S}hospital_master h on h.slug=l.site where l.current_link and l.kind='group' and l.site<>$2 and ${scopeSql} and exists(select from ${S}site_links mine where mine.organization=l.organization and mine.site=$2 and mine.current_link) order by h.name,h.slug`,[scope,site]);
+  if(tab==='group')h.branches=await rows(`select distinct h.slug as slug,h.name,h.city,h.branch_name,${numberSql} hospital_id from ${S}site_links l join ${S}hospital_master h on h.slug=l.site where l.current_link and l.kind='group' and l.site<>$2 and ${scopeSql} and exists(select from ${S}site_links mine where mine.organization=l.organization and mine.site=$2 and mine.current_link) order by h.name,h.slug limit 60`,[scope,site]);
   if(tab==='manager')extra=await batch(`select m.id,m.starts,m.ends,m.is_primary,m.current_link,u.display_name name from ${S}site_managers m join ${S}users u on u.id=m.employee where m.provider=$1 and ${await employees()} order by m.starts desc,m.id`,[h.id]);
   if(tab==='contact'){
    if(!directory)return fail(403,'Business directory permission required.');
@@ -200,12 +220,18 @@ export async function hospitalDesk(c:PoolClient,a:Actor,b:Row,fail:Reject){
    return general({...v,logo_ref:'',photo_refs:'',slug:stem+'-'+randomUUID()},op==='preview'&&b.checkOnly===true);
   });
   if(!drafts.length)return fail(400,'No drafts.');
-  const matches=await rows(`select v.slug,exists(select from ${S}hospital_master where slug=v.slug) or exists(select from ${S}doctor_master where slug=v.slug) conflict,
+  const matches=await rows(`select v.slug,
+   (select h.slug from ${S}hospital_master h where lower(trim(h.name))=lower(trim(v.name)) and lower(trim(h.city))=lower(trim(v.city)) and lower(trim(coalesce(h.branch_name,'')))=lower(trim(coalesce(v.branch_name,''))) and lower(trim(coalesce(h.address,'')))=lower(trim(coalesce(v.address,''))) order by h.slug limit 1) existing,
+   exists(select from ${S}hospital_master where slug=v.slug) or exists(select from ${S}doctor_master where slug=v.slug) conflict,
    exists(select from ${S}hospital_master h where lower(h.name)=lower(v.name) or (v.address<>'' and lower(h.city)=lower(v.city) and lower(h.address)=lower(v.address))) candidate
-   from jsonb_to_recordset($1::jsonb) v(slug text,name text,city text,address text)`,[JSON.stringify(drafts)]);
-  const preview=drafts.map((v,n)=>({...v,conflict:matches[n].conflict||drafts.some((r,j)=>n!==j&&r.slug===v.slug),candidate:matches[n].candidate||drafts.some((r,j)=>n!==j&&String(v.name).toLowerCase()===String(r.name).toLowerCase())}));
+   from jsonb_to_recordset($1::jsonb) v(slug text,name text,city text,address text,branch_name text)`,[JSON.stringify(drafts)]);
+  const identity=(r:Row)=>JSON.stringify(['name','city','branch_name','address'].map(k=>String(r[k]??'').trim().toLowerCase()));
+  const preview=drafts.map((v,n)=>{
+   const match=matches.find(r=>r.slug===v.slug),existing=match.existing;
+   return {...v,resume:existing&&access.allows('hospitals','read',existing)?existing:null,conflict:!!existing||match.conflict||drafts.some((r,j)=>n!==j&&(r.slug===v.slug||identity(r)===identity(v))),candidate:match.candidate||drafts.some((r,j)=>n!==j&&String(v.name).toLowerCase()===String(r.name).toLowerCase())};
+  });
   if(op==='preview')return {rows:preview};
-  if(preview.some(r=>r.conflict))fail(409,'Identifier collision. Retry registration. No rows saved.');
+  if(preview.some(r=>r.conflict))fail(409,'An identical site or identifier already exists. Open the existing registration or check the branch and address. No rows saved.');
   if(preview.some(r=>r.candidate)&&b.distinct!==true)fail(409,'Possible duplicate. Review and confirm distinct operating sites.');
   if(b.lead){if(op!=='create'||(await leads(key(b.lead)))[0]?.revision!==b.leadRevision||!Number.isInteger(b.leadRevision))fail(409,'Lead unavailable or changed.');}
   await c.query("select set_config('welmity.hospital_action',$1,true)",['site_'+op]);

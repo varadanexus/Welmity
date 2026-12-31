@@ -42,7 +42,8 @@ export default function Profile({id,actor,call,busy,lock,done}:{id:string;actor:
  async function run(op:string,rest:Record<string,unknown>={}){
   if(busy)return;lock(true);say('');try{
    const result=await call({op,id,revision:item?.revision,distinct,...rest});
-   if(op==='convert')changed('hospitals');done(op==='convert'?'Registration draft created · '+result.hospital:'Prospect saved.');
+   if(op==='convert'&&result.hospital){changed('hospitals');done('');set({...data!,item:{...item!,revision:item!.revision+1,hospital:result.hospital,fields:{...item!.fields,status:'Converted'}}});edit({...f,status:'Converted'});say('Registration draft created. Open it below.');return}
+   done('Prospect saved.');
   }catch(e){say((e as Error).message)}finally{lock(false)}
  }
   if(!fresh&&!data)return <p role="status">{message?<>{message} <button onClick={()=>{say('');retry(n=>n+1)}}>Retry</button></>:'Opening prospect…'}</p>;
@@ -60,7 +61,7 @@ export default function Profile({id,actor,call,busy,lock,done}:{id:string;actor:
  <select aria-label="Template" value={template} onChange={e=>pick(Number(e.target.value))}>{templates.map(([name],i)=><option key={name} value={i}>{name}</option>)}</select><h3>{subject}</h3><p style={{whiteSpace:'pre-wrap'}}>{content}</p>
  <div className="op-tools">{canRead(actor,'email-compose')&&emails.length>0&&<><select value={recipient||emails[0]} onChange={e=>to(e.target.value)}>{emails.map(v=><option key={v}>{v}</option>)}</select><button onClick={()=>handoff('email-compose',{to:recipient||emails[0],subject,content})}>Compose in Zoho Mail</button></>}
  {canRead(actor,'whatsapp-inbox')&&phones.length>0&&<><input aria-label="Conversation search" placeholder={phones[0]} value={phone} onChange={e=>number(e.target.value)}/><button onClick={()=>handoff('whatsapp-inbox',{phone:phone||phones[0]})}>Find WhatsApp conversation</button><button onClick={()=>void navigator.clipboard.writeText(content).then(()=>say('Message copied.'),()=>say('Copy unavailable.'))}>Copy message</button></>}</div></>:<p>Available for open, saved prospects with communication access.</p>}</>}
- {tab==='Registration'&&<>{item?.hospital?<><h3>Linked draft · {item.hospital}</h3>{canRead(actor,'hospitals')&&<a href={moduleHref('hospitals')}>Hospital Register · authorized media & Drive documents</a>}</>:<><p>Save an interested, meeting or negotiation stage and a registration description or clinical focus. Claims remain unverified. No partnership, portal or listing will be activated.</p>
+ {tab==='Registration'&&<>{item?.hospital?<><h3>Linked hospital</h3>{canRead(actor,'hospitals')&&<a href={moduleHref('hospitals')+'&hospital='+encodeURIComponent(item.hospital)}>Continue hospital registration →</a>}</>:<><p>Save an interested, meeting or negotiation stage and a registration description or clinical focus. Claims remain unverified. No partnership, portal or listing will be activated.</p>
  {active&&eligible&&can('convert')&&!dirty&&<><p>Optional CRM hospital lead · {lead?.name||'Not linked'}</p>{canRead(actor,'leads-hospitals')&&<Finder kind="lead" call={call} pick={link}/>}
  <form onSubmit={e=>{e.preventDefault();void run('convert',{confirm:true,lead:lead?.id,leadRevision:lead?.revision})}}><label><input required type="checkbox"/> Confirm registration draft for this campus</label><button className="hd-primary">Convert to Hospital Registration</button></form></>}</>}</>}
   {['Activity','History'].includes(tab)&&<History key={id} id={id} call={call}/>}

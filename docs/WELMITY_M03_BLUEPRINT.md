@@ -1,6 +1,12 @@
 # WELMITY · M03 — Hospital & Doctor Management
 
-## M03.5.8 · Hospital Outreach · Owner acceptance pending
+## M03.5.9 · Guided Hospital Onboarding & Lifecycle Experience · Owner acceptance pending
+
+One hospital number and one authoritative draft per operating site. Registration steps: General Information → Legal Entities & Ownership → Groups & Branches → Departments & Specialties → Infrastructure & Facilities → International Patient Services → Contacts & Representatives → Accreditations & Licences → Logo, Photos & Documents → Relationship Managers. Verification and Final Review & Submission are steps 11–12, not extra registration requirements. Saved completion uses the site index missing list against country, zone, address, description and configured rules. Visiting, uploading or submitting never verifies a record. Optional steps, commercial data and audit history do not contribute to progress.
+
+Use existing versioned mutations and scoped evidence, employee, file and child-record projections. Persist only navigation hints locally, not hospital form data. Review decisions remain attributed. Synthetic and QA sites stay excluded. Partnership, portal and listing are independent dimensions; existing eligibility for verified non-partners is unchanged. M03.6 and M03.7 remain separate.
+
+## M03.5.8 · Hospital Outreach · Closed — all 12 Owner checks passed, 31 December 2026
 
 Hospital Outreach is a private acquisition register, not a public provider source. One prospect per operating campus; WLM-PR identifiers are independent of source Lead IDs, CRM references and hospital numbers. Non-archived records drive the overview, with due reminders evaluated on the EMS date. Converted means a linked draft, not approval. Evidence and desk coverage describe recorded fields, not independently verified services.
 
