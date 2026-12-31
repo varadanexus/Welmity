@@ -44,13 +44,20 @@ export default function WelmityPdfPreview({src,name,limit,expanded=false}:{src:s
     pdf.GlobalWorkerOptions.workerSrc=assets+'pdf.worker.min.mjs';
     // Decode only bytes already fetched and authorized by the parent screen.
     // No PDF viewer HTML, script sandbox, interactive annotations, or external CDN.
-    const options={url:src,enableXfa:false,isEvalSupported:false,
+    const options={url:src,enableXfa:false,isEvalSupported:false,stopAtErrors:true,
       cMapUrl:assets+'cmaps/',cMapPacked:true,standardFontDataUrl:assets+'standard_fonts/',
       wasmUrl:assets+'wasm/',iccUrl:assets+'iccs/',maxImageSize:16000000,canvasMaxAreaInBytes:64000000};
     task=pdf.getDocument(options);
     const doc=await task.promise;
+    // Inspect parsed actions, including form fields. Never instantiate a
+    // scripting manager or expose attachment payloads, links or widgets.
+    const [scripted,opening]=await Promise.all([doc.hasJSActions(),doc.getOpenAction()]);
+    if(scripted||opening?.has('action')||opening?.has('url')){
+     if(!stopped){setError('Preview blocked: this PDF contains scripts or an opening action. EMS did not run them.');setRendering(false)}
+     return;
+    }
     if(!stopped)setLoaded({src,doc,annotationMode:pdf.AnnotationMode.DISABLE});
-   }catch{if(!stopped){setError('PDF preview unavailable. Download the original PDF.');setRendering(false);}}
+   }catch{if(!stopped){setError('Safe preview unavailable. The PDF may be protected, damaged or unsupported.');setRendering(false);}}
   }
   void load();
   return()=>{stopped=true;abort.abort();if(task)void task.destroy().catch(()=>{});};
@@ -64,6 +71,10 @@ export default function WelmityPdfPreview({src,name,limit,expanded=false}:{src:s
   async function draw(){
    try{
     const p=await loaded!.doc.getPage(page);
+    if((await p.getJSActions())?.size){
+     if(!stopped){setError('Page preview blocked: this page contains scripted actions. EMS did not run them.');setRendering(false)}
+     return;
+    }
     if(stopped)return;
     const base=p.getViewport({scale:1});
     if(!Number.isFinite(base.width)||!Number.isFinite(base.height)||base.width<=0||base.height<=0)throw Error('Invalid page dimensions.');
@@ -81,7 +92,7 @@ export default function WelmityPdfPreview({src,name,limit,expanded=false}:{src:s
     render=p.render({canvas,viewport,annotationMode:loaded!.annotationMode,background:'#ffffff'});
     await render.promise;
     if(!stopped){target!.replaceChildren(canvas);setRendering(false);}
-   }catch{if(!stopped){setError('Unable to render this page. Download the original PDF.');setRendering(false);}}
+   }catch{if(!stopped){setError('This page could not be rendered safely.');setRendering(false);}}
   }
   void draw();
   return()=>{stopped=true;render?.cancel();target.replaceChildren();if(canvas){canvas.width=0;canvas.height=0;}};
@@ -98,11 +109,11 @@ export default function WelmityPdfPreview({src,name,limit,expanded=false}:{src:s
     <span aria-live="polite">{zoom===null?'Fit width':Math.round(zoom*100)+'%'}</span>
     <button type="button" className="wa-secondary" disabled={!current||zoom===3} aria-label="Zoom in" onClick={()=>setZoom(v=>Math.min(3,(v??1)+0.25))}>+</button>
     <button type="button" className="wa-secondary" disabled={!current||zoom===null} onClick={()=>setZoom(null)}>Fit to width</button>
-   </>:<a href={src} download={name}>Download PDF</a>}
+   </>:null}
   </div>
   {error?<p role="alert" style={{padding:12}}>{error}</p>:rendering?<p role="status" style={{textAlign:'center',padding:12}}>Rendering PDF…</p>:null}
   <div ref={holder} tabIndex={expanded?0:undefined} role={expanded?'region':undefined} aria-label={expanded?'PDF page':undefined}
    style={{maxHeight:expanded?undefined:'65vh',minHeight:error||expanded?0:120,overflow:'auto',padding:error?0:12}}/>
-  <small style={{display:'block',padding:'8px 12px',background:'#fff'}}>Read-only preview. Download the original to view annotations, form fields or signatures.</small>
+  <small style={{display:'block',padding:'8px 12px',background:'#fff'}}>Static pages only. Fields, signatures and annotations may be hidden. EMS does not verify signatures or open attachments. If authorized, download only trusted originals and keep scripts disabled.</small>
  </section>;
 }

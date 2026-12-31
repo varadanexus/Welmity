@@ -1,5 +1,6 @@
 // Server-side only. Initial rollout handles non-confidential templates only.
 import {createHash,randomUUID} from 'node:crypto';
+import {pdfEnvelope} from './pdf-envelope';
 import {ROOT,DRIVE,folderMap,driveCredential,driveEnabled,getDriveToken,googleDriveMetadata} from './drive-connectivity';
 export const PILOT_FOLDER=folderMap.find(f=>f[0]==='16 Templates')![1];
 // Explicitly allow only public, non-confidential categories; all other folders fail closed.
@@ -90,7 +91,8 @@ export function validatePilotFile(v:unknown):PilotFile {if(!v||typeof v!=='objec
  if(typeof b.data!=='string'||b.data.length>Math.ceil(MAIL_INLINE_BYTES/3)*4||! /^[A-Za-z0-9+/]+={0,2}$/.test(b.data))throw Error('File is empty or too large.');
  const bytes=Buffer.from(b.data,'base64');if(!bytes.length||bytes.length>MAIL_INLINE_BYTES||bytes.toString('base64')!==b.data)throw Error('Invalid or oversized file.');
  const mime= b.mime;const name=b.name;const lower=name.toLowerCase();
- if(!(mime==='application/pdf'&&lower.endsWith('.pdf')&&bytes.subarray(0,5).toString()==='%PDF-'||mime==='image/png'&&lower.endsWith('.png')&&bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10]))||mime==='image/jpeg'&&/\.jpe?g$/.test(lower)&&bytes[0]===255&&bytes[1]===216&&bytes[2]===255))throw Error('Only PDF, PNG or JPEG matching the file signature is accepted.');
+ if(mime==='application/pdf'&&lower.endsWith('.pdf'))pdfEnvelope(bytes,0,bytes.length);
+ else if(!(mime==='image/png'&&lower.endsWith('.png')&&bytes.subarray(0,8).equals(Buffer.from([137,80,78,71,13,10,26,10]))||mime==='image/jpeg'&&/\.jpe?g$/.test(lower)&&bytes[0]===255&&bytes[1]===216&&bytes[2]===255))throw Error('Only PDF, PNG or JPEG matching the file signature is accepted.');
  const folderId=allowedFolder(b.folderId===undefined?PILOT_FOLDER:b.folderId).id;
  const subfolderName=b.organization===undefined?undefined:organizationName(folderId,b.organization);
  return {name,mime:mime as string,bytes,folderId,subfolderName,sha:createHash('sha256').update(bytes).digest('hex')};}

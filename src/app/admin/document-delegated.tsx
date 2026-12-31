@@ -1,4 +1,5 @@
 'use client';
+import {confirmOriginal} from './pdf-download';
 import {documentFetch} from './file-transfer';
 import {DocumentExplorer,RegistryPreview} from './document-registry';
 import {useEffect,useRef,useState} from 'react';
@@ -40,6 +41,8 @@ export default function DelegatedDocumentWorkspace(){
   return()=>{alive=false;current.current?.abort();action.current?.abort();latest.current=null;if(url.current)URL.revokeObjectURL(url.current);url.current=null;window.clearInterval(timer);document.removeEventListener('visibilitychange',visibility);window.removeEventListener('pageshow',restored);window.removeEventListener('pagehide',clear);window.removeEventListener('focus',focus);};
  },[search,view]);
  async function perform(row:Row,kind:'star'|'download'|'preview'){
+  if(kind==='download'&&!confirmOriginal(row.mime,row.name))return;
+  
   if(action.current||working||!latest.current?.rows.some(x=>x.id===row.id&&x.revision===row.revision)||kind!=='star'&&!row.download)return;
   const ac=new AbortController();action.current=ac;setWorking(true);setError('');clearPreview();
   try{const r=await call(kind==='star'?{action:'drive-delegated-star',id:row.id,revision:row.revision,starred:!row.starred_at}:{action:'drive-delegated-download',id:row.id,revision:row.revision},ac.signal);

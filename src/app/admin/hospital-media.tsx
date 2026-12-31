@@ -1,4 +1,5 @@
 'use client';
+import {confirmOriginal} from './pdf-download';
 import {uploadFile,downloadRanges} from './file-transfer';
 import {useEffect,useRef,useState} from 'react';
 import {useRegisterActions} from './register-authority';
@@ -109,7 +110,9 @@ export default function HospitalMedia({site,initial,consume,refresh,lock,flights
   },true);
  }
  useEffect(()=>{if(initial?.length&&!started.current&&data?.enabled){started.current=true;send(initial)}},[initial,data]);
- function open(file:Asset,download=false){void transfer(async signal=>{
+ function open(file:Asset,download=false){
+  if(download&&!confirmOriginal(file.mime,file.name))return;
+  void transfer(async signal=>{
   const bytes=await blob(site,file.id,download?'download':'preview',signal);if(signal.aborted)return;
   const url=URL.createObjectURL(bytes);if(!download){view({url,file});return}
   const link=document.createElement('a');link.href=url;link.download=file.name;link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);

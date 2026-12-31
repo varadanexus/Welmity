@@ -1,4 +1,5 @@
 'use client';
+import {confirmOriginal} from './pdf-download';
 import {uploadFile,downloadRanges} from './file-transfer';
 import {useEffect,useRef,useState} from 'react';
 import WelmityPdfPreview from './welmity-pdf-preview';
@@ -11,6 +12,8 @@ export function FileActions({id,revision,row,can,request}:{id:string;revision:un
  useEffect(()=>{live.current=true;return ()=>{live.current=false}},[]);
  useEffect(()=>()=>{if(src)URL.revokeObjectURL(src)},[src]);
  async function read(op:'preview'|'download'){
+  if(op==='download'&&!confirmOriginal(row.mime,row.filename))return;
+  
   if(pending)return;
   note('');setPending(op);
   try{
