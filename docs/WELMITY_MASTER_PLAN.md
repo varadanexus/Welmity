@@ -1,5 +1,9 @@
 # WELMITY development roadmap V4.0 — controlling sequence
 
+## M03.6.1 — Premium Guided Partnership & Commercial Management Experience · Owner acceptance pending
+
+31 December 2026. M03.6 acceptance paused for a usability enhancement. Five phases, 14 guided sections, contextual editing, version comparison, structured tiers, illustrative calculator, Kanban and embedded hospital Phase 3 summary. Source only; retain 192 migrations, existing identifiers, records and the execution boundary. M03.6 is not closed. Stop before M03.7.
+
 ## M03.6 — Advanced Hospital Partnership Management & Commercial Arrangements · implementation / Owner acceptance pending
 
 Phase 3 scoped relationships, negotiations, confidential commercial versions, illustrative calculations, preparation references and renewal tracking. Forward migration `20261231060000` extends private EMS structures without data backfill. No execution, e-signature, document storage, financial posting, automatic communications or publication. Stop before M03.7.

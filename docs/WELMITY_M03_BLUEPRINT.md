@@ -1,5 +1,11 @@
 # WELMITY · M03 — Hospital & Doctor Management
 
+## M03.6.1 · Guided partnership experience · Owner acceptance pending
+
+The existing partnership editor groups relationship setup (01–03), negotiations (04–05), commercial arrangements (06–09), contractual readiness (10–11) and lifecycle (12–14). Actions reuse the scoped partnership endpoint and revision checks. Only a section number is remembered per employee and relationship; edits are in memory and require discard confirmation. Hospital Phase 3 shows a bounded register projection; full terms stay inside the authorized editor. Neither registration progress nor public publication consumes these fields.
+
+Identifiers are padded for presentation only. Preserve synthetic WLM-HSP-000002 → WLM-PT-000001 and its V1 draft. Tier rows serialize to the existing marginal-band representation. The calculator retains integer currency precision, limits and rounding; no FX or transactions. Dashboard counts distinct campuses separately from relationships. Pipeline cards are paginated; lifecycle changes use the validated form, not drag-and-drop. Current arrangement summaries and proposal link choices are capped at 20; full history is paginated. Preparation is not execution. M03.6 remains open; M03.7 not started.
+
 ## M03.6 · Advanced Hospital Partnership Management & Commercial Arrangements · Owner acceptance pending
 
 31 December 2026. Hospital Management → Partnership Management, linked from guided Phase 3, Commercial Information and converted Outreach. The register uses campus identity and current organization links. `hospital_partnerships` holds numbered contractual scopes; `partnership_events` captures employee-attributed changes; `partnership_terms` stores independently numbered immutable commercial versions with optional references to existing `hospital_commercial` records. Migration `20261231060000` extends the EMS scope allowlist and protects contractual activation. No historic backfill or change to registration completion, clinical verification, publication, portal, Drive or Outreach data.

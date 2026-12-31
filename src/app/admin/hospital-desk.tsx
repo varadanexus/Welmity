@@ -3,6 +3,7 @@ import {useResumeRead,changed} from './use-safe-refresh';
 import {createContext,useContext,useEffect,useRef,useState,type ReactNode} from 'react';
 import ProviderRemoval from './provider-removal';
 import Link from 'next/link';
+import PartnershipSummary from './partnership-summary';
 import {canRead,moduleHref,type CommandActor} from './command-navigation';
 import {useRegisterActions} from './register-authority';
 import {Detail} from './hospital-workspace';
@@ -324,7 +325,7 @@ function Profile(props:FormProps&{allowed:string[];jump:(k:string,edit?:boolean)
  if(child)return <>{status}<Children page={tab} siteName={props.siteName} site={site} call={call} request={request} refresh={refresh}/></>;
  if(!data?.site)return status;
  const h=data.site;
- if(tab==='portal'||tab==='partnership')return <section><h2>{title[tab]}</h2><dl className="hd-facts">{(tab==='portal'?['portal','listing','verified','onboarding']:['partnership','registration','verified']).map(k=><div key={k}><dt>{pretty(k)}</dt><dd>{display(k,h[k])}</dd></div>)}</dl><p>Registration does not activate a partnership, portal or public listing. Eligible verified non-partners can be listed independently.</p>{tab==='partnership'&&props.allowed.includes('hospital-commercial')&&<button onClick={()=>props.jump('hospital-commercial')}>Commercial information</button>}{tab==='partnership'&&canRead(props.actor,'hospital-partnerships')&&<p><a target="_blank" rel="noopener" href={moduleHref('hospital-partnerships')+'&hospital='+encodeURIComponent(site)}>Scoped partnerships → Negotiations, terms, previews, managers, renewals & history</a></p>}</section>;
+ if(tab==='portal'||tab==='partnership')return <section><h2>{title[tab]}</h2><dl className="hd-facts">{(tab==='portal'?['portal','listing','verified','onboarding']:['partnership','registration','verified']).map(k=><div key={k}><dt>{pretty(k)}</dt><dd>{display(k,h[k])}</dd></div>)}</dl><p>Registration does not activate a partnership, portal or public listing. Eligible verified non-partners can be listed independently.</p>{tab==='partnership'&&props.allowed.includes('hospital-commercial')&&<button onClick={()=>props.jump('hospital-commercial')}>Commercial information</button>}{tab==='partnership'&&canRead(props.actor,'hospital-partnerships')&&<PartnershipSummary key={site} site={site} request={request}/>}</section>;
  return <section><h2>{title[tab]}</h2>
   {['review','onboarding'].includes(tab)&&<Review h={h} final={tab==='review'} allowed={props.allowed} title={title} jump={props.jump} canEdit={can('edit')}/>} 
   {tab==='media'?props.media:

@@ -28,10 +28,11 @@ export async function partnerships(c:PoolClient,a:Parameters<typeof networkAcces
  const filter=`($1::text[] is null or p.id::text=any($1)) and ($2::text[] is null or h.slug=any($2))`;
  const join=`from ${table} p join ${S}hospital_master h on h.slug=p.hospital_slug join ${S}site_index i on i.hospital=h.slug`;
  const financial=op!=='export'&&can('financial',id||undefined);
- if(financial&&['terms','commercial','review','calculate','overview','list','stage'].includes(op))await c.query("select set_config('welmity.partnership_financial','allowed',true)");
+ if(financial&&['detail','history','negotiate','communicate','terms','commercial','review','calculate','overview','list','stage'].includes(op))await c.query("select set_config('welmity.partnership_financial','allowed',true)");
  const windowed=(items:Row[])=>({rows:items.slice(0,25),more:items.length>25});
+ const number="'WLM-HSP-'||lpad(h.hospital_number::text,greatest(6,length(h.hospital_number::text)),'0')";
  if(op==='lookup'&&b.kind==='hospital'){
-  check('create');return {rows:await rows(`select slug id,name||' · '||city||' · WLM-HSP-'||hospital_number name from ${S}hospital_master where ($1::text[] is null or slug=any($1)) and strpos(lower(name||' '||city||' '||hospital_number),lower($2))>0 order by name,slug limit 25`,[sites,q])};
+  check('create');return {rows:await rows(`select slug id,name||' · '||city||' · '||${number} name from ${S}hospital_master h where ($1::text[] is null or slug=any($1)) and strpos(lower(name||' '||city||' WLM-HSP-'||hospital_number||' '||${number}),lower($2))>0 order by name,slug limit 25`,[sites,q])};
  }
  if(op==='overview'||op==='list'||op==='export'){
   const selection=op==='export'?b.selection:null;
@@ -40,7 +41,7 @@ export async function partnerships(c:PoolClient,a:Parameters<typeof networkAcces
    for(const x of selection)check('export',str(x,17));
   }
   const today=(await one(`select (now() at time zone ${S}site_clock())::date::text today`)).today;
-  const base=`with inventory as materialized (select p.id::text id,p.name,p.hospital_slug site,h.name hospital,h.city,h.state,h.specialty_slugs specialties,i.provenance,
+  const base=`with inventory as materialized (select p.id::text id,p.name,p.hospital_slug site,h.name hospital,${number} hospital_id,h.city,h.state,h.specialty_slugs specialties,i.provenance,
     p.details->>'types' types,p.revision,p.stage recorded,case when p.stage='Active' and p.expires<'${today}'::date then 'Expired' else p.stage end stage,
     p.starts::text,p.expires::text,p.follow_up::text,coalesce(p.renewal,p.expires)::text renewal,p.created_at,
     p.stage not in ('Terminated','Expired') and coalesce(p.renewal,p.expires) between '${today}'::date and '${today}'::date+p.warning upcoming,
@@ -48,14 +49,17 @@ export async function partnerships(c:PoolClient,a:Parameters<typeof networkAcces
     p.stage not in ('Terminated','Expired') and p.follow_up<'${today}'::date late,
     array(select u.display_name ${employee} and u.id=any(p.managers) order by array_position(p.managers,u.id)) managers,
     array(select l.name from ${S}site_links l where l.site=h.slug and l.current_link and l.kind='group' order by l.name limit 20) groups,
-    ${financial?`exists(select from (select distinct on (arrangement) state from ${terms} t where t.partnership=p.id order by arrangement,version desc) latest where state in ('Agreed','Awaiting execution'))`:'false'} agreed
+    ${financial?`exists(select from (select distinct on (arrangement) state from ${terms} t where t.partnership=p.id order by arrangement,version desc) latest where state in ('Agreed','Awaiting execution'))`:'false'} agreed,
+    (coalesce(p.details->>'preparation','')<>'' and coalesce(p.details->>'execution','')<>'' and coalesce(p.details->>'signatories','')<>'') prepared,
+    ${financial&&site&&op==='list'?`(select 'V'||t.version||' · '||(t.terms->>'model')||' · '||t.state from ${terms} t where t.partnership=p.id order by t.revision desc limit 1)`:'null::text'} commercial_summary
     ${join} where ${filter} and ($3='' or h.slug=$3) and ($4::text[] is null or p.id::text=any($4))
-    union all select null::text,'Hospital status',h.slug,h.name,h.city,h.state,h.specialty_slugs,i.provenance,'',0,i.partnership,
+    union all select null::text,'Hospital status',h.slug,h.name,${number},h.city,h.state,h.specialty_slugs,i.provenance,'',0,i.partnership,
     case i.partnership when 'active' then 'Active' when 'suspended' then 'Suspended' when 'ended' then 'Terminated' when 'none' then 'Non-partner' when 'pending' then 'Pending classification' else 'Unknown' end,
-    null,null,null,null,null,false,false,false,array[]::text[],array(select l.name from ${S}site_links l where l.site=h.slug and l.current_link and l.kind='group' limit 20),false
+    null,null,null,null,null,false,false,false,array[]::text[],array(select l.name from ${S}site_links l where l.site=h.slug and l.current_link and l.kind='group' limit 20),false,false,null::text
     from ${S}hospital_master h join ${S}site_index i on i.hospital=h.slug where $1::text[] is null and $4::text[] is null and ($2::text[] is null or h.slug=any($2)) and ($3='' or h.slug=$3) and not exists(select from ${table} p where p.hospital_slug=h.slug)), r as materialized (select * from inventory where ${b.all===true?'true':'false'} or provenance='genuine')`;
   const args=[ids,sites,site,selection];
   if(op==='overview')return {rows:await rows(`${base}, metrics as (
+   select 'Portfolio' k,'Hospitals' label,count(distinct site) n from r union all
    select 'Lifecycle' k,stage label,count(*) n from r group by stage union all
    select 'Reminders',x.label,count(*) from r cross join lateral (values ('Upcoming renewal',upcoming),('Overdue renewal',overdue),('Overdue follow-up',late),('Terms agreed',agreed),('Relationships',id is not null)) x(label,ok) where ok group by x.label union all
    select 'Acquired',to_char(created_at,'YYYY-MM'),count(*) from r where created_at>=date_trunc('month',now())-interval '11 months' group by 2 union all
@@ -64,8 +68,8 @@ export async function partnerships(c:PoolClient,a:Parameters<typeof networkAcces
    select 'Group',unnest(groups),count(*) from r group by 2 union all select 'Manager',unnest(managers),count(*) from r group by 2 union all select 'Specialty',unnest(specialties),count(*) from r group by 2)
    select k,label,n::int from (select *,row_number() over(partition by k order by n desc,label) pos from metrics) m where pos<=25 order by k,n desc,label`,args),financial};
   const sort=str(b.sort),order=['name','hospital','stage','city','state','expires','renewal','follow_up','created_at'].includes(sort)?sort:'id::bigint';
-  const items=await rows(`${base} select * from r where ($5='' or strpos(lower(concat_ws(' ',hospital,city,state,name,types,'WLM-PT-'||id,array_to_string(managers,' '),array_to_string(groups,' '))),lower($5))>0)
-   and ($6='' or stage=$6) and case $7 when 'City' then city=$8 when 'State' then state=$8 when 'Group' then $8=any(groups) when 'Manager' then $8=any(managers) when 'Specialty' then $8=any(specialties) when 'Acquired' then to_char(created_at,'YYYY-MM')=$8 when 'Converted' then exists(select from ${events} e where e.partnership=r.id::bigint and e.action='activate' and to_char(e.happened,'YYYY-MM')=$8) when 'Reminders' then case $8 when 'Upcoming renewal' then upcoming when 'Overdue renewal' then overdue when 'Overdue follow-up' then late when 'Terms agreed' then agreed else id is not null end else true end
+  const items=await rows(`${base}, matching as materialized (select * from r where ($5='' or strpos(lower(concat_ws(' ',hospital,city,state,name,types,'WLM-PT-'||id,'WLM-PT-'||lpad(id,greatest(6,length(id)),'0'),hospital_id,regexp_replace(hospital_id,'HSP-0*','HSP-'),array_to_string(managers,' '),array_to_string(groups,' '))),lower($5))>0)
+   and ($6='' or stage=$6) and case $7 when 'City' then city=$8 when 'State' then state=$8 when 'Group' then $8=any(groups) when 'Manager' then $8=any(managers) when 'Specialty' then $8=any(specialties) when 'Acquired' then to_char(created_at,'YYYY-MM')=$8 when 'Converted' then exists(select from ${events} e where e.partnership=r.id::bigint and e.action='activate' and to_char(e.happened,'YYYY-MM')=$8) when 'Reminders' then case $8 when 'Upcoming renewal' then upcoming when 'Overdue renewal' then overdue when 'Overdue follow-up' then late when 'Terms agreed' then agreed else id is not null end else true end) select *, (select jsonb_object_agg(stage,n) from (select stage,count(*) n from matching group by stage) counts) lane_counts from matching
    order by ${order} ${b.asc===true?'asc':'desc'} nulls last,hospital,site,id limit ${selection?100:26} offset $9`,[...args,q,str(b.stage),str(b.dimension),str(b.label,250),selection?0:offset]);
   if(selection){await c.query(`insert into ${S}audit(actor_id,module,action,target) values($1,$2,'export',$3)`,[a.id,page,String(items.length)]);return {rows:items}}
   return windowed(items);
@@ -73,7 +77,7 @@ export async function partnerships(c:PoolClient,a:Parameters<typeof networkAcces
  const create=op==='create';
  if(create)check('create');else if(!id)return fail(400,'Select a relationship.');else check('read',id);
  const read=['lookup','detail','history','terms','calculate'].includes(op);
- const p=create?null:await one(`select p.*,p.starts::text,p.expires::text,p.renewal::text,p.follow_up::text,h.name hospital,i.provenance ${join} where ${filter} and p.id=$3 ${read?'':'for update of p'}`,[ids,sites,id]);
+ const p=create?null:await one(`select p.*,p.starts::text,p.expires::text,p.renewal::text,p.follow_up::text,h.name hospital,${number} hospital_id,i.provenance,i.id provider ${join} where ${filter} and p.id=$3 ${read?'':'for update of p'}`,[ids,sites,id]);
  if(!create&&!p)return fail(404,'Relationship unavailable.');
  const slug:string=p?.hospital_slug??site;
  const people=(keys:string[])=>rows(`select u.id,u.display_name name ${employee} and u.id=any($1::uuid[]) order by array_position($1,u.id)`,[keys]);
@@ -92,7 +96,13 @@ export async function partnerships(c:PoolClient,a:Parameters<typeof networkAcces
   const [managers,representatives,orgs,origin,legacy]=await Promise.all([people(p.managers),reps(p.representatives),rows(`select organization id,name,kind ${links} order by name limit 100`,[slug]),
    access.can('hospital-outreach','read')?one(`select id::text from ${S}hospital_prospects where hospital=$1 and ($2::text[] is null or id::text=any($2)) order by id limit 1`,[slug,access.ids('hospital-outreach')]):null,
    financial&&access.can('hospital-commercial','financial')&&access.can('hospital-commercial','read')?rows(`select id,title name,status,kind from ${S}hospital_commercial where hospital_slug=$1 and ($2::text[] is null or id::text=any($2)) order by title limit 50`,[slug,access.ids('hospital-commercial')]):[]]);
-  return {item:{...p,managers,representatives,orgs,origin:origin?.id,legacy,directory,completeManagers:managers.length===p.managers.length,completeReps:representatives.length===p.representatives.length}};
+  const summary=await one(`select
+   ${access.allows('hospitals','file-view',slug)?`(select id from ${S}site_files where provider=$1 and category='Logo' limit 1)`:'null::uuid'} logo_id,
+   ${financial?`(select jsonb_agg(jsonb_build_object('revision',revision,'version',version,'state',state,'model',terms->>'model','scope',terms->>'applies','legal',terms->>'legal','ethics',terms->>'ethics','taxReview',terms->>'taxReview') order by revision desc) from (select * from (${prior.replace('$1','$2')}) x order by revision desc limit 20) y)`:'null::jsonb'} versions,
+   ${can('history',id)?`(select detail->>'kind' from ${events} where partnership=$2 and action='negotiate' order by revision desc limit 1)`:'null::text'} negotiation
+   where $1::uuid is not null and $2::bigint is not null`,[p.provider,id]);
+  delete p.provider;
+  return {item:{...p,...summary,managers,representatives,orgs,origin:origin?.id,legacy,directory,completeManagers:managers.length===p.managers.length,completeReps:representatives.length===p.representatives.length}};
  }
  if(op==='history'||op==='terms'){
   check(op==='terms'?'financial':'history',id);
@@ -104,7 +114,8 @@ export async function partnerships(c:PoolClient,a:Parameters<typeof networkAcces
   if(op==='terms')return windowed(await rows(`select ${who},t.arrangement,t.version,t.state,t.terms,old.terms previous,old.state as before,${latest} latest
    from ${terms} t join ${events} e using(partnership,revision) ${actors} left join ${terms} old on $3 and old.partnership=t.partnership and old.arrangement=t.arrangement and old.version=t.version-1 where t.partnership=$1 and ($3 or ${latest}) order by t.revision desc limit 26 offset $2`,[id,offset,historical]));
   const projected=(alias:string)=>`(${alias}.snapshot-'managers'-'representatives')||jsonb_build_object('managers',array(select u.display_name ${employee} and u.id::text in (select jsonb_array_elements_text(${alias}.snapshot->'managers')) order by array_position(array(select jsonb_array_elements_text(${alias}.snapshot->'managers')),u.id::text)))`;
-  return windowed(await rows(`select ${who},e.detail,${projected('e')} as snapshot,${projected('old')} as previous
+  return windowed(await rows(`select ${who},case when e.action='negotiate' then count(*) filter(where e.action='negotiate') over(order by e.revision) end round_no,
+    ${financial?`(select 'V'||t.version||' · '||(t.terms->>'model')||' · '||t.state from ${terms} t where t.partnership=e.partnership and t.revision::text=e.detail->>'versionRef' and (${historical?'true':latest}))`:'null::text'} linked_version,e.detail-'versionRef' detail,${projected('e')} as snapshot,${projected('old')} as previous
    from ${events} e ${actors} left join ${events} old on old.partnership=e.partnership and old.revision=e.revision-1 where e.partnership=$1 and ($2='' or e.action=$2) and ($3 or e.action not in ('commercial','review')) order by e.revision desc limit 26 offset $4`,[id,str(b.kind),financial,offset]));
  }
  const f=(b.fields&&typeof b.fields==='object'?b.fields:{}) as Row;
@@ -156,8 +167,10 @@ export async function partnerships(c:PoolClient,a:Parameters<typeof networkAcces
   }
   detail={effective,reason:requireText('reason'),reference:requireText('reference')};next.stage=stage;
  }else if(op==='negotiate'||op==='communicate'){
-  const kind=requireText('kind');if(!(op==='negotiate'?['Initial proposal','Counteroffer','Revision','Internal review','Rejected','Agreed in principle']:['Call','Meeting','Email','WhatsApp']).includes(kind))fail(400,'Select activity.');
-  next.follow_up=date('follow_up');detail={kind,summary:requireText('summary'),review:get('review'),reference:get('reference'),responsible:get('responsible'),representative:get('representative'),reason:kind==='Rejected'?requireText('reason'):get('reason')};
+  const kind=requireText('kind');if(!(op==='negotiate'?['Initial proposal','Counteroffer','Revision','Internal review','Rejected','Agreed in principle']:['Call','Meeting','Email','WhatsApp','Follow-up']).includes(kind))fail(400,'Select activity.');
+  const ref=get('versionRef');
+  if(ref){check('financial',id);if(!await one(`select 1 from ${terms} t where partnership=$1 and revision::text=$2 and not exists(select from ${terms} n where n.partnership=t.partnership and n.arrangement=t.arrangement and n.version>t.version)`,[id,ref]))fail(409,'Choose a current version.');}
+  next.follow_up=date('follow_up');detail={kind,versionRef:ref,response:get('response',800),summary:requireText('summary'),review:get('review'),reference:get('reference'),responsible:get('responsible'),representative:get('representative'),reason:kind==='Rejected'?requireText('reason'):get('reason')};
  }else{
   check('financial',id);
   const arrangement=b.arrangement?uuid(b.arrangement):randomUUID();

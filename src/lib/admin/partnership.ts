@@ -40,5 +40,5 @@ export function illustrate(f:Fields,amount:string,currency:string){
  if(high!==null&&high<low)throw Error('Maximum must be at least the minimum.');
  const raw=fixed+round(variable),bounded=raw<low?low:high!==null&&raw>high?high:raw;
  const tax=round(bounded*pct(f.taxRate||'0'));
- return [...explanation,`Before limits ${fmt(raw)} · after minimum / maximum ${fmt(bounded)}`,`Additive tax ${fmt(tax)} · ${f.tax||'No other tax assumption'}`,`Exclusions: ${f.excluded||'None specified'}`,`Illustrative total ${fmt(bounded+tax)} · half-up rounding. Text conditions, withholding and discretionary adjustments not applied.`];
+ return [...explanation,`Before adjustments · ${fmt(raw)}`,bounded>raw?`Minimum applied · +${fmt(bounded-raw)}`:bounded<raw?`Maximum applied · −${fmt(raw-bounded)}`:'No limit adjustment',`After limits · ${fmt(bounded)}`,`Additive tax ${fmt(tax)} · ${f.tax||'No other tax assumption'}`,`Exclusions: ${f.excluded||'None specified'}`,fmt(bounded+tax)];
 }
