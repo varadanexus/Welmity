@@ -6,6 +6,7 @@ import { excluded } from '../lib/server/search-policy';
 import type { ReactNode } from 'react';
 import './globals.css';
 import './luxe.css';
+import AccountLinks from '../components/external-account-links';
 export const metadata: Metadata = {
   title: 'Welmity | Beyond Borders. Closer to Care.',
   description: 'Explore planned healthcare pathways in India, prepare for specialist consultations and plan the practical steps of care across borders.',
@@ -16,5 +17,5 @@ export const metadata: Metadata = {
 };
 export default async function RootLayout({children}: {children: ReactNode}) {
   const lang=localeOf((await headers()).get('x-welmity-language')||'en');
-  return <html lang={lang} dir={direction(lang)}><body>{children}</body></html>;
+  return <html lang={lang} dir={direction(lang)}><body>{children}<AccountLinks/></body></html>;
 }

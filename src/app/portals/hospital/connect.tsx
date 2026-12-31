@@ -1,6 +1,7 @@
 'use client';
 import {useEffect,useRef,useState} from 'react';
 import {deferred,forms,label,pages} from '@/lib/partner';
+import {gateway,registration} from '@/lib/external-portals';
 type Row=Record<string,any>;
 const titles:Record<string,string>={...pages,registration:'Hospital registration'};
 const show=(v:any):string=>v==null||v===''?'—':Array.isArray(v)?v.map(show).join(', '):typeof v==='boolean'?v?'Yes':'No':typeof v==='object'?Object.entries(v).map(([k,x])=>label(k)+': '+show(x)).join('\n'):String(v);
@@ -20,10 +21,10 @@ function allowed(p:string,g:Row){
  return !['users','files','contracts','reports','doctors'].includes(p)||g.rights.includes(p);
 }
 export default function Connect(){
- const [d,set]=useState<Row|null>(null),[busy,wait]=useState(false),[msg,note]=useState(''),[app,apply]=useState(false),[ticket,challenge]=useState(''),[values,edit]=useState<Row>({}),[item,pick]=useState<Row>({}),[q,search]=useState(''),[paper,view]=useState('');
+ const [d,set]=useState<Row|null>(null),[busy,wait]=useState(false),[msg,note]=useState(''),[values,edit]=useState<Row>({}),[item,pick]=useState<Row>({}),[q,search]=useState(''),[paper,view]=useState('');
  const active=useRef(false),dirty=useRef(false),last=useRef(0),file=useRef<HTMLInputElement>(null);
  const p=d?.page??'dashboard',g=d?.scope,rights:string[]=g?.rights??[],offset=d?.offset??0;
- function reset(){set(null);edit({});pick({});challenge('');view('');search('');dirty.current=false}
+ function reset(){set(null);edit({});pick({});view('');search('');dirty.current=false;location.replace(gateway('hospital'))}
  function start(row:Row,base?:Row){pick(row);edit({...base,...row.payload});dirty.current=false}
  async function run(op:string,extra:Row={},silent=false){
   if(active.current)return;
@@ -37,8 +38,6 @@ export default function Connect(){
    };
    const doc=op==='submit'&&p==='files'?await upload(file.current?.files?.[0] as File):{};
    let r=await request({op,page:p,binding:d?.binding,membership:g?.id,...extra,...doc});if(!r)return;
-   if(op==='issue'){challenge(r.ticket);note('If eligible, check your email. Codes expire after ten minutes.');return}
-   if(op==='verify'){challenge('');r=await request({op:'resume',page:'dashboard'})}
    if(['logout','everywhere'].includes(op)){reset();return}
    if(op==='agreement'){view(r.text);return}
    if(op==='file'){download(new Blob([Uint8Array.from(atob(r.data),x=>x.charCodeAt(0))],{type:'application/pdf'}),'submission.pdf',extra.preview);return}
@@ -53,7 +52,12 @@ export default function Connect(){
   }catch(e){note(e instanceof Error?e.message:'Request interrupted. Check status before retrying.')}
   finally{active.current=false;wait(false)}
  }
- useEffect(()=>{apply(location.hash==='#register');void run('resume',{},true)},[]);
+ useEffect(()=>{
+  if(location.hash==='#register'){location.replace(registration);return}
+  const membership=/^#workspace=([a-f0-9-]{36})$/.exec(location.hash)?.[1];
+  if(membership)history.replaceState(null,'',location.pathname);
+  void run('resume',{membership},true);
+ },[]);
  useEffect(()=>{
   if(!d)return;
   const refresh=()=>{if(!dirty.current&&Date.now()-last.current>60000)void run('read',{offset},true)};
@@ -67,8 +71,7 @@ export default function Connect(){
  const editable=forms[p]&&(!requirements[p]||g?.site&&rights.includes(requirements[p]));
  const send=(op:string)=>run(op,{values,id:item.id,rev:item.rev,version:d?.current?.version,revision:d?.current?.revision});
  return <div className="pc"><header><div><strong>WELMITY</strong><span>Partner Connect</span></div>{d&&<div>{d.display||d.email} <button onClick={()=>run('logout')}>Sign out</button></div>}</header><div role="status">{msg}</div>
- {!d?<main className="guest"><div className="intro"><strong>HOSPITAL NETWORK</strong><h1>One place for your hospital and WELMITY.</h1><p>Manage your branch information, follow requests and review agreements securely.</p><p>New here? Registration is completely free. Account access is granted separately by WELMITY.</p><button onClick={()=>{challenge('');apply(!app);note('')}}>{app?'Hospital sign in':'Partner with WELMITY →'}</button></div>
- <form key={String(app)+ticket} onSubmit={e=>{e.preventDefault();void run(ticket?'verify':'issue',{...Object.fromEntries(new FormData(e.currentTarget)),mode:app?'applicant':'representative',ticket})}}><h2>{app?'Free registration & tracking':'Hospital sign in'}</h2><p>{app?'Verify your work email to start or resume an application.':'Use your individual WELMITY-issued key and email code.'}</p>{ticket?<label>Email code<input name="code" required inputMode="numeric" autoComplete="one-time-code" pattern="[0-9]{6}"/></label>:<><label>Work email<input required type="email" name="email" autoComplete="username"/></label>{!app&&<label>Access key<input required type="password" name="secret" autoComplete="current-password"/></label>}</>}<button className="primary" disabled={busy}>{ticket?'Verify and continue':'Send verification code'}</button>{ticket&&<button type="button" onClick={()=>challenge('')}>Start over</button>}<p><small>Never share codes or submit patient information.</small></p></form></main>:
+ {!d?<main><p>{msg?'Cannot open your workspace.':'Checking access…'} <a href={gateway('hospital')}>Continue to login</a></p></main>:
  <main><div>{g&&<label>Authorized scope<select value={g.id} onChange={e=>run('read',{page:'dashboard',membership:e.target.value})}>{d.scopes.map((s:Row)=><option key={s.id} value={s.id}>{[s.name,s.branch_name,s.organization_name].filter(Boolean).join(' · ')}</option>)}</select></label>}
  <nav>{Object.entries(titles).filter(([k])=>allowed(k,g)).map(([k,t])=><button disabled={busy} key={k} aria-current={p===k} onClick={()=>run('read',{page:k})}>{t}</button>)}</nav>{g&&<details><summary>Future services</summary>{Object.values(deferred).map(x=><p key={x}>{x} · Not active</p>)}</details>}</div>
  <section><small>{g?.name||g?.organization_name||'Applicant'} · {g?.branch_name||d.email}</small><h1>{titles[p]}</h1>

@@ -1,14 +1,10 @@
-import {createHash,randomBytes} from 'node:crypto';
+import {cookie,hash,binding as sessionBinding} from '@/lib/server/external-session';
 import {NextRequest,NextResponse} from 'next/server';
 import {adminOrigin,transaction} from '@/lib/admin/db';
-import {eligibleEmail,makeOtp,validOtp} from '@/lib/admin/email-otp';
+import {eligibleEmail} from '@/lib/admin/email-otp';
 import {parseUpload} from '@/lib/admin/confidential-drive';
-import {partnerCode} from '@/lib/server/messaging';
 import {forms,pages} from '@/lib/partner';
 
-const cookie='__Host-wlm-partner';
-const random=()=>randomBytes(32).toString('hex');
-const hash=(s:string|Buffer)=>createHash('sha256').update(s).digest('hex');
 const reply=(v:unknown,status=200)=>NextResponse.json(v,{status,headers:{'Cache-Control':'private, no-store','Referrer-Policy':'no-referrer','X-Robots-Tag':'noindex','X-Content-Type-Options':'nosniff'}});
 const bad=(error:string,status=400)=>reply({error},status);
 function session(v:unknown,token:string){
@@ -20,21 +16,7 @@ export async function POST(r:NextRequest){
   const raw=await r.text();if(raw.length>740000)return bad('Request too large.');
   const b=JSON.parse(raw),op=String(b.op),page=String(b.page);
   if(raw.length>18000&&!(op==='submit'&&page==='files'))return bad('Request too large.');
-  const auth=(payload:object)=>transaction(async c=>(await c.query('select welmity_admin.partner_auth($1,$2::jsonb) ok',[op,JSON.stringify(payload)])).rows[0].ok);
-  if(op==='issue'){
-   const email=String(b.email??'').trim().toLowerCase(),mode=b.mode;
-   if(!eligibleEmail('live',email,false)||!['representative','applicant'].includes(mode))return bad('Use a valid work email.');
-   const ticket=random(),code=makeOtp();
-   const send=await auth({email,mode,secret:hash(String(b.secret??'')),ticket:hash(ticket),proof:hash(ticket+code)});
-   if(send)await partnerCode(email,code,mode==='applicant');
-   return reply({ticket});
-  }
-  if(op==='verify'){
-   if(!validOtp(b.code)||typeof b.ticket!=='string'||!/^[0-9a-f]{64}$/.test(b.ticket))return bad('Enter the six-digit code.');
-   const token=random();
-   if(!await auth({ticket:hash(b.ticket),proof:hash(b.ticket+b.code),token:hash(token)}))return bad('Invalid or expired code. Check access, email and key.');
-   return session({ok:true},token);
-  }
+  if(op==='issue'||op==='verify')return bad('Use the external login gateway.',403);
   const token=r.cookies.get(cookie)?.value;
   if(!token)return bad('Sign in required.',401);
   if(!Object.hasOwn(pages,page)&&page!=='registration')return bad('Unknown page.');
@@ -65,7 +47,7 @@ export async function POST(r:NextRequest){
    }
    input.values=values;
   }
-  const binding=hash('partner-tab:'+token);
+  const binding=sessionBinding(token);
   if(op!=='resume'&&b.binding!==binding)return bad('Account changed. Reload to continue.',401);
   const data=await transaction(async c=>(await c.query('select welmity_admin.partner_portal($1,$2,$3::jsonb) result',[op,hash(token),JSON.stringify(input)])).rows[0].result);
   if(!data)return bad('Session expired or access changed.',401);
