@@ -36,7 +36,7 @@ export async function confidentialFiles(b:Record<string,unknown>,run:Run,fail:Fa
   if(doc&&write&&(doc.archived||doc.legal_hold||doc.revision!==b.revision))return fail(409,'Document changed, archived or on hold. Reopen it.');
   const agreement=create?(b.agreement?key(b.agreement):null):doc.agreement;
   if(agreement&&!policy.allows(A,'read',agreement))return denied();
-  const parent=agreement?await one(`select party_key,partnership::text,revision from welmity_admin.agreements where id=$1 and party_kind='Hospital'`,[agreement]):null;
+  const parent=agreement?await one(`select g.party_key,g.partnership::text,g.revision,s.frozen,s.phase from welmity_admin.agreements g left join welmity_admin.agreement_steps s on s.agreement=g.id and s.revision=g.revision where g.id=$1 and g.party_kind='Hospital'`,[agreement]):null;
   if(agreement&&!parent)return denied();
   if(create&&parent&&parent.revision!==b.agreement_revision)return fail(409,'Agreement changed. Reselect its current revision.');
   const hospital=create?(parent?.party_key??text(b.hospital)):doc.file_hospital;
@@ -57,14 +57,51 @@ export async function confidentialFiles(b:Record<string,unknown>,run:Run,fail:Fa
    return current;
   }
   const version=current?current.version+1:1,ar=parent?.revision??null;
-  const request=sha(JSON.stringify([id,doc?.revision,hospital,pt,agreement,ar,level,category,title,description,until,b.legal_hold===true,file.hash,file.name]));
-  if(await one(`select 1 from welmity_admin.confidential_objects o join welmity_admin.agreement_document_versions v on v.custody=o.id where o.hospital=$1 and o.sha256=$2 limit 1`,[hospital,file.hash]))return fail(409,'Duplicate upload. Check the register before retrying.');
+  const purpose=String(b.purpose||'Supporting document'),signing=['Signed agreement','Execution evidence'].includes(purpose);
+  if(!signing&&!['Draft agreement','Supporting document'].includes(purpose))return denied();
+  const linkable=agreement&&policy.allows(A,'documents',agreement)&&(a.is_owner||a.permissions.includes(A+'.documents'));
+  if(b.purpose&&!linkable)return denied();
+  if(signing&&(!parent?.frozen||!['Ready for signing','Awaiting signatures'].includes(parent.phase)||file.mime!=='application/pdf'||b.frozen!==parent.frozen))return fail(409,'Choose a PDF and reopen the frozen signing round.');
+  const link=async(document:string,v:number)=>{
+   if(!linkable)return;
+   await c.query(`insert into welmity_admin.agreement_file_links(agreement,revision,frozen,document,version,purpose) values($1,$2,$3,$4,$5,$6) on conflict do nothing`,[agreement,ar,parent.frozen,document,v,purpose]);
+  };
+  const separate=b.separate===true;
+  if((separate||b.attempt!==undefined)&&!/^[a-f0-9-]{36}$/.test(String(b.attempt)))return denied();
+  const request=sha(JSON.stringify([id,doc?.revision,hospital,pt,agreement,ar,level,category,title,description,until,b.legal_hold===true,file.hash,file.name,purpose,separate,b.attempt??null]));
   let obj=await one('select * from welmity_admin.confidential_objects where actor=welmity_admin.site_actor() and request_hash=$1',[request]);
+  if(obj){
+   const receipt=await one(`select d.id::text,d.reference,d.revision from welmity_admin.agreement_document_versions v join welmity_admin.agreement_documents d on d.id=v.document where v.custody=$1`,[obj.id]);
+   if(receipt){if(verified)return receipt;if(b.attempt)return {receipt};obj=null}
+  }
+  if(!obj&&!verified){
+   const matches=(await c.query(`select d.id::text,d.reference,d.title,d.revision,d.classification,v.version,o.filename,o.bytes,d.agreement::text,d.file_partnership::text partnership
+    from welmity_admin.confidential_objects o join welmity_admin.agreement_document_versions v on v.custody=o.id join welmity_admin.agreement_documents d on d.id=v.document
+    where o.hospital=$1 and o.sha256=$2 and not d.archived and ($3 or d.classification<>'Highly restricted')
+    and ($4::text[] is null or d.id::text=any($4)) and (d.agreement is null or $5::text[] is null or d.agreement::text=any($5))
+    and (d.file_partnership is null or $6::text[] is null or d.file_partnership::text=any($6))
+    and ($7 or not exists(select from welmity_admin.agreement_document_versions n where n.document=d.id and n.version>v.version))
+    order by d.id desc limit 20`,[hospital,file.hash,allowed('highly-restricted'),policy.ids(D),policy.ids(A),policy.ids(P),allowed('history')])).rows;
+   const visible=matches.filter(r=>policy.allows(D,'read',r.id)&&(!r.agreement||policy.allows(A,'read',r.agreement))&&(!r.partnership||policy.allows(P,'read',r.partnership)));
+   if(b.reuse){
+    const match=visible.find(r=>r.id===b.reuse&&r.version===b.sourceVersion);
+    if(!match||!policy.allows(D,'download',match.id)||!allowed('download')||agreement&&!linkable||until||b.legal_hold===true)return denied();
+    if(create)await link(match.id,match.version);
+    await one('insert into welmity_admin.agreement_access(resource,operation,targets) values($1,$2,$3)',[D,'reuse',[match.id,String(match.version),agreement||hospital]]);
+    return {receipt:{id:match.id,reference:match.reference,revision:match.revision,reused:true}};
+   }
+   if(visible.length&&!separate){
+    await one('insert into welmity_admin.agreement_access(resource,operation,targets) values($1,$2,$3)',[D,'duplicate',visible.map(r=>r.id)]);
+    return {duplicates:visible.map(r=>({id:r.id,version:r.version,title:r.title,reference:r.reference,filename:r.filename,classification:r.classification,reusable:allowed('download')&&policy.allows(D,'download',r.id)&&(!agreement||!!linkable)&&!until&&b.legal_hold!==true})),canSeparate:create||!await one('select 1 from welmity_admin.agreement_document_versions where document=$1 and sha256=$2',[id,file.hash])};
+   }
+   if(!create&&await one('select 1 from welmity_admin.agreement_document_versions where document=$1 and sha256=$2',[id,file.hash]))return fail(409,'Identical version already stored. Use Upload Confidential Document for a separate reference.');
+  }
   if(verified){
    if(!obj||obj.id!==verified||obj.version!==version)return fail(409,'Record changed during transfer. Check the register.');
    await one(`select set_config('welmity.file_verified',$1,true),set_config('welmity.file_parent',$2,true)`,[verified,obj.folder_object]);
    const result=create?await one(`insert into welmity_admin.agreement_documents(id,agreement,file_hospital,file_partnership,title,category,description,classification,retain_until,legal_hold) overriding system value values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) returning id::text,reference,revision`,[obj.document,agreement,hospital,pt,title,category,description,level,until,b.legal_hold===true]):await one(`update welmity_admin.agreement_documents set updated_at=clock_timestamp() where id=$1 and revision=$2 and not archived and not legal_hold returning id::text,reference,revision`,[id,doc.revision]);
    if(!result)return fail(409,'Document changed. Reopen the register.');
+   if(b.purpose)await link(result.id,version);
    await one('insert into welmity_admin.agreement_access(resource,operation,targets) values($1,$2,$3)',[D,op,[result.id,String(version)]]);
    return result;
   }
@@ -75,9 +112,13 @@ export async function confidentialFiles(b:Record<string,unknown>,run:Run,fail:Fa
   return obj;
  })}
  let obj=await phase();
+ if(obj?.duplicates)return obj;
+ if(obj?.receipt)return {item:obj.receipt};
  const providerFailure=()=>fail(502,'Drive transfer or verification failed. Check the register, then retry the same file.');
  const token=await pilotToken().catch(providerFailure);
  if(!obj&&file)obj=await phase(await hospitalDriveIds(token).catch(providerFailure));
+ if(obj?.duplicates)return obj;
+ if(obj?.receipt)return {item:obj.receipt};
  if(!obj)return fail(409,'File reservation unavailable.');
  if(file){
   if(Number(obj.bytes)!==file.size||obj.sha256!==file.hash||obj.mime!==file.mime)return fail(409,'File reservation mismatch.');

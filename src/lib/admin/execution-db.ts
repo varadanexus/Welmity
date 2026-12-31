@@ -5,6 +5,7 @@ import {partnerships} from './partnership-db';
 import {verified} from './site-operations';
 import {agreementTypes,relationships,methods,transitions} from './agreements';
 import {adminOrigin} from './db';
+import {compose} from './agreement-paper';
 
 type Context={can:(m:string,k:string,id?:string)=>boolean;policy:Awaited<ReturnType<typeof emsPolicy>>;fail:(n:number,s:string)=>never;log:(ids:string[])=>Promise<void>;key:(x:unknown)=>string;date:(x:unknown)=>string|null;offset:number;sites:string[]|null;ids:string[]|null};
 const A='hospital-agreements',P='hospital-partnerships',D='hospital-documents',S='welmity_admin.';
@@ -59,11 +60,19 @@ export async function executionDesk(c:PoolClient,a:Parameters<typeof emsPolicy>[
   return {hospital:p.hospital,partner:p.name,managers:p.managers,representatives:p.representatives,orgs:p.orgs,provenance:p.provenance,stage:p.stage,versions:financial?p.versions:[],partner_revision:p.revision};
  };
  if(lookup){await log([pt]);return {item:await party()}}
- const fileScope=[id,policy.ids(D),can(D,'highly-restricted')];
- const files=`from ${S}agreement_documents d join ${S}agreement_document_versions v on v.document=d.id join ${S}confidential_objects o on o.id=v.custody where d.agreement=$1 and ($2::text[] is null or d.id::text=any($2)) and ($3 or d.classification<>'Highly restricted') and not d.archived`;
+ const fileScope=[id,policy.ids(D),can(D,'highly-restricted'),policy.ids(A),policy.ids(P),can(D,'history')];
+ const files=`from ${S}agreement_documents d join ${S}agreement_document_versions v on v.document=d.id join ${S}confidential_objects o on o.id=v.custody
+  join ${S}agreements target on target.id=$1 and target.party_key=d.file_hospital
+  left join ${S}agreement_steps cur on cur.agreement=target.id and cur.revision=target.revision
+  left join ${S}agreement_steps origin on origin.agreement=v.agreement and origin.revision=v.agreement_revision
+  left join lateral (select l.frozen,l.purpose from ${S}agreement_file_links l where l.agreement=target.id and l.document=d.id and l.version=v.version order by (l.purpose in ('Signed agreement','Execution evidence')) desc,l.created_at desc limit 1) link on true
+  where (d.agreement=target.id or link.purpose is not null) and ($2::text[] is null or d.id::text=any($2)) and ($3 or d.classification<>'Highly restricted') and not d.archived
+  and (d.agreement is null or $4::text[] is null or d.agreement::text=any($4)) and (d.file_partnership is null or $5::text[] is null or d.file_partnership::text=any($5))
+  and ($6 or v.version=(select max(version) from ${S}agreement_document_versions where document=d.id))`;
+ const eligible=`(o.mime='application/pdf' and cur.frozen is not null and ((link.frozen=cur.frozen and link.purpose in ('Signed agreement','Execution evidence')) or (link.purpose is null and v.agreement=target.id and origin.frozen=cur.frozen and origin.phase in ('Ready for signing','Awaiting signatures'))))`;
  if(op==='files'){
   if(!documents)return deny();
-  const data=await rows(`select d.id::text,d.title,d.reference,d.revision,v.version,v.agreement_revision,v.sha256,o.filename,o.mime ${files} and ($4 or v.version=(select max(version) from ${S}agreement_document_versions where document=d.id)) order by d.id desc,v.version desc limit 26 offset $5`,[...fileScope,can(D,'history'),offset]);await log([id]);return windowed(data);
+  const data=await rows(`select d.id::text,d.title,d.reference,d.revision,v.version,coalesce(link.frozen,origin.frozen) frozen,link.purpose,${eligible} eligible,v.sha256,o.filename,o.mime ${files} order by d.id desc,v.version desc limit 26 offset $7`,[...fileScope,offset]);await log([id]);return windowed(data);
  }
  if(op==='journal'){
   if(!allowed('history'))return deny();
@@ -75,8 +84,8 @@ export async function executionDesk(c:PoolClient,a:Parameters<typeof emsPolicy>[
   if(g.parent&&!can(A,'read',g.parent))delete g.parent;
   const replies=g.frozen?await decisions():[];
   for(const person of g.signatories){delete person.email;if(!info.representatives.some((r:Record<string,string>)=>r.id===person.contact))delete person.contact}
-  if(g.packet?.proof&&(!documents||!can(D,'read',g.packet.proof.id)||!await one(`select 1 ${files} and d.id=$4 and v.version=$5`,[...fileScope,g.packet.proof.id,g.packet.proof.version])))delete g.packet.proof;
-  return {item:{...g,...info,replies}};
+  if(g.packet?.proof&&(!documents||!can(D,'read',g.packet.proof.id)||!await one(`select 1 ${files} and d.id=$7 and v.version=$8`,[...fileScope,g.packet.proof.id,g.packet.proof.version])))delete g.packet.proof;
+  return {item:{...g,...info,replies,terms:g.frozen?undefined:await commercialText()}};
  }
  if(g&&b.revision!==g.revision)return bad('Revision changed. Reopen before continuing.');
  const step=async(item:{id:string;revision:number;reference:string},status:string,packet:object,frozen:number|null=null,digest:string|null=null,reason='')=>{
@@ -121,18 +130,20 @@ export async function executionDesk(c:PoolClient,a:Parameters<typeof emsPolicy>[
    }
    if(new Set(people.map(x=>x.email)).size!==people.length)return bad('Each signer requires a distinct mailbox.');
   }
+  const frozen=g.revision+1,body=compose(g,packet,await commercialText());
+  if(/\{\{[^{}]*\}\}/.test(body))return bad('Resolve unknown placeholders before freezing.');
+  if(body!==b.reviewed)return bad('Agreement details changed. Reopen and review the latest text.');
+  const item=await one(`update ${S}agreements set preparation='Prepared',signing=$2,signatories=$3 where id=$1 returning id::text,reference,revision`,[id,packet.method,JSON.stringify(people)]);
+  return step(item,'Ready for signing',{...packet,body},frozen,hash(body));
+ }
+ async function commercialText(){
   let terms='No linked commercial revision';
   if(g.commercial_revision){
    await rows("select set_config('welmity.partnership_financial','allowed',true)");
    const t=await one(`select terms,version from ${S}partnership_terms where partnership=$1 and revision=$2`,[pt,g.commercial_revision]);if(!t)return deny();
    terms=`Commercial V${t.version} · R${g.commercial_revision}\n`+['model','currency','basis','scope','applies','fixed','rate','minimum','maximum','tiers','starts','expires','cycle','deadline','tax','taxRate','withholding','included','excluded','cancellation','refund'].filter(k=>t.terms[k]).map(k=>`${k}: ${t.terms[k]}`).join('\n');
   }
-  const tokens:Record<string,string>={company:g.legal_entity,hospital:g.hospital,branch:g.branch_name||'—',counterparty:g.counterparty_entity,commercial:terms,effective:g.effective,expires:g.expires||'Open',signatories:people.map(p=>`${p.identity} · ${p.authority}`).join('\n')};
-  const clauses=packet.clauses.replace(/\{\{(\w+)\}\}/g,(_:string,k:string)=>Object.hasOwn(tokens,k)?tokens[k]:bad('Unknown placeholder: '+k));
-  const frozen=g.revision+1;
-  const body=[`${g.reference} · R${frozen} · ${g.agreement_type} ${packet.custom}`,`${tokens.company} / ${tokens.counterparty}`,`${tokens.hospital} · ${tokens.branch} · ${g.partner}`,`${tokens.effective} — ${tokens.expires} · Notice: ${packet.notice} days`,g.scope,packet.obligations,terms,clauses,tokens.signatories].join('\n\n');
-  const item=await one(`update ${S}agreements set preparation='Prepared',signing=$2,signatories=$3 where id=$1 returning id::text,reference,revision`,[id,packet.method,JSON.stringify(people)]);
-  return step(item,'Ready for signing',{...packet,body},frozen,hash(body));
+  return terms;
  }
  if(op==='invite'||op==='revoke'){
   if(!allowed('invite')||!can(P,'communicate',pt)||!['Awaiting signatures','Partially signed'].includes(g.phase)||g.signing!=='Electronic'||g.provenance!=='genuine')return deny();
@@ -174,14 +185,14 @@ export async function executionDesk(c:PoolClient,a:Parameters<typeof emsPolicy>[
  if(next==='Cancelled')await rows(`update ${S}agreement_invites set state='Revoked',decided=now(),ticket=null,code=null where agreement=$1 and state='Pending'`,[id]);
  if(next==='Executed'){
   if(!documents||!can(D,'download',key(b.file))||b.confirmed!==true||!reason)return bad('Review the signed PDF, confirm evidence and record its source.');
-  const file=await one(`select d.id::text,d.reference,v.version,v.sha256 ${files} and d.id=$4 and v.agreement_revision=$5 and o.mime='application/pdf' and v.sha256=$6 and v.version=(select max(version) from ${S}agreement_document_versions where document=d.id)`,[...fileScope,b.file,g.revision,text(b.sha256,64)]);
+  const file=await one(`select d.id::text,d.reference,v.version,v.sha256 ${files} and d.id=$7 and v.version=$8 and ${eligible} and v.sha256=$9`,[...fileScope,b.file,b.version,text(b.sha256,64)]);
   if(!file)return bad('Select a verified signed PDF uploaded against the current revision.');
   const electronic=g.signing==='Electronic',replies=electronic?await decisions():[];
   const signed=people.map((p,index)=>{
    if(electronic){const reply=replies.find(x=>x.slot===index&&x.state==='Signed');if(!reply)return bad('All signatures are required.');return reply}
    const signedOn=date(Array.isArray(b.dates)?b.dates[index]:null);if(!signedOn||signedOn>g.today)return bad('Enter each actual signing date.');return {identity:p.identity,authority:p.authority,signedOn};
   });
-  packet.proof={...file,signed,source:reason,method:g.signing};
+  packet.proof={...file,frozen:g.frozen,digest:g.digest,signed,source:reason,method:g.signing};
  }
  const item=await one(`update ${S}agreements set execution=$2 where id=$1 returning id::text,reference,revision`,[id,next==='Executed'?'Executed':g.execution]);
  return step(item,next,packet,g.frozen,g.digest,reason);

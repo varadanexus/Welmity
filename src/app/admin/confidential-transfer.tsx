@@ -41,22 +41,35 @@ export function FileActions({id,revision,row,can,request}:{id:string;revision:un
 export function Uploader({body,ready,done,denied,working}:{body:Row;ready:boolean;done:(item:Row)=>void;denied:()=>void;working:(v:boolean)=>void}){
  const [file,choose]=useState<File>(),[progress,report]=useState<number>(),[error,note]=useState('');
  const active=useRef<AbortController|null>(null),running=progress!==undefined;
+ const [match,setMatch]=useState<{duplicates:{id:string;reference:string;version:number;title:string;filename:string;classification:string;reusable:boolean}[];canSeparate:boolean}>();
+ const modal=useRef<HTMLDialogElement>(null),attempt=useRef(''),decision=useRef<Row>({});
+ const destination=JSON.stringify(body);
+ useEffect(()=>{decision.current={};setMatch(undefined)},[destination]);
+ useEffect(()=>{if(match)modal.current?.showModal()},[match]);
  useEffect(()=>()=>{const x=active.current;active.current=null;x?.abort()},[]);
  function pick(f?:File){if(running)return;note('');choose(undefined);if(!f)return;
+  attempt.current=crypto.randomUUID();decision.current={};setMatch(undefined);
   if(!f.size||! /\.(pdf|docx|xlsx|jpe?g|png)$/i.test(f.name)){note('Select a non-empty PDF, DOCX, XLSX, JPEG or PNG.');return}choose(f);
  }
- async function send(){
+ async function send(choice?:Row){
   if(active.current||!file||!ready)return;
   if(body.legal_hold&&!confirm('Apply a legal hold that cannot be released in EMS?'))return;
+  if(choice){decision.current=choice;setMatch(undefined)}
   const x=new AbortController();active.current=x;working(true);report(0);note('');
   try{
-   const response=await uploadFile(file,{...body,action:'hospital-documents',filename:file.name},x.signal,'',report);
-   const r:Reply=await response.json();
+   const response=await uploadFile(file,{...body,...decision.current,attempt:attempt.current,action:'hospital-documents',filename:file.name},x.signal,'',report);
+   const r=await response.json();
+   if(r.duplicates){setMatch(r);return}
    if(!r.item?.id)throw Error('Registration not confirmed. Check the register.');
    if(active.current===x&&r.item)done(r.item);
   }catch(e){if([401,403].includes((e as {status:number}).status))denied();note(x.signal.aborted?'Cancelled. Retry the same file to resume.':(e as Error).message)}finally{if(active.current===x){active.current=null;report(undefined);working(false)}}
  }
  return <div className="ag-upload">
+  {match&&<dialog ref={modal} aria-label="Duplicate Detected" style={{height:'auto',maxHeight:'80vh',width:'min(560px,92vw)',padding:22,overflow:'auto'}} onCancel={()=>setMatch(undefined)}>
+   <h2>Duplicate Detected</h2><p>Identical SHA-256. Reuse retains the original permissions and protection settings. No signature is inferred.</p>
+   {match.duplicates.map(r=><article key={r.id}><strong>{r.reference} · V{r.version} · {r.title}</strong><small>{r.filename} · {r.classification}</small>{r.reusable&&<button onClick={()=>send({reuse:r.id,sourceVersion:r.version})}>Use Existing Document</button>}</article>)}
+   {match.canSeparate?<button onClick={()=>send({separate:true})}>{body.op==='replace'?'Upload as New Version':'Upload as Separate Document'}</button>:<p>For a separate reference, start a new document upload.</p>} <button onClick={()=>setMatch(undefined)}>Cancel</button>
+  </dialog>}
   <label onDragOver={e=>e.preventDefault()} onDrop={e=>{e.preventDefault();pick(e.dataTransfer.files[0])}}>Drop one file or choose from this device
    <input type="file" disabled={running} accept=".pdf,.docx,.xlsx,.jpg,.jpeg,.png" onChange={e=>{pick(e.target.files?.[0]);e.target.value=''}}/></label>
   <small>PDF, DOCX, XLSX, JPEG or PNG · Drive storage and quota limits apply · SHA-256 calculated by EMS</small>
