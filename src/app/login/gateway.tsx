@@ -49,6 +49,18 @@ export default function Gateway({register,unavailable}:{register:string;unavaila
   return()=>{live=false};
  },[choosing,updating,mode,enabled]);
  function route(s:Session,automatic:boolean){
+  if(automatic&&new URLSearchParams(location.search).get('portal')==='doctor'){
+   if(s.workspaces.some(w=>w.href==='/portals/doctor')){
+    const hint=new URLSearchParams(location.hash.slice(1)),next=new URLSearchParams();
+    for(const key of ['page','workspace']){
+     const value=hint.get(key)||'';
+     if((key==='page'?/^[a-z-]{1,32}$/:/^[a-f0-9-]{36}$/).test(value))next.set(key,value);
+    }
+    location.replace('/portals/doctor?'+next);return;
+   }
+   automatic=false;
+   note(s.workspaces.length?'Doctor Connect access is not active for this account.':'Doctor Connect · Sign in with an authorized account. Free registration is not yet open.');
+  }
   if(s.workspaces.length===1&&automatic){location.replace(s.workspaces[0].href);return}
   setSession(s.workspaces.length?s:null);wait(false);
  }
@@ -113,7 +125,7 @@ export default function Gateway({register,unavailable}:{register:string;unavaila
     {linking&&<button type="button" onClick={()=>link(false)}>Continue without a mobile number</button>}
    </>:changing&&!ticket&&!permit?session?<><p>Confirm your current password to receive a code at your registered email. Changing your password signs you out everywhere.</p><Password name="current" label="Current password"/><button className="wl-primary">Send email code</button></>:<p>Sign in to change your password.</p>:
    session&&!updating&&!changing?<><p>Continue with your authorized account.</p>{session.workspaces.map(w=><a className="wl-choice" key={w.href} href={w.href}>{w.name} →</a>)}<button>Sign out</button></>:
-   mode==='choose'?<>{portals.map(p=>p.enabled?<a key={p.id} className="wl-choice" href={registration}>Hospital · Free registration →</a>:<div key={p.id} className="wl-choice" aria-disabled="true">{p.name}<small>Not yet available</small></div>)}</>:
+   mode==='choose'?<>{portals.map(p=>p.id==='hospital'?<a key={p.id} className="wl-choice" href={registration}>Hospital · Free registration →</a>:<div key={p.id} className="wl-choice" aria-disabled="true">{p.name}<small>{p.id==='doctor'?'Free registration · not yet open':'Not yet available'}</small></div>)}</>:
    permit&&!ticket?<>{activate&&(proven?<p>WhatsApp ownership verified for {masked}.</p>:enabled?<button type="button" onClick={()=>link(true)}>Verify a WhatsApp number (optional)</button>:<p>You can add a WhatsApp number later in Account.</p>)}
     <NewPassword action={activate?'Activate account':changing?'Change password':'Reset password'} expired={!seconds}/>
     <small>{seconds?`Complete within ${time}`:'Verification expired. Start again.'}</small></>:

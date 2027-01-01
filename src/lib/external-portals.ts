@@ -1,6 +1,6 @@
 export const portals=[
  {id:'hospital',name:'Hospital',title:'WELMITY Partner Connect',path:'/portals/hospital',enabled:true,free:true},
- {id:'doctor',name:'Doctor',title:'WELMITY Doctor Connect',path:'/portals/doctor',enabled:false,free:true},
+ {id:'doctor',name:'Doctor',title:'WELMITY Doctor Connect',path:'/portals/doctor',enabled:true,free:true},
  {id:'patient',name:'Patient',title:'Patient Portal',path:'/portals/patient',enabled:false},
  {id:'referral',name:'Referral partner',title:'Referral Partner Portal',path:'/portals/referral',enabled:false},
  {id:'travel',name:'Travel partner',title:'Travel Partner Portal',path:'/portals/travel',enabled:false},

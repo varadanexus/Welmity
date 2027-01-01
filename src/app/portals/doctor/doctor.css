@@ -1,0 +1,7 @@
+.dc-entry{margin:12vh auto;padding:28px;max-width:540px;font:16px/1.55 system-ui;color:#102f49;border-top:3px solid #bd9952}
+.dc-entry button{padding:10px 18px;background:#006967;color:white;border:0;border-radius:9px;margin-right:12px}
+.dc-banner,.dc-hero{display:flex;align-items:center;gap:14px;border-radius:14px;overflow-wrap:anywhere}
+.dc-banner{background:#fff7df;border-left:4px solid #bd9952;padding:12px 16px;color:#604510}
+.dc-hero{background:linear-gradient(110deg,#0b2844,#09575c);color:white;padding:clamp(20px,4vw,42px)}
+.dc-hero small{color:#f6d38d;letter-spacing:.12em}.dc-hero h2{color:white;margin:6px 0}
+.dc-columns{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));gap:16px}

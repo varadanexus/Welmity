@@ -1,5 +1,23 @@
 # WELMITY development roadmap V4.0 — controlling sequence
 
+## M03.11 · Doctor Connect — proposed delivery sequence
+
+M03.10.10.2 closed after 13/13 Owner checks. M03.11.1 is pending Owner manual acceptance. This breakdown refines M03.11 only; it does not move later enterprise releases forward. Each subsequent phase requires separate authorization.
+
+| Phase | Scope and prerequisites |
+|---|---|
+| M03.11.1 | External shell, identity and authorization foundations, EMS administration and revocable synthetic access (migration 216). See M03.11_DOCTOR_CONNECT.md. |
+| M03.11.2 | Free applicant onboarding and entry channels; extend shared login to doctor audiences before opening registration or invitations. |
+| M03.11.3 | Identity matching, evidence-backed profile claims, duplicate resolution and EMS decisions. |
+| M03.11.4 | Versioned professional profile, qualifications, specialties and controlled corrections after identity resolution. |
+| M03.11.5 | Private document custody, registrations, licence expiry and independent professional verification. |
+| M03.11.6 | Affiliation proposals, bilateral confirmation, reasoned EMS override and eligibility revalidation. |
+| M03.11.7 | Operational account lifecycle and scoped schedule proposals after eligibility; no direct live changes. |
+| M03.11.8 | Partnership, restricted commercial visibility and agreements after authority and custody checks. |
+| M03.11.9 | Requests, notifications, action queues and secure communications after permission and delivery review. |
+| M03.11.10 | Consent-based public profile review, publication eligibility, withdrawal and SEO integration. |
+| M03.11.11 | Authorized professional reports, accessibility, security and release acceptance. Patient services, bookings and settlements remain gated by their owning enterprise modules. |
+
 ## M03.10.7–13 · External portal delivery sequence
 
 ### M03.10.9 — Doctor management and affiliations · Owner acceptance pending
@@ -39,7 +57,7 @@ M03.10.7 — Premium reusable portal UI and architecture. Owner manual acceptanc
 | Next milestone (planned, not accepted) | Remaining authoritative integration |
 |---|---|
 | M03.10.10 / .1 — Advanced Partner Connect Request Workflows and EMS Review Experience | Guided category editors and scoped schedule proposals. Owner manually exercised submission, correction, resubmission, decline and revision history after the visibility fix. See `M03.10.10_REQUEST_WORKFLOWS.md`. |
-| M03.10.10.2 — Partner Connect Navigation & UI Refinement | Authorized URL restoration, EMS hospital summaries and ticket registers, structured consultation cards and on-demand submission history. Migration 215. Owner manual acceptance pending. |
+| M03.10.10.2 — Partner Connect Navigation & UI Refinement | Accepted and closed January 1, 2027. Owner confirmed 13/13 manual checks passed. Authorized URL restoration, EMS hospital summaries and ticket registers, structured consultation cards and on-demand submission history. Migration 215. |
 | Deferred — Partnerships, agreements and documents | Executed versions, controlled media, commercial access and secure document lifecycle. Not started under the revised M03.10.10 scope. |
 | M03.10.11 — User administration and account security | Delegated user requests, authorized professional profiles, roles, sessions and security history. |
 | M03.10.12 — Operational workflows and module integrations | M03.12 notifications and secure messages, M04 packages/pricing, M07 referrals, opinions, quotations, appointments, admission and discharge, M08 continuity, M09 invoicing, payments and settlements. |

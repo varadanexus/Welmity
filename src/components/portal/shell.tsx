@@ -36,7 +36,8 @@ export default function Shell({product,sections,active,go,selector,user,role,act
     <details key={i.id}><summary title={i.reason} aria-label={`${i.title}. ${i.reason}`}><span>{i.title}</span>{i.reason.startsWith('Coming soon')?<small>Coming soon</small>:<Icon name="lock"/>}</summary><small>{i.reason}</small></details>:
     <button key={i.id} aria-current={active===i.id?'page':undefined} onClick={()=>visit(i.id)}>{i.title}</button>)}</div>}</div>
  })}</nav>;
-  const matches=sections.flatMap(s=>s.items).filter(i=>i.title.toLowerCase().includes(query.trim().toLowerCase()));
+  const doctor=product==='Doctor Connect';
+  const matches=sections.flatMap(s=>s.items).filter(i=>(!doctor||!i.reason)&&i.title.toLowerCase().includes(query.trim().toLowerCase()));
  return <div className="ep" data-compact={compact} lang="en" dir="ltr">
   <a className="ep-skip" href="#ep-main">Skip to content</a>
   <aside className="ep-rail"><strong title={product}>{compact?initials(product):product}</strong>{nav(compact)}{shortcuts(compact)}</aside>
@@ -44,7 +45,7 @@ export default function Shell({product,sections,active,go,selector,user,role,act
    <div className="wc-header-brand"><button className="wc-icon-button ep-desktop" aria-expanded={!compact} aria-label={compact?'Expand navigation':'Collapse navigation'} onClick={()=>collapse(!compact)}><CommandIcon name="menu"/></button>
    <button className="wc-icon-button ep-mobile" aria-label="Open navigation" onClick={()=>show('Navigation')}><CommandIcon name="menu"/></button>
    <a className="wc-brand" href="/"><img src="/brand/Welmity_Logo_Admin_HiRes.png" alt="WELMITY" width={1598} height={424}/></a></div>
-   <div className="wc-search" onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget)&&panel==='Find')show('')}}><form onSubmit={e=>{e.preventDefault();if(matches.length)visit(matches[0].id)}}><CommandIcon name="search" size={18}/><input type="search" maxLength={100} aria-label="Search authorized pages and records" placeholder="Search pages, locations and requests…" value={query} onFocus={()=>show('Find')} onChange={e=>{search(e.target.value);show('Find')}} onKeyDown={e=>{if(e.key==='Escape')show('')}}/></form>
+   <div className="wc-search" onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget)&&panel==='Find')show('')}}><form onSubmit={e=>{e.preventDefault();if(matches.length)visit(matches[0].id)}}><CommandIcon name="search" size={18}/><input type="search" maxLength={100} aria-label="Search authorized pages and records" placeholder={doctor?'Search authorized pages…':'Search pages, locations and requests…'} value={query} onFocus={()=>show('Find')} onChange={e=>{search(e.target.value);show('Find')}} onKeyDown={e=>{if(e.key==='Escape')show('')}}/></form>
    {panel==='Find'&&<div className="ep-pop" onClick={()=>show('')}>{records(query.trim())}<small>AUTHORIZED NAVIGATION</small>{matches.map(i=>i.reason?<div key={i.id} className="ep-search-disabled" title={i.reason}><Icon name={i.reason.startsWith('Coming soon')?'info':'lock'}/><strong>{i.title}</strong><small>{i.reason.startsWith('Coming soon')?'Coming soon':'Restricted'}</small></div>:<button key={i.id} onClick={()=>visit(i.id)}>{i.title}</button>)}{!matches.length&&<p>No matching pages</p>}</div>}</div>
    <div className="ep-selector">{selector}</div>
    <div className="wc-header-tools"><button className="wc-icon-button" aria-label="Help and support" onClick={()=>show('Help & support')}><CommandIcon name="help"/></button>

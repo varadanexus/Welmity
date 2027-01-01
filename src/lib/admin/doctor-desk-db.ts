@@ -22,6 +22,13 @@ export async function doctorDesk(c:PoolClient,a:Parameters<typeof emsPolicy>[1],
  const policy=await emsPolicy(c,a),ids=policy.ids('doctors'),slug=clean(b.slug),op=clean(b.op);
  const can=(k:string,id?:string)=>policy.allows('doctors',k,id);
  if(!can('read',slug||undefined))return deny();
+ if(['connect-status','connect-grant','connect-revoke'].includes(op)){
+  if(!a.is_owner||!can('assign')||!can('edit'))return deny();
+  const version=Number(b.version);
+  if(op!=='connect-status'&&(!Number.isSafeInteger(version)||version<0||b.confirmed!==true))return deny();
+  const {rows}=await c.query('select welmity_admin.doctor_access($1,$2) result',[op,op==='connect-status'?null:version]);
+  return rows[0].result??fail(409,'Access changed or unavailable. Refresh and check the activated TEST membership.');
+ }
  const q=(sql:string,args:unknown[]=[])=>c.query(sql,args).then(x=>x.rows);
  const audit=(action:string,target:string)=>q(`insert into welmity_admin.audit(actor_id,module,action,target) values($1,'doctors',$2,$3)`,[a.id,action,target]);
  const sites=policy.ids('hospitals'),aff=sites===null&&policy.ids('doctor-affiliations')===null;

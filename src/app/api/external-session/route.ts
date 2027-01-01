@@ -19,7 +19,7 @@ export async function POST(r:NextRequest){
   const raw=await r.text();if(raw.length>4096)return error('Request too large.');
   const b=JSON.parse(raw),op=b.op,existing=r.cookies.get(cookie)?.value??'';
   if(op==='status'||op==='workspaces'){
-   const session=await resolveExternal(existing);
+   const session=await resolveExternal(existing,op==='workspaces');
    return reply(op==='status'?{active:!!session}:session??{workspaces:[]});
   }
   const auth=(action:string,payload:object)=>transaction(async c=>(await c.query('select welmity_admin.external_auth($1,$2::jsonb) ok',[action,JSON.stringify(payload)])).rows[0].ok);

@@ -18,12 +18,16 @@ export async function externalAccount(token:string){
   return rows[0].result;
  });
 }
-export async function resolveExternal(token:string){
+export async function doctorAccount(token:string,page:string|null,workspace?:string){
+ if(!/^[a-f0-9]{64}$/.test(token))return null;
+ return transaction(async c=>(await c.query('select welmity_admin.doctor_portal($1,$2,$3) result',[hash(token),page,workspace??null])).rows[0].result);
+}
+export async function resolveExternal(token:string,includeDoctor=false){
  const data=await externalAccount(token);
- if(!data)return null;
  const workspaces:Workspace[]=[];
- if(data.mode==='applicant')workspaces.push({name:'Hospital application',href:hospital.path});
- else if(data.mode==='representative')for(const s of (data.scopes??[]) as Scope[]){
+ if(includeDoctor&&await doctorAccount(token,null))workspaces.push({name:'WELMITY Doctor Connect',href:'/portals/doctor'});
+ if(data?.mode==='applicant')workspaces.push({name:'Hospital application',href:hospital.path});
+ else if(data?.mode==='representative')for(const s of (data.scopes??[]) as Scope[]){
   if(!/^[a-f0-9-]{36}$/.test(s.id))continue;
   const name=s.organization_name?`Organization · ${s.organization_name}`:[s.name,s.branch_name].filter(Boolean).join(' · ');
   workspaces.push({name,href:hospital.path+'#workspace='+s.id});

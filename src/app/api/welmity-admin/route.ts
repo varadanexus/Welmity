@@ -1414,7 +1414,7 @@ try{
    }
   }
   if(b.action==='doctor-desk'){
-   const writing=['save','submit','import','bulk'].includes(String(b.op));
+   const writing=['save','submit','import','bulk','connect-grant','connect-revoke'].includes(String(b.op));
    sensitiveTransfers.add(r);
    return out(await transaction(async c=>{
     if(writing)await lock(c);

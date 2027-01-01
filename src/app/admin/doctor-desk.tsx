@@ -6,6 +6,7 @@ import {parseFile} from './outreach-file';
 import {useRegisterActions} from './register-authority';
 import RecordModal from './record-modal';
 import DoctorProfile from './doctor-profile';
+import DoctorAdministration from './doctor-administration';
 import './doctor-desk.css';
 import {RegisterRow,SelectionTools,useSelectionMode} from './responsive-register';
 export type Result=Record<string,any>;
@@ -43,7 +44,8 @@ export default function DoctorDesk({overview,request}:{overview:boolean;request:
  const mode=useSelectionMode(()=>{pick([]);assign('')});
  return <section className="dr-desk"><header><small>WELMITY / HEALTHCARE NETWORK</small><h1>{overview?'Doctor Management Overview':'Doctor Register'}</h1><span>{overview?'Authorized network snapshot · distributions show up to 12 groups':'One clinician · multiple hospital affiliations'}</span></header>
  {error&&<p role="alert">{error}</p>}{notice&&<p role="status">{notice}</p>}
- {overview?data?.metrics?<Overview data={data}/>:!error&&'Loading overview…':<>
+  {!overview&&<DoctorAdministration call={call}/>}
+  {overview?data?.metrics?<Overview data={data}/>:!error&&'Loading overview…':<>
  <fieldset disabled={busy} className="dr-tools"><input placeholder="Search ID, doctor, city, specialty" value={query.search} onChange={e=>change({search:e.target.value})}/>
  <select aria-label="Filter" value={query.filter} onChange={e=>change({filter:e.target.value,value:''})}>{['registration','verification','affiliation','partnership','portal','publication','city','country','primary'].map(k=><option key={k} value={k}>{columns[k]}</option>)}</select><input placeholder="Exact filter value" value={query.value} onChange={e=>change({value:e.target.value})}/>
  <select aria-label="Sort" value={query.sort} onChange={e=>change({sort:e.target.value})}>{['updated','reference','name','city','registration','verification'].map(k=><option value={k} key={k}>{columns[k]}</option>)}</select><button onClick={()=>change({desc:!query.desc})}>{query.desc?'Descending ↓':'Ascending ↑'}</button>
