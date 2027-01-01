@@ -1,4 +1,5 @@
 'use client';
+import {useState} from 'react';
 import {Badge,Card,Modal,Table,Timeline,stamp} from '@/components/portal/ui';
 import {forms,label} from '@/lib/partner';
 import {Identity,Managers,area} from './dashboard';
@@ -29,13 +30,15 @@ const hints:Record<string,string>={authority:'I confirm I am authorized to repre
 const create:Record<string,string>={registration:'Start free application',profile:'Propose changes',doctors:'Request invitation',files:'Submit private PDF',contact:'New request',users:'Request access change'};
 function Composer({c}:Props){
  const d=c.data!,p=d.page,{item,values,file}=c.draft;
+ const [step,setStep]=useState(1);
  if(p==='contact'&&c.attachments.batch.hidden)return <button onClick={()=>c.attachments.patch({hidden:false})}>Continue request · {c.attachments.batch.pending?'Uploading':'Draft'}</button>;
- return <Modal title={item.id?`Continue · ${item.state}`:create[p]} close={()=>{if(p==='contact'&&c.attachments.batch.pending)c.attachments.patch({hidden:true});else if(!c.busy&&(!c.draft.dirty||confirm('Discard unsaved text changes?')))c.close()}}>
+ const next=()=>setStep(x=>Math.min(3,x+1));
+ return <Modal title={item.id?`Continue · ${item.state}`:create[p]} close={()=>{if(p==='contact'&&c.attachments.batch.pending)c.attachments.patch({hidden:true});else if(!c.busy&&(!c.draft.dirty||confirm('Discard unsaved changes?')))c.close()}} footer={<><small>Step {step} of 3 · {step===1?'Enter or update information':step===2?'Review changes and supporting documents':'Submit for WELMITY review'}</small>{step>1&&<button type="button" onClick={()=>setStep(x=>x-1)}>Back</button>}{step<3?<button type="button" className="ep-primary" onClick={next}>Continue</button>:<button disabled={p==='contact'&&c.attachments.blocked} className="ep-primary" onClick={()=>void c.run('submit')}>Submit for review</button>}</>}>
  {c.error&&<div className="ep-notice" role="alert">{c.error}</div>}{item.feedback&&<p>{item.feedback}</p>}
  <p>Do not include patient details. WELMITY reviews submissions separately from verification and publication.</p>
- {p==='profile'&&d.current&&<details><summary>Compare with current information</summary><Facts row={d.current}/></details>}
- {p==='doctors'&&<p>{values.doctor?'Existing doctor selected':'Enter a new doctor below, or close and search the directory first.'} {values.doctor&&<button onClick={()=>c.change({doctor:''})}>Use a new doctor</button>}</p>}
- <form onSubmit={e=>{e.preventDefault();void c.run('submit')}}><fieldset disabled={c.busy} className="ep-stack"><div className="ep-fields">{forms[p].map((k,i)=>{
+ {step===1&&<><p className="ep-status">Step 1 · Enter or update information</p>{p==='profile'&&d.current&&<details><summary>Compare with current information</summary><Facts row={d.current}/></details>}
+ {p==='doctors'&&<p>{values.doctor?'Existing doctor selected':'Enter a new doctor below, or close and search the directory first.'} {values.doctor&&<button type="button" onClick={()=>c.change({doctor:''})}>Use a new doctor</button>}</p>}
+ <form onSubmit={e=>{e.preventDefault();next()}}><fieldset disabled={c.busy} className="ep-stack"><div className="ep-fields">{forms[p].map((k,i)=>{
   if(k==='doctor'||values.doctor&&['new_doctor_name','professional_email'].includes(k))return null;
   const long=['description','message','schedule','responsibility'].includes(k),optional=['branch_name','website','renewal_date','state','hospital_type'].includes(k);
   return <div key={k} className={long||p==='contact'||k==='authority'?'ep-full':''}>
@@ -43,8 +46,10 @@ function Composer({c}:Props){
    <label>{hints[k]||label(k)}{optional?'':' *'}{k==='authority'?<input type="checkbox" required checked={values[k]==='Confirmed'} onChange={e=>c.change({[k]:e.target.checked?'Confirmed':''})}/>:long?<textarea rows={5} required={!optional} value={values[k]??''} onChange={e=>c.change({[k]:e.target.value})}/>:<input type={k==='renewal_date'?'date':k.endsWith('email')?'email':'text'} required={!optional} value={values[k]??''} onChange={e=>c.change({[k]:k==='country'?e.target.value.toUpperCase():e.target.value})}/>}</label></div>
  })}</div>
  {p==='files'&&<label>PDF · up to 512 KiB<input type="file" required={!file} accept="application/pdf" onChange={e=>c.change({},e.target.files?.[0])}/>{file?.name}</label>}
- {p==='contact'&&<Attachments c={c}/>}
- <div className={p==='contact'?'ep-tools sf-footer':'ep-tools'}>{p==='contact'&&<button type="button" onClick={()=>c.attachments.patch({hidden:true})}>Minimize</button>}{p!=='files'&&<button disabled={p==='contact'&&c.attachments.batch.pending} type="button" onClick={()=>c.run('save')}>Save draft</button>}<button disabled={p==='contact'&&c.attachments.blocked} className="ep-primary">Submit for review</button></div></fieldset></form></Modal>;
+  {p==='contact'&&<Attachments c={c}/>}</fieldset></form></>}
+  {step===2&&<div className="ep-stack"><p className="ep-status">Step 2 · Review changes and supporting documents</p><Facts row={values}/>{p==='contact'&&<p>{c.attachments.batch.files.length} supporting file(s) attached.</p>}</div>}
+  {step===3&&<div className="ep-stack"><p className="ep-status">Step 3 · Submit for WELMITY review</p><p>Review the information above, then select Submit for review. Submission does not approve, verify or publish the information.</p>{item.feedback&&<div className="ep-notice">Sender-visible feedback from WELMITY will be shared with your hospital representatives.</div>}</div>}
+ </Modal>;
 }
 function Pager({c,more,size=25}:{c:Portal;more:boolean;size?:number}){
  const key=size===25&&c.data?.scope?'requestsOffset':'offset',offset=c.query[key]||0;
@@ -52,6 +57,7 @@ function Pager({c,more,size=25}:{c:Portal;more:boolean;size?:number}){
 }
 function Register({c}:Props){
  const d=c.data!,p=d.page,a=c.active,g=d.scope,rows:Row[]=d.requests||[],editable=canEdit(p,g)&&a!=='history';
+ const cards=Object.values(rows.reduce<Record<string,Row[]>>((all,x)=>{(all[x.id]??=[]).push(x);return all},{})).map(history=>history.sort((x,y)=>Number(y.rev||0)-Number(x.rev||0))).map(history=>({latest:history[0],history}));
  const existing=['profile','registration'].includes(p)&&rows.some(x=>['Draft','Submitted','Correction'].includes(x.state));
  const actions=a==='actions',updates=a==='notifications';
  return <Card title={actions?'Outstanding actions & submissions':updates?'Latest request updates':p==='contact'?'Communication register':'My submissions'} action={editable&&!existing&&<button className="ep-primary" onClick={()=>c.start()}>{create[p]}</button>}>
@@ -59,15 +65,15 @@ function Register({c}:Props){
  <input aria-label="Search requests" type="search" maxLength={100} name="filter" defaultValue={c.query.filter} placeholder="Search requests and feedback"/><select aria-label="Request status" name="status" defaultValue={c.query.status}><option value="">All statuses</option>{['Draft','Submitted','Correction','Approved','Declined'].map(s=><option key={s}>{s}</option>)}</select><button>Apply</button><button type="button" onClick={()=>c.go(a,{})}>Clear</button></form>}
  {actions&&<p>Filter by Correction for returned submissions, or Draft to continue unfinished work.</p>}
  {updates&&<p>These are your request updates. Announcements and secure messaging are not yet available.</p>}
- {!rows.length&&<p>No matching submissions.</p>}
- {rows.map(x=><details key={x.id} open={x.state==='Correction'}><summary><Badge>{x.state}</Badge> {display(x.payload?.subject||x.payload?.document_title||area(x.area))} · {stamp(x.happened)}</summary>
- {x.feedback&&<p className="ep-notice">{x.feedback}</p>}{x.payload&&<Facts row={x.payload}/>}{x.baseline&&<><h3>Information when proposed</h3><Facts row={x.baseline}/></>}
- <div className="ep-tools">{x.payload&&editable&&['Correction','Draft'].includes(x.state)&&<button onClick={()=>c.start(x)}>Resume</button>}
- {x.payload&&g&&<button onClick={()=>c.history(x.id,x.rev)}>Decision history</button>}
- {p==='contact'&&<Evidence send={externalFiles(d)} ticket={x.id} rev={x.rev}/>}
- {!x.payload&&<button onClick={()=>c.go(x.area==='doctors'&&g.rights.includes('invite')?'invite':x.area,{status:x.state})}>Open register</button>}
- {p==='files'&&x.file_revision&&[true,false].map(preview=><button key={String(preview)} onClick={()=>c.run('file',{id:x.id,rev:x.file_revision,preview})}>{preview?'Preview':'Download'} PDF</button>)}</div></details>)}
- <Pager c={c} more={rows.length===25}/>
+  {!cards.length&&<p>No matching submissions.</p>}
+  {cards.map(({latest:x,history})=><details key={x.id} open={x.state==='Correction'}><summary><Badge>{x.state}</Badge> {display(x.payload?.subject||x.payload?.document_title||area(x.area))} · {stamp(x.happened)} · {history.length} revision{history.length===1?'':'s'}</summary>
+  {x.feedback&&<p className="ep-notice">{x.feedback}</p>}{x.payload&&<Facts row={x.payload}/>}{x.baseline&&<><h3>Information when proposed</h3><Facts row={x.baseline}/></>}
+  <div className="ep-tools">{x.payload&&editable&&['Correction','Draft'].includes(x.state)&&<button onClick={()=>c.start(x)}>Resume correction</button>}
+  {x.payload&&g&&<button onClick={()=>c.history(x.id,x.rev)}>View revision history</button>}
+  {p==='contact'&&<Evidence send={externalFiles(d)} ticket={x.id} rev={x.rev}/>}
+  {!x.payload&&<button onClick={()=>c.go(x.area==='doctors'&&g.rights.includes('invite')?'invite':x.area,{status:x.state})}>Open register</button>}
+  {p==='files'&&x.file_revision&&[true,false].map(preview=><button key={String(preview)} onClick={()=>c.run('file',{id:x.id,rev:x.file_revision,preview})}>{preview?'Preview':'Download'} PDF</button>)}</div></details>)}
+  <Pager c={c} more={cards.length===25}/>
  {c.timeline&&<Modal title="Request history · latest 20 updates" close={()=>c.historyRows(null)}>{c.timeline.map((x,i)=><div key={i}><Timeline items={[{title:x.state,date:x.happened,note:x.feedback}]}/>{p==='contact'&&<Evidence send={externalFiles(d)} ticket={c.historyId} rev={x.rev}/>}</div>)}</Modal>}
  </Card>;
 }

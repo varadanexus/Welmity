@@ -18,3 +18,4 @@
 @media(max-width:620px){.pd nav a,.pd-tools button{flex:1 1 125px;text-align:center}.pd-grid article{flex-basis:108px}.pd section,.pd-grid article{padding:12px}.pd td,.pd th{font-size:13px;padding:4px}.pd button{white-space:normal;max-width:96%}}
 .pd .pd-request-list{border-top:1px solid var(--edge);margin-top:4px}.pd .pd-request-item{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:13px 0;border-bottom:1px solid #edf2f4}.pd .pd-request-item .pd-record-title{font-size:14px}.pd .pd-request-item .pd-record-title small{display:inline;color:#486279}
 .pd .pd-modal-summary{display:grid;gap:8px;margin-bottom:18px}.pd .pd-modal-summary h3{margin:0}
+.pd .pd-hospital-card{padding-bottom:8px}.pd .pd-request-item small{display:block;margin-top:3px;color:#486279}
