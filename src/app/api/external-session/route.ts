@@ -100,7 +100,7 @@ export async function POST(r:NextRequest){
    const permit=random();
    const ok=await auth('verify',{ticket:hash(b.ticket),proof:hash(b.ticket+b.code),permit:hash(permit),...session});
    if(ok?.changed){const res=reply({changed:true});res.cookies.set(cookie,'',{secure:true,httpOnly:true,sameSite:'strict',path:'/',maxAge:0});return res}
-   if(ok?.next)return reply({permit,next:ok.next});
+   if(ok?.next)return reply({permit,next:ok.next,mobileRequired:ok.mobileRequired===true});
    return ok===true?signedIn():expired();
   }
   if(op==='finish'){

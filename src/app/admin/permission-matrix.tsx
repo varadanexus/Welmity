@@ -155,7 +155,7 @@ export default function PermissionMatrix({value,onChange,disabled=false,owner=fa
   apply(next,[a,b],false);
  }
  return <section className="wp-matrix">
-  {active==='Doctor Management'&&<details><summary>{doctorPortalGroup} · Owner only</summary>{resources.filter(r=>r.workspace===active&&r.group===doctorPortalGroup).map(r=><p key={r.route}>{r.label} · Protected, not delegated by Full or Custom access</p>)}<p>Viewing TEST account details, granting access and revoking access require the protected Owner.</p></details>}
+  {active==='Doctor Management'&&<details><summary>{doctorPortalGroup} · Owner only</summary>{resources.filter(r=>r.workspace===active&&r.group===doctorPortalGroup).map(r=><p key={r.route}>{r.label} · Protected, not delegated by Full or Custom access</p>)}<p>Portal User Management · Owner only</p><ul>{['Read accounts, eligibility and history','Create accounts and manage invitations','Suspend, reinstate or permanently deactivate','Revoke external sessions','Preview lifecycle and grant or revoke TEST access'].map(label=><li key={label}>{label}</li>)}</ul></details>}
   {active==='Hospital Management'&&<details><summary>05 · Portal &amp; Communications — Owner only</summary>{resources.filter(r=>r.workspace===active&&r.group==='05 · Portal & Communications').map(r=><p key={r.route}>{r.label} · Protected, not delegated by Full or Custom access</p>)}</details>}
   <div className="wp-heading"><span>{assigned} employees · {delta.length} additions · {removed.length} removals</span><strong role="status">{value.length} selected</strong></div>
   {warning&&<p role="alert">{warning}</p>}

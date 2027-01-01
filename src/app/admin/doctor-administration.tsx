@@ -1,11 +1,13 @@
 'use client';
 import Link from 'next/link';
+import dynamic from 'next/dynamic';
 import {useEffect,useRef,useState} from 'react';
 import {Fields,IdentityMark} from '@/components/portal/register';
 import {doctorPortalPages,moduleHref} from './command-navigation';
 import {useResumeRead} from './use-safe-refresh';
 import RecordModal from './record-modal';
 import './partner-desk.css';
+const Accounts=dynamic(()=>import('./doctor-accounts'));
 
 type Request=(path:string,body:Record<string,unknown>,signal?:AbortSignal)=>Promise<unknown>;
 type Access={active:boolean;expires:string|null;eligible?:boolean;login?:string|null;version?:number;revocable?:boolean};
@@ -22,7 +24,7 @@ export default function DoctorAdministration({page,request,denied}:{page:string;
   {live?<AccessPanel page={page} request={request} denied={denied}/>:<section>
    <small className="pd-kicker">NOT YET AVAILABLE</small>
    {page==='doctor-requests'?<><h2>Doctor applications and requests</h2><p>Application review requires free onboarding, identity matching and a dedicated review process. This page does not accept submissions.</p></>:
-    <><h2>Doctor communications</h2><p>Messaging and invitations require consent, verified recipients and secure delivery controls. Sending is not enabled.</p></>}
+     <><h2>Doctor communications</h2><p>General messaging is not enabled. Manage individual account invitations in Portal User Management.</p></>}
   </section>}
  </div>;
 }
@@ -68,7 +70,7 @@ function AccessPanel({page,request,denied}:{page:string;request:Request;denied:(
   {home?<>
    <div className="pd-grid">
     <article>Doctor Connect<strong>Read only</strong>Portal shell available for authorized TEST access</article>
-    <article>Genuine accounts<strong>Not open</strong>Provisioning and lifecycle management are deferred</article>
+    <article>Genuine accounts<strong>By invitation</strong>Owner-managed access for registered doctors</article>
     <article>TEST access<strong>{access?status:error?'Unavailable':'Checking…'}</strong>{access&&(access.active?expiry:eligible?'Eligible external login':'No eligible activated login')}</article>
     <article>Registration<strong>Not open</strong>Free onboarding is not yet available</article>
    </div>
@@ -78,7 +80,7 @@ function AccessPanel({page,request,denied}:{page:string;request:Request;denied:(
    </section></>:<>
    {access&&<section><div className="pd-tools"><IdentityMark name="TEST Doctor"/><div><small className="pd-test">SYNTHETIC ACCOUNT · OWNER ONLY</small><h2>Doctor Connect TEST access</h2></div></div>
     {fields}<button className="pd-go" disabled={busy} onClick={()=>{say('');show(true)}}>Manage TEST access</button></section>}
-   <section><h2>Genuine doctor accounts</h2><p>Account creation, invitations and lifecycle changes are not yet available.</p></section>
+   <Accounts request={request} denied={denied}/>
   </>}
   {open&&<RecordModal title="Manage TEST access" eyebrow="Doctor Connect · Protected Owner" busy={busy} write={false} saveLabel="" error={error} close={()=>{show(false);choose(undefined)}}>
    {access&&<>{fields}<p>Read-only access ends after 24 hours or at membership expiry, whichever comes first. No invitation is sent and no affiliation is confirmed.</p>

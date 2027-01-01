@@ -39,6 +39,7 @@ export default function Gateway({register,unavailable}:{register:string;unavaila
  const [email,address]=useState(''),[mobile,number]=useState(''),[byPhone,phone]=useState(false),[remember,save]=useState(false);
  const [ticket,setTicket]=useState(''),[masked,mask]=useState(''),[permit,allow]=useState(''),[end,deadline]=useState(0),[seconds,tick]=useState(0);
  const [session,setSession]=useState<Session|null>(null),[reset,success]=useState(false);
+ const [requiredMobile,requireMobile]=useState(false);
  const initial=useRef<Promise<Session>|null>(null);
  const [enabled,enable]=useState<boolean|null>(null),[wa,selectWA]=useState(false),[linking,link]=useState(false),[proven,prove]=useState(false);
  const updating=mode==='mobile',changing=mode==='change',choosing=mode==='otp'||mode==='reset';
@@ -78,7 +79,7 @@ export default function Gateway({register,unavailable}:{register:string;unavaila
   const id=setInterval(()=>tick(Math.max(0,Math.ceil((end-Date.now())/1000))),1000);
   return()=>clearInterval(id);
  },[end]);
- function change(next:string){setMode(next);setTicket('');allow('');deadline(0);note('');phone(false);number('');success(false);save(false);selectWA(false);link(false);prove(false)}
+ function change(next:string){requireMobile(false);setMode(next);setTicket('');allow('');deadline(0);note('');phone(false);number('');success(false);save(false);selectWA(false);link(false);prove(false)}
  const login=mode==='login',activate=mode==='activate';
  const title=ticket?whatsapp?'Check WhatsApp':'Check your email':updating||linking?'Verify mobile number':changing?permit?'Set a new password':'Change password':session?'Choose a workspace':permit?activate?'Create your password':'Set a new password':titles[mode];
  const cooldown=Math.max(0,seconds-(whatsapp?210:510));
@@ -100,7 +101,7 @@ export default function Gateway({register,unavailable}:{register:string;unavaila
     setTicket(v.ticket);mask(v.masked);deadline(Date.now()+v.expires*1000);tick(v.expires);return;
    }
    if(result.changed){setSession(null);change('login');note('Mobile number verified. All sessions were revoked. Sign in again.');return}
-   if(result.permit){if(linking){prove(true);link(false)}setTicket('');allow(result.permit);deadline(Date.now()+300000);tick(300);return}
+   if(result.permit){if(linking){prove(true);link(false)}else if(result.mobileRequired){requireMobile(true);link(true)}setTicket('');allow(result.permit);deadline(Date.now()+300000);tick(300);return}
    if(result.reset){setSession(null);change('login');success(true);return}
    change('login');route(await post({op:'workspaces'}),true);
   }catch(err){if(linking&&!ticket)change('activate');note(err instanceof Error?err.message:'Connection interrupted. Please retry.')}
@@ -122,7 +123,7 @@ export default function Gateway({register,unavailable}:{register:string;unavaila
      {updating&&<Password name="current" label="Current password"/>}
      <button className="wl-primary">Send WhatsApp code</button>
     </>:<p>{enabled===null?'Checking delivery…':'WhatsApp delivery is paused. Try again later.'}</p>}
-    {linking&&<button type="button" onClick={()=>link(false)}>Continue without a mobile number</button>}
+    {linking&&(requiredMobile?<p>Doctor Connect requires the mobile number on your EMS registration. If unavailable, contact WELMITY before continuing.</p>:<button type="button" onClick={()=>link(false)}>Continue without a mobile number</button>)}
    </>:changing&&!ticket&&!permit?session?<><p>Confirm your current password to receive a code at your registered email. Changing your password signs you out everywhere.</p><Password name="current" label="Current password"/><button className="wl-primary">Send email code</button></>:<p>Sign in to change your password.</p>:
    session&&!updating&&!changing?<><p>Continue with your authorized account.</p>{session.workspaces.map(w=><a className="wl-choice" key={w.href} href={w.href}>{w.name} →</a>)}<button>Sign out</button></>:
    mode==='choose'?<>{portals.map(p=>p.id==='hospital'?<a key={p.id} className="wl-choice" href={registration}>Hospital · Free registration →</a>:<div key={p.id} className="wl-choice" aria-disabled="true">{p.name}<small>{p.id==='doctor'?'Free registration · not yet open':'Not yet available'}</small></div>)}</>:

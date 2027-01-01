@@ -52,7 +52,7 @@ export async function doctorAccount(token:string,page:string|null,workspace?:str
 export async function resolveExternal(token:string,includeDoctor=false){
  const data=await externalAccount(token);
  const workspaces:Workspace[]=[];
- if(includeDoctor&&await doctorAccount(token,null))workspaces.push({name:'WELMITY Doctor Connect',href:'/portals/doctor'});
+ if((includeDoctor||!data)&&await doctorAccount(token,null))workspaces.push({name:'WELMITY Doctor Connect',href:'/portals/doctor'});
  if(data?.mode==='applicant')workspaces.push({name:'Hospital application',href:hospital.path});
  else if(data?.mode==='representative')for(const s of (data.scopes??[]) as Scope[]){
   if(!/^[a-f0-9-]{36}$/.test(s.id))continue;

@@ -113,6 +113,7 @@ import {hospitalDesk} from '../../../lib/admin/site-operations';
 import {partnerDesk} from '../../../lib/admin/partner-desk';
 import {supportDrive} from '../../../lib/server/support-drive';
 import {doctorDesk} from '../../../lib/admin/doctor-desk-db';
+import {manageDoctorAccounts} from '../../../lib/admin/doctor-accounts-db';
 import {doctorOperations} from '../../../lib/admin/doctor-operations-db';
 import {doctorFiles} from '../../../lib/admin/doctor-files';
 import {outreach} from '../../../lib/admin/outreach-db';
@@ -1412,6 +1413,15 @@ try{
     if(['23514','22007','22008'].includes(code))fail(400,b.area==='doctor-schedules'?'Check the window dates, weekday, times and duration.':'Check the affiliation dates and appointment status.');
     throw e;
    }
+  }
+  if(b.action==='doctor-accounts'){
+   sensitiveTransfers.add(r);ownerOnlyStaffRequests.add(r);
+   if(b.page!=='doctor-users'||raw.length>2048||multipart)fail(400,'Invalid account request.');
+   return out(await manageDoctorAccounts(b,async(c,write)=>{
+    if(write)await lock(c);
+    const a=await actor(c,r,'other',write?'write':'read');
+    if(!a.is_owner||a.qa_account||a.must_change_password)fail(403,'Owner access required.');
+   },fail));
   }
   if(b.action==='doctor-portal-admin'){
    sensitiveTransfers.add(r);

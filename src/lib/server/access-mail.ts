@@ -21,14 +21,20 @@ async function transport(id?:string){
 export async function mailReady(){return !!await transport()}
 const actions:Record<string,string>={activate:'account activation',otp:'sign-in',reset:'password reset',applicant:'hospital application'};
 export async function accessMail(email:string,purpose:string,code?:string){
+ await deliver(email,purpose,code);
+}
+export async function doctorInvitation(email:string,key:string){return deliver(email,'doctor',key)}
+async function deliver(email:string,purpose:string,code?:string){
  try{
-  const changed=purpose==='changed';
-  if(!changed&&(!actions[purpose]||!code||!/^\d{6}$/.test(code)))throw Error();
+  const changed=purpose==='changed',doctor=purpose==='doctor';
+  if(doctor?!code||!/^DR-[a-f0-9]{64}$/.test(code):!changed&&(!actions[purpose]||!code||!/^\d{6}$/.test(code)))throw Error();
   const id=randomUUID(),p=await transport(id);if(!p)throw Error();
   const subject=changed?'WELMITY · Password changed':`WELMITY · ${actions[purpose]} code`;
   const html=changed?'<p>Your WELMITY password was reset. All sessions for this account were revoked. If this was not you, contact WELMITY immediately at www.welmity.com/contact.</p>':`<p>Your WELMITY ${actions[purpose]} code is <strong>${code}</strong>.</p><p>It expires in 10 minutes. Never share it, even with WELMITY staff. Ignore unexpected requests.</p>`;
-  const result=await p.send({id,channel:'zepto',from:zeptoConfig().from,to:[email],cc:[],bcc:[],files:[],inline:[],subject,html}).catch(()=>({state:'unknown'}));
+  const invitation=doctor?{subject:'WELMITY · Doctor Connect invitation',html:`<p>Open <a href="https://www.welmity.com/login?portal=doctor">Doctor Connect</a> and select First-time user. Enter this email address and the individual access key below.</p><p><code>${code}</code></p><p>This single-use key expires in 24 hours. Verify your email and registered WhatsApp mobile, then create a password. Never forward this message or share codes. If unexpected, contact WELMITY.</p>`}:{subject,html};
+  const result=await p.send({id,channel:'zepto',from:zeptoConfig().from,to:[email],cc:[],bcc:[],files:[],inline:[],...invitation}).catch(()=>({state:'unknown'}));
   await transaction(async c=>{await service(c);await c.query('update welmity_admin.external_mail_usage set result=$2 where id=$1',[id,result.state])});
   if(result.state!=='accepted')throw Error();
- }catch{console.warn('External transactional email delivery unconfirmed')}
+  return true;
+ }catch{console.warn('External transactional email delivery unconfirmed');return false}
 }

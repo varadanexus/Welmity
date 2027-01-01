@@ -2,15 +2,15 @@
 
 ## M03.11 · Doctor Connect — mobile clinical workspace
 
-M03.10.10.2 closed after 13/13 Owner checks. The Owner identified Hospital Affiliations as working. M03.11.1 and M03.11.1.1 are not fully accepted; remaining checks roll into M03.11.1.2. EMS coordinates care and assigns patients to eligible doctors at affiliated hospitals. Each subsequent phase requires separate authorization.
+M03.10.10.2 closed after 13/13 Owner checks. Following successful Owner manual acceptance, M03.11.1, M03.11.1.1, M03.11.1.2 and M03.11.1.3 are formally accepted and closed (1 January 2027). The accepted premium clinical interface is the baseline. EMS coordinates care and assigns patients to eligible doctors at affiliated hospitals. Each subsequent phase requires separate authorization.
 
 | Phase | Scope and prerequisites |
 |---|---|
 | M03.11.1 | External shell, identity and authorization foundations, EMS administration and revocable synthetic access (migration 216). See M03.11_DOCTOR_CONNECT.md. |
-| M03.11.1.1 | Structural correction · Doctor Management → 06 — Portal & Communications. Dedicated Doctor Connect overview, Portal User Management with protected TEST controls, Applications & Requests and Communications. No embedded administration in Doctor Register; reuses migration 216. Owner acceptance pending. |
-| M03.11.1.2 | Mobile-first clinical portal redesign; nine destinations, read-only context and unavailable clinical surfaces. Visual presentation rejected; superseded by M03.11.1.3. |
-| M03.11.1.3 | Premium clinical UI refinement: branded header, authorized desktop search, navy sidebar, clinical Home cards and responsive mobile surfaces. No clinical activation. Owner visual and outstanding foundation acceptance pending before M03.11.2. |
-| M03.11.2 | Free doctor registration and account onboarding, shared login audiences, invitations, duplicate resolution, evidence-based claims and EMS decisions. |
+| M03.11.1.1 | Closed · Doctor Management → 06 — Portal & Communications. Protected TEST controls separate from Doctor Register. |
+| M03.11.1.2 | Closed · Nine destinations, read-only context and unavailable clinical surfaces; original presentation refined in .1.3. |
+| M03.11.1.3 | Closed · Premium desktop and mobile clinical UI. No clinical activation. |
+| M03.11.2 | Doctor Account Provisioning & Access Management · Owner-controlled EMS invitations for registered doctors, shared external authentication, live eligibility, lifecycle and isolated preview. Owner acceptance pending. No public self-registration or automated claims. |
 | M03.11.3 | Clinical dashboard and appointment interface foundations only; no patient access before M07. |
 | M03.11.4 | Versioned professional profile, qualifications, specialties, corrections and credentials; EMS verifies evidence and registrations. |
 | M03.11.5 | Hospital affiliations, bilateral confirmation, reasoned EMS override and eligibility revalidation. |

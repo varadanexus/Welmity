@@ -1,0 +1,6 @@
+export const lifecycle={invite:'Create account & invite',resend:'Resend invitation',withdraw:'Revoke invitation',suspend:'Suspend',reinstate:'Reinstate',deactivate:'Deactivate permanently',sessions:'Revoke sessions'} as const;
+export type Action=keyof typeof lifecycle;
+export const transitions:Record<string,Action[]>={Unprovisioned:['invite'],Invited:['resend','withdraw','deactivate'],Expired:['resend','deactivate'],Revoked:['resend','deactivate'],Active:['sessions','suspend','deactivate'],Suspended:['reinstate','deactivate'],Deactivated:[]};
+export type Summary={id:string;name:string;reference:string;status:string;verification:string;registration:string};
+export type Register={total:number;counts:Record<string,number>;rows:Summary[]};
+export type Detail=Summary&{stamp:string;email?:string;mobile?:string;matched:boolean;activated?:string;verified?:string;portal:string;eligible:boolean;delivery?:string;deadline?:string;sites:{name:string;status:string;eligible:boolean}[];activity:{at_time:string;operation:string}[]};

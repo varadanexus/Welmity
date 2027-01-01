@@ -3,6 +3,7 @@ import {Card,Icon,Metric,initials} from '@/components/portal/ui';
 import {destination,type DoctorSession,type Navigate} from '@/lib/doctor-portal';
 
 export default function Overview({data,go}:{data:DoctorSession;go:Navigate}){
+ if(data.mode==='restricted')return <Card title="Account active · clinical access restricted"><p>Your account is activated. Clinical access requires current professional verification, registration and a confirmed affiliation with an eligible WELMITY hospital. Contact WELMITY to review your eligibility.</p><button onClick={()=>go('settings')}>Account settings</button></Card>;
  const pending=data.scopes.filter(s=>s.status.toLowerCase()==='pending');
  const shortcuts=(['appointments','patients','prescriptions','schedule'] as const).filter(id=>data.pages.includes(id));
  return <>

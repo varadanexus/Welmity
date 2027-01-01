@@ -22,6 +22,6 @@ export const hospitalPage=(id:string)=>id==='affiliations'||id==='schedule';
 export type Hours={day:string;start:string;end:string;zone:string;mode:string;minutes:number;from:string|null;until:string|null;status:string};
 export type Affiliation={id:string;name:string;status:string;hospital?:string;branch?:string;location?:string;logo?:string;
  designation?:string;department?:string;from?:string;until?:string;hours?:Hours[];more?:boolean};
-export type DoctorSession={version:1;binding:string;mode:'test'|'applicant'|'professional';expires:string;name:string;designation?:string;
+export type DoctorSession={version:1;binding:string;mode:'test'|'applicant'|'professional'|'restricted';expires:string;name:string;designation?:string;
  reference?:string;pages:PageId[];page:PageId;workspace?:string;scopes:Affiliation[]};
 export type Navigate=(page:PageId,workspace?:string)=>void;
