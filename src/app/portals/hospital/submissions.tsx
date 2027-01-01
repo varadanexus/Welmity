@@ -4,7 +4,7 @@ import {Ticket,Fields,RegisterDialog} from '@/components/portal/register';
 import {Summary,Difference} from '@/components/portal/workflow';
 import {Evidence,externalFiles} from '@/components/portal/support-files';
 import {stamp} from '@/components/portal/ui';
-import {describe,validShape} from '@/lib/schedule-request';
+import {describe,validShape,type WindowChange} from '@/lib/schedule-request';
 import {sections} from '@/lib/institution';
 import {area} from './dashboard';
 import {canEdit,nameOf,statusLabel,type Row} from './navigation';
@@ -16,7 +16,7 @@ const category=(x:Row,s?:string)=>s?sections[s]:x.payload?.change_type||area(x.a
 const subject=(x:Row,s?:string)=>x.payload?.subject||x.payload?.document_title||x.payload?.caption||x.payload?.name||x.payload?.department||category(x,s);
 function Hours({x,compact=false}:{x:Row;compact?:boolean}){
  const p=x.payload||{},windows:Row[]=p.schedule_context?.windows||[];
- const proposed=validShape(p.changes)?p.changes.map(w=>describe(w,windows)):[p.proposal];
+ const proposed=validShape(p.changes)?p.changes.map((w:WindowChange)=>describe(w,windows)):[p.proposal];
  const before=windows.length?windows.map(w=>`${w.day} ${w.start_time}–${w.end_time} ${w.zone} · ${w.mode} · ${w.duration_minutes} min`):[x.baseline?.consultation_hours||'No hours captured'];
  const show=(lines:string[])=>lines.slice(0,compact?2:40).join('\n')+(compact&&lines.length>2?`\n+ ${lines.length-2} more`:'');
  return <Fields items={{'Existing hours':show(before),'Proposed hours':show(proposed)}}/>;

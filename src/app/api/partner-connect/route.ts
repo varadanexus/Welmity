@@ -4,7 +4,7 @@ import {adminOrigin,transaction} from '@/lib/admin/db';
 import {eligibleEmail} from '@/lib/admin/email-otp';
 import {parseUpload} from '@/lib/admin/confidential-drive';
 import {forms,pages} from '@/lib/partner';
-import {dateOK,validShape,windowProblem,describe} from '@/lib/schedule-request';
+import {dateOK,validShape,windowProblem,describe,type WindowChange} from '@/lib/schedule-request';
 import {supportDrive} from '@/lib/server/support-drive';
 import {fields,sections,validate} from '@/lib/institution';
 import {readLimited} from '@/lib/admin/drive-documents';
@@ -22,7 +22,7 @@ function ticketSummary(x:TicketRow){
  if(p.change_type==='Schedule change'){
   const windows=p.schedule_context?.windows;
   if(Array.isArray(windows))payload.schedule_context={windows:windows.slice(0,40).map(({key,day,start_time,end_time,zone,mode,duration_minutes,starts_on,expires_on}:TicketRow)=>({key,day,start_time,end_time,zone,mode,duration_minutes,starts_on,expires_on}))};
-  if(validShape(p.changes))payload.changes=p.changes.map(w=>({...w,notes:'',exceptions:''}));
+  if(validShape(p.changes))payload.changes=p.changes.map((w:WindowChange)=>({...w,notes:'',exceptions:''}));
  }
  return {id:x.id,rev:x.rev,area:x.area,happened:x.happened,state:x.state,feedback:!!x.feedback,payload,baseline:{name:x.baseline?.name,consultation_hours:x.baseline?.consultation_hours}};
 }
