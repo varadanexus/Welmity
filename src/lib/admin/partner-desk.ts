@@ -24,6 +24,11 @@ export async function partnerDesk(c:PoolClient,a:Parameters<typeof hospitalDesk>
  if(op==='detail'||op==='decide'){
   const detail=await invoke('detail',{id:b.id});
   const {area,payload,rev,state}=detail.item;
+  if(op==='decide'){
+   if(b.rev!==rev||state!=='Submitted')fail(409,'Request changed. Reopen the latest revision before deciding.');
+   if(detail.test&&(b.state==='Approved'||area==='doctors'&&(!payload.ems_link||!['Correction','Declined'].includes(String(b.state)))))fail(403,'Practice decisions cannot approve or activate a record.');
+   if(detail.stale&&b.state==='Approved')fail(409,'The register changed. Review the latest record before approval.');
+  }
   if(op==='decide'&&area.startsWith('Hospital:')){
    const section=area.slice(9),site=detail.item.site;
    const r=await institution();
@@ -67,8 +72,8 @@ export async function partnerDesk(c:PoolClient,a:Parameters<typeof hospitalDesk>
   }
   if(op==='detail'){
    if(detail.item.site){
-    const hospital=(await c.query('select name,branch_name from welmity_admin.hospital_master where slug=$1',[detail.item.site])).rows[0];
-    if(hospital)return {...detail,item:{...detail.item,hospitalName:hospital.name,branch_name:hospital.branch_name}};
+    const hospital=(await c.query(`select name,branch_name,'WLM-HSP-'||lpad(hospital_number::text,greatest(6,length(hospital_number::text)),'0') reference from welmity_admin.hospital_master where slug=$1`,[detail.item.site])).rows[0];
+    if(hospital)return {...detail,item:{...detail.item,hospitalName:hospital.name,branch_name:hospital.branch_name,hospital_reference:hospital.reference}};
    }
    return detail;
   }

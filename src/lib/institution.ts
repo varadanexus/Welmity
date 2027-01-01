@@ -15,8 +15,9 @@ const labels:Record<string,string>={icu_beds:'ICU beds',beds:'Total beds',name:'
 export const label=(k:string)=>labels[k]||k.replaceAll('_',' ').replace(/^./,s=>s.toUpperCase());
 export const dates=['starts','ends','as_of','issued_on','valid_from','expires_on'];
 export const numbers:string[]=[...numericFields,'private_rooms','shared_rooms','established'];
+export const requiredFields:Record<string,string>={profile:'name city description',legal:'name jurisdiction country role starts',groups:'name branch_name hospital_type legal_name address city country representative',clinical:'department action',representatives:'name designation category responsibilities activity',credentials:'kind issuer reference',files:'category caption action'};
 export function validate(section:string,v:Record<string,string>,submit:boolean){
- const required:Record<string,string>={profile:'name city description',legal:'name jurisdiction country role starts',groups:'name branch_name hospital_type legal_name address city country representative',clinical:'department action',representatives:'name designation category responsibilities activity',credentials:'kind issuer reference',files:'category caption action'};
+ const required=requiredFields;
  if(submit){
   for(const k of (required[section]||'').split(' ').filter(Boolean))if(!v[k])return `Enter ${label(k)}.`;
   if(!Object.values(v).some(Boolean))return 'Enter at least one change.';

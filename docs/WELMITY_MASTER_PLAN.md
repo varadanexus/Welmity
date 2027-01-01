@@ -6,7 +6,7 @@
 
 **Permanent synthetic practice standard · 1 January 2027.** Partner Connect, Doctor Connect, Patient Portal, Referral Partner Portal and future portals must use the owning EMS business records and workflows wherever applicable. Never create independent demonstration datasets to populate an interface. Require explicit synthetic classification, authenticated scope and branch isolation at the server; show an empty state when no eligible records exist. TEST activity must never confer operational eligibility, publication, messaging, patient access or commercial rights. Preserve historical requests, attachments and audit attribution.
 
-Migration 211 supersedes the migration 210 directory. No automatic classification, affiliation or schedule creation. Owner explicitly confirms provenance when first linking the designated unclassified test identity. EMS saves TEST affiliations as non-confirmed records and TEST windows as non-active configurations. Re-save windows after changing their affiliation version. Previous fixture requests are historical only. Owner acceptance pending; no M03.10.10 work.
+Migration 211 supersedes the migration 210 directory. No automatic classification, affiliation or schedule creation. Owner explicitly confirms provenance when first linking the designated unclassified test identity. EMS saves TEST affiliations as non-confirmed records and TEST windows as non-active configurations. Re-save windows after changing their affiliation version. Previous fixture requests are historical only. See M03.10.10 for the subsequent request workflow scope.
 
 1 January 2027 · Owner-authorized practice extension (migration 210). Existing seven-day designated synthetic grant only. All four Doctor Management pages use fictional TEST cards and simulated invitations without delivery. Private TEST proposals support drafts, submission, EMS correction, resubmission and decline. No operational grants, approval, master writes, booking, commercial activation or release. Use fictional information only; real authentication and expiry rules still apply. Acceptance pending.
 
@@ -38,7 +38,8 @@ M03.10.7 — Premium reusable portal UI and architecture. Owner manual acceptanc
 
 | Next milestone (planned, not accepted) | Remaining authoritative integration |
 |---|---|
-| M03.10.10 — Partnerships, agreements and documents | Executed versions, controlled media, commercial access and secure document lifecycle. |
+| M03.10.10 — Advanced Partner Connect Request Workflows and EMS Review Experience | Guided category editors, scoped schedule proposals, revision comparison, feedback and EMS decisions. Owner manual acceptance pending. See `M03.10.10_REQUEST_WORKFLOWS.md`. |
+| Deferred — Partnerships, agreements and documents | Executed versions, controlled media, commercial access and secure document lifecycle. Not started under the revised M03.10.10 scope. |
 | M03.10.11 — User administration and account security | Delegated user requests, authorized professional profiles, roles, sessions and security history. |
 | M03.10.12 — Operational workflows and module integrations | M03.12 notifications and secure messages, M04 packages/pricing, M07 referrals, opinions, quotations, appointments, admission and discharge, M08 continuity, M09 invoicing, payments and settlements. |
 | M03.10.13 — Dashboard, reporting and consolidated acceptance | Authorized operational, conversion, referral and financial reporting, responsive and accessibility review, isolation and Owner acceptance. |

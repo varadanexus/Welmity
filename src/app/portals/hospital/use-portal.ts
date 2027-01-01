@@ -6,7 +6,7 @@ import {sections} from '@/lib/institution';
 import {useAttachments} from './attachments';
 type Upload=(file:File)=>Promise<Row>;
 type Download=(blob:Blob,name:string,preview?:boolean)=>void;
-type Draft={values:Row;item:Row;file?:File;dirty:boolean;version?:number;revision?:number};
+type Draft={values:Row;item:Row;file?:File;dirty:boolean;version?:number;revision?:number;requestKey?:string};
 export function usePortal(upload:Upload,download:Download){
  const [data,set]=useState<Row|null>(null),[active,select]=useState('dashboard'),[busy,wait]=useState(false),[loading,load]=useState(true),[blocked,block]=useState(false);
  const [error,fail]=useState(''),[notice,note]=useState(''),[paper,view]=useState(''),[alerts,count]=useState<number>(),[timeline,historyRows]=useState<Row[]|null>(null);
@@ -21,11 +21,11 @@ export function usePortal(upload:Upload,download:Download){
   if(attachments.batch.pending){attachments.patch({hidden:false});return}
   if(draft?.dirty&&!confirm('Discard the unsaved changes in this form?'))return;
   attachments.reset();
-  stash({...drafts,[draftKey]:{item,values:{...(data?.page==='registration'?{country:'IN'}:{}),...data?.current,...item.payload},dirty:false,version:data?.current?.version,revision:data?.current?.revision}});
+  note('');fail('');stash({...drafts,[draftKey]:{requestKey:crypto.randomUUID(),item,values:{...(data?.page==='registration'?{country:'IN'}:{}),...data?.current,...item.payload},dirty:false,version:item.baseline?.version??data?.current?.version,revision:item.baseline?.revision??data?.current?.revision}});
  }
  function close(){attachments.reset();const next={...drafts};delete next[draftKey];stash(next)}
  function editName(display:string){stash({...drafts,[draftKey]:{item:{},values:{display},dirty:true}})}
- function change(values:Row,file?:File){if(draft)stash({...drafts,[draftKey]:{...draft,dirty:true,values:{...draft.values,...values},file:file||draft.file}})}
+ function change(values:Row,file?:File){fail('');if(draft)stash({...drafts,[draftKey]:{...draft,dirty:true,values:{...draft.values,...values},file:file||draft.file}})}
  async function request(body:Row,signal:AbortSignal){
   const response=await fetch('/api/partner-connect',{method:'POST',headers:{'Content-Type':'application/json'},cache:'no-store',body:JSON.stringify(body),signal});
   if(response.status===401){clear();throw Error('Please sign in again.')}
@@ -65,7 +65,8 @@ export function usePortal(upload:Upload,download:Download){
     cache.current.set(key,{row:r,at:reuse?cached!.at:last.current});
    }
    if(params.history){historyRows(r.timeline||[]);load(false);return}
-   fail('');
+   if(silent)note('');
+   if(!draft)fail('');
    commit(r,first?r.page:id,params,!silent&&(active!==id||!!membership));
   }catch(e){if(!ac.signal.aborted){cache.current.clear();load(false);block(silent);fail(e instanceof Error?e.message:'Unable to load this page.')}}
   finally{if(flight.current?.ac===ac)flight.current=null}
@@ -85,7 +86,7 @@ export function usePortal(upload:Upload,download:Download){
     extra.manifest=attachments.batch.files.map(f=>f.id);
    }
    const doc=op==='submit'&&data.page==='files'?await upload(draft?.file as File):{};
-   const r=await request({op,page:data.page,doctorView:active,practiceDoctors:scope?.practiceDoctors===true,binding:data.binding,membership:scope?.id,...extra,...doc,...(submission?{values:draft.values,id:draft.item.id,rev:draft.item.rev,version:draft.version,revision:draft.revision}:{})},ac.signal);
+   const r=await request({op,page:data.page,doctorView:active,practiceDoctors:scope?.practiceDoctors===true,binding:data.binding,membership:scope?.id,...extra,...doc,...(submission?{requestKey:draft.requestKey,values:{...draft.values,schedule_context:undefined,...(draft.values.changes?{proposal:undefined}:{})},id:draft.item.id,rev:draft.item.rev,version:draft.version,revision:draft.revision}:{})},ac.signal);
    if(ac.signal.aborted)return;
    if(leaving){clear();return}
    last.current=Date.now();
@@ -93,9 +94,9 @@ export function usePortal(upload:Upload,download:Download){
    if(op==='file'){download(new Blob([Uint8Array.from(atob(r.data),x=>x.charCodeAt(0))],{type:'application/pdf'}),'submission.pdf',extra.preview);return}
    cache.current.clear();
    if(keep){
-    const item=r.requests?.find((x:Row)=>x.id===r.saved);
-    if(!item)throw Error('Reload the saved draft before attaching files.');
-    stash(prev=>({...prev,[draftKey]:{...prev[draftKey],item,dirty:false}}));set(r);filter({});return item as Row;
+    const item=r.requests?.find((x:Row)=>x.id===r.saved)??(r.saved?{id:r.saved,rev:(draft.item.rev||0)+1,state:'Draft'}:null);
+    if(!item)throw Error('Check My submissions before retrying.');
+    stash(prev=>({...prev,[draftKey]:{...prev[draftKey],item:{...draft.item,...item,feedback:item.feedback||draft.item.feedback},dirty:false}}));return item as Row;
    }
    if(submission||op==='settings')close();commit(r,active,{},false);
    note(op==='settings'?'Profile saved.':op==='save'?'Draft saved.':'Submitted for WELMITY review. No approval or publication is implied.');

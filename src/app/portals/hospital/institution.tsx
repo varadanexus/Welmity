@@ -43,8 +43,8 @@ export default function Institution({c}:{c:Portal}){
  if(test&&single&&approved.length)Object.assign(current,approved[0].payload);
  const pct=Math.round(100*fields.profile.filter(k=>h[k]!=null&&h[k]!=='').length/fields.profile.length);
  const stamp=(v:string)=>{try{return new Date(v).toLocaleString('en-GB',{dateStyle:'medium',timeStyle:'short',timeZone:h.zone||undefined})}catch{return new Date(v).toLocaleString('en-GB')}};
- function start(v:Row={},item?:Row){const before=single?current:v;const values=Object.fromEntries(fields[s].map(k=>[k,String(before[k]??'')]));edit({before:item?.baseline||before,values:{...values,ref:v.ref||'',...item?.payload},item,stamp:d!.stamp})}
- function reload(){edit(undefined);filter({...q,historyOffset:0})}
+ function start(v:Row={},item?:Row){const before=single?current:v;const values=Object.fromEntries(fields[s].map(k=>[k,String(before[k]??'')]));edit({hospital:h.hospital_id,before:item?.baseline||before,values:{...values,ref:v.ref||'',...item?.payload},item,stamp:d!.stamp})}
+ function reload(saved=true){edit(undefined);if(saved)filter({...q})}
  async function withdraw(x:Row){if(!confirm('Withdraw this proposal?'))return;try{await invoke(data,s,'withdraw',{id:x.id,rev:x.rev});reload()}catch{note('Refresh the request before withdrawing.')}}
  const send=externalFiles(data);
   const status=(x:Row)=>x.state==='Submitted'?(x.reviewed?'Under review':x.corrected?'Sent again':'Sent for review'):x.state==='Declined'?(x.feedback==='Withdrawn by author'?'Withdrawn':'Not approved'):x.state==='Correction'?'Changes requested':x.state==='Draft'?'Draft saved':x.state;
