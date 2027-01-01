@@ -15,6 +15,11 @@ import './doctor-desk.css';
 import './doctor-operations.css';
 
 type Row=Record<string,any>;
+function scheduleChoice(row?:Row){
+ if(!row?.id||!Number.isSafeInteger(row.version)||!row.hospital||!row.first_day)return undefined;
+ const name=[row.hospital,row.branch,row.department,row.designation,row.upcoming?'Upcoming':'',`${row.first_day} – ${row.last_day||'Open ended'}`].filter(Boolean).join(' · ');
+ return {...row,id:String(row.id),version:Number(row.version),name};
+}
 type Request=(path:string,body:Row,signal?:AbortSignal)=>Promise<Row>;
 type Call=(body:Row)=>Promise<Row>;
 const titles:Record<string,string>={city:'Location',primary:'Record',status:'Status',updated:'Last updated',version:'Doctor revision'};
@@ -43,6 +48,10 @@ export default function DoctorOperations({page,request}:{page:string;request:Req
  const call:Call=async body=>{
   const key=JSON.stringify(body),n=generation.current,hit=cache.current.get(key);
   if(body.op==='commit'){clear();return request('',{action:'doctor-operations',area:page,...body})}
+  if(page==='doctor-schedules'&&(body.op==='open'||body.op==='appointments')){
+   try{return await request('',{action:'doctor-operations',area:page,...body})}
+   catch(e){if([401,403].includes((e as Row).status)){clear();open(undefined)}throw e}
+  }
   if(hit&&hit.until>Date.now())return hit.data;
   const prior=inflight.current.get(key);if(prior)return prior;
   const job=request('',{action:'doctor-operations',area:page,...body});inflight.current.set(key,job);
@@ -99,13 +108,14 @@ function Editor({page,call,request,record,close,saved,data}:Props&{data:Row}){
  const [source,from]=useState(''),[reason,note]=useState(''),[evidence,link]=useState(''),[busy,wait]=useState(false),[error,warn]=useState(''),[history,expand]=useState(false),[custody,list]=useState(false);
  const [file,pick]=useState<File>(),[uploadRevision,bump]=useState(0),transfer=useRef<AbortController|null>(null);
  const [classifyTest,classify]=useState(false),practice=data.provenance==='synthetic';
- const edited=classifyTest||JSON.stringify(input)!==JSON.stringify(data.input)||JSON.stringify(periods)!==JSON.stringify(data.periods);
+ const [selected,selectLink]=useState(()=>scheduleChoice(data.selected));
+ const [pickerRevision,reloadPicker]=useState(0);
+ const edited=classifyTest||selected?.id!==data.selected?.id||selected?.version!==data.selected?.version||JSON.stringify(input)!==JSON.stringify(data.input)||JSON.stringify(periods)!==JSON.stringify(data.periods);
  const dirty=!!(edited||file||reason||source||evidence);
  useEffect(()=>()=>transfer.current?.abort(),[]);
  useEffect(()=>{if(!dirty)return;const block=(e:BeforeUnloadEvent)=>{e.preventDefault();e.returnValue=''};window.addEventListener('beforeunload',block);return()=>window.removeEventListener('beforeunload',block)},[dirty]);
  const expertise=page==='doctor-expertise',aff=page==='doctor-affiliations',calendar=page==='doctor-schedules',credential=page==='doctor-credentials';
  const existing=!!record.id||expertise,edit=!record.review&&can(existing?'edit':'create');
- const [selected,selectLink]=useState<Row|undefined>(data.selected);
  const labels=practice&&calendar?{...clinicalFields[page],affiliation:'TEST affiliation'}:clinicalFields[page],repeat:Record<string,string>=calendar?exception:experience;
  const actions=Object.entries(operations[page]).filter(([k])=>{
   if(!can(right(k,existing)))return false;
@@ -117,12 +127,18 @@ function Editor({page,call,request,record,close,saved,data}:Props&{data:Row}){
   if(aff&&['verify','override','hospital-side','doctor-side'].includes(k))return data.state==='pending'&&!data.sides.some((s:Row)=>s.operation===k);
   return true;
  });
- async function run(job:()=>Promise<void>){if(busy)return;wait(true);warn('');try{await job()}catch(e){warn((e as Error).message)}finally{wait(false)}}
+ function reselect(){selectLink(undefined);reloadPicker(n=>n+1);show('affiliation')}
+ async function run(job:()=>Promise<void>){if(busy)return;wait(true);warn('');try{await job()}catch(e){
+  if(calendar&&(e as Row).status===409&&(e as Error).message.startsWith('Affiliation '))reselect();
+  warn((e as Error).message)
+ }finally{wait(false)}}
  function commit(decision:string){
+  if(calendar&&decision==='save'&&!selected){reselect();return warn('Choose an eligible affiliation before saving.')}
   if(file)return warn('Upload or clear the selected file first.');
   if(edited&&decision!=='save')return warn('Save amendments before making a separate review decision.');
   if(!confirm(classifyTest?`Classify ${data.reference} as synthetic and save its TEST affiliation? This is an audited change, not professional verification.`:`${operations[page][decision]} · ${data.reference}? This creates an attributed revision.`))return;
-  void run(async()=>{await call({op:'commit',classifyTest,linkVersion:selected?.version,input:expertise?{...input,...reconcile(input).wire}:input,periods,decision,version:data.version,revision:data.revision,stamp:data.stamp,reason,source,evidence,confirm:true});saved()});
+  const fields=calendar?{...input,affiliation:selected?.id}:expertise?{...input,...reconcile(input).wire}:input;
+  void run(async()=>{await call({op:'commit',classifyTest,linkVersion:selected?.version,input:fields,periods,decision,version:data.version,revision:data.revision,stamp:data.stamp,reason,source,evidence,confirm:true});saved()});
  }
  const upload=()=>void run(async()=>{if(!file)return;const ac=new AbortController();transfer.current=ac;
   await uploadFile(file,{action:'doctor-files',op:'upload',slug:record.slug,filename:file.name,classification:'Restricted',category:'Professional evidence',until:'',hold:false},ac.signal);
@@ -144,7 +160,11 @@ function Editor({page,call,request,record,close,saved,data}:Props&{data:Row}){
  <datalist id="co-zones">{['UTC','Asia/Kolkata','Asia/Dubai','Europe/London','America/New_York','Asia/Singapore'].map(x=><option key={x}>{x}</option>)}</datalist>
  {!record.review&&<fieldset disabled={busy||!edit}>{expertise&&<DoctorSpecialties value={input} change={v=>set({...input,...v})}/>}
  <div className="co-fields">{Object.entries(labels).filter(([k])=>k!=='primary'&&k!=='additional').map(([k,label])=>k==='site'||k==='affiliation'?<div key={k}>{label}<p>{k==='affiliation'?selected?.name||(record.id?'Linked affiliation unavailable':'Not chosen'):input[k]||'Not chosen'}</p>{!(k==='site'&&record.id)&&<button onClick={()=>show(selector?'':k)}>{selector?'Cancel search':'Choose '+label}</button>}</div>:<Field key={k} k={k} label={label} value={input[k]} change={v=>set({...input,[k]:v})}/>)}</div>
- {selector&&<Picker op={aff?'sites':'appointments'} call={call} choose={x=>{if(calendar)selectLink(x);set({...input,[selector]:x.id});show('')}}/>}
+ {selector&&<Picker key={pickerRevision} op={aff?'sites':'appointments'} call={call} choose={x=>{
+  if(calendar){const choice=scheduleChoice(x);if(!choice)return warn('Affiliation details unavailable. Refresh the search.');selectLink(choice);warn('')}
+  else set({...input,[selector]:x.id});
+  show('');
+ }}/>}
  {(calendar||expertise)&&<><h3>{calendar?'Holidays, leave and temporary changes':'Professional appointments and experience'}</h3>{periods.map((item,i)=><article key={i}><div className="co-fields">{Object.entries(repeat).map(([k,label])=><Field key={k} k={k} label={label} value={item[k]} choices={k==='type'?exceptionTypes:undefined} change={v=>replace(periods.map((o,j)=>i===j?{...o,[k]:v}:o))}/>)}</div><button onClick={()=>replace(periods.filter((_,j)=>i!==j))}>Remove period</button></article>)}<button disabled={periods.length>=40} onClick={()=>replace([...periods,{}])}>{calendar?'Add exception':'Add experience'}</button></>}
  </fieldset>}
  {data.files&&!calendar&&<><div className="dr-tools"><button onClick={()=>list(!custody)}>{custody?'Close evidence':'Review private evidence'}</button>{evidence&&<button onClick={()=>link('')}>Linked #{evidence} ×</button>}</div>

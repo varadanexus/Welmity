@@ -84,6 +84,8 @@ export async function doctorOperations(c:PoolClient,a:Parameters<typeof emsPolic
   }));
  }
  const choices=async(initial:boolean)=>q(`select a.id,a.version,a.starts_on>current_date upcoming,
+  h.name hospital,h.branch_name branch,a.appointment->>'department' department,a.designation,
+  a.starts_on::text first_day,a.expires_on::text last_day,
   concat_ws(' · ',h.name,h.branch_name,a.appointment->>'department',a.designation,
     case when a.starts_on>current_date then 'Upcoming' end,concat(a.starts_on,' – ',coalesce(a.expires_on::text,'Open ended'))) name
   from ${appointmentsFrom} join welmity_admin.hospital_master h on h.slug=a.hospital_slug
@@ -234,8 +236,9 @@ export async function doctorOperations(c:PoolClient,a:Parameters<typeof emsPolic
  const x:Row=saving?input:r.calendar;
  if(!x?.affiliation||links&&!links.includes(x.affiliation)||!practice&&!d.eligible)return bad('Choose a current affiliation.');
  const appointment=await one(`select a.version,a.starts_on::text first_day,a.expires_on::text last_day from ${appointmentsFrom} where a.doctor_slug=$1 and a.id::text=$2 ${practiceFilter} and ($3::text[] is null or a.hospital_slug=any($3)) for share of a`,[slug,x.affiliation,sites]);
+ if(saving&&!Number.isSafeInteger(b.linkVersion))return fail(409,'Affiliation version missing. Reload EMS to update the editor, then reselect the affiliation.');
+ if(saving&&(!appointment||b.linkVersion!==appointment.version))return fail(409,'Affiliation changed or unavailable. Select the latest affiliation and review its dates before saving.');
  if(!appointment||!saving&&x.affiliationVersion!==appointment.version)return bad('Appointment unavailable or changed. Save a fresh configuration.');
- if(practice&&saving&&b.linkVersion!==appointment.version)return fail(409,'The TEST affiliation changed. Select it again to refresh the dates before saving.');
  if(saving)required('day','mode','duration_minutes','zone','starts_on','expires_on','start_time','end_time');
  if(practice&&(x.starts_on<appointment.first_day||appointment.last_day&&x.expires_on>appointment.last_day))return bad(`Use dates within the TEST affiliation: ${appointment.first_day} – ${appointment.last_day||'open ended'}.`);
  const duration=Number(x.duration_minutes),validWindow=(start:string,end:string)=>minutes(start)>=0&&minutes(end)-minutes(start)>=duration;
