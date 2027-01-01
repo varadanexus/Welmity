@@ -85,7 +85,7 @@ export function usePortal(upload:Upload,download:Download){
     extra.manifest=attachments.batch.files.map(f=>f.id);
    }
    const doc=op==='submit'&&data.page==='files'?await upload(draft?.file as File):{};
-   const r=await request({op,page:data.page,doctorView:active,binding:data.binding,membership:scope?.id,...extra,...doc,...(submission?{values:draft.values,id:draft.item.id,rev:draft.item.rev,version:draft.version,revision:draft.revision}:{})},ac.signal);
+   const r=await request({op,page:data.page,doctorView:active,practiceDoctors:scope?.practiceDoctors===true,binding:data.binding,membership:scope?.id,...extra,...doc,...(submission?{values:draft.values,id:draft.item.id,rev:draft.item.rev,version:draft.version,revision:draft.revision}:{})},ac.signal);
    if(ac.signal.aborted)return;
    if(leaving){clear();return}
    last.current=Date.now();

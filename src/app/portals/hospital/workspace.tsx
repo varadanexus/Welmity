@@ -34,16 +34,16 @@ function Composer({c}:Props){
  const change=p==='doctors'&&values.change_type;
  if(p==='contact'&&c.attachments.batch.hidden)return <button onClick={()=>c.attachments.patch({hidden:false})}>Continue request · {c.attachments.batch.pending?'Uploading':'Draft'}</button>;
  const next=()=>setStep(x=>Math.min(3,x+1));
- return <Modal title={change|| (item.id?`Continue · ${item.state}`:create[p])} close={()=>{if(p==='contact'&&c.attachments.batch.pending)c.attachments.patch({hidden:true});else if(!c.busy&&(!c.draft.dirty||confirm('Discard unsaved changes?')))c.close()}} footer={<><small>Step {step} of 3 · {step===1?'Enter or update information':step===2?'Review your proposal':'Submit for WELMITY review'}</small>{p==='doctors'&&<button disabled={c.busy} onClick={()=>void c.run('save')}>Save draft</button>}{step>1&&<button type="button" onClick={()=>setStep(x=>x-1)}>Back</button>}{step<3?<button type="button" className="ep-primary" onClick={next}>Continue</button>:<button disabled={c.busy||p==='contact'&&c.attachments.blocked} className="ep-primary" onClick={()=>void c.run('submit')}>Submit for review</button>}</>}>
+ return <Modal title={(d.test?'TEST · ':'')+(change|| (item.id?`Continue · ${item.state}`:create[p]))} close={()=>{if(p==='contact'&&c.attachments.batch.pending)c.attachments.patch({hidden:true});else if(!c.busy&&(!c.draft.dirty||confirm('Discard unsaved changes?')))c.close()}} footer={<><small>Step {step} of 3 · {step===1?'Enter or update information':step===2?'Review your proposal':'Submit for WELMITY review'}</small>{p==='doctors'&&<button disabled={c.busy} onClick={()=>void c.run('save')}>Save draft</button>}{step>1&&<button type="button" onClick={()=>setStep(x=>x-1)}>Back</button>}{step<3?<button type="button" className="ep-primary" onClick={next}>Continue</button>:<button disabled={c.busy||p==='contact'&&c.attachments.blocked} className="ep-primary" onClick={()=>void c.run('submit')}>Submit for review</button>}</>}>
  {c.error&&<div className="ep-notice" role="alert">{c.error}</div>}{item.feedback&&<p>{item.feedback}</p>}
- <p>Do not include patient details. WELMITY reviews submissions separately from verification and publication.</p>
+ {d.test&&p==='doctors'?<p className="ep-notice">TEST · Use fictional details only. No emails, appointments or live changes. EMS can return or decline this request.</p>:<p>Do not include patient details. WELMITY reviews submissions separately from verification and publication.</p>}
  {step===1&&<><p className="ep-status">Step 1 · Enter or update information</p>{p==='profile'&&d.current&&<details><summary>Compare with current information</summary><Facts row={d.current}/></details>}
  {p==='doctors'&&!change&&<p>{values.doctor?item.selected||values.subject||'Existing doctor selected':'Enter a new doctor below, or close and search the directory first.'} {values.doctor&&<button type="button" onClick={()=>c.change({doctor:'',subject:''})}>Use a new doctor</button>}</p>}
  {change&&<><h3>Record when selected</h3><Facts row={item.baseline}/><h3>Proposed change</h3>
  <p>{change==='Schedule change'?'Specify the window to add, replace or stop. Include weekday, times, time zone, consultation mode, duration, end date and any exceptions.':'Describe the change to designation, department, appointment dates or status. Confirmation still requires both parties or an authorized EMS exception.'}</p>
  <div className="ep-stack">{['effective_date','proposal','reason'].map(k=><label key={k}>{label(k)} *{k==='effective_date'?<input type="date" value={values[k]||''} onChange={e=>c.change({[k]:e.target.value})}/>:<textarea rows={4} maxLength={k==='proposal'?2000:500} value={values[k]||''} onChange={e=>c.change({[k]:e.target.value})}/>}</label>)}</div></>}
  <form onSubmit={e=>{e.preventDefault();next()}}><fieldset disabled={c.busy} className="ep-stack"><div className="ep-fields">{(change?[]:forms[p]).map((k,i)=>{
-  if(k==='doctor'||values.doctor&&['new_doctor_name','professional_email'].includes(k))return null;
+  if(k==='doctor'||d.test&&p==='doctors'&&k==='professional_email'||values.doctor&&['new_doctor_name','professional_email'].includes(k))return null;
   const long=['description','message','schedule','responsibility'].includes(k),optional=['branch_name','website','renewal_date','state','hospital_type'].includes(k);
   return <div key={k} className={long||p==='contact'||k==='authority'?'ep-full':''}>
    {p==='registration'&&[0,3,12].includes(i)&&<h3>{i===0?'Representative':i===3?'Hospital & branch':'Authority'}</h3>}
@@ -70,12 +70,12 @@ function Doctors({c}:Props){
   {!rows.length&&<p>No confirmed affiliations found. Check the branch and search terms.{edit?' To add a doctor, request an invitation.':''}</p>}
   <div className="ep-grid">{rows.map(x=><article className="ep-stack" key={x.affiliation_id}>
    <h3>{x.name}</h3><div>{[x.designation,x.department].filter(Boolean).join(' · ')}</div>
-   <div><Badge>{x.professionally_eligible?'Eligible for consultations':'Not currently eligible'}</Badge></div>
-   <small>Confirmed · {x.starts_on||'Start not recorded'} – {x.expires_on||'Open ended'}</small>
+   <div><Badge>{d.test?'TEST · Simulated schedule':x.professionally_eligible?'Eligible for consultations':'Not currently eligible'}</Badge></div>
+   <small>{d.test?'TEST · Fictional affiliation':'Confirmed'} · {x.starts_on||'Start not recorded'} – {x.expires_on||'Open ended'}</small>
    {hours&&<><div style={{whiteSpace:'pre-line'}}>{x.consultation_hours||'No active consultation windows.'}</div>{x.more_hours&&<p>Showing the first 40 windows. Contact WELMITY to review the full schedule.</p>}</>}
    <div className="ep-tools">{register?['affiliations','schedules'].map(id=><button key={id} onClick={()=>c.go(id,{doctorFilter:x.name})}>{id==='schedules'?'View schedule':'View affiliation'}</button>):edit&&(!hours||x.professionally_eligible&&!x.more_hours)&&<button className="ep-primary" onClick={()=>c.start({baseline:x,payload:{change_type:kind,affiliation_id:x.affiliation_id,record_version:x.record_version,subject:`${kind} · ${x.name}`}})}>Request {kind.toLowerCase()}</button>}</div>
   </article>)}</div><Pager c={c} size={40} more={rows.length===40}/>
-  <p>Requests appear below. WELMITY reviews them before making any changes in Doctor Management.</p>
+  <p>{d.test?'TEST · Practice requests appear below. These records never change live data.':'Requests appear below. WELMITY reviews them before making any changes in Doctor Management.'}</p>
  </Card>;
 }
 function Register({c}:Props){
@@ -89,7 +89,7 @@ function Register({c}:Props){
  {actions&&<p>Filter by Correction for returned submissions, or Draft to continue unfinished work.</p>}
  {updates&&<p>These are your request updates. Announcements and secure messaging are not yet available.</p>}
   {!cards.length&&<p>No matching submissions.</p>}
-  {cards.map(({latest:x,history})=><details key={x.id} open={x.state==='Correction'}><summary><Badge>{statusLabel(x.state)}</Badge> {display(x.payload?.subject||x.payload?.document_title||area(x.area))} · {stamp(x.happened)} · {history.length} revision{history.length===1?'':'s'}</summary>
+  {cards.map(({latest:x,history})=><details key={x.id} open={x.state==='Correction'}><summary><Badge>{d.test?'TEST · ':''}{statusLabel(x.state)}</Badge> {display(x.payload?.subject||x.payload?.document_title||area(x.area))} · {stamp(x.happened)} · {x.rev?'Revision '+x.rev:history.length+' updates'}</summary>
   {x.feedback&&<p className="ep-notice">{x.feedback}</p>}{x.payload&&<Facts row={x.payload}/>}{x.baseline&&<><h3>Information when proposed</h3><Facts row={x.baseline}/></>}
   <div className="ep-tools">{x.payload&&editable&&['Correction','Draft'].includes(x.state)&&<button onClick={()=>c.start(x)}>{x.state==='Draft'?'Continue draft':'Resume correction'}</button>}
   {x.payload&&g&&<button onClick={()=>c.history(x.id,x.rev)}>View revision history</button>}
@@ -97,7 +97,7 @@ function Register({c}:Props){
   {!x.payload&&<button onClick={()=>c.go(x.area==='doctors'&&g.rights.includes('invite')?'invite':x.area,{status:x.state})}>Open register</button>}
   {p==='files'&&x.file_revision&&[true,false].map(preview=><button key={String(preview)} onClick={()=>c.run('file',{id:x.id,rev:x.file_revision,preview})}>{preview?'Preview':'Download'} PDF</button>)}</div></details>)}
   <Pager c={c} more={cards.length===25}/>
- {c.timeline&&<Modal title="Request history · latest 20 updates" close={()=>c.historyRows(null)}>{c.timeline.map((x,i)=><div key={i}><Timeline items={[{title:statusLabel(x.state),date:x.happened,note:x.feedback}]}/>{p==='contact'&&<Evidence send={externalFiles(d)} ticket={c.historyId} rev={x.rev}/>}</div>)}</Modal>}
+ {c.timeline&&<Modal title={d.test?'TEST · Request history':'Request history · latest 20 updates'} close={()=>c.historyRows(null)}>{c.timeline.map((x,i)=><div key={i}><Timeline items={[{title:statusLabel(x.state),date:x.happened,note:x.feedback}]}/>{p==='contact'&&<Evidence send={externalFiles(d)} ticket={c.historyId} rev={x.rev}/>}</div>)}</Modal>}
  </Card>;
 }
 export default function Workspace({c}:Props){
@@ -112,7 +112,7 @@ export default function Workspace({c}:Props){
  {['clinical','capacity','international'].includes(p)&&<Card title="Hospital information">{!d.details||Array.isArray(d.details)&&!d.details.length?<p>No details available.</p>:(Array.isArray(d.details)?d.details:[d.details]).map((x:Row,i:number)=><Facts key={i} row={x}/>)}</Card>}
  {p==='credentials'&&<Card title="Credential register"><Table headers={['Type','Category','Issuer','Status','Expiration','Renewal']} rows={(d.credentials||[]).map((x:Row)=>[x.kind,x.category,x.issuer,<Badge>{x.status}</Badge>,stamp(x.expires_on),x.alert])}/><Pager c={c} size={40} more={d.credentials?.length===40}/></Card>}
  {p==='doctors'&&id!=='invite'&&<Doctors c={c}/>}
- {id==='invite'&&<Card title="Find an eligible doctor"><form className="ep-tools" onSubmit={e=>{e.preventDefault();void c.go(id,{q:new FormData(e.currentTarget).get('doctor')})}}><input name="doctor" aria-label="Doctor name" defaultValue={c.query.q} placeholder="At least three letters" required minLength={3}/><button>Search</button></form><p>Select a published doctor or use Request invitation below for a new doctor. Only WELMITY can release the email. Neither registration nor affiliation is automatic.</p>{c.query.q&&!d.matches?.length&&<p>No eligible matches.</p>}{d.matches?.map((x:Row)=><button key={x.slug} onClick={()=>c.start({selected:x.name,payload:{doctor:x.slug}})}>{x.name} · {x.city}</button>)}</Card>}
+ {id==='invite'&&<Card title={d.test?'TEST · Simulate an invitation':'Find an eligible doctor'}><form className="ep-tools" onSubmit={e=>{e.preventDefault();void c.go(id,{q:new FormData(e.currentTarget).get('doctor')})}}><input name="doctor" aria-label="Doctor name" defaultValue={c.query.q} placeholder="At least three letters" required minLength={3}/><button>Search</button></form>{d.test?<p>Choose a fictional doctor or select Request invitation below to enter a fictional name. No email is collected or sent.</p>:<p>Select a published doctor or use Request invitation below for a new doctor. Only WELMITY can release the email. Neither registration nor affiliation is automatic.</p>}{c.query.q&&!d.matches?.length&&<p>No eligible matches.</p>}{d.matches?.map((x:Row)=><button key={x.slug} onClick={()=>c.start({selected:x.name,payload:{doctor:x.slug}})}>{x.name} · {x.city}</button>)}</Card>}
  {p==='users'&&<Card title="Active memberships"><p>Requests require WELMITY approval and do not grant permissions directly.</p><Table headers={['Registered email','Permissions','Expires']} rows={members.map(x=>[x.email,x.rights.map((k:string)=>rights[k]||label(k)).join(', '),stamp(x.expires_at)])}/><Pager c={c} size={40} more={members.length===40}/></Card>}
  {p==='files'&&<p>Private PDF submissions only. Photo management is not yet available.</p>}
  {(p==='contracts'||p==='files'&&g.rights.includes('contracts'))&&<Card title="Executed agreements"><Table headers={['Agreement','Type','Effective','Expires','Renewal','Status','Terms']} rows={(d.agreements||[]).map((x:Row)=>[display(x.reference),x.agreement_type,stamp(x.effective),stamp(x.expires),stamp(x.renewal),x.alert||x.phase,g.rights.includes('files')?<button onClick={()=>c.run('agreement',{page:'contracts',reference:x.reference,rev:x.revision})}>Review text</button>:'Restricted'])}/>{p==='contracts'&&<Pager c={c} size={30} more={d.agreements?.length===30}/>}</Card>}

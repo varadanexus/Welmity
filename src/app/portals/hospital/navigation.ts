@@ -36,16 +36,17 @@ export function navigation(g:Row):Section[]{
  return registry.map(([name,icon,items],i)=>({name,icon,number:String(i+1).padStart(2,'0'),items:items.map(([id,title,source,planned])=>{
    const page=source||id;
   const right=g.site&&Object.hasOwn(sections,id)?'profile':['doctors','contracts','users','reports'].includes(page)?page:'';
-  const restricted=g.test&&i!==1&&!['dashboard','actions','notifications','profile','contact','history','me','account','rights','sessions'].includes(id);
+  const practice=g.test===true&&g.practiceDoctors===true&&page==='doctors';
+  const restricted=g.test&&!practice&&i!==1&&!['dashboard','actions','notifications','profile','contact','history','me','account','rights','sessions'].includes(id);
   const branch=!g.site&&!['dashboard','groups','account','users'].includes(page);
   const needsDocuments=id==='terms'||(id==='files'&&g.test!==true);
   const reason=planned?`Coming soon · ${planned}`:
-   restricted?'Practice restriction · Not available for this practice account':
+   restricted?'Restricted · Practice only':
    branch?'Select a hospital branch to continue':
-   (right&&!g.rights.includes(right))||(id==='invite'&&!g.rights.includes('invite'))?'Restricted · Permission required':
+   !practice&&((right&&!g.rights.includes(right))||(id==='invite'&&!g.rights.includes('invite')))?'Restricted · Permission required':
    needsDocuments&&!g.rights.includes('files')?'Restricted · Document permission required':undefined;
   return {id,title,page,reason};
   })}));
 }
 export const nameOf=(g:Row)=>[g.name||g.organization_name,g.branch_name].filter(Boolean).join(' · ');
-export const canEdit=(p:string,g?:Row)=>p==='registration'?!g:!!g?.site&&(p==='contact'||g.rights.includes(({profile:'propose',users:'manage',doctors:'invite',files:'upload'} as Record<string,string>)[p]));
+export const canEdit=(p:string,g?:Row)=>p==='registration'?!g:!!g?.site&&(p==='doctors'&&g.test?g.practiceDoctors===true:p==='contact'||g.rights.includes(({profile:'propose',users:'manage',doctors:'invite',files:'upload'} as Record<string,string>)[p]));

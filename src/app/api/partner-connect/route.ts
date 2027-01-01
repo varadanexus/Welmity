@@ -52,9 +52,13 @@ export async function POST(r:NextRequest){
    if(!Object.hasOwn(forms,page))return bad('Not editable.');
    const values:Record<string,string>={};
    const change=page==='doctors'&&!!b.values?.change_type;
+   const simulation=page==='doctors'&&b.practiceDoctors===true;
+   if(page==='doctors')input.practiceDoctors=simulation;
    const keys=change?['change_type','affiliation_id','record_version','effective_date','proposal','reason']:forms[page];
    for(const k of keys){
+    if(simulation&&k==='professional_email')continue;
     const v=String(b.values?.[k]??'').trim();
+     if(simulation&&v.includes('@'))return bad('TEST · Use fictional information without email addresses.');
      const max=['description','message','proposal'].includes(k)?2000:['address','website','schedule','reason'].includes(k)?500:['city','state','hospital_type'].includes(k)?100:150;
      if(v.length>max)return bad(`${k.replaceAll('_',' ')}: maximum ${max} characters.`);values[k]=v;
    }
@@ -65,7 +69,8 @@ export async function POST(r:NextRequest){
    if(op==='submit'){
     const optional=['branch_name','website','renewal_date','state','hospital_type'];
     if(page==='doctors'&&!change){
-     optional.push('doctor');if(values.doctor){optional.push('new_doctor_name','professional_email');values.new_doctor_name=values.professional_email=''}
+     optional.push('doctor');if(values.doctor){optional.push('new_doctor_name','professional_email');values.new_doctor_name='';if(!simulation)values.professional_email=''}
+     else if(simulation)optional.push('professional_email');
      else if(!eligibleEmail('live',values.professional_email,false))return bad('Enter the doctor’s work email.');
     }
     const missing=keys.find(k=>!optional.includes(k)&&!values[k]);if(missing)return bad(`Complete ${missing.replaceAll('_',' ')}.`);

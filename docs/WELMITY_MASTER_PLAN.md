@@ -4,6 +4,8 @@
 
 ### M03.10.9 — Doctor management and affiliations · Owner acceptance pending
 
+1 January 2027 · Owner-authorized practice extension (migration 210). Existing seven-day designated synthetic grant only. All four Doctor Management pages use fictional TEST cards and simulated invitations without delivery. Private TEST proposals support drafts, submission, EMS correction, resubmission and decline. No operational grants, approval, master writes, booking, commercial activation or release. Use fictional information only; real authentication and expiry rules still apply. Acceptance pending.
+
 1 January 2027 · Owner scope decision: Partner Connect branch doctor register, reviewed invitations, confirmed affiliations and consultation schedules. Doctor coordinators may propose affiliation and schedule changes for EMS review. Approval accepts a request for processing only. Doctor Management retains registration, bilateral evidence or authorized audited exception, schedule activation and eligibility. No Doctor Connect implementation, publication, booking or expansion of practice rights.
 
 ### M03.10.8 — Hospital Profile & Branch Management · Accepted and closed
