@@ -113,7 +113,7 @@ export function usePortal(upload:Upload,download:Download){
  },[]);
  useEffect(()=>{
   if(!data)return;
-  const refresh=()=>{if(!flight.current&&Date.now()-last.current>60000)void read(active,query,undefined,true,true)};
+  const refresh=()=>{if(!flight.current&&Date.now()-last.current>(data.test&&data.page==='doctors'?15000:60000))void read(active,query,undefined,true,true)};
   const leave=(e:BeforeUnloadEvent)=>{if(dirty){e.preventDefault();e.returnValue=true}};
   const timer=setTimeout(clear,Math.max(0,Math.min(last.current+1800000,scope?.expires_at?Date.parse(scope.expires_at):Infinity)-Date.now()));
   window.addEventListener('focus',refresh);window.addEventListener('beforeunload',leave);

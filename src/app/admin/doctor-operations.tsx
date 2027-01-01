@@ -98,15 +98,17 @@ function Editor({page,call,request,record,close,saved,data}:Props&{data:Row}){
  const can=useRegisterActions(page),[input,set]=useState<Row>(data.input),[periods,replace]=useState<Row[]>(data.periods),[selector,show]=useState('');
  const [source,from]=useState(''),[reason,note]=useState(''),[evidence,link]=useState(''),[busy,wait]=useState(false),[error,warn]=useState(''),[history,expand]=useState(false),[custody,list]=useState(false);
  const [file,pick]=useState<File>(),[uploadRevision,bump]=useState(0),transfer=useRef<AbortController|null>(null);
- const edited=JSON.stringify(input)!==JSON.stringify(data.input)||JSON.stringify(periods)!==JSON.stringify(data.periods);
+ const [classifyTest,classify]=useState(false),practice=data.provenance==='synthetic';
+ const edited=classifyTest||JSON.stringify(input)!==JSON.stringify(data.input)||JSON.stringify(periods)!==JSON.stringify(data.periods);
  const dirty=!!(edited||file||reason||source||evidence);
  useEffect(()=>()=>transfer.current?.abort(),[]);
  useEffect(()=>{if(!dirty)return;const block=(e:BeforeUnloadEvent)=>{e.preventDefault();e.returnValue=''};window.addEventListener('beforeunload',block);return()=>window.removeEventListener('beforeunload',block)},[dirty]);
  const expertise=page==='doctor-expertise',aff=page==='doctor-affiliations',calendar=page==='doctor-schedules',credential=page==='doctor-credentials';
  const existing=!!record.id||expertise,edit=!record.review&&can(existing?'edit':'create');
- const labels=clinicalFields[page],repeat:Record<string,string>=calendar?exception:experience;
+ const labels=practice&&calendar?{...clinicalFields[page],affiliation:'Current TEST affiliation'}:clinicalFields[page],repeat:Record<string,string>=calendar?exception:experience;
  const actions=Object.entries(operations[page]).filter(([k])=>{
   if(!can(right(k,existing)))return false;
+  if(practice&&(!data.practiceSite||existing&&data.state!=='TEST'||!['save',aff?'terminate':'archive'].includes(k)))return false;
   if(credential&&['identity','professional','return'].includes(k))return !record.id&&!!data.checklist;
   if(record.review)return false;
   if(k==='save')return edit;
@@ -118,8 +120,8 @@ function Editor({page,call,request,record,close,saved,data}:Props&{data:Row}){
  function commit(decision:string){
   if(file)return warn('Upload or clear the selected file first.');
   if(edited&&decision!=='save')return warn('Save amendments before making a separate review decision.');
-  if(!confirm(`${operations[page][decision]} · ${data.reference}? This creates an attributed revision.`))return;
-  void run(async()=>{await call({op:'commit',input:expertise?{...input,...reconcile(input).wire}:input,periods,decision,version:data.version,revision:data.revision,stamp:data.stamp,reason,source,evidence,confirm:true});saved()});
+  if(!confirm(classifyTest?`Classify ${data.reference} as synthetic and save its TEST affiliation? This is an audited change, not professional verification.`:`${operations[page][decision]} · ${data.reference}? This creates an attributed revision.`))return;
+  void run(async()=>{await call({op:'commit',classifyTest,input:expertise?{...input,...reconcile(input).wire}:input,periods,decision,version:data.version,revision:data.revision,stamp:data.stamp,reason,source,evidence,confirm:true});saved()});
  }
  const upload=()=>void run(async()=>{if(!file)return;const ac=new AbortController();transfer.current=ac;
   await uploadFile(file,{action:'doctor-files',op:'upload',slug:record.slug,filename:file.name,classification:'Restricted',category:'Professional evidence',until:'',hold:false},ac.signal);
@@ -131,7 +133,9 @@ function Editor({page,call,request,record,close,saved,data}:Props&{data:Row}){
  {data.checklist&&<article><b>Verification requirements</b>{Object.entries(data.checklist).map(([k,v])=><div key={k}>{v?'✓':'Outstanding ·'} {k}</div>)}<p>Professional approval alone never enables a portal or public listing. Review actual evidence before deciding.</p></article>}
  {data.declared&&<details><summary>Declared at registration · not verified</summary>{Object.entries(data.declared).map(([k,v])=>v?<p key={k}>{k}: {String(v)}</p>:null)}
  {credential&&!record.id&&edit&&<button onClick={()=>set({...input,category:'Degree',qualification:data.declared.qualification||'',institution:data.declared.institution||'',year:data.declared.year||'',issuer:'',reference:'',valid_from:'',expires_on:''})}>Use declared qualification</button>}</details>}
- {aff&&<article>Hospital side: {data.sides.some((x:Row)=>x.operation==='hospital-side')?'recorded':'outstanding'} · Doctor side: {data.sides.some((x:Row)=>x.operation==='doctor-side')?'recorded':'outstanding'}<p>Use separate reviewers and distinct signed evidence. Amendments reset confirmation. An authorized override requires evidence and justification.</p>
+ {data.canClassify&&<article><label><input type="checkbox" checked={classifyTest} onChange={e=>{classify(e.target.checked);set({...input,site:e.target.checked?data.practiceSite:''})}}/> I confirm {data.reference} is synthetic. On save, classify this identity as TEST and link only to {data.practiceSite}.</label><p>This is not verification. Use only for the Owner-confirmed test identity.</p></article>}
+ {(practice||classifyTest)&&<article>TEST · Non-operational. Save a current affiliation first, then configure weekly hours in Consultation &amp; Availability. After changing the affiliation, save its windows again. No confirmation, booking or publication.</article>}
+ {aff&&!practice&&!classifyTest&&<article>Hospital side: {data.sides.some((x:Row)=>x.operation==='hospital-side')?'recorded':'outstanding'} · Doctor side: {data.sides.some((x:Row)=>x.operation==='doctor-side')?'recorded':'outstanding'}<p>Use separate reviewers and distinct signed evidence. Amendments reset confirmation. An authorized override requires evidence and justification.</p>
  {!record.id&&edit&&data.proposals.map((x:Row,i:number)=><button key={i} onClick={()=>set({...input,...x,starts_on:x.valid_from})}>Use proposal · {x.site} · {x.department}</button>)}</article>}
  {expertise&&<p>{data.claims?'Verified claims':'Declared claims'} · Amendments require fresh professional review. Do not infer volumes, results or rankings.</p>}
  {calendar&&<p>One recurring window per record. Add another for split days. Exceptions apply only to this rule. End dates must be within 366 days. Draft or active configuration is not live availability.</p>}
@@ -145,7 +149,7 @@ function Editor({page,call,request,record,close,saved,data}:Props&{data:Row}){
  {data.files&&!calendar&&<><div className="dr-tools"><button onClick={()=>list(!custody)}>{custody?'Close evidence':'Review private evidence'}</button>{evidence&&<button onClick={()=>link('')}>Linked #{evidence} ×</button>}</div>
  {custody&&<><Evidence key={uploadRevision} call={call} request={request} record={record} data={data} choose={link}/>{data.upload&&<fieldset disabled={busy}>Restricted professional evidence · uploaded independently, never auto-verified.<input key={uploadRevision} type="file" onChange={e=>pick(e.target.files?.[0])}/><button disabled={!file} onClick={upload}>Upload evidence</button></fieldset>}</>}</>}
  {actions.length>0&&<fieldset disabled={busy}><div className="co-fields"><Field k="source" label="Source / authority reference" value={source} change={from}/><Field k="reason" label="Reason, findings or correction instructions (10–600 characters)" value={reason} change={note}/></div>
- <div className="dr-tools">{actions.map(([k,label])=><button key={k} className={k==='save'?'co-save':''} onClick={()=>commit(k)}>{label}</button>)}</div></fieldset>}
+  <div className="dr-tools">{actions.map(([k,label])=><button key={k} className={k==='save'?'co-save':''} onClick={()=>commit(k)}>{(practice||classifyTest)&&k==='save'?'Save TEST '+(aff?'affiliation':'window'):label}</button>)}</div></fieldset>}
  {can('history')&&<button onClick={()=>expand(!history)}>{history?'Hide history':'Decision history'}</button>}{history&&<History call={call} area={page}/>}</div></RecordModal>;
 }
 function Field({k,label,value,change,choices=options[k]}:{k:string;label:string;value:string;change:(v:string)=>void;choices?:string[]}){
