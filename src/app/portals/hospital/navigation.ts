@@ -27,7 +27,7 @@ export function navigation(g:Row):Section[]{
   const right=['clinical','profile','international','capacity','credentials'].includes(page)?'profile':['doctors','files','contracts','users','reports'].includes(page)?page:'';
   const restricted=g.test&&i!==1&&!['dashboard','actions','notifications','profile','contact','history','me','account','rights','sessions'].includes(id);
   const branch=!g.site&&!['dashboard','groups','account','users'].includes(page);
-   const reason=id==='files'&&g.site&&!g.test&&!g.rights.includes('files')?'Restricted · Document permission required':planned?`Coming soon · ${planned}`:restricted?'Practice restriction · Not available for this practice account':branch?'Select a hospital branch to continue':right&&!g.rights.includes(right)||id==='invite'&&!g.rights.includes('invite')?'Restricted · Permission required':id==='terms'&&!g.rights.includes('files')?'Restricted · Document permission required':undefined;
+   const reason=id==='files'&&g.site&&!g.test&&!g.rights.includes('files')?'Restricted · Document viewing permission is not enabled for this workspace':planned?`Coming soon · ${planned}`:restricted?'Practice restriction · Not available for this practice account':branch?'Select a hospital branch to continue':right&&!g.rights.includes(right)||id==='invite'&&!g.rights.includes('invite')?'Restricted · Permission required':id==='terms'&&!g.rights.includes('files')?'Restricted · Document permission required':undefined;
   return {id,title,page,reason};
   })}));
 }

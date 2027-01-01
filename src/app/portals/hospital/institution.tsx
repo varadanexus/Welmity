@@ -46,7 +46,7 @@ export default function Institution({c}:{c:Portal}){
  function reload(){edit(undefined);filter({...q,historyOffset:0})}
  async function withdraw(x:Row){if(!confirm('Withdraw this proposal?'))return;try{await invoke(data,s,'withdraw',{id:x.id,rev:x.rev});reload()}catch{note('Refresh the request before withdrawing.')}}
  const send=externalFiles(data);
- const status=(x:Row)=>x.state==='Submitted'?(x.reviewed?'Under review':x.corrected?'Resubmitted':'Submitted'):x.state==='Declined'?(x.feedback==='Withdrawn by author'?'Withdrawn':'Rejected'):x.state==='Correction'?'Correction requested':x.state;
+  const status=(x:Row)=>x.state==='Submitted'?(x.reviewed?'Under review':x.corrected?'Sent again':'Sent for review'):x.state==='Declined'?(x.feedback==='Withdrawn by author'?'Withdrawn':'Not approved'):x.state==='Correction'?'Changes requested':x.state==='Draft'?'Draft saved':x.state;
   return <div className="hi">
  {preview&&test&&<strong className="hi-test">TEST · PRIVATE SYNTHETIC PREVIEW</strong>}
   <div className="ep-row"><div><small className="ep-path">Hospital Management</small><p>{preview?'Review the private profile view and separate it from pending or unpublished information.':files?'Review approved media and private document submissions.':'Review the current hospital information and propose permitted changes.'}</p></div><div className="ep-tools"><button onClick={()=>filter({...q})}>Refresh</button>{can&&<button className="ep-primary" onClick={()=>start()}>{group?'Add branch':single?'Propose changes':files?'Add media':'Add record'}</button>}</div></div>
