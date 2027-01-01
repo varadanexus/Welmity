@@ -1,23 +1,27 @@
 # WELMITY development roadmap V4.0 — controlling sequence
 
-## M03.11 · Doctor Connect — proposed delivery sequence
+## M03.11 · Doctor Connect — mobile clinical workspace
 
-M03.10.10.2 closed after 13/13 Owner checks. M03.11.1 is pending Owner manual acceptance. This breakdown refines M03.11 only; it does not move later enterprise releases forward. Each subsequent phase requires separate authorization.
+M03.10.10.2 closed after 13/13 Owner checks. The Owner identified Hospital Affiliations as working. M03.11.1 and M03.11.1.1 are not fully accepted; remaining checks roll into M03.11.1.2. EMS coordinates care and assigns patients to eligible doctors at affiliated hospitals. Each subsequent phase requires separate authorization.
 
 | Phase | Scope and prerequisites |
 |---|---|
 | M03.11.1 | External shell, identity and authorization foundations, EMS administration and revocable synthetic access (migration 216). See M03.11_DOCTOR_CONNECT.md. |
 | M03.11.1.1 | Structural correction · Doctor Management → 06 — Portal & Communications. Dedicated Doctor Connect overview, Portal User Management with protected TEST controls, Applications & Requests and Communications. No embedded administration in Doctor Register; reuses migration 216. Owner acceptance pending. |
-| M03.11.2 | Free applicant onboarding and entry channels; extend shared login to doctor audiences before opening registration or invitations. |
-| M03.11.3 | Identity matching, evidence-backed profile claims, duplicate resolution and EMS decisions. |
-| M03.11.4 | Versioned professional profile, qualifications, specialties and controlled corrections after identity resolution. |
-| M03.11.5 | Private document custody, registrations, licence expiry and independent professional verification. |
-| M03.11.6 | Affiliation proposals, bilateral confirmation, reasoned EMS override and eligibility revalidation. |
-| M03.11.7 | Operational account lifecycle and scoped schedule proposals after eligibility; no direct live changes. |
-| M03.11.8 | Partnership, restricted commercial visibility and agreements after authority and custody checks. |
-| M03.11.9 | Requests, notifications, action queues and secure communications after permission and delivery review. |
-| M03.11.10 | Consent-based public profile review, publication eligibility, withdrawal and SEO integration. |
-| M03.11.11 | Authorized professional reports, accessibility, security and release acceptance. Patient services, bookings and settlements remain gated by their owning enterprise modules. |
+| M03.11.1.2 | Mobile-first clinical portal redesign; nine destinations, read-only context and unavailable clinical surfaces. Owner acceptance pending. |
+| M03.11.2 | Free doctor registration and account onboarding, shared login audiences, invitations, duplicate resolution, evidence-based claims and EMS decisions. |
+| M03.11.3 | Clinical dashboard and appointment interface foundations only; no patient access before M07. |
+| M03.11.4 | Versioned professional profile, qualifications, specialties, corrections and credentials; EMS verifies evidence and registrations. |
+| M03.11.5 | Hospital affiliations, bilateral confirmation, reasoned EMS override and eligibility revalidation. |
+| M03.11.6 | Consultation schedules, leave and availability proposals after eligibility; no direct live changes. |
+| M03.11.7 | Account security, session and notification foundations, preferences and language. |
+| M03.11.8 | Integrated Doctor Connect acceptance, accessibility, privacy and security review. |
+| M07 | Patient assignments, appointments, authorized medical records, video, clinical notes and prescriptions after clinical, consent and prescribing gates. |
+| M08 | Follow-up and continuity of care. |
+| M09 | Backend financial settlement integration, not doctor-facing finance. |
+| Future | Android and iOS Doctor Connect applications using versioned authorized projections. |
+
+This supersedes the previous M03.11.2–11 breakdown, not the enterprise roadmap. EMS retains account lifecycle and request queues, secure communications and consent, credential and document custody, licence expiry, independent professional verification, partnerships, restricted commercial terms, agreements, financial operations, audit and authorized reporting. Public profile approval, consent, eligibility, SEO delivery and withdrawal remain EMS/public catalogue responsibilities. No earlier release of M07–M09 work is implied.
 
 ## M03.10.7–13 · External portal delivery sequence
 
