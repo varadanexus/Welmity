@@ -1,6 +1,6 @@
 'use client';
 import {useState,useEffect} from 'react';
-import {departments,departmentHref,moduleHref,leadPageAccess} from './command-navigation';
+import {departments,departmentHref,moduleHref,leadPageAccess,doctorPortalGroup} from './command-navigation';
 import {explicitPages,pageGrant,summaryPages} from '../../lib/admin/page-policy';
 import {documentExplicit} from '../../lib/admin/document-operation-access';
 import {resources} from './access-catalog';
@@ -155,6 +155,7 @@ export default function PermissionMatrix({value,onChange,disabled=false,owner=fa
   apply(next,[a,b],false);
  }
  return <section className="wp-matrix">
+  {active==='Doctor Management'&&<details><summary>{doctorPortalGroup} · Owner only</summary>{resources.filter(r=>r.workspace===active&&r.group===doctorPortalGroup).map(r=><p key={r.route}>{r.label} · Protected, not delegated by Full or Custom access</p>)}<p>Viewing TEST account details, granting access and revoking access require the protected Owner.</p></details>}
   {active==='Hospital Management'&&<details><summary>05 · Portal &amp; Communications — Owner only</summary>{resources.filter(r=>r.workspace===active&&r.group==='05 · Portal & Communications').map(r=><p key={r.route}>{r.label} · Protected, not delegated by Full or Custom access</p>)}</details>}
   <div className="wp-heading"><span>{assigned} employees · {delta.length} additions · {removed.length} removals</span><strong role="status">{value.length} selected</strong></div>
   {warning&&<p role="alert">{warning}</p>}

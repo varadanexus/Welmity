@@ -1413,8 +1413,24 @@ try{
     throw e;
    }
   }
+  if(b.action==='doctor-portal-admin'){
+   sensitiveTransfers.add(r);
+   const writing=b.op==='connect-grant'||b.op==='connect-revoke';
+   if(!writing&&b.op!=='connect-status')fail(400,'Unknown portal operation.');
+   if(b.page!=='doctor-users'&&(b.page!=='doctor-connect'||writing))fail(403,'Portal action unavailable.');
+   if(writing&&(b.confirmed!==true||!Number.isSafeInteger(b.version)||Number(b.version)<0))fail(400,'Refresh and confirm the account first.');
+   return out(await transaction(async c=>{
+    if(writing)await lock(c);
+    const a=await actor(c,r,'other',writing?'write':'read');
+    if(!a.is_owner||a.qa_account||a.must_change_password)fail(403,'Owner access required.');
+    const {rows}=await c.query('select welmity_admin.doctor_access($1,$2) result',[b.op,writing?b.version:null]);
+    const access=rows[0].result;
+    if(!access)fail(409,'Access changed or unavailable. Refresh and check the activated TEST membership.');
+    return b.page==='doctor-connect'?{active:access.active,expires:access.expires,eligible:!!access.login}:access;
+   }));
+  }
   if(b.action==='doctor-desk'){
-   const writing=['save','submit','import','bulk','connect-grant','connect-revoke'].includes(String(b.op));
+   const writing=['save','submit','import','bulk'].includes(String(b.op));
    sensitiveTransfers.add(r);
    return out(await transaction(async c=>{
     if(writing)await lock(c);

@@ -7,6 +7,7 @@ M03.10.10.2 closed after 13/13 Owner checks. M03.11.1 is pending Owner manual ac
 | Phase | Scope and prerequisites |
 |---|---|
 | M03.11.1 | External shell, identity and authorization foundations, EMS administration and revocable synthetic access (migration 216). See M03.11_DOCTOR_CONNECT.md. |
+| M03.11.1.1 | Structural correction · Doctor Management → 06 — Portal & Communications. Dedicated Doctor Connect overview, Portal User Management with protected TEST controls, Applications & Requests and Communications. No embedded administration in Doctor Register; reuses migration 216. Owner acceptance pending. |
 | M03.11.2 | Free applicant onboarding and entry channels; extend shared login to doctor audiences before opening registration or invitations. |
 | M03.11.3 | Identity matching, evidence-backed profile claims, duplicate resolution and EMS decisions. |
 | M03.11.4 | Versioned professional profile, qualifications, specialties and controlled corrections after identity resolution. |
