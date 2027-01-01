@@ -46,7 +46,7 @@ export function usePortal(upload:Upload,download:Download){
   // page is a separate document service, not a prerequisite for that read.
   const register=!!scope?.site&&!membership&&Object.hasOwn(sections,id);
   const page=first||membership||register?'dashboard':entry?.page||id;
-  const body={...(register?{}:params),op:first?'resume':'read',page,membership:membership||scope?.id,binding:data?.binding};
+  const body={...(register?{}:params),op:first?'resume':'read',page,doctorView:id,membership:membership||scope?.id,binding:data?.binding};
   const key=JSON.stringify([id,body]);
   if(flight.current?.key===key&&!flight.current.ac.signal.aborted)return;
   flight.current?.ac.abort();const ac=new AbortController();flight.current={key,ac};
@@ -85,7 +85,7 @@ export function usePortal(upload:Upload,download:Download){
     extra.manifest=attachments.batch.files.map(f=>f.id);
    }
    const doc=op==='submit'&&data.page==='files'?await upload(draft?.file as File):{};
-   const r=await request({op,page:data.page,binding:data.binding,membership:scope?.id,...extra,...doc,...(submission?{values:draft.values,id:draft.item.id,rev:draft.item.rev,version:draft.version,revision:draft.revision}:{})},ac.signal);
+   const r=await request({op,page:data.page,doctorView:active,binding:data.binding,membership:scope?.id,...extra,...doc,...(submission?{values:draft.values,id:draft.item.id,rev:draft.item.rev,version:draft.version,revision:draft.revision}:{})},ac.signal);
    if(ac.signal.aborted)return;
    if(leaving){clear();return}
    last.current=Date.now();

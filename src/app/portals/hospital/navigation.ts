@@ -18,7 +18,7 @@ const registry:[string,string,[string,string,string?,string?][]][]=[
  ['Hospital Management','hospital',[
   ['profile','Hospital Profile'],['legal','Legal Entities & Ownership','groups'],['groups','Groups & Branches'],['clinical','Departments & Specialties'],['capacity','Infrastructure & Facilities'],['international','International Patient Services'],['representatives','Contacts & Representatives','profile'],['credentials','Accreditations & Licences'],['files','Photos & Documents'],['preview','Public Profile Preview']]],
  ['Doctor Management','doctor',[
-  ['doctors','Doctor Register'],['invite','Invite Doctors','doctors'],['affiliations','Doctor Affiliations','doctors'],['schedules','Consultation Schedules','','Doctor Connect']]],
+  ['doctors','Doctor Register'],['invite','Invite Doctors','doctors'],['affiliations','Doctor Affiliations','doctors'],['schedules','Consultation Schedules','doctors']]],
  ['Patient Services','heart',[
   ['referrals','Patient Referrals','','Patient operations'],['opinions','Medical Opinions','','Patient operations'],['quotes','Treatment Quotations','','Pricing & patient operations'],['appointments','Appointments','','Patient operations'],['admissions','Admissions','','Patient operations'],['discharge','Discharge Management','','Patient operations'],['follow','Follow-up & Continuity of Care','','Continuity of care']]],
  ['Partnership & Commercial','file',[

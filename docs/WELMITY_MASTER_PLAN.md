@@ -2,17 +2,23 @@
 
 ## M03.10.7–13 · External portal delivery sequence
 
-### M03.10.8 — Hospital Profile & Branch Management · Implementation delivered for Owner acceptance (pending)
+### M03.10.9 — Doctor management and affiliations · Owner acceptance pending
+
+1 January 2027 · Owner scope decision: Partner Connect branch doctor register, reviewed invitations, confirmed affiliations and consultation schedules. Doctor coordinators may propose affiliation and schedule changes for EMS review. Approval accepts a request for processing only. Doctor Management retains registration, bilateral evidence or authorized audited exception, schedule activation and eligibility. No Doctor Connect implementation, publication, booking or expansion of practice rights.
+
+### M03.10.8 — Hospital Profile & Branch Management · Accepted and closed
+
+Owner confirmed all eight final premium refinement checks passed, including the consolidated corrections. Baseline `de434d7e031a3cebba76161b01c53420ea7b55c6`, Netlify `6b376aa1a490b066c2d1b6d6` Ready. The earlier Hospital Profile 409 did not recur; its exact cause is unconfirmed.
 
 Migration 207 extends Partner Connect request revisions and the registered hospital Drive path. Ten private workspaces, including branch intake, section comparisons, protected media, corrections, withdrawal and Owner review. Practice proposals stay private and never mutate the genuine Register. Registration, access, independent credential verification and release remain separate. No new public routes or SEO changes.
 
 Acceptance scope: check responsive cards, scoped branch search, draft recovery, duplicate and stale handling, correction and review, immutable evidence, fictional file uploads and TEST preview. Limits: branch intake is not provisioning; legal and shared directory corrections need manual EMS reconciliation. Supplementary proposal-only fields and portal media do not replace existing authoritative records. Private preview is not publication parity. No malware service; existing Drive limits apply. No downstream milestone started.
 
-### M03.10.8.1 — Hospital Management Workspace Access Correction · Published, acceptance pending
+### M03.10.8.1 — Hospital Management Workspace Access Correction · Accepted and closed
 
 Corrected the shared Partner Connect institutional projection. Migration 207 called EMS-only `site_index`, `site_links`, `site_contacts` and `site_managers` views from an external browser-session RPC; those guarded views require `welmity.register_session`, so every authorized institutional read returned no row and the client reduced the failure to “Section unavailable.” Migration 208 uses the same authoritative base tables inside the existing security-definer projection, without changing the external membership gate or synthetic rights. The API now returns safe access/session/scope/service/timeout states, the institution client preserves loaded content during recoverable failures and offers Retry, and Hospital Management navigation follows the requested ten-entry order. M03.10.8 remains acceptance-pending; M03.10.9 is not started.
 
-### M03.10.8.2 — Partner Connect & EMS Portal Management Premium Usability Upgrade · Published, acceptance pending
+### M03.10.8.2 — Partner Connect & EMS Portal Management Premium Usability Upgrade · Accepted and closed
 
 Owner completed the prior manual testing round and authorized one coordinated usability correction. The permanent external-portal standard now uses reusable WELMITY navy/teal/gold primitives, clearer status language, responsive cards, actionable empty states and fixed-header/scrolling-body/fixed-footer modals. Partner Connect and future external portals retain server-side authorization while hiding inaccessible or unreleased navigation entries by default. EMS Partner Connect management now presents users, hospital-grouped requests and communications with branch context, synthetic indicators, real authorized counts and clearer next actions. Partner request histories and portal request histories retain one prominent entry per actual request while preserving every revision. Hospital Profile sections use section-specific explanatory layouts, the dashboard prioritizes current actions and scoped metrics, guided forms present the three existing workflow steps, and Public Profile Preview uses approved published facts separately from private register and pending proposal information. No migration was necessary; existing APIs, requests, revisions, attachments, permissions and security boundaries remain authoritative. This release remains acceptance-pending; do not start M03.10.9.
 
@@ -26,7 +32,6 @@ M03.10.7 — Premium reusable portal UI and architecture. Owner manual acceptanc
 
 | Next milestone (planned, not accepted) | Remaining authoritative integration |
 |---|---|
-| M03.10.9 — Doctor management and affiliations | Doctor master, invitations, confirmed affiliations and schedules with M03.11 Doctor Connect. |
 | M03.10.10 — Partnerships, agreements and documents | Executed versions, controlled media, commercial access and secure document lifecycle. |
 | M03.10.11 — User administration and account security | Delegated user requests, authorized professional profiles, roles, sessions and security history. |
 | M03.10.12 — Operational workflows and module integrations | M03.12 notifications and secure messages, M04 packages/pricing, M07 referrals, opinions, quotations, appointments, admission and discharge, M08 continuity, M09 invoicing, payments and settlements. |

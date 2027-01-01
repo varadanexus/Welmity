@@ -44,21 +44,31 @@ export async function POST(r:NextRequest){
   }
   if(!Object.hasOwn(pages,page)&&page!=='registration')return bad('Unknown page.');
   const input:Record<string,unknown>={page,id:b.id,rev:b.rev,membership:b.membership,version:b.version,revision:b.revision,q:String(b.q??'').trim().slice(0,100),offset:b.offset,reference:b.reference,display:String(b.display??'').trim()};
+  if(page==='doctors'){
+   input.doctorView=['invite','affiliations','schedules'].includes(b.doctorView)?b.doctorView:'doctors';
+   input.doctorFilter=String(b.doctorFilter??'').trim().slice(0,100);
+  }
   if(op==='submit'||op==='save'){
    if(!Object.hasOwn(forms,page))return bad('Not editable.');
    const values:Record<string,string>={};
-   for(const k of forms[page]){
+   const change=page==='doctors'&&!!b.values?.change_type;
+   const keys=change?['change_type','affiliation_id','record_version','effective_date','proposal','reason']:forms[page];
+   for(const k of keys){
     const v=String(b.values?.[k]??'').trim();
-     const max=['description','message'].includes(k)?2000:['address','website','schedule'].includes(k)?500:['city','state','hospital_type'].includes(k)?100:150;
+     const max=['description','message','proposal'].includes(k)?2000:['address','website','schedule','reason'].includes(k)?500:['city','state','hospital_type'].includes(k)?100:150;
      if(v.length>max)return bad(`${k.replaceAll('_',' ')}: maximum ${max} characters.`);values[k]=v;
+   }
+   if(change){
+    if(!['Affiliation change','Schedule change'].includes(values.change_type)||!/^[a-f0-9-]{36}$/.test(values.affiliation_id)||!/^[a-f0-9]{32}$/.test(values.record_version))return bad('Select a confirmed affiliation.');
+    if(values.effective_date&&!/^\d{4}-\d{2}-\d{2}$/.test(values.effective_date))return bad('Choose an effective date.');
    }
    if(op==='submit'){
     const optional=['branch_name','website','renewal_date','state','hospital_type'];
-    if(page==='doctors'){
+    if(page==='doctors'&&!change){
      optional.push('doctor');if(values.doctor){optional.push('new_doctor_name','professional_email');values.new_doctor_name=values.professional_email=''}
      else if(!eligibleEmail('live',values.professional_email,false))return bad('Enter the doctor’s work email.');
     }
-    const missing=forms[page].find(k=>!optional.includes(k)&&!values[k]);if(missing)return bad(`Complete ${missing.replaceAll('_',' ')}.`);
+    const missing=keys.find(k=>!optional.includes(k)&&!values[k]);if(missing)return bad(`Complete ${missing.replaceAll('_',' ')}.`);
     if(page==='registration'&&values.authority!=='Confirmed')return bad('Confirm your authority.');
     if(['registration','profile'].includes(page)&&!/^[A-Z]{2}$/.test(values.country))return bad('Use a two-letter country code.');
     if(values.website){let url;try{url=new URL(values.website)}catch{return bad('Check website.')};if(url.protocol!=='https:'||url.username||url.password)return bad('Enter an HTTPS website without credentials.')}
@@ -94,6 +104,8 @@ export async function POST(r:NextRequest){
   return ['logout','everywhere'].includes(op)?session({},''):reply({...data,binding});
   }catch(e){
    const code=String((e as {code?:unknown})?.code??'');
+   if(e instanceof Error&&e.message==='Doctor record changed')return bad('The affiliation or schedule has changed. Refresh the register and start a new proposal.',409);
+   if(e instanceof Error&&e.message==='Pending doctor change')return bad('You already have an open request for this change. Check My submissions.',409);
    if(requestOp==='institution'){
     if(code==='42501'||code.startsWith('28'))return bad('Access denied.',403);
     if(code==='22P02'||code==='22023')return bad('Check the hospital details and selected record.');
