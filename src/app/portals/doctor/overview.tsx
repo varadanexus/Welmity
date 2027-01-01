@@ -1,18 +1,35 @@
-import {IdentityMark} from '@/components/portal/register';
-import {Card,Icon} from '@/components/portal/ui';
+import Glyph from '@/app/admin/command-icons';
+import {Card,Icon,Metric,initials} from '@/components/portal/ui';
 import {destination,type DoctorSession,type Navigate} from '@/lib/doctor-portal';
 
 export default function Overview({data,go}:{data:DoctorSession;go:Navigate}){
+ const pending=data.scopes.filter(s=>s.status.toLowerCase()==='pending');
+ const shortcuts=(['appointments','patients','prescriptions','schedule'] as const).filter(id=>data.pages.includes(id));
  return <>
-  <section className="dc-hero"><IdentityMark name={data.name}/><div><small>{data.reference||'Applicant'}</small>
-   <h2>{data.name}</h2>{data.designation||'Professional workspace'}</div></section>
+  <p className="dc-intro">Your clinical workspace for consultations, patient care and hospital schedules.</p>
+  <section className="dc-hero"><span className="dc-initials">{initials(data.name)}</span>
+   <div><small>{data.reference||'Professional workspace'}</small><h2>{data.name}</h2>{data.designation}</div>
+   {data.pages.includes('profile')&&<button onClick={()=>go('profile')}>My profile <Icon name="arrow"/></button>}
+  </section>
   {data.mode==='applicant'?<Card title="Free onboarding"><p>Applications are not yet open. Professional access requires verification and an eligible confirmed hospital affiliation.</p></Card>:<>
-   <div className="dc-quick">{(['appointments','patients','schedule'] as const).map(id=><button key={id} onClick={()=>go(id)}><Icon name={destination(id).icon}/>{destination(id).label}</button>)}</div>
-   <div className="dc-grid">
-    <Card title="Next consultation"><p>Unavailable until WELMITY appointment coordination is connected.</p><button onClick={()=>go('appointments')}>View appointments <Icon name="arrow"/></button></Card>
-    <Card title="Today’s overview"><dl className="dc-list">{['Today’s appointments','Upcoming consultations','Assigned patients','New reports','Pending notes or prescriptions'].map(label=><div key={label}><dt>{label}</dt><dd>Unavailable</dd></div>)}</dl></Card>
+   <div className="dc-board">
+    <Card title="Next consultation" action={<Glyph name="schedules" size={26}/>}>
+     <p>Consultation details are unavailable until WELMITY appointment coordination is connected.</p>
+     {data.pages.includes('appointments')&&<button className="dc-primary" onClick={()=>go('appointments')}>View appointments <Icon name="arrow"/></button>}
+    </Card>
+    {shortcuts.length>0&&<Card title="Quick actions"><div className="dc-quick">{shortcuts.map(id=><button key={id} onClick={()=>go(id)}><Icon name={destination(id).icon}/>{destination(id).label}</button>)}</div></Card>}
    </div>
+   <section className="dc-stack"><h2>Clinical overview</h2><div className="dc-metrics">
+    <Metric icon="clock" label="Today’s appointments" value="Unavailable"/>
+    <Metric icon="doctor" label="Upcoming consultations" value="Unavailable"/>
+    <Metric icon="heart" label="Assigned patients" value="Unavailable"/>
+    <Metric icon="file" label="New reports" value="Unavailable"/>
+   </div></section>
+   <Card title="Pending actions">
+    {data.pages.includes('affiliations')&&pending.map(s=><button className="dc-notice" key={s.id} onClick={()=>go('affiliations',s.id)}><Icon name="hospital"/>Affiliation pending · {s.name}<Icon name="arrow"/></button>)}
+    <div className="dc-row">Pending notes or prescriptions <small>Unavailable</small></div>
+   </Card>
   </>}
-  <button className="dc-notice" onClick={()=>go('notifications')}><Icon name="bell"/>Notifications unavailable<Icon name="arrow"/></button>
+  {data.pages.includes('notifications')&&<button className="dc-notice" onClick={()=>go('notifications')}><Icon name="bell"/>Notifications unavailable<Icon name="arrow"/></button>}
  </>;
 }
