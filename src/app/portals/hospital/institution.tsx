@@ -4,11 +4,12 @@ import {sections,fields,label} from '@/lib/institution';
 import {Evidence,externalFiles} from '@/components/portal/support-files';
 import {Table,EmptyState,Status,Timeline} from '@/components/portal/ui';
 import {Editor,Compare,invoke,display} from './institution-editor';
+import {statusLabel} from './navigation';
 import type {Portal} from './use-portal';
 import type {Row} from './navigation';
 import './institution.css';
 function Facts({v,keys}:{v:Row;keys:string[]}){
- return <dl className="hi-grid">{keys.map(k=><div key={k}><dt>{label(k)}</dt><dd>{display(v?.[k])}</dd></div>)}</dl>
+ return <dl className="hi-grid">{keys.map(k=><div key={k}><dt>{label(k)}</dt><dd>{['registration','partnership','listing','status'].includes(k)?statusLabel(v?.[k]):display(v?.[k])}</dd></div>)}</dl>
 }
 function requestCards(rows:Row[]){const grouped:Record<string,Row[]>={};for(const row of rows)(grouped[String(row.id)]??=[]).push(row);return Object.values(grouped).map(revisions=>revisions.sort((a,b)=>Number(b.rev||0)-Number(a.rev||0))).map(revisions=>({latest:revisions[0],revisions}));}
 function Photo({data,row}:{data:Row;row:Row}){
@@ -24,9 +25,9 @@ function Network({rows,c,query,filter}:{rows:Row[];c:Portal;query:Row;filter:(x:
  const visible=rows.slice(0,12);
  const open=(x:Row)=><button onClick={()=>c.switchTo(x.membership)}>{x.branch_name||x.name}</button>;
  return <><div className="ep-tools"><input aria-label="Search branches" placeholder="Name or city" value={term} onChange={e=>search(e.target.value)}/><button onClick={()=>filter({...query,q:term,offset:0})}>Search</button>
- <select aria-label="Registration" value={query.status||''} onChange={e=>filter({...query,status:e.target.value,offset:0})}><option value="">All registrations</option>{['registered','draft','submitted','suspended','unknown'].map(x=><option key={x}>{x}</option>)}</select>
+ <select aria-label="Registration" value={query.status||''} onChange={e=>filter({...query,status:e.target.value,offset:0})}><option value="">All registrations</option>{['registered','draft','submitted','suspended','unknown'].map(x=><option key={x} value={x}>{statusLabel(x)}</option>)}</select>
  <select aria-label="Sort" value={query.sort||'name'} onChange={e=>filter({...query,sort:e.target.value,offset:0})}><option value="name">Name</option><option value="city">City</option></select><button onClick={()=>toggle(!cards)}>{cards?'Table':'Cards'}</button></div>
- {cards&&visible.length?<div className="hi-grid">{visible.map(x=><article key={x.membership}>{open(x)}<Facts v={x} keys={['name','hospital_type','city','address','registration','verified','missing']}/></article>)}</div>:<Table headers={['Branch','City','Registration','Verified','Missing requirements']} rows={visible.map(x=>[open(x),x.city,x.registration,display(x.verified),x.missing])}/>}
+ {cards&&visible.length?<div className="hi-grid">{visible.map(x=><article key={x.membership}>{open(x)}<Facts v={x} keys={['name','hospital_type','city','address','registration','verified','missing']}/></article>)}</div>:<Table headers={['Branch','City','Registration','Verified','Missing requirements']} rows={visible.map(x=>[open(x),x.city,statusLabel(x.registration),display(x.verified),x.missing])}/>}
  <div className="ep-tools">{query.offset>0&&<button onClick={()=>filter({...query,offset:query.offset-12})}>Previous</button>}{rows.length>12&&<button onClick={()=>filter({...query,offset:(query.offset||0)+12})}>Next</button>}</div></>
 }
 export default function Institution({c}:{c:Portal}){
@@ -52,7 +53,7 @@ export default function Institution({c}:{c:Portal}){
   <div className="ep-row"><div><small className="ep-path">Hospital Management</small><p>{preview?'Review the private profile view and separate it from pending or unpublished information.':files?'Review approved media and private document submissions.':'Review the current hospital information and propose permitted changes.'}</p></div><div className="ep-tools"><button onClick={()=>filter({...q})}>Refresh</button>{can&&<button className="ep-primary" onClick={()=>start()}>{group?'Add branch':single?'Propose changes':files?'Add media':'Add record'}</button>}</div></div>
  {error&&<div role="alert"><p>{error}</p><div className="ep-tools"><button onClick={retry}>Retry</button></div></div>}
   {(s==='profile'||preview||group)&&<div className="hi-hero">{['Cover','Logo'].map(k=>{const x=media.find(m=>m.payload.category===k);return x?<Photo key={x.id} row={x} data={data}/>:null})}<h2>{previewRecord.name||h.name} · {previewRecord.branch_name||previewRecord.city||h.branch_name||h.city}</h2><small>{previewRecord.hospital_id||h.hospital_id} · {previewRecord.group_name||h.group_name||previewRecord.hospital_type||h.hospital_type}</small>
-  {preview?<><p>Private preview · {Object.keys(publicProfile).length?'Approved published facts':'No approved public profile is available'}</p><p>{previewRecord.description||'No approved overview is available.'}</p></>:<><p>Profile fields recorded · {pct}%</p><progress max={100} value={pct}/></>}</div>}
+  {preview?<><p>Private preview · {Object.keys(publicProfile).length?'Approved published facts':'No approved public profile is available'}</p><p>{previewRecord.description||'No approved overview is available.'}</p></>:<><p>Profile fields recorded · {pct}%</p><progress aria-label="Profile fields recorded" max={100} value={pct}/></>}</div>}
  {group&&<Network rows={d.branches} c={c} query={q} filter={filter}/>}
  {s==='profile'&&<article><Facts v={h} keys={['registration','verified','partnership','listing']}/></article>}
   {s==='capacity'&&<div className="ep-notice">Recorded infrastructure only. These figures are not live capacity or availability.</div>}

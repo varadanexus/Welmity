@@ -2,6 +2,7 @@
 import {useEffect,useRef,useState} from 'react';
 import {gateway,registration} from '@/lib/external-portals';
 import {navigation,type Row} from './navigation';
+import {sections} from '@/lib/institution';
 import {useAttachments} from './attachments';
 type Upload=(file:File)=>Promise<Row>;
 type Download=(blob:Blob,name:string,preview?:boolean)=>void;
@@ -41,18 +42,25 @@ export function usePortal(upload:Upload,download:Download){
   if(writing.current)return;
   const first=!data,entry=scope?navigation(scope).flatMap(s=>s.items).find(i=>i.id===id):null;
   if(!first&&(scope?(!entry||entry.reason):!['account','registration'].includes(id)))return;
-  const page=first||membership?'dashboard':entry?.page||id;
-  const body={op:first?'resume':'read',page,membership:membership||scope?.id,binding:data?.binding,...params};
-  const key=JSON.stringify(body);
+  // Branch registers load their own records via institution. The legacy files
+  // page is a separate document service, not a prerequisite for that read.
+  const register=!!scope?.site&&!membership&&Object.hasOwn(sections,id);
+  const page=first||membership||register?'dashboard':entry?.page||id;
+  const body={...(register?{}:params),op:first?'resume':'read',page,membership:membership||scope?.id,binding:data?.binding};
+  const key=JSON.stringify([id,body]);
   if(flight.current?.key===key&&!flight.current.ac.signal.aborted)return;
   flight.current?.ac.abort();const ac=new AbortController();flight.current={key,ac};
   if(!silent){positions.current.set(base+active,window.scrollY);view('');historyRows(null);note('');fail('');load(true)}
   try{
-   const cached=cache.current.get(key),reuse=!force&&!first&&!membership&&cached&&Date.now()-cached.at<15000;
+   const cached=cache.current.get(key),reuse=!register&&!force&&!first&&!membership&&cached&&Date.now()-cached.at<15000;
    const r=reuse?cached!.row:await request(body,ac.signal);
    if(ac.signal.aborted)return;
    if(!reuse)last.current=Date.now();
-   if(!first&&!membership&&r.scope?.id===scope?.id&&page!=='account'&&!params.history){
+   if(register){
+    const allowed=r.scope?.site&&r.scope.id===scope?.id&&navigation(r.scope).some(s=>s.items.some(i=>i.id===id&&!i.reason));
+    if(!allowed){cache.current.clear();block(true);load(false);fail('Hospital access changed. Refresh your workspace.');return}
+   }
+   if(!register&&!first&&!membership&&r.scope?.id===scope?.id&&page!=='account'&&!params.history){
     if(cache.current.size>=8)cache.current.delete(cache.current.keys().next().value!);
     cache.current.set(key,{row:r,at:reuse?cached!.at:last.current});
    }

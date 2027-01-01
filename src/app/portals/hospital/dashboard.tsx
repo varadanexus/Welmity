@@ -1,6 +1,6 @@
 'use client';
 import {Badge,Card,Icon,initials,stamp,Timeline,Metric,EmptyState} from '@/components/portal/ui';
-import {navigation,nameOf,type Row} from './navigation';
+import {navigation,statusLabel,nameOf,type Row} from './navigation';
 import {label,pages} from '@/lib/partner';
 export const area=(id:string)=>(pages as Record<string,string>)[id]||label(id);
 export function Managers({d,go}:{d:Row;go:(id:string)=>void}){
@@ -10,7 +10,7 @@ export function Managers({d,go}:{d:Row;go:(id:string)=>void}){
 export function Identity({d}:{d:Row}){
  const g=d.scope,o=d.overview;
  return <section className="pc-banner"><div className="ep-tools"><span className="ep-avatar">{initials(g.name||g.organization_name||'W')}</span><div><small>{g.site?'Hospital':'Organization'} · {g.branch_name||'Authorized workspace'}</small><h2>{g.name||g.organization_name}</h2></div></div>
- <div className="ep-tools"><Badge>{d.test?'TEST · Practice access':'Portal access · Active'}</Badge>{o&&<><span>Registration · {label(o.registration||'unavailable')}</span><span>Verification · {o.verification==null?'Unavailable':o.verification?'Verified':'Not verified'}</span><span>Partnership · {label(o.partnership||'unavailable')}</span><span>Publication · {o.published?'Published':'Not published'}</span></>}</div></section>;
+ <div className="ep-tools"><Badge>{d.test?'TEST · Practice access':'Portal access · Active'}</Badge>{o&&<><span>Registration · {statusLabel(o.registration)}</span><span>Verification · {o.verification==null?'Unavailable':o.verification?'Verified':'Not verified'}</span><span>Partnership · {statusLabel(o.partnership)}</span><span>Publication · {o.published?'Published':'Not published'}</span></>}</div></section>;
 }
 export default function Dashboard({d,go}:{d:Row;go:(id:string)=>void}){
  const g=d.scope,o=d.overview,m=d.metrics,rows:Row[]=d.requests||[],available=navigation(g).flatMap(s=>s.items).filter(i=>!i.reason);
@@ -28,7 +28,7 @@ export default function Dashboard({d,go}:{d:Row;go:(id:string)=>void}){
     <h3>Authorized network</h3><p>{grants.length===100?'First 100 · ':''}{grants.filter(x=>x.site).length} branches · {grants.filter(x=>!x.site).length} organizations</p><small>{nameOf(g)}</small>
    </Card>
    <Card title="My requests" action={<button onClick={()=>go('notifications')}>Updates</button>}>{states.length?states.map(([title,n])=><div className="pc-bar" key={title}><span>{title}</span><progress aria-label={title} max={total||1} value={n}/><b>{n}</b></div>):<p>{m?.more?'More than 500 requests. Open the register for details.':'Select a branch to see requests.'}</p>}</Card>
-   <Card title="Recent activity"><Timeline items={rows.slice(0,5).map(x=>({title:area(x.area)+' · '+x.state,date:x.happened}))}/></Card>
+   <Card title="Recent activity"><Timeline items={rows.slice(0,5).map(x=>({title:area(x.area)+' · '+statusLabel(x.state),date:x.happened}))}/></Card>
    <Card title="Renewal watch"><p>Accreditations & licences · {g.rights.includes('profile')&&!d.test&&g.site?`${d.credentials?.length??0} shown (up to 40)`:'Unavailable'}</p><p>Agreements · {g.rights.includes('contracts')&&g.site?`${d.agreements?.length??0} shown (up to 30)`:'Unavailable'}</p>{renewals.slice(0,6).map((x,i)=><p key={i}>{x.kind||x.agreement_type} · <Badge>{x.alert}</Badge></p>)}{!renewals.length&&<small>No alerts in the available records.</small>}</Card>
    <Card title="Specialty coverage">{d.specialties?.length?<div className="ep-tools">{d.specialties.slice(0,12).map((s:string)=><Badge key={s}>{s}</Badge>)}</div>:<p>No specialty information available.</p>}</Card>
    <Managers d={d} go={go}/>

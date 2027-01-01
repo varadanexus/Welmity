@@ -3,14 +3,14 @@ import {useState} from 'react';
 import {Badge,Card,Modal,Table,Timeline,stamp} from '@/components/portal/ui';
 import {forms,label} from '@/lib/partner';
 import {Identity,Managers,area} from './dashboard';
-import {canEdit,nameOf,type Row} from './navigation';
+import {canEdit,statusLabel,nameOf,type Row} from './navigation';
 import type {Portal} from './use-portal';
 import {Attachments} from './attachments';
 import {Evidence,externalFiles} from '@/components/portal/support-files';
 type Props={c:Portal};
 const hidden=/^(id|slug|rev|revision|version|section_revision|sha256|site|doctor|principal|organization|digest)$/;
 const display=(v:any):string=>v==null||v===''?'Not provided':Array.isArray(v)?v.map(display).join(', '):typeof v==='object'?Object.entries(v).filter(([k])=>!hidden.test(k)).map(([k,x])=>label(k)+': '+display(x)).join('\n'):typeof v==='boolean'?v?'Yes':'No':/^\d{4}-\d\d-\d\d(T|$)/.test(String(v))?stamp(String(v)):String(v).replace(/[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}/gi,'Private reference');
-function Facts({row,keys}:{row:Row;keys?:string[]}){return <dl className="ep-fields">{(keys||Object.keys(row)).filter(k=>!hidden.test(k)).map(k=><div key={k}><dt>{label(k)}</dt><dd>{display(row[k])}</dd></div>)}</dl>}
+function Facts({row,keys}:{row:Row;keys?:string[]}){return <dl className="ep-fields">{(keys||Object.keys(row)).filter(k=>!hidden.test(k)).map(k=><div key={k}><dt>{label(k)}</dt><dd>{['registration','partnership','listing','status'].includes(k)?statusLabel(row[k]):display(row[k])}</dd></div>)}</dl>}
 const rights:Record<string,string>={profile:'Read hospital profile',propose:'Propose profile changes',doctors:'View affiliations',invite:'Request doctor invitations',users:'View hospital users',manage:'Request access changes',files:'View private documents',upload:'Submit documents',reports:'Read activity reports',contracts:'View agreements'};
 const operations:Record<string,string>={logout:'Signed out',everywhere:'All sessions ended',settings:'Display name updated',file:'Private document accessed',agreement:'Executed agreement accessed',Draft:'Draft saved',Submitted:'Request submitted','activate requested':'Activation code requested','reset requested':'Password recovery requested','signin requested':'Sign-in code requested'};
 function activity(rows:Row[]=[]){return <Timeline items={(rows||[]).map(x=>({title:operations[x.operation]||label(String(x.operation||'Account activity').replaceAll('_',' ')),date:x.at_time}))}/>}
@@ -62,11 +62,11 @@ function Register({c}:Props){
  const actions=a==='actions',updates=a==='notifications';
  return <Card title={actions?'Outstanding actions & submissions':updates?'Latest request updates':p==='contact'?'Communication register':'My submissions'} action={editable&&!existing&&<button className="ep-primary" onClick={()=>c.start()}>{create[p]}</button>}>
  {g&&<form className="ep-tools" onSubmit={e=>{e.preventDefault();const form=new FormData(e.currentTarget);void c.go(a,{filter:form.get('filter'),status:form.get('status')})}}>
- <input aria-label="Search requests" type="search" maxLength={100} name="filter" defaultValue={c.query.filter} placeholder="Search requests and feedback"/><select aria-label="Request status" name="status" defaultValue={c.query.status}><option value="">All statuses</option>{['Draft','Submitted','Correction','Approved','Declined'].map(s=><option key={s}>{s}</option>)}</select><button>Apply</button><button type="button" onClick={()=>c.go(a,{})}>Clear</button></form>}
+ <input aria-label="Search requests" type="search" maxLength={100} name="filter" defaultValue={c.query.filter} placeholder="Search requests and feedback"/><select aria-label="Request status" name="status" defaultValue={c.query.status}><option value="">All statuses</option>{['Draft','Submitted','Correction','Approved','Declined'].map(s=><option key={s} value={s}>{statusLabel(s)}</option>)}</select><button>Apply</button><button type="button" onClick={()=>c.go(a,{})}>Clear</button></form>}
  {actions&&<p>Filter by Correction for returned submissions, or Draft to continue unfinished work.</p>}
  {updates&&<p>These are your request updates. Announcements and secure messaging are not yet available.</p>}
   {!cards.length&&<p>No matching submissions.</p>}
-  {cards.map(({latest:x,history})=><details key={x.id} open={x.state==='Correction'}><summary><Badge>{x.state}</Badge> {display(x.payload?.subject||x.payload?.document_title||area(x.area))} · {stamp(x.happened)} · {history.length} revision{history.length===1?'':'s'}</summary>
+  {cards.map(({latest:x,history})=><details key={x.id} open={x.state==='Correction'}><summary><Badge>{statusLabel(x.state)}</Badge> {display(x.payload?.subject||x.payload?.document_title||area(x.area))} · {stamp(x.happened)} · {history.length} revision{history.length===1?'':'s'}</summary>
   {x.feedback&&<p className="ep-notice">{x.feedback}</p>}{x.payload&&<Facts row={x.payload}/>}{x.baseline&&<><h3>Information when proposed</h3><Facts row={x.baseline}/></>}
   <div className="ep-tools">{x.payload&&editable&&['Correction','Draft'].includes(x.state)&&<button onClick={()=>c.start(x)}>Resume correction</button>}
   {x.payload&&g&&<button onClick={()=>c.history(x.id,x.rev)}>View revision history</button>}
@@ -74,7 +74,7 @@ function Register({c}:Props){
   {!x.payload&&<button onClick={()=>c.go(x.area==='doctors'&&g.rights.includes('invite')?'invite':x.area,{status:x.state})}>Open register</button>}
   {p==='files'&&x.file_revision&&[true,false].map(preview=><button key={String(preview)} onClick={()=>c.run('file',{id:x.id,rev:x.file_revision,preview})}>{preview?'Preview':'Download'} PDF</button>)}</div></details>)}
   <Pager c={c} more={cards.length===25}/>
- {c.timeline&&<Modal title="Request history · latest 20 updates" close={()=>c.historyRows(null)}>{c.timeline.map((x,i)=><div key={i}><Timeline items={[{title:x.state,date:x.happened,note:x.feedback}]}/>{p==='contact'&&<Evidence send={externalFiles(d)} ticket={c.historyId} rev={x.rev}/>}</div>)}</Modal>}
+ {c.timeline&&<Modal title="Request history · latest 20 updates" close={()=>c.historyRows(null)}>{c.timeline.map((x,i)=><div key={i}><Timeline items={[{title:statusLabel(x.state),date:x.happened,note:x.feedback}]}/>{p==='contact'&&<Evidence send={externalFiles(d)} ticket={c.historyId} rev={x.rev}/>}</div>)}</Modal>}
  </Card>;
 }
 export default function Workspace({c}:Props){

@@ -1,5 +1,16 @@
 import type {Section} from '@/components/portal/shell';
+import {sections} from '@/lib/institution';
 export type Row=Record<string,any>;
+export function statusLabel(value:unknown){
+ const text=String(value??'').trim();
+ switch(text.toLowerCase()){
+  case '':case 'unknown':case 'unavailable':return 'Not yet confirmed';
+  case 'submitted':return 'Sent for review';
+  case 'unreleased':return 'Not published';
+  case 'correction':return 'Changes requested';
+  default:return text.replaceAll('_',' ').replace(/^./,c=>c.toUpperCase());
+ }
+}
 // Entries map to the service page, not to independent copies of portal data.
 const registry:[string,string,[string,string,string?,string?][]][]=[
  ['Overview','grid',[
@@ -24,10 +35,15 @@ const registry:[string,string,[string,string,string?,string?][]][]=[
 export function navigation(g:Row):Section[]{
  return registry.map(([name,icon,items],i)=>({name,icon,number:String(i+1).padStart(2,'0'),items:items.map(([id,title,source,planned])=>{
    const page=source||id;
-  const right=['clinical','profile','international','capacity','credentials'].includes(page)?'profile':['doctors','files','contracts','users','reports'].includes(page)?page:'';
+  const right=g.site&&Object.hasOwn(sections,id)?'profile':['doctors','contracts','users','reports'].includes(page)?page:'';
   const restricted=g.test&&i!==1&&!['dashboard','actions','notifications','profile','contact','history','me','account','rights','sessions'].includes(id);
   const branch=!g.site&&!['dashboard','groups','account','users'].includes(page);
-   const reason=id==='files'&&g.site&&!g.test&&!g.rights.includes('files')?'Restricted · Document viewing permission is not enabled for this workspace':planned?`Coming soon · ${planned}`:restricted?'Practice restriction · Not available for this practice account':branch?'Select a hospital branch to continue':right&&!g.rights.includes(right)||id==='invite'&&!g.rights.includes('invite')?'Restricted · Permission required':id==='terms'&&!g.rights.includes('files')?'Restricted · Document permission required':undefined;
+  const needsDocuments=id==='terms'||(id==='files'&&g.test!==true);
+  const reason=planned?`Coming soon · ${planned}`:
+   restricted?'Practice restriction · Not available for this practice account':
+   branch?'Select a hospital branch to continue':
+   (right&&!g.rights.includes(right))||(id==='invite'&&!g.rights.includes('invite'))?'Restricted · Permission required':
+   needsDocuments&&!g.rights.includes('files')?'Restricted · Document permission required':undefined;
   return {id,title,page,reason};
   })}));
 }

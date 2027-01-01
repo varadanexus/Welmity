@@ -1,6 +1,7 @@
 'use client';
 import {useEffect,useRef,type ReactNode} from 'react';
 const paths:Record<string,string>={
+ account:'M16 8a4 4 0 1 1-8 0 4 4 0 1 1 8 0M4 21a8 7 0 0 1 16 0',
  grid:'M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z',
  hospital:'M5 21V3h14v18M2 21h20M9 9h6M12 6v6M10 21v-5h4v5',
  doctor:'M5 3H3v6a5 5 0 0 0 10 0V3h-2M8 14v2a5 5 0 0 0 10 0v-3M18 13a3 3 0 1 0 0-6 3 3 0 1 0 0 6',

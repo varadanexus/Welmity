@@ -96,9 +96,12 @@ export async function POST(r:NextRequest){
    const code=String((e as {code?:unknown})?.code??'');
    if(requestOp==='institution'){
     if(code==='42501'||code.startsWith('28'))return bad('Access denied.',403);
-    if(code==='22P02'||code==='22023')return bad('The selected hospital details are out of date. Refresh the page and try again.',409);
-    if(code==='23505')return bad('This hospital record conflicts with an existing submission. Refresh the page and review the details.',409);
-    if(code==='P0001')return bad('The hospital request could not be completed because the current record changed. Refresh the page and try again.',409);
+    if(code==='22P02'||code==='22023')return bad('Check the hospital details and selected record.');
+    const reason=code==='P0001'&&e instanceof Error?e.message:'';
+    if(reason==='Limit reached')return bad('The daily request limit has been reached. Try again later.',429);
+    if(reason==='Duplicate branch'||code==='23505')return bad('Check for an existing record before submitting again.',409);
+    if(reason==='Refresh proposal'||reason==='Stale draft')return bad('The hospital record has changed. Refresh it before continuing.',409);
+    if(reason==='Check files'||reason==='Check media')return bad('Check the selected files and media action.');
     if(code==='57014')return bad('This section took too long to respond. Retry.',504);
     return bad('The hospital workspace is temporarily unavailable. Retry.',503);
    }
