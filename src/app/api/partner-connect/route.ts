@@ -119,6 +119,14 @@ export async function POST(r:NextRequest){
     await c.query("select set_config('welmity.support_manifest',$1,true)",[JSON.stringify(manifest)]);
    }
    const row=(await c.query('select welmity_admin.partner_portal($1,$2,$3::jsonb) result',[op,hash(token),JSON.stringify(input)])).rows[0].result;
+   if(row?.page==='doctors'&&page==='doctors'){
+    const invite=input.doctorView==='invite',key=invite?'matches':'affiliations';
+    // jsonb_agg returns null for zero rows. Live invitations need a search first.
+    if(row[key]===null||(invite&&!row.test&&String(input.q).length<3&&row.matches===undefined))row[key]=[];
+    if(!Array.isArray(row[key])||row[key].some((x:Record<string,unknown>)=>
+     !x||!(invite?x.slug:x.affiliation_id)||(input.doctorView==='schedules'&&!Array.isArray(x.windows))
+    ))throw Error('Incomplete doctor register');
+   }
    if(row&&op==='submit'&&page==='doctors'&&b.values?.change_type==='Schedule change'&&b.values.changes!==undefined){
     const problem=windowProblem(b.values.changes,row.scheduleCheck);
     if(problem)throw new ScheduleValidation(problem);
@@ -132,6 +140,7 @@ export async function POST(r:NextRequest){
   if(op==='file'&&hash(Buffer.from(data.data,'base64'))!==data.digest)return bad('Unavailable version.');
   return ['logout','everywhere'].includes(op)?session({},''):reply({...data,binding});
   }catch(e){
+   if(e instanceof Error&&['Incomplete schedule projection','Incomplete doctor register'].includes(e.message))return bad('Unable to load the complete doctor register. Refresh and try again.',503);
    if(e instanceof ScheduleValidation)return bad(e.message);
    if(e instanceof Error&&e.message==='Structured windows required')return bad('Open Consultation Schedules to select the windows for this change.',409);
    const code=String((e as {code?:unknown})?.code??'');

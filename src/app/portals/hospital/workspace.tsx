@@ -33,14 +33,15 @@ function Pager({c,more,size=25}:{c:Portal;more:boolean;size?:number}){
  return <div className="ep-tools">{offset>0&&<button onClick={()=>c.go(c.active,{...c.query,[key]:Math.max(0,offset-size)})}>Previous</button>}<small>Page {1+Math.floor(offset/size)}</small>{more&&offset+size<=10000&&<button onClick={()=>c.go(c.active,{...c.query,[key]:offset+size})}>Next</button>}</div>;
 }
 function Doctors({c}:Props){
- const d=c.data!, rows:Row[]=d.affiliations||[], hours=c.active==='schedules', register=c.active==='doctors', edit=canEdit('doctors',d.scope);
+ const d=c.data!, rows:Row[]=d.affiliations, hours=c.active==='schedules', register=c.active==='doctors', edit=canEdit('doctors',d.scope);
+ if(!Array.isArray(rows))return <p role="alert">Unable to load affiliations. Refresh and try again.</p>;
  const kind=hours?'Schedule change':'Affiliation change';
  return <Card title={hours?'Consultation schedules':register?'Branch doctor register':d.test?'TEST affiliations':'Confirmed affiliations'} action={edit&&<button onClick={()=>c.go('invite')}>Invite doctors</button>}>
   <p>{d.test?(hours?'TEST · Current and upcoming EMS schedules for planning only. No bookings.':'TEST · Current EMS practice links only. No professional verification, booking or publication.'):hours?'Active weekly windows and dated exceptions in local time. These are not bookable slots.':'Confirmed relationships at this branch only. A confirmed relationship does not imply public listing.'}</p>
   <form className="ep-tools" key={c.active+String(c.query.doctorFilter||'')} onSubmit={e=>{e.preventDefault();void c.go(c.active,{doctorFilter:new FormData(e.currentTarget).get('term')})}}>
    <input name="term" type="search" aria-label="Search branch doctors" placeholder="Name, role or department" maxLength={100} defaultValue={c.query.doctorFilter}/><button>Search</button><button type="button" onClick={()=>c.go(c.active,{})}>Clear</button>
   </form>
-  {!rows.length&&<p>{d.test?'No matching TEST affiliations. Check the search terms or ask the Owner to save a current TEST affiliation in EMS for this branch.':'No confirmed affiliations found. Check the branch and search terms.'}{edit&&!d.test?' To add a doctor, request an invitation.':''}</p>}
+  {!rows.length&&<p>{d.test?'No matching TEST affiliations. Check the branch and search terms.':'No confirmed affiliations found. Check the branch and search terms.'}{edit&&!d.test?' To add a doctor, request an invitation.':''}</p>}
   <div className="ep-grid">{rows.map(x=><article className="ep-stack" key={x.affiliation_id}>
    <h3>{x.name}</h3><div>{[x.designation,x.department].filter(Boolean).join(' · ')}</div>
    <div><Badge>{d.test?`TEST · ${x.reference}`:x.professionally_eligible?'Eligible for consultations':'Not currently eligible'}</Badge></div>
