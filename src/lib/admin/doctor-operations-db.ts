@@ -63,7 +63,7 @@ export async function doctorOperations(c:PoolClient,a:Parameters<typeof emsPolic
  const testSite=(aff||calendar)&&a.is_owner&&(practice||candidate)?(await one('select welmity_admin.practice_site($1,false,null) site',[slug]))?.site:null;
  const practiceSite=testSite&&(!sites||sites.includes(testSite))?testSite:null;
  const appointmentsFrom=practice?`welmity_admin.doctor_affiliations a`:`welmity_admin.current_appointments ca join welmity_admin.doctor_affiliations a on a.id=ca.id`;
- const practiceFilter=practice?` and a.hospital_slug=welmity_admin.practice_site(a.doctor_slug,false,null) and a.status='pending' and a.appointment->>'state'='TEST' and daterange(a.starts_on,a.expires_on,'[]') @> current_date`:'';
+ const practiceFilter=practice?` and a.hospital_slug=welmity_admin.practice_site(a.doctor_slug,false,null) and a.status='pending' and a.appointment->>'state'='TEST' and a.starts_on is not null and (a.expires_on is null or a.expires_on>=current_date)`:'';
  const old=id?await one(`select to_jsonb(r) item from welmity_admin.doctor_master d ${joins} where ${scope} and d.slug=$6 and r.id::text=$7`,[...args,slug,id]):null;
  if(id&&!old)return deny();
  const r:Row=old?.item||{},p:Row=d.profile||{},full=ids===null;
@@ -83,7 +83,15 @@ export async function doctorOperations(c:PoolClient,a:Parameters<typeof emsPolic
    return {...row,details:{...details,changes:decisionChanges(area,row.operation,snapshot,prior)}};
   }));
  }
- if(op==='appointments'&&calendar)return slice(await q(`select a.id,concat_ws(' · ',h.name,h.branch_name,a.designation,a.appointment->>'department') name from ${appointmentsFrom} join welmity_admin.hospital_master h on h.slug=a.hospital_slug where a.doctor_slug=$1 ${practiceFilter} and ($2::text[] is null or h.slug=any($2)) and ($3::text[] is null or a.id::text=any($3)) and strpos(lower(concat_ws(' ',h.name,h.branch_name,a.designation)),lower($4))>0 order by name,a.id limit 26 offset $5`,[slug,sites,links,search,offset]));
+ const choices=async(initial:boolean)=>q(`select a.id,a.version,a.starts_on>current_date upcoming,
+  concat_ws(' · ',h.name,h.branch_name,a.appointment->>'department',a.designation,
+    case when a.starts_on>current_date then 'Upcoming' end,concat(a.starts_on,' – ',coalesce(a.expires_on::text,'Open ended'))) name
+  from ${appointmentsFrom} join welmity_admin.hospital_master h on h.slug=a.hospital_slug
+  where a.doctor_slug=$1 ${practiceFilter} and ($2::text[] is null or h.slug=any($2)) and ($3::text[] is null or a.id::text=any($3))
+  and strpos(lower(concat_ws(' ',h.name,h.branch_name,a.designation,a.appointment->>'department')),lower($4))>0
+  and ($6='' or a.id::text=$6) and ($7='' or h.slug=$7)
+  order by upcoming,name,a.id limit ${initial?2:26} offset $5`,[slug,sites,links,initial?'':search,initial?0:offset,id?r.calendar?.affiliation||'':'',site]);
+ if(op==='appointments'&&calendar)return slice(await choices(false));
  const sides=aff&&id?await q(`select operation,actor=$3 mine from welmity_admin.doctor_events where target=$1 and version=$2 and operation in ('hospital-side','doctor-side') order by operation`,[id,r.version,a.id]):[];
  const stamp=aff&&id?JSON.stringify([r.status,sides.map(s=>s.operation)]):'';
  const requirements=credential&&full?await one(`select count(*) filter(where kind in ('Degree','Fellowship') and ${currentLicense})::int degrees,count(*) filter(where status='pending' or status='confirmed' and not (${currentLicense}))::int unresolved from welmity_admin.doctor_credentials r where doctor_slug=$1`,[slug]):null;
@@ -92,9 +100,12 @@ export async function doctorOperations(c:PoolClient,a:Parameters<typeof emsPolic
   await audit();
   const source:Row=expertise?p:credential?id?{...r,...r.professional}:{issuer:p.council,reference:p.registration,jurisdiction:p.jurisdiction,valid_from:p.valid_from,expires_on:p.expires_on,category:'Medical registration',warning:'90'}:aff?{...r,...r.appointment,site:r.hospital_slug||site}:id?{...r,...r.calendar}:{zone:p.timezone,duration_minutes:'30'};
   const input=Object.fromEntries(Object.keys(fields).map(k=>[k,String(source[k]??'')]));
+  const options=calendar&&(practice||id)?await choices(true):[];
+  const selected=options.length===1?options[0]:undefined;
+  if(selected)input.affiliation=selected.id;
   if(expertise)Object.assign(input,savedSpecialties(p,d.specialty_slugs));
   return {name:d.name,reference:d.reference,version:d.version,revision:r.version,registration:d.registration,provenance:d.provenance,verified:d.verified_version===d.version,claims:d.claims,eligible:d.eligible,checklist,sides,files,download:files&&file('download'),upload:files&&file('upload'),input,
-   stamp,practiceSite,canClassify:!!practiceSite&&candidate,state:r.appointment?.state||r.professional?.state||r.calendar?.state||r.status,periods:expertise?p.periods??[]:calendar?r.calendar?.periods??[]:[],
+   stamp,selected,practiceSite,canClassify:!!practiceSite&&candidate,state:r.appointment?.state||r.professional?.state||r.calendar?.state||r.status,periods:expertise?p.periods??[]:calendar?r.calendar?.periods??[]:[],
    declared:full&&credential?{qualification:p.qualifications,institution:p.institution,year:p.year,education:p.education,licences:p.licences,council:p.council,registration:p.registration,verification:p.verification}:calendar?{mode:p.mode,availability:p.availability}:null,
    proposals:aff&&full?(d.proposals??[]).filter((x:Row)=>!sites||sites.includes(x.site)):[]};
  }
@@ -224,7 +235,9 @@ export async function doctorOperations(c:PoolClient,a:Parameters<typeof emsPolic
  if(!x?.affiliation||links&&!links.includes(x.affiliation)||!practice&&!d.eligible)return bad('Choose a current affiliation.');
  const appointment=await one(`select a.version,a.starts_on::text first_day,a.expires_on::text last_day from ${appointmentsFrom} where a.doctor_slug=$1 and a.id::text=$2 ${practiceFilter} and ($3::text[] is null or a.hospital_slug=any($3)) for share of a`,[slug,x.affiliation,sites]);
  if(!appointment||!saving&&x.affiliationVersion!==appointment.version)return bad('Appointment unavailable or changed. Save a fresh configuration.');
+ if(practice&&saving&&b.linkVersion!==appointment.version)return fail(409,'The TEST affiliation changed. Select it again to refresh the dates before saving.');
  if(saving)required('day','mode','duration_minutes','zone','starts_on','expires_on','start_time','end_time');
+ if(practice&&(x.starts_on<appointment.first_day||appointment.last_day&&x.expires_on>appointment.last_day))return bad(`Use dates within the TEST affiliation: ${appointment.first_day} – ${appointment.last_day||'open ended'}.`);
  const duration=Number(x.duration_minutes),validWindow=(start:string,end:string)=>minutes(start)>=0&&minutes(end)-minutes(start)>=duration;
  if(!modes.includes(x.mode)||!weekdays.includes(x.day)||!Number.isInteger(duration)||duration<5||duration>240||!validWindow(x.start_time,x.end_time))return bad('Check weekday, mode, duration (5–240 minutes) and ordered times.');
  if(x.starts_on<appointment.first_day||appointment.last_day&&x.expires_on>appointment.last_day||x.expires_on<d.today||Date.parse(x.expires_on)-Date.parse(x.starts_on)>366*86400000)return bad('Use current or future dates within the appointment, at most 366 days apart.');

@@ -105,7 +105,8 @@ function Editor({page,call,request,record,close,saved,data}:Props&{data:Row}){
  useEffect(()=>{if(!dirty)return;const block=(e:BeforeUnloadEvent)=>{e.preventDefault();e.returnValue=''};window.addEventListener('beforeunload',block);return()=>window.removeEventListener('beforeunload',block)},[dirty]);
  const expertise=page==='doctor-expertise',aff=page==='doctor-affiliations',calendar=page==='doctor-schedules',credential=page==='doctor-credentials';
  const existing=!!record.id||expertise,edit=!record.review&&can(existing?'edit':'create');
- const labels=practice&&calendar?{...clinicalFields[page],affiliation:'Current TEST affiliation'}:clinicalFields[page],repeat:Record<string,string>=calendar?exception:experience;
+ const [selected,selectLink]=useState<Row|undefined>(data.selected);
+ const labels=practice&&calendar?{...clinicalFields[page],affiliation:'TEST affiliation'}:clinicalFields[page],repeat:Record<string,string>=calendar?exception:experience;
  const actions=Object.entries(operations[page]).filter(([k])=>{
   if(!can(right(k,existing)))return false;
   if(practice&&(!data.practiceSite||existing&&data.state!=='TEST'||!['save',aff?'terminate':'archive'].includes(k)))return false;
@@ -121,7 +122,7 @@ function Editor({page,call,request,record,close,saved,data}:Props&{data:Row}){
   if(file)return warn('Upload or clear the selected file first.');
   if(edited&&decision!=='save')return warn('Save amendments before making a separate review decision.');
   if(!confirm(classifyTest?`Classify ${data.reference} as synthetic and save its TEST affiliation? This is an audited change, not professional verification.`:`${operations[page][decision]} · ${data.reference}? This creates an attributed revision.`))return;
-  void run(async()=>{await call({op:'commit',classifyTest,input:expertise?{...input,...reconcile(input).wire}:input,periods,decision,version:data.version,revision:data.revision,stamp:data.stamp,reason,source,evidence,confirm:true});saved()});
+  void run(async()=>{await call({op:'commit',classifyTest,linkVersion:selected?.version,input:expertise?{...input,...reconcile(input).wire}:input,periods,decision,version:data.version,revision:data.revision,stamp:data.stamp,reason,source,evidence,confirm:true});saved()});
  }
  const upload=()=>void run(async()=>{if(!file)return;const ac=new AbortController();transfer.current=ac;
   await uploadFile(file,{action:'doctor-files',op:'upload',slug:record.slug,filename:file.name,classification:'Restricted',category:'Professional evidence',until:'',hold:false},ac.signal);
@@ -134,7 +135,7 @@ function Editor({page,call,request,record,close,saved,data}:Props&{data:Row}){
  {data.declared&&<details><summary>Declared at registration · not verified</summary>{Object.entries(data.declared).map(([k,v])=>v?<p key={k}>{k}: {String(v)}</p>:null)}
  {credential&&!record.id&&edit&&<button onClick={()=>set({...input,category:'Degree',qualification:data.declared.qualification||'',institution:data.declared.institution||'',year:data.declared.year||'',issuer:'',reference:'',valid_from:'',expires_on:''})}>Use declared qualification</button>}</details>}
  {data.canClassify&&<article><label><input type="checkbox" checked={classifyTest} onChange={e=>{classify(e.target.checked);set({...input,site:e.target.checked?data.practiceSite:''})}}/> I confirm {data.reference} is synthetic. On save, classify this identity as TEST and link only to {data.practiceSite}.</label><p>This is not verification. Use only for the Owner-confirmed test identity.</p></article>}
- {(practice||classifyTest)&&<article>TEST · Non-operational. Save a current affiliation first, then configure weekly hours in Consultation &amp; Availability. After changing the affiliation, save its windows again. No confirmation, booking or publication.</article>}
+ {(practice||classifyTest)&&<article>TEST · Non-operational. Plan weekly hours within the affiliation dates, including upcoming periods. After changing the affiliation, save its windows again. No confirmation, booking or publication.</article>}
  {aff&&!practice&&!classifyTest&&<article>Hospital side: {data.sides.some((x:Row)=>x.operation==='hospital-side')?'recorded':'outstanding'} · Doctor side: {data.sides.some((x:Row)=>x.operation==='doctor-side')?'recorded':'outstanding'}<p>Use separate reviewers and distinct signed evidence. Amendments reset confirmation. An authorized override requires evidence and justification.</p>
  {!record.id&&edit&&data.proposals.map((x:Row,i:number)=><button key={i} onClick={()=>set({...input,...x,starts_on:x.valid_from})}>Use proposal · {x.site} · {x.department}</button>)}</article>}
  {expertise&&<p>{data.claims?'Verified claims':'Declared claims'} · Amendments require fresh professional review. Do not infer volumes, results or rankings.</p>}
@@ -142,8 +143,8 @@ function Editor({page,call,request,record,close,saved,data}:Props&{data:Row}){
  <datalist id="co-specialties">{specialities.map(x=><option key={x.slug} value={x.name}/>)}</datalist>
  <datalist id="co-zones">{['UTC','Asia/Kolkata','Asia/Dubai','Europe/London','America/New_York','Asia/Singapore'].map(x=><option key={x}>{x}</option>)}</datalist>
  {!record.review&&<fieldset disabled={busy||!edit}>{expertise&&<DoctorSpecialties value={input} change={v=>set({...input,...v})}/>}
- <div className="co-fields">{Object.entries(labels).filter(([k])=>k!=='primary'&&k!=='additional').map(([k,label])=>k==='site'||k==='affiliation'?<div key={k}>{label}<p>{input[k]||'Not chosen'}</p>{!(k==='site'&&record.id)&&<button onClick={()=>show(selector?'':k)}>{selector?'Cancel search':'Choose '+label}</button>}</div>:<Field key={k} k={k} label={label} value={input[k]} change={v=>set({...input,[k]:v})}/>)}</div>
- {selector&&<Picker op={aff?'sites':'appointments'} call={call} choose={x=>{set({...input,[selector]:x.id});show('')}}/>}
+ <div className="co-fields">{Object.entries(labels).filter(([k])=>k!=='primary'&&k!=='additional').map(([k,label])=>k==='site'||k==='affiliation'?<div key={k}>{label}<p>{k==='affiliation'?selected?.name||(record.id?'Linked affiliation unavailable':'Not chosen'):input[k]||'Not chosen'}</p>{!(k==='site'&&record.id)&&<button onClick={()=>show(selector?'':k)}>{selector?'Cancel search':'Choose '+label}</button>}</div>:<Field key={k} k={k} label={label} value={input[k]} change={v=>set({...input,[k]:v})}/>)}</div>
+ {selector&&<Picker op={aff?'sites':'appointments'} call={call} choose={x=>{if(calendar)selectLink(x);set({...input,[selector]:x.id});show('')}}/>}
  {(calendar||expertise)&&<><h3>{calendar?'Holidays, leave and temporary changes':'Professional appointments and experience'}</h3>{periods.map((item,i)=><article key={i}><div className="co-fields">{Object.entries(repeat).map(([k,label])=><Field key={k} k={k} label={label} value={item[k]} choices={k==='type'?exceptionTypes:undefined} change={v=>replace(periods.map((o,j)=>i===j?{...o,[k]:v}:o))}/>)}</div><button onClick={()=>replace(periods.filter((_,j)=>i!==j))}>Remove period</button></article>)}<button disabled={periods.length>=40} onClick={()=>replace([...periods,{}])}>{calendar?'Add exception':'Add experience'}</button></>}
  </fieldset>}
  {data.files&&!calendar&&<><div className="dr-tools"><button onClick={()=>list(!custody)}>{custody?'Close evidence':'Review private evidence'}</button>{evidence&&<button onClick={()=>link('')}>Linked #{evidence} ×</button>}</div>

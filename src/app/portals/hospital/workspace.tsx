@@ -63,7 +63,7 @@ function Doctors({c}:Props){
  const d=c.data!, rows:Row[]=d.affiliations||[], hours=c.active==='schedules', register=c.active==='doctors', edit=canEdit('doctors',d.scope);
  const kind=hours?'Schedule change':'Affiliation change';
  return <Card title={hours?'Consultation schedules':register?'Branch doctor register':d.test?'TEST affiliations':'Confirmed affiliations'} action={edit&&<button onClick={()=>c.go('invite')}>Invite doctors</button>}>
-  <p>{d.test?'TEST · Current EMS practice links only. No professional verification, booking or publication.':hours?'Active weekly windows and dated exceptions in local time. These are not bookable slots.':'Confirmed relationships at this branch only. A confirmed relationship does not imply public listing.'}</p>
+  <p>{d.test?(hours?'TEST · Current and upcoming EMS schedules for planning only. No bookings.':'TEST · Current EMS practice links only. No professional verification, booking or publication.'):hours?'Active weekly windows and dated exceptions in local time. These are not bookable slots.':'Confirmed relationships at this branch only. A confirmed relationship does not imply public listing.'}</p>
   <form className="ep-tools" key={c.active+String(c.query.doctorFilter||'')} onSubmit={e=>{e.preventDefault();void c.go(c.active,{doctorFilter:new FormData(e.currentTarget).get('term')})}}>
    <input name="term" type="search" aria-label="Search branch doctors" placeholder="Name, role or department" maxLength={100} defaultValue={c.query.doctorFilter}/><button>Search</button><button type="button" onClick={()=>c.go(c.active,{})}>Clear</button>
   </form>
@@ -71,7 +71,7 @@ function Doctors({c}:Props){
   <div className="ep-grid">{rows.map(x=><article className="ep-stack" key={x.affiliation_id}>
    <h3>{x.name}</h3><div>{[x.designation,x.department].filter(Boolean).join(' · ')}</div>
    <div><Badge>{d.test?`TEST · ${x.reference}`:x.professionally_eligible?'Eligible for consultations':'Not currently eligible'}</Badge></div>
-   <small>{d.test?'Practice affiliation':'Confirmed'} · {x.starts_on||'Start not recorded'} – {x.expires_on||'Open ended'}</small>
+   <small>{d.test?x.upcoming?'Upcoming practice affiliation':'Practice affiliation':'Confirmed'} · {x.starts_on||'Start not recorded'} – {x.expires_on||'Open ended'}</small>
    {hours&&<><div style={{whiteSpace:'pre-line'}}>{x.consultation_hours||(d.test?'No current TEST windows. Save a window for this affiliation version in EMS.':'No active consultation windows.')}</div>{x.more_hours&&<p>Showing the first 40 windows. Contact WELMITY to review the full schedule.</p>}</>}
    <div className="ep-tools">{register?['affiliations','schedules'].map(id=><button key={id} onClick={()=>c.go(id,{doctorFilter:x.name})}>{id==='schedules'?'View schedule':'View affiliation'}</button>):edit&&(!hours||(d.test||x.professionally_eligible)&&!x.more_hours)&&<button className="ep-primary" onClick={()=>c.start({baseline:x,payload:{change_type:kind,affiliation_id:x.affiliation_id,record_version:x.record_version,subject:`${kind} · ${x.name}`}})}>Request {kind.toLowerCase()}</button>}</div>
   </article>)}</div><Pager c={c} size={40} more={rows.length===40}/>
