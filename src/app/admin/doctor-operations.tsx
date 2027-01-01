@@ -48,7 +48,7 @@ export default function DoctorOperations({page,request}:{page:string;request:Req
  const call:Call=async body=>{
   const key=JSON.stringify(body),n=generation.current,hit=cache.current.get(key);
   if(body.op==='commit'){clear();return request('',{action:'doctor-operations',area:page,...body})}
-  if(page==='doctor-schedules'&&(body.op==='open'||body.op==='appointments')){
+  if(page==='doctor-schedules'&&(body.op==='open'||body.op==='appointments')||page==='doctor-affiliations'&&body.op==='open'){
    try{return await request('',{action:'doctor-operations',area:page,...body})}
    catch(e){if([401,403].includes((e as Row).status)){clear();open(undefined)}throw e}
   }
@@ -70,7 +70,7 @@ export default function DoctorOperations({page,request}:{page:string;request:Req
  {first&&<div className="dr-tools"><b>{first.total} matching rows</b>{aff&&<><span>{first.records} affiliations</span><span>{first.confirmed} confirmed</span><span>{first.pending} pending or proposed</span></>}</div>}
  <div className="dr-tools"><input type="search" aria-label="Find doctor or record" placeholder="Doctor, reference, branch…" value={query.search} onChange={e=>change({search:e.target.value})}/>
  <input aria-label="Exact status" placeholder="Exact status" value={query.filter} onChange={e=>change({filter:e.target.value})}/><select aria-label="Order" value={query.sort} onChange={e=>change({sort:e.target.value})}><option value="updated">Recently updated</option><option value="name">Doctor name</option></select>
- {site&&<button onClick={()=>{branch('');change({})}}>Branch: {site} ×</button>}{!expertise&&can('create')&&<button onClick={()=>pick(!select)}>{select?'Cancel':credentials?'Add credential':aff?'Propose affiliation':'Add weekly window'}</button>}</div>
+ {site&&<button onClick={()=>{branch('');change({})}}>Branch: {data?.branch||'Selected branch'} ×</button>}{!expertise&&can('create')&&<button onClick={()=>pick(!select)}>{select?'Cancel':credentials?'Add credential':aff?'Propose affiliation':'Add weekly window'}</button>}</div>
  {select&&<Picker op="doctors" call={call} choose={x=>{open({slug:x.slug,site});pick(false)}}/>}
  {notice&&<p role="status">{notice}</p>}{status}{data&&!rows.length&&<p>No matching records.</p>}
  <details><summary>Visible fields</summary><div className="dr-tools">{Object.entries(titles).map(([k,label])=><label key={k}><input type="checkbox" checked={visible.includes(k)} onChange={e=>columns(e.target.checked?[...visible,k]:visible.filter(v=>v!==k))}/>{label}</label>)}</div></details>
@@ -109,6 +109,8 @@ function Editor({page,call,request,record,close,saved,data}:Props&{data:Row}){
  const [file,pick]=useState<File>(),[uploadRevision,bump]=useState(0),transfer=useRef<AbortController|null>(null);
  const [classifyTest,classify]=useState(false),practice=data.provenance==='synthetic';
  const [selected,selectLink]=useState(()=>scheduleChoice(data.selected));
+ const [siteNames,setSiteNames]=useState<Record<string,string>>(data.siteNames??{});
+ const siteLabel=(key:string)=>key?siteNames[key]||'Hospital or branch unavailable':'Not chosen';
  const [pickerRevision,reloadPicker]=useState(0);
  const edited=classifyTest||selected?.id!==data.selected?.id||selected?.version!==data.selected?.version||JSON.stringify(input)!==JSON.stringify(data.input)||JSON.stringify(periods)!==JSON.stringify(data.periods);
  const dirty=!!(edited||file||reason||source||evidence);
@@ -150,19 +152,19 @@ function Editor({page,call,request,record,close,saved,data}:Props&{data:Row}){
  {data.checklist&&<article><b>Verification requirements</b>{Object.entries(data.checklist).map(([k,v])=><div key={k}>{v?'✓':'Outstanding ·'} {k}</div>)}<p>Professional approval alone never enables a portal or public listing. Review actual evidence before deciding.</p></article>}
  {data.declared&&<details><summary>Declared at registration · not verified</summary>{Object.entries(data.declared).map(([k,v])=>v?<p key={k}>{k}: {String(v)}</p>:null)}
  {credential&&!record.id&&edit&&<button onClick={()=>set({...input,category:'Degree',qualification:data.declared.qualification||'',institution:data.declared.institution||'',year:data.declared.year||'',issuer:'',reference:'',valid_from:'',expires_on:''})}>Use declared qualification</button>}</details>}
- {data.canClassify&&<article><label><input type="checkbox" checked={classifyTest} onChange={e=>{classify(e.target.checked);set({...input,site:e.target.checked?data.practiceSite:''})}}/> I confirm {data.reference} is synthetic. On save, classify this identity as TEST and link only to {data.practiceSite}.</label><p>This is not verification. Use only for the Owner-confirmed test identity.</p></article>}
+ {data.canClassify&&<article><label><input type="checkbox" checked={classifyTest} onChange={e=>{classify(e.target.checked);set({...input,site:e.target.checked?data.practiceSite:''})}}/> I confirm {data.reference} is synthetic. On save, classify this identity as TEST and link only to {siteLabel(data.practiceSite)}.</label><p>This is not verification. Use only for the Owner-confirmed test identity.</p></article>}
  {(practice||classifyTest)&&<article>TEST · Non-operational. Plan weekly hours within the affiliation dates, including upcoming periods. After changing the affiliation, save its windows again. No confirmation, booking or publication.</article>}
  {aff&&!practice&&!classifyTest&&<article>Hospital side: {data.sides.some((x:Row)=>x.operation==='hospital-side')?'recorded':'outstanding'} · Doctor side: {data.sides.some((x:Row)=>x.operation==='doctor-side')?'recorded':'outstanding'}<p>Use separate reviewers and distinct signed evidence. Amendments reset confirmation. An authorized override requires evidence and justification.</p>
- {!record.id&&edit&&data.proposals.map((x:Row,i:number)=><button key={i} onClick={()=>set({...input,...x,starts_on:x.valid_from})}>Use proposal · {x.site} · {x.department}</button>)}</article>}
+ {!record.id&&edit&&data.proposals.map((x:Row,i:number)=><button key={i} onClick={()=>set({...input,...x,starts_on:x.valid_from})}>Use proposal · {siteLabel(x.site)} · {x.department}</button>)}</article>}
  {expertise&&<p>{data.claims?'Verified claims':'Declared claims'} · Amendments require fresh professional review. Do not infer volumes, results or rankings.</p>}
  {calendar&&<p>One recurring window per record. Add another for split days. Exceptions apply only to this rule. End dates must be within 366 days. Draft or active configuration is not live availability.</p>}
  <datalist id="co-specialties">{specialities.map(x=><option key={x.slug} value={x.name}/>)}</datalist>
  <datalist id="co-zones">{['UTC','Asia/Kolkata','Asia/Dubai','Europe/London','America/New_York','Asia/Singapore'].map(x=><option key={x}>{x}</option>)}</datalist>
  {!record.review&&<fieldset disabled={busy||!edit}>{expertise&&<DoctorSpecialties value={input} change={v=>set({...input,...v})}/>}
- <div className="co-fields">{Object.entries(labels).filter(([k])=>k!=='primary'&&k!=='additional').map(([k,label])=>k==='site'||k==='affiliation'?<div key={k}>{label}<p>{k==='affiliation'?selected?.name||(record.id?'Linked affiliation unavailable':'Not chosen'):input[k]||'Not chosen'}</p>{!(k==='site'&&record.id)&&<button onClick={()=>show(selector?'':k)}>{selector?'Cancel search':'Choose '+label}</button>}</div>:<Field key={k} k={k} label={label} value={input[k]} change={v=>set({...input,[k]:v})}/>)}</div>
+ <div className="co-fields">{Object.entries(labels).filter(([k])=>k!=='primary'&&k!=='additional').map(([k,label])=>k==='site'||k==='affiliation'?<div key={k}>{label}<p>{k==='affiliation'?selected?.name||(record.id?'Linked affiliation unavailable':'Not chosen'):siteLabel(input[k])}</p>{!(k==='site'&&record.id)&&<button onClick={()=>show(selector?'':k)}>{selector?'Cancel search':'Choose '+label}</button>}</div>:<Field key={k} k={k} label={label} value={input[k]} change={v=>set({...input,[k]:v})}/>)}</div>
  {selector&&<Picker key={pickerRevision} op={aff?'sites':'appointments'} call={call} choose={x=>{
   if(calendar){const choice=scheduleChoice(x);if(!choice)return warn('Affiliation details unavailable. Refresh the search.');selectLink(choice);warn('')}
-  else set({...input,[selector]:x.id});
+  else {setSiteNames(names=>({...names,[x.id]:x.name}));set({...input,[selector]:x.id})}
   show('');
  }}/>}
  {(calendar||expertise)&&<><h3>{calendar?'Holidays, leave and temporary changes':'Professional appointments and experience'}</h3>{periods.map((item,i)=><article key={i}><div className="co-fields">{Object.entries(repeat).map(([k,label])=><Field key={k} k={k} label={label} value={item[k]} choices={k==='type'?exceptionTypes:undefined} change={v=>replace(periods.map((o,j)=>i===j?{...o,[k]:v}:o))}/>)}</div><button onClick={()=>replace(periods.filter((_,j)=>i!==j))}>Remove period</button></article>)}<button disabled={periods.length>=40} onClick={()=>replace([...periods,{}])}>{calendar?'Add exception':'Add experience'}</button></>}

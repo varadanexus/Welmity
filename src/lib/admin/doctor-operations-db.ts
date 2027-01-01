@@ -44,7 +44,8 @@ export async function doctorOperations(c:PoolClient,a:Parameters<typeof emsPolic
    ${base} ${joins} ${calendar?'join welmity_admin.clinician_checks ck on ck.doctor=d.slug':''} where ${scope}),
    matches as (select * from reg where strpos(lower(concat_ws(' ',name,city,reference,description,status,warning)),lower($6))>0 and ($7='' or lower(status)=lower($7)))
    select *,count(*) over() total,count(id) over() records,count(*) filter(where status='confirmed') over() confirmed,count(*) filter(where status in ('pending','proposed')) over() pending from matches order by ${b.sort==='name'?'name':'updated desc'},slug,id limit 26 offset $8`,[...args,search,clean(b.filter),offset]);
-  return slice(rows);
+  const branch=site&&(aff||calendar)?await one(`select concat_ws(' · ',name,branch_name) label from welmity_admin.hospital_master where slug=$1`,[site]):null;
+  return {...slice(rows),branch:branch?.label};
  }
  if(op==='sites'&&aff&&can('create'))return slice(await q(`select h.slug id,concat_ws(' · ',h.name,h.branch_name,h.city) name from welmity_admin.hospital_master h where ($1::text[] is null or h.slug=any($1)) and strpos(lower(concat_ws(' ',name,branch_name,city,slug)),lower($2))>0 and (not exists(select from welmity_admin.doctor_network where doctor=$4 and provenance='synthetic') or h.slug=welmity_admin.practice_site($4,false,null)) order by name,slug limit 26 offset $3`,[sites,search,offset,slug]));
  if(op==='doctors'&&!expertise&&can('create'))return slice(await q(`select d.slug,d.name,${reference} reference from welmity_admin.doctor_master d where ($1::text[] is null or d.slug=any($1)) and strpos(lower(concat_ws(' ',name,${reference})),lower($2))>0 order by name,slug limit 26 offset $3`,[doctors,search,offset]));
@@ -102,6 +103,9 @@ export async function doctorOperations(c:PoolClient,a:Parameters<typeof emsPolic
   await audit();
   const source:Row=expertise?p:credential?id?{...r,...r.professional}:{issuer:p.council,reference:p.registration,jurisdiction:p.jurisdiction,valid_from:p.valid_from,expires_on:p.expires_on,category:'Medical registration',warning:'90'}:aff?{...r,...r.appointment,site:r.hospital_slug||site}:id?{...r,...r.calendar}:{zone:p.timezone,duration_minutes:'30'};
   const input=Object.fromEntries(Object.keys(fields).map(k=>[k,String(source[k]??'')]));
+  const proposals:Row[]=aff&&full?(d.proposals??[]).filter((x:Row)=>!sites||sites.includes(x.site)):[];
+  const branches=aff?[input.site,practiceSite,...proposals.map(x=>x.site)].filter(Boolean):[];
+  const siteNames=branches.length?Object.fromEntries((await q(`select slug,concat_ws(' · ',name,branch_name) label from welmity_admin.hospital_master where slug=any($1::text[]) and ($2::text[] is null or slug=any($2))`,[branches,sites])).map(x=>[x.slug,x.label])):{};
   const options=calendar&&(practice||id)?await choices(true):[];
   const selected=options.length===1?options[0]:undefined;
   if(selected)input.affiliation=selected.id;
@@ -109,7 +113,7 @@ export async function doctorOperations(c:PoolClient,a:Parameters<typeof emsPolic
   return {name:d.name,reference:d.reference,version:d.version,revision:r.version,registration:d.registration,provenance:d.provenance,verified:d.verified_version===d.version,claims:d.claims,eligible:d.eligible,checklist,sides,files,download:files&&file('download'),upload:files&&file('upload'),input,
    stamp,selected,practiceSite,canClassify:!!practiceSite&&candidate,state:r.appointment?.state||r.professional?.state||r.calendar?.state||r.status,periods:expertise?p.periods??[]:calendar?r.calendar?.periods??[]:[],
    declared:full&&credential?{qualification:p.qualifications,institution:p.institution,year:p.year,education:p.education,licences:p.licences,council:p.council,registration:p.registration,verification:p.verification}:calendar?{mode:p.mode,availability:p.availability}:null,
-   proposals:aff&&full?(d.proposals??[]).filter((x:Row)=>!sites||sites.includes(x.site)):[]};
+   proposals,siteNames};
  }
  if(op!=='commit'||b.confirm!==true)return deny();
  if(d.version!==b.version||id&&r.version!==b.revision||stamp!==b.stamp)return stale();
@@ -221,8 +225,11 @@ export async function doctorOperations(c:PoolClient,a:Parameters<typeof emsPolic
   const status=next==='ended'?'archived':['confirmed','rejected'].includes(next)?next:'pending';
   const args=[slug,branch,x.designation,x.starts_on,x.expires_on||null,status,a.id,JSON.stringify(meta)];
   if(classify&&(await one('select welmity_admin.practice_site($1,true,$2) site',[slug,branch])).site!==branch)return deny();
-  const row=await one(id?`update welmity_admin.doctor_affiliations set designation=$3,starts_on=$4,expires_on=$5,status=$6,updated_by=$7,appointment=$8,version=version+$10::int,reviewed_by=case when $6='confirmed' then $7 end,reviewed_at=case when $6='confirmed' then now() end,updated_at=now() where doctor_slug=$1 and hospital_slug=$2 and id=$9 returning *`:
-   `insert into welmity_admin.doctor_affiliations(doctor_slug,hospital_slug,designation,starts_on,expires_on,status,updated_by,appointment,evidence_ref) values($1,$2,$3,$4,$5,$6,$7,$8,'') returning *`,id?[...args,id,confirming?0:1]:args);
+  const row=await one(id?`update welmity_admin.doctor_affiliations set designation=$3,starts_on=$4::date,expires_on=$5::date,status=$6::text,updated_by=$7::uuid,appointment=$8::jsonb,version=version+$10::int,
+   reviewed_by=case when $6::text='confirmed' then $7::uuid end,reviewed_at=case when $6::text='confirmed' then now() end,updated_at=now()
+   where doctor_slug=$1 and hospital_slug=$2 and id=$9::uuid and version=$11::int returning *`:
+   `insert into welmity_admin.doctor_affiliations(doctor_slug,hospital_slug,designation,starts_on,expires_on,status,updated_by,appointment,evidence_ref) values($1,$2,$3,$4,$5,$6,$7,$8,'') returning *`,id?[...args,id,confirming?0:1,r.version]:args);
+  if(!row)return stale();
   return event(row.id,row.version,{before:r,after:row});
  }
  if(!calendar)return deny();
@@ -260,7 +267,8 @@ export async function doctorOperations(c:PoolClient,a:Parameters<typeof emsPolic
  exists(select from instants a join instants b on a.t1<b.t2 and b.t1<a.t2 where a.candidate and not b.candidate) conflict`,[JSON.stringify(meta),slug,id]);
  if(result.legacy||result.invalid||result.conflict||!result.available)return bad('No usable occurrence, time-zone transition, overlapping window or unbound active legacy rule. Review the doctor calendar.');
  const params=[slug,x.mode==='In person'?'In person':'Online',x.day,x.start_time,x.end_time,duration,x.notes||'',status,a.id,JSON.stringify(meta)];
- const updated=await one(id?`update welmity_admin.doctor_schedules set version=version+1,mode=$2,day=$3,start_time=$4,end_time=$5,duration_minutes=$6,notes=$7,status=$8,updated_by=$9,calendar=$10,updated_at=now() where doctor_slug=$1 and id=$11 returning *`:
- `insert into welmity_admin.doctor_schedules(doctor_slug,mode,day,start_time,end_time,duration_minutes,notes,status,updated_by,calendar) values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) returning *`,id?[...params,id]:params);
+ const updated=await one(id?`update welmity_admin.doctor_schedules set version=version+1,mode=$2,day=$3,start_time=$4,end_time=$5,duration_minutes=$6,notes=$7,status=$8,updated_by=$9,calendar=$10,updated_at=now() where doctor_slug=$1 and id=$11 and version=$12::int returning *`:
+ `insert into welmity_admin.doctor_schedules(doctor_slug,mode,day,start_time,end_time,duration_minutes,notes,status,updated_by,calendar) values($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) returning *`,id?[...params,id,r.version]:params);
+ if(!updated)return stale();
  return event(updated.id,updated.version,{before:r,after:updated});
 }

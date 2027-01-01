@@ -1398,10 +1398,20 @@ try{
   }
   if(b.action==='doctor-operations'){
    const writing=b.op==='commit';sensitiveTransfers.add(r);
-   return out(await transaction(async c=>{
-    if(writing)await lock(c);
-    return doctorOperations(c,await actor(c,r,'other',writing?'write':'read'),b,fail);
-   }));
+   try{
+    return out(await transaction(async c=>{
+     if(writing)await lock(c);
+     return doctorOperations(c,await actor(c,r,'other',writing?'write':'read'),b,fail);
+    }));
+   }catch(e){
+    if(!writing||!['doctor-affiliations','doctor-schedules'].includes(String(b.area))||e instanceof HttpError)throw e;
+    const code=String((e as {code?:string})?.code);
+    if(['40001','40P01','55P03'].includes(code))fail(409,'The record is busy or changed. Review the latest revision before retrying.');
+    if(['23503','P0002'].includes(code))fail(409,'A linked record changed. Reopen the record and review the current affiliation.');
+    if(['23505','23P01'].includes(code))fail(409,'A conflicting record exists. Check the register before saving another entry.');
+    if(['23514','22007','22008'].includes(code))fail(400,b.area==='doctor-schedules'?'Check the window dates, weekday, times and duration.':'Check the affiliation dates and appointment status.');
+    throw e;
+   }
   }
   if(b.action==='doctor-desk'){
    const writing=['save','submit','import','bulk'].includes(String(b.op));

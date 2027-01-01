@@ -65,7 +65,13 @@ export async function partnerDesk(c:PoolClient,a:Parameters<typeof hospitalDesk>
     return invoke(op,{...b,site});
    }
   }
-  if(op==='detail')return detail;
+  if(op==='detail'){
+   if(detail.item.site){
+    const hospital=(await c.query('select name,branch_name from welmity_admin.hospital_master where slug=$1',[detail.item.site])).rows[0];
+    if(hospital)return {...detail,item:{...detail.item,hospitalName:hospital.name,branch_name:hospital.branch_name}};
+   }
+   return detail;
+  }
  }
  if(op==='queue')return {...await invoke(op,b),waProvider:await whatsappStatus()};
  return invoke(op,b);
