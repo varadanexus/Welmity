@@ -1,13 +1,13 @@
 'use client';
-import {blank} from '@/lib/schedule-request';
+import {DoctorCard} from './doctor-card';
+import {Submissions} from './submissions';
 import {Composer} from './request-composer';
-import {Badge,Card,Modal,Table,Timeline,stamp} from '@/components/portal/ui';
+import {Badge,Card,Table,Timeline,stamp} from '@/components/portal/ui';
 import {forms,label} from '@/lib/partner';
-import {Identity,Managers,area} from './dashboard';
+import {Identity,Managers} from './dashboard';
 import {canEdit,statusLabel,nameOf,type Row} from './navigation';
 import type {Portal} from './use-portal';
 
-import {Evidence,externalFiles} from '@/components/portal/support-files';
 type Props={c:Portal};
 const hidden=/^(id|slug|rev|revision|version|section_revision|sha256|site|doctor|principal|organization|digest|affiliation_id|record_version|more_hours|ems_link|windows|schedule_context|changes|key|branch_zone)$/;
 const display=(v:any):string=>v==null||v===''?'Not provided':Array.isArray(v)?v.map(display).join(', '):typeof v==='object'?Object.entries(v).filter(([k])=>!hidden.test(k)).map(([k,x])=>label(k)+': '+display(x)).join('\n'):typeof v==='boolean'?v?'Yes':'No':/^\d{4}-\d\d-\d\d(T|$)/.test(String(v))?stamp(String(v)):String(v).replace(/[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}/gi,'Private reference');
@@ -35,20 +35,13 @@ function Pager({c,more,size=25}:{c:Portal;more:boolean;size?:number}){
 function Doctors({c}:Props){
  const d=c.data!, rows:Row[]=d.affiliations, hours=c.active==='schedules', register=c.active==='doctors', edit=canEdit('doctors',d.scope);
  if(!Array.isArray(rows))return <p role="alert">Unable to load affiliations. Refresh and try again.</p>;
- const kind=hours?'Schedule change':'Affiliation change';
  return <Card title={hours?'Consultation schedules':register?'Branch doctor register':d.test?'TEST affiliations':'Confirmed affiliations'} action={edit&&<button onClick={()=>c.go('invite')}>Invite doctors</button>}>
   <p>{d.test?(hours?'TEST · Current and upcoming EMS schedules for planning only. No bookings.':'TEST · Current EMS practice links only. No professional verification, booking or publication.'):hours?'Active weekly windows and dated exceptions in local time. These are not bookable slots.':'Confirmed relationships at this branch only. A confirmed relationship does not imply public listing.'}</p>
   <form className="ep-tools" key={c.active+String(c.query.doctorFilter||'')} onSubmit={e=>{e.preventDefault();void c.go(c.active,{doctorFilter:new FormData(e.currentTarget).get('term')})}}>
    <input name="term" type="search" aria-label="Search branch doctors" placeholder="Name, role or department" maxLength={100} defaultValue={c.query.doctorFilter}/><button>Search</button><button type="button" onClick={()=>c.go(c.active,{})}>Clear</button>
   </form>
   {!rows.length&&<p>{d.test?'No matching TEST affiliations. Check the branch and search terms.':'No confirmed affiliations found. Check the branch and search terms.'}{edit&&!d.test?' To add a doctor, request an invitation.':''}</p>}
-  <div className="ep-grid">{rows.map(x=><article className="ep-stack" key={x.affiliation_id}>
-   <h3>{x.name}</h3><div>{[x.designation,x.department].filter(Boolean).join(' · ')}</div>
-   <div><Badge>{d.test?`TEST · ${x.reference}`:x.professionally_eligible?'Eligible for consultations':'Not currently eligible'}</Badge></div>
-   <small>{d.test?x.upcoming?'Upcoming practice affiliation':'Practice affiliation':'Confirmed'} · {x.starts_on||'Start not recorded'} – {x.expires_on||'Open ended'}</small>
-   {hours&&<><div style={{whiteSpace:'pre-line'}}>{x.consultation_hours||(d.test?'No current TEST windows. Save a window for this affiliation version in EMS.':'No active consultation windows.')}</div>{x.more_hours&&<p>Showing the first 40 windows. Contact WELMITY to review the full schedule.</p>}</>}
-   <div className="ep-tools">{register?['affiliations','schedules'].map(id=><button key={id} onClick={()=>c.go(id,{doctorFilter:x.name})}>{id==='schedules'?'View schedule':'View affiliation'}</button>):edit&&(!hours||(d.test||x.professionally_eligible)&&!x.more_hours)&&<button className="ep-primary" onClick={()=>c.start({baseline:x,payload:{change_type:kind,affiliation_id:x.affiliation_id,record_version:x.record_version,...(hours?{changes:[blank(x.branch_zone||x.windows?.[0]?.zone)]}:{department:x.department,designation:x.designation,amendment:'Amend'}),subject:`${kind} · ${x.name}`}})}>Request {kind.toLowerCase()}</button>}</div>
-  </article>)}</div><Pager c={c} size={40} more={rows.length===40}/>
+  <div className={hours?'rg-list':'rg-boxes'}>{rows.map(x=><DoctorCard key={x.affiliation_id} c={c} x={x}/>)}</div><Pager c={c} size={40} more={rows.length===40}/>
   <p>{d.test?'TEST · Practice requests appear below. These records never change live data.':'Requests appear below. WELMITY reviews them before making any changes in Doctor Management.'}</p>
  </Card>;
 }
@@ -63,15 +56,8 @@ function Register({c}:Props){
  {actions&&<p>Filter by Correction for returned submissions, or Draft to continue unfinished work.</p>}
  {updates&&<p>These are your request updates. Announcements and secure messaging are not yet available.</p>}
   {!cards.length&&<p>No matching submissions.</p>}
-  {cards.map(({latest:x,history})=><details key={x.id} open={x.state==='Correction'}><summary><Badge>{d.test?'TEST · ':''}{statusLabel(x.state)}</Badge> {display(x.payload?.subject||x.payload?.document_title||area(x.area))} · {stamp(x.happened)} · {x.rev?'Revision '+x.rev:history.length+' updates'}</summary>
-  {x.feedback&&<p className="ep-notice">{x.feedback}</p>}{x.payload&&<Facts row={x.payload}/>}{x.baseline&&<><h3>Information when proposed</h3><Facts row={x.baseline}/></>}
-  <div className="ep-tools">{x.payload&&d.test&&p==='doctors'&&!x.payload.ems_link?<small>TEST · Historical practice request · Read only</small>:x.payload&&editable&&['Correction','Draft'].includes(x.state)&&<button onClick={()=>c.start(x)}>{x.state==='Draft'?'Continue draft':'Resume correction'}</button>}
-  {x.payload&&g&&<button onClick={()=>c.history(x.id,x.rev)}>View revision history</button>}
-  {p==='contact'&&<Evidence send={externalFiles(d)} ticket={x.id} rev={x.rev}/>}
-  {!x.payload&&<button onClick={()=>c.go(x.area==='doctors'&&g.rights.includes('invite')?'invite':x.area,{status:x.state})}>Open register</button>}
-  {p==='files'&&x.file_revision&&[true,false].map(preview=><button key={String(preview)} onClick={()=>c.run('file',{id:x.id,rev:x.file_revision,preview})}>{preview?'Preview':'Download'} PDF</button>)}</div></details>)}
+  <Submissions c={c} rows={cards.map(card=>card.latest)}/>
   <Pager c={c} more={cards.length===25}/>
- {c.timeline&&<Modal title={d.test?'TEST · Request history':'Request history · latest 20 updates'} close={()=>c.historyRows(null)}>{c.timeline.map((x,i)=><div key={i}><Timeline items={[{title:statusLabel(x.state),date:x.happened,note:x.feedback}]}/>{p==='contact'&&<Evidence send={externalFiles(d)} ticket={c.historyId} rev={x.rev}/>}</div>)}</Modal>}
  </Card>;
 }
 export default function Workspace({c}:Props){

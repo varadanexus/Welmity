@@ -8,10 +8,24 @@ import {dateOK,validShape,windowProblem,describe} from '@/lib/schedule-request';
 import {supportDrive} from '@/lib/server/support-drive';
 import {fields,sections,validate} from '@/lib/institution';
 import {readLimited} from '@/lib/admin/drive-documents';
+import {navigation} from '../../portals/hospital/navigation';
 
 const reply=(v:unknown,status=200)=>NextResponse.json(v,{status,headers:{'Cache-Control':'private, no-store','Referrer-Policy':'no-referrer','X-Robots-Tag':'noindex','X-Content-Type-Options':'nosniff'}});
 const bad=(error:string,status=400)=>reply({error},status);
 class ScheduleValidation extends Error{}
+type TicketRow=Record<string,any>;
+function ticketSummary(x:TicketRow){
+ const p=x.payload||{},payload:TicketRow={};
+ for(const k of ['subject','document_title','caption','name','department','change_type','new_doctor_name','branch_name','action','reason','message','responsibility','request','appointment','description','designation','proposal']){
+  if(typeof p[k]==='string')payload[k]=p[k].slice(0,180);
+ }
+ if(p.change_type==='Schedule change'){
+  const windows=p.schedule_context?.windows;
+  if(Array.isArray(windows))payload.schedule_context={windows:windows.slice(0,40).map(({key,day,start_time,end_time,zone,mode,duration_minutes,starts_on,expires_on}:TicketRow)=>({key,day,start_time,end_time,zone,mode,duration_minutes,starts_on,expires_on}))};
+  if(validShape(p.changes))payload.changes=p.changes.map(w=>({...w,notes:'',exceptions:''}));
+ }
+ return {id:x.id,rev:x.rev,area:x.area,happened:x.happened,state:x.state,feedback:!!x.feedback,payload,baseline:{name:x.baseline?.name,consultation_hours:x.baseline?.consultation_hours}};
+}
 function session(v:unknown,token:string){
  const res=reply(v);res.cookies.set(cookie,token,{secure:true,httpOnly:true,sameSite:'strict',path:'/',maxAge:token?28800:0});return res;
 }
@@ -43,6 +57,8 @@ export async function POST(r:NextRequest){
     const problem=validate(section,values,task==='submit');if(problem)return bad(problem);
    }
    const result=await transaction(async c=>(await c.query('select welmity_admin.institution($1,$2,$3::jsonb) result',[hash(token),task,JSON.stringify({...b,values})])).rows[0].result);
+   if(task==='read'&&b.summaries===true&&Array.isArray(result?.history))result.history=result.history.map(ticketSummary);
+   if(task==='read'&&b.id&&Array.isArray(result?.history))return reply({history:result.history});
    return reply(result);
   }
   if(!Object.hasOwn(pages,page)&&page!=='registration')return bad('Unknown page.');
@@ -104,7 +120,8 @@ export async function POST(r:NextRequest){
    }
    input.values=values;
   }
-  if(op==='read'){
+  if(op==='read'||op==='resume'){
+   if(op==='read'&&typeof b.submission==='string'&&/^[a-f0-9-]{36}$/.test(b.submission))input.submission=b.submission;
    input.requestsOffset=b.requestsOffset;
    input.filter=String(b.filter??'').trim().slice(0,100);
    if(['Draft','Submitted','Correction','Approved','Declined'].includes(b.status))input.status=b.status;
@@ -118,8 +135,27 @@ export async function POST(r:NextRequest){
     if(!Array.isArray(manifest)||manifest.length>5||manifest.some(x=>typeof x!=='string'||!/^[a-f0-9-]{36}$/.test(x)))throw Error();
     await c.query("select set_config('welmity.support_manifest',$1,true)",[JSON.stringify(manifest)]);
    }
-   const row=(await c.query('select welmity_admin.partner_portal($1,$2,$3::jsonb) result',[op,hash(token),JSON.stringify(input)])).rows[0].result;
-   if(row?.page==='doctors'&&page==='doctors'){
+   const invoke=async(action:string,params:Record<string,unknown>)=>(await c.query('select welmity_admin.partner_portal($1,$2,$3::jsonb) result',[action,hash(token),JSON.stringify(params)])).rows[0].result;
+   let destination:string|undefined;
+   if(op==='resume'&&typeof b.destination==='string'){
+    // Resolve the session first; the URL never grants a page or a branch.
+    const membership=typeof b.membership==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(b.membership)?b.membership:undefined;
+    let shell=await invoke('read',{page:'account',membership});
+    const staleWorkspace=!shell&&!!membership;
+    if(staleWorkspace)shell=await invoke('read',{page:'account'});
+    if(!shell)return null;
+    const g=shell.scope;
+    const entry=g&&!staleWorkspace?navigation(g).flatMap(s=>s.items).find(i=>!i.reason&&i.id===b.destination):undefined;
+    destination=g?entry?.id||'dashboard':b.destination==='account'?'account':'registration';
+    if((g?.site&&Object.hasOwn(sections,destination))||entry?.page==='account'||destination==='account')return {...shell,destination};
+    if(!entry&&g){input.offset=0;input.requestsOffset=0;delete input.status;delete input.filter}
+    input.membership=g?.id;input.page=entry?.page||destination;
+    input.doctorView=['invite','affiliations','schedules'].includes(destination)?destination:'doctors';
+   }
+   const row=await invoke(destination?'read':op,input);
+   if(row&&destination)row.destination=destination;
+   if((op==='read'||op==='resume')&&Array.isArray(row?.requests))row.requests=row.requests.map(ticketSummary);
+   if(row?.page==='doctors'&&input.page==='doctors'){
     const invite=input.doctorView==='invite',key=invite?'matches':'affiliations';
     // jsonb_agg returns null for zero rows. Live invitations need a search first.
     if(row[key]===null||(invite&&!row.test&&String(input.q).length<3&&row.matches===undefined))row[key]=[];

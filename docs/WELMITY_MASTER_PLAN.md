@@ -38,7 +38,8 @@ M03.10.7 — Premium reusable portal UI and architecture. Owner manual acceptanc
 
 | Next milestone (planned, not accepted) | Remaining authoritative integration |
 |---|---|
-| M03.10.10 — Advanced Partner Connect Request Workflows and EMS Review Experience | Guided category editors, scoped schedule proposals, revision comparison, feedback and EMS decisions. Owner manual acceptance pending. See `M03.10.10_REQUEST_WORKFLOWS.md`. |
+| M03.10.10 / .1 — Advanced Partner Connect Request Workflows and EMS Review Experience | Guided category editors and scoped schedule proposals. Owner manually exercised submission, correction, resubmission, decline and revision history after the visibility fix. See `M03.10.10_REQUEST_WORKFLOWS.md`. |
+| M03.10.10.2 — Partner Connect Navigation & UI Refinement | Authorized URL restoration, EMS hospital summaries and ticket registers, structured consultation cards and on-demand submission history. Migration 215. Owner manual acceptance pending. |
 | Deferred — Partnerships, agreements and documents | Executed versions, controlled media, commercial access and secure document lifecycle. Not started under the revised M03.10.10 scope. |
 | M03.10.11 — User administration and account security | Delegated user requests, authorized professional profiles, roles, sessions and security history. |
 | M03.10.12 — Operational workflows and module integrations | M03.12 notifications and secure messages, M04 packages/pricing, M07 referrals, opinions, quotations, appointments, admission and discharge, M08 continuity, M09 invoicing, payments and settlements. |

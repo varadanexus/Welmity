@@ -2,8 +2,10 @@
 import {useEffect,useState} from 'react';
 import {sections,fields,label} from '@/lib/institution';
 import {Evidence,externalFiles} from '@/components/portal/support-files';
-import {Table,EmptyState,Status,Timeline} from '@/components/portal/ui';
-import {Editor,Compare,invoke,display} from './institution-editor';
+import {Table,EmptyState,Status} from '@/components/portal/ui';
+import {Editor,invoke,display} from './institution-editor';
+import {Submissions} from './submissions';
+import {setPortalLocation} from '@/components/portal/location';
 import {statusLabel} from './navigation';
 import type {Portal} from './use-portal';
 import type {Row} from './navigation';
@@ -21,7 +23,8 @@ function Photo({data,row}:{data:Row;row:Row}){
  return url?<img className={row.payload.category==='Logo'?'hi-logo':''} src={url} alt={row.payload.caption}/>:null;
 }
 function Network({rows,c,query,filter}:{rows:Row[];c:Portal;query:Row;filter:(x:Row)=>void}){
- const [cards,toggle]=useState(true),[term,search]=useState(query.q||'');
+ const cards=query.layout!=='table',[term,search]=useState(query.q||'');
+ const toggle=(v:boolean)=>filter({...query,layout:v?'cards':'table'});
  const visible=rows.slice(0,12);
  const open=(x:Row)=><button onClick={()=>c.switchTo(x.membership)}>{x.branch_name||x.name}</button>;
  return <><div className="ep-tools"><input aria-label="Search branches" placeholder="Name or city" value={term} onChange={e=>search(e.target.value)}/><button onClick={()=>filter({...query,q:term,offset:0})}>Search</button>
@@ -32,9 +35,10 @@ function Network({rows,c,query,filter}:{rows:Row[];c:Portal;query:Row;filter:(x:
 }
 export default function Institution({c}:{c:Portal}){
  const data=c.data!,s=c.active,test=data.test,preview=s==='preview',group=s==='groups',files=s==='files';
- const [d,set]=useState<Row>(),[seed,edit]=useState<Row>(),[q,filter]=useState<Row>({offset:0,historyOffset:0}),[error,note]=useState(''),[kind,choose]=useState('');
- const retry=()=>{note('');invoke(data,s,'read',q).then(set).catch(e=>{const status=Number((e as {status?:number})?.status);note(status===401?'Your session expired. Sign in again.':status===403?'You do not have access to this hospital section.':status===404?'The selected hospital scope is unavailable.':status===504?'The hospital section timed out.':'The hospital workspace is temporarily unavailable.')})};
- useEffect(()=>{const ac=new AbortController();note('');invoke(data,s,'read',q,ac.signal).then(x=>{if(!ac.signal.aborted)set(x)}).catch(e=>{if(!ac.signal.aborted){const status=Number((e as {status?:number})?.status);note(status===401?'Your session expired. Sign in again.':status===403?'You do not have access to this hospital section.':status===404?'The selected hospital scope is unavailable.':status===504?'The hospital section timed out.':'The hospital workspace is temporarily unavailable.')}});return()=>ac.abort()},[data,q,s]);
+ const [d,set]=useState<Row>(),[seed,edit]=useState<Row>(),[q,update]=useState<Row>({offset:0,historyOffset:0,...c.query}),[error,note]=useState(''),[kind,choose]=useState('');
+ const filter=(next:Row)=>{update(next);setPortalLocation(s,data.scope.id,next)};
+ const retry=()=>update({...q});
+ useEffect(()=>{const ac=new AbortController();note('');invoke(data,s,'read',{...q,summaries:true},ac.signal).then(x=>{if(!ac.signal.aborted)set(x)}).catch(e=>{if(!ac.signal.aborted){const status=Number((e as {status?:number})?.status);if([401,403,404].includes(status))set(undefined);note(status===401?'Your session expired. Sign in again.':status===403?'You do not have access to this hospital section.':status===404?'The selected hospital scope is unavailable.':status===504?'The hospital section timed out.':'The hospital workspace is temporarily unavailable.')}});return()=>ac.abort()},[data,q,s]);
  if(!d)return error?<div role="alert"><p>{error}</p><div className="ep-tools">{!error.includes('access')&&!error.includes('expired')&&<button onClick={retry}>Retry</button>}</div></div>:<div role="status" aria-label="Loading register" className="hi-loading"/>;
   const h=d.core,publicProfile:Row=d.publishedProfile&&Object.keys(d.publishedProfile).length?d.publishedProfile:{},previewRecord:Row=preview?{...h,...publicProfile}:h,items:Row[]=d.items,history:Row[]=d.history||[],media:Row[]=d.media||[],approved:Row[]=(d.approved||[]).sort((a:Row,b:Row)=>b.happened.localeCompare(a.happened));
   const historyCards=requestCards(history);
@@ -47,7 +51,6 @@ export default function Institution({c}:{c:Portal}){
  function reload(saved=true){edit(undefined);if(saved)filter({...q})}
  async function withdraw(x:Row){if(!confirm('Withdraw this proposal?'))return;try{await invoke(data,s,'withdraw',{id:x.id,rev:x.rev});reload()}catch{note('Refresh the request before withdrawing.')}}
  const send=externalFiles(data);
-  const status=(x:Row)=>x.state==='Submitted'?(x.reviewed?'Under review':x.corrected?'Sent again':'Sent for review'):x.state==='Declined'?(x.feedback==='Withdrawn by author'?'Withdrawn':'Not approved'):x.state==='Correction'?'Changes requested':x.state==='Draft'?'Draft saved':x.state;
   return <div className="hi">
  {preview&&test&&<strong className="hi-test">TEST · PRIVATE SYNTHETIC PREVIEW</strong>}
   <div className="ep-row"><div><small className="ep-path">Hospital Management</small><p>{preview?'Review the private profile view and separate it from pending or unpublished information.':files?'Review approved media and private document submissions.':'Review the current hospital information and propose permitted changes.'}</p></div><div className="ep-tools"><button onClick={()=>filter({...q})}>Refresh</button>{can&&<button className="ep-primary" onClick={()=>start()}>{group?'Add branch':single?'Propose changes':files?'Add media':'Add record'}</button>}</div></div>
@@ -72,11 +75,8 @@ export default function Institution({c}:{c:Portal}){
  {!files&&!preview&&approved.length>0&&<><h2>{test?'TEST · Approved practice proposals':group?'Approved intake · registration separate':'Approved proposals · Register shown separately'}</h2>
  {approved.map(x=><details key={x.id}><summary>{x.payload.branch_name||x.payload.department||x.payload.name||x.payload.issuer||sections[s]} · {stamp(x.happened)}</summary><Facts v={x.payload} keys={fields[s].filter(k=>x.payload[k])}/>{can&&!single&&(group||test)&&<button onClick={()=>start({...x.payload,ref:x.payload.ref||x.id})}>Propose amendment</button>}</details>)}</>}
   {!preview&&<><h2>My changes & decisions</h2>{!historyCards.length&&<p>No proposals in this section.</p>}
-  {historyCards.slice(0,20).map(({latest:x,revisions})=><details key={x.id} open={x.state==='Correction'}><summary>{status(x)} · {x.payload?.subject||sections[s]} · {revisions.length} revision{revisions.length===1?'':'s'} · {stamp(x.happened)}</summary><p>{x.feedback}</p>
-  <Compare section={s} values={x.payload} before={x.baseline}/><Evidence send={send} ticket={x.id} rev={x.rev}/>
-  {can&&<div className="ep-tools">{['Correction','Draft'].includes(x.state)&&<button onClick={()=>{if(x.baseline?.stamp===d.stamp)start({},x);else if(confirm('Register changed. Start a new proposal using the latest information instead?'))start()}}>Resume {x.state==='Draft'?'draft':'correction'}</button>}{(x.state==='Correction'||x.state==='Submitted'&&!x.reviewed)&&<button onClick={()=>withdraw(x)}>Withdraw</button>}</div>}
-  <details><summary>Revision history</summary>{revisions.map((revision:Row)=><div key={revision.id+revision.rev}><Timeline items={[{title:`Revision ${revision.rev} · ${status(revision)}`,date:revision.happened,note:revision.feedback}]}/><Compare section={s} values={revision.payload} before={revision.baseline}/><Evidence send={send} ticket={revision.id} rev={revision.rev}/></div>)}</details></details>)}
- <div className="ep-tools">{q.historyOffset>0&&<button onClick={()=>filter({...q,historyOffset:q.historyOffset-20})}>Newer revisions</button>}{history.length>20&&<button onClick={()=>filter({...q,historyOffset:q.historyOffset+20})}>Older revisions</button>}</div></>}
+  <Submissions c={c} section={s} rows={historyCards.slice(0,20).map(card=>card.latest)} withdraw={can?withdraw:undefined} resume={can?x=>{if(x.baseline?.stamp===d.stamp)start({},x);else if(confirm('Register changed. Start a new proposal using the latest information instead?'))start()}:undefined}/>
+  <div className="ep-tools">{q.historyOffset>0&&<button onClick={()=>filter({...q,historyOffset:Math.max(0,q.historyOffset-20)})}>Newer requests</button>}{history.length>20&&q.historyOffset<10000&&<button onClick={()=>filter({...q,historyOffset:q.historyOffset+20})}>Older requests</button>}</div></>}
  {seed&&<Editor seed={seed} section={s} data={data} exit={reload}/>}
  </div>
 }

@@ -4,6 +4,7 @@ import {gateway,registration} from '@/lib/external-portals';
 import {navigation,type Row} from './navigation';
 import {sections} from '@/lib/institution';
 import {useAttachments} from './attachments';
+import {portalLocation,setPortalLocation} from '@/components/portal/location';
 type Upload=(file:File)=>Promise<Row>;
 type Download=(blob:Blob,name:string,preview?:boolean)=>void;
 type Draft={values:Row;item:Row;file?:File;dirty:boolean;version?:number;revision?:number;requestKey?:string};
@@ -12,7 +13,7 @@ export function usePortal(upload:Upload,download:Download){
  const [error,fail]=useState(''),[notice,note]=useState(''),[paper,view]=useState(''),[alerts,count]=useState<number>(),[timeline,historyRows]=useState<Row[]|null>(null);
  const [drafts,stash]=useState<Record<string,Draft>>({}),[query,filter]=useState<Row>({});
  const prefs=useRef(new Map<string,Row>()),positions=useRef(new Map<string,number>()),cache=useRef(new Map<string,{at:number;row:Row}>());
- const flight=useRef<{key:string;ac:AbortController}|null>(null),writing=useRef(false),last=useRef(0),resume=useRef<string|undefined>(undefined);
+ const flight=useRef<{key:string;ac:AbortController}|null>(null),writing=useRef(false),last=useRef(0),back=useRef<()=>void>(()=>{});
  const scope=data?.scope,base=`${data?.binding}:${scope?.id}:`,draftKey=base+data?.page,draft=drafts[draftKey];
  const attachments=useAttachments(data,draftKey,draft?.item,()=>run('save',{},true));
  const dirty=attachments.uploading||Object.values(drafts).some(x=>x.dirty);
@@ -28,6 +29,7 @@ export function usePortal(upload:Upload,download:Download){
  function change(values:Row,file?:File){fail('');if(draft)stash({...drafts,[draftKey]:{...draft,dirty:true,values:{...draft.values,...values},file:file||draft.file}})}
  async function request(body:Row,signal:AbortSignal){
   const response=await fetch('/api/partner-connect',{method:'POST',headers:{'Content-Type':'application/json'},cache:'no-store',body:JSON.stringify(body),signal});
+  if(signal.aborted)throw Error('Cancelled');
   if(response.status===401){clear();throw Error('Please sign in again.')}
   const row=await response.json();if(!response.ok)throw Error(row.error||'Access unavailable.');return row as Row;
  }
@@ -38,15 +40,15 @@ export function usePortal(upload:Upload,download:Download){
   set(row);select(id);filter(params);block(false);load(false);prefs.current.set(newBase+id,params);
   if(restore)requestAnimationFrame(()=>window.scrollTo({top:positions.current.get(newBase+id)||0,behavior:'instant'}));
  }
- async function read(id:string,params:Row={},membership?:string,force=false,silent=false){
+ async function read(id:string,params:Row={},membership?:string,force=false,silent=false,pop=false){
   if(writing.current)return;
-  const first=!data,entry=scope?navigation(scope).flatMap(s=>s.items).find(i=>i.id===id):null;
+  const first=!data||pop||!!membership,entry=scope?navigation(scope).flatMap(s=>s.items).find(i=>i.id===id):null;
   if(!first&&(scope?(!entry||entry.reason):!['account','registration'].includes(id)))return;
   // Branch registers load their own records via institution. The legacy files
   // page is a separate document service, not a prerequisite for that read.
   const register=!!scope?.site&&!membership&&Object.hasOwn(sections,id);
-  const page=first||membership||register?'dashboard':entry?.page||id;
-  const body={...(register?{}:params),op:first?'resume':'read',page,doctorView:id,membership:membership||scope?.id,binding:data?.binding};
+  const page=first||register?'account':entry?.page||id;
+  const body={...(register?{}:params),op:first?'resume':'read',destination:first?id:undefined,page,doctorView:id,membership:first?membership:scope?.id,binding:data?.binding};
   const key=JSON.stringify([id,body]);
   if(flight.current?.key===key&&!flight.current.ac.signal.aborted)return;
   flight.current?.ac.abort();const ac=new AbortController();flight.current={key,ac};
@@ -56,7 +58,8 @@ export function usePortal(upload:Upload,download:Download){
    const r=reuse?cached!.row:await request(body,ac.signal);
    if(ac.signal.aborted)return;
    if(!reuse)last.current=Date.now();
-   if(register){
+   if(first&&data&&r.binding!==data.binding){location.reload();return}
+   if(register&&!first){
     const allowed=r.scope?.site&&r.scope.id===scope?.id&&navigation(r.scope).some(s=>s.items.some(i=>i.id===id&&!i.reason));
     if(!allowed){cache.current.clear();block(true);load(false);fail('Hospital access changed. Refresh your workspace.');return}
    }
@@ -67,13 +70,21 @@ export function usePortal(upload:Upload,download:Download){
    if(params.history){historyRows(r.timeline||[]);load(false);return}
    if(silent)note('');
    if(!draft)fail('');
-   commit(r,first?r.page:id,params,!silent&&(active!==id||!!membership));
-  }catch(e){if(!ac.signal.aborted){cache.current.clear();load(false);block(silent);fail(e instanceof Error?e.message:'Unable to load this page.')}}
+   const next=first?r.destination:id,restored=next===id&&(!membership||membership===r.scope?.id)?params:{};
+   if(!next||r.scope&&!navigation(r.scope).some(s=>s.items.some(i=>i.id===next&&!i.reason)))throw Error('Access changed. Reload this workspace.');
+   if(!silent)setPortalLocation(next,r.scope?.id,restored,!data||pop);
+   commit(r,next,restored,!silent&&(active!==next||!!membership));
+  }catch(e){if(!ac.signal.aborted){cache.current.clear();load(false);block(silent||pop);fail(e instanceof Error?e.message:'Unable to load this page.')}}
   finally{if(flight.current?.ac===ac)flight.current=null}
  }
  const go=(id:string,params?:Row)=>read(id,params||prefs.current.get(base+id)||{});
- const retry=()=>read(active,query,undefined,true);
- const switchTo=(id:string)=>read('dashboard',{},id,true);
+ const restoreRoute=()=>{const r=portalLocation();return read(r.id,r.query,r.membership,true,false,true)};
+ const retry=()=>!data||blocked?restoreRoute():read(active,query,undefined,true);
+ const switchTo=(id:string)=>read(active,{},id,true);
+ useEffect(()=>{back.current=()=>{
+  if(writing.current||document.querySelector('dialog[open]')&&!confirm('Leave this view? Unsaved changes may be lost.')){setPortalLocation(active,scope?.id,query,true);return}
+  void restoreRoute();
+ }});
  async function run(op:string,extra:Row={},keep=false):Promise<Row|undefined>{
   if(writing.current||!data)return;
   const leaving=['logout','everywhere'].includes(op);
@@ -106,11 +117,10 @@ export function usePortal(upload:Upload,download:Download){
  }
  useEffect(()=>{
   if(location.hash==='#register'){location.replace(registration);return}
-  resume.current??=/^#workspace=([a-f0-9-]{36})$/.exec(location.hash)?.[1];
-  if(resume.current)history.replaceState(null,'',location.pathname);
-  void read('dashboard',{},resume.current);
+  void restoreRoute();
+  const pop=()=>back.current();window.addEventListener('popstate',pop);
   const restore=(e:PageTransitionEvent)=>{if(e.persisted)location.reload()};window.addEventListener('pageshow',restore);
-  return()=>{flight.current?.ac.abort();window.removeEventListener('pageshow',restore)};
+  return()=>{flight.current?.ac.abort();window.removeEventListener('pageshow',restore);window.removeEventListener('popstate',pop)};
  },[]);
  useEffect(()=>{
   if(!data)return;

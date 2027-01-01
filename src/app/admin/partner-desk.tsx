@@ -7,6 +7,7 @@ import {label,permissions} from '@/lib/partner';
 import {sections} from '@/lib/institution';
 import {type Send} from '@/components/portal/support-files';
 import {Review} from './request-review';
+import {Hospitals,HospitalTickets} from './hospital-tickets';
 type Row=Record<string,any>;
 type Request=(path?:string,body?:Record<string,unknown>,signal?:AbortSignal)=>Promise<unknown>;
 const show=(v:any):string=>v==null?'—':Array.isArray(v)?v.map(show).join(', '):typeof v==='object'?Object.entries(v).map(([k,x])=>label(k)+': '+show(x)).join(' · '):String(v);
@@ -18,12 +19,15 @@ function groupRequests(rows:Row[]):RequestGroup[]{const groups:Record<string,Req
 export default function PartnerDesk({request,page,denied}:{request:Request;page:string;denied:()=>void}){
  const users=page==='partner-users',home=page==='partner-connect',comms=page==='partner-communications';
  const initial=users?'register':home?'dashboard':comms?'communications':'requests';
- const [data,set]=useState<Row>({}),[scope,select]=useState<Row>({}),[rights,grant]=useState<string[]>([]),[member,choose]=useState<Row>({}),[email,address]=useState(''),[reason,explain]=useState(''),[distinct,check]=useState(false),[busy,wait]=useState(false),[msg,note]=useState(''),[q,search]=useState(''),[filter,filterBy]=useState(comms?'':'Submitted'),[offset,move]=useState(0);
- const [last,remember]=useState<Row>({op:initial,filter:comms?'':'Submitted'});
+ const initialFilter=comms||initial==='requests'?'':'Submitted';
+ const [data,set]=useState<Row>({}),[scope,select]=useState<Row>({}),[rights,grant]=useState<string[]>([]),[member,choose]=useState<Row>({}),[email,address]=useState(''),[reason,explain]=useState(''),[distinct,check]=useState(false),[busy,wait]=useState(false),[msg,note]=useState(''),[q,search]=useState(''),[filter,filterBy]=useState(initialFilter),[offset,move]=useState(0);
+ const initialQuery={op:initial,filter:initialFilter,...(initial==='requests'?{register:'hospitals'}:{})};
+ const [last,remember]=useState<Row>(initialQuery);
+ const [site,openSite]=useState<Row>(),[revision,refresh]=useState(0);
  const [section,category]=useState(''),[hospital,branch]=useState('');
  const [register,retain]=useState<Row>({});
  const row=data.item,test=scope.test||member.test;
-  const requestGroups=groupRequests(data.rows??[]);
+  const requestGroups=comms?groupRequests(data.rows??[]):[];
  const read=(params:Row,signal?:AbortSignal)=>request('',{action:'partner-desk',...params},signal) as Promise<Row>;
  const evidence:Send=(params,signal)=>read({...params,op:'supportFile'},signal);
  async function retention(apply=false){
@@ -31,12 +35,12 @@ export default function PartnerDesk({request,page,denied}:{request:Request;page:
   wait(true);try{const r=await read({op:apply?'retentionApply':'retentionReview'});note(r.held?'Retention rules or holds require separate review.':`${r.count} draft-only attachments ${apply?'quarantined':'eligible for quarantine'}.`)}catch(e){failure(e)}finally{wait(false)}
  }
  function failure(e:unknown){
-  if([401,403].includes((e as Row)?.status)){set({});choose({});select({});denied()}
+  if([401,403].includes((e as Row)?.status)){openSite(undefined);set({});choose({});select({});denied()}
   note(e instanceof Error?e.message:'Request failed. Reload before retrying.');
  }
  useEffect(()=>{
   const ac=new AbortController();wait(true);
-  read({op:initial,filter:comms?'':'Submitted'},ac.signal).then(r=>{if(!ac.signal.aborted)set(r)}).catch(e=>{if(!ac.signal.aborted)failure(e)}).finally(()=>{if(!ac.signal.aborted)wait(false)});
+  read(initialQuery,ac.signal).then(r=>{if(!ac.signal.aborted)set(r)}).catch(e=>{if(!ac.signal.aborted)failure(e)}).finally(()=>{if(!ac.signal.aborted)wait(false)});
   return ()=>ac.abort();
  },[page]);
  const editing=!!(row||scope.site||scope.organization||member.id||data.key||reason||email||distinct);
@@ -50,7 +54,7 @@ export default function PartnerDesk({request,page,denied}:{request:Request;page:
   if(write&&!confirm(`Confirm ${op} ${extra.state??''} for ${extra.email||member.email||data.email||extra.site||extra.id}?`))return;
   wait(true);note('');
   try{
-   const params={op,q,filter,...(op==='requests'?{hospital,section}:{}),...extra};
+   const params={op,q,filter,...(op==='requests'?{hospital,section,register:'hospitals'}:{}),...extra};
    const r=await read(write?{...params,reason,distinct}:params);
    if(op==='detail'){retain(data);set({...data,...r});check(false);explain('');return}
    if(op==='evidence'){
@@ -59,7 +63,7 @@ export default function PartnerDesk({request,page,denied}:{request:Request;page:
     if(digest!==r.digest)throw Error('Version integrity mismatch.');
     const link=document.createElement('a');link.href=URL.createObjectURL(new Blob([bytes],{type:'application/pdf'}));link.download='unreviewed-submission.pdf';link.click();setTimeout(()=>URL.revokeObjectURL(link.href),30000);return;
    }
-   if(write&&row){set(register);check(false);explain('');note(r.sent?'Invitation sent.':'Decision recorded.');try{set(await read(last))}catch{note('Decision recorded. Refresh the list.')}return}
+   if(write&&row){set(register);check(false);explain('');refresh(v=>v+1);note(r.sent?'Invitation sent.':'Decision recorded.');try{set(await read(last))}catch(e){if([401,403].includes((e as Row)?.status))failure(e);else note('Decision recorded. Refresh the list.')}return}
    set(write?{...r,done:true}:r);check(false);choose({});address('');grant([]);explain('');move(extra.offset??0);
    select(op==='scope'?extra.practice?{site:r.testSite,test:true}:{site:extra.site,organization:extra.organization,test:!!extra.site&&r.testSite===extra.site}:{});
    if(extra.practice&&!r.testSite)note('The designated synthetic hospital is unavailable. No grant issued.');
@@ -91,11 +95,11 @@ export default function PartnerDesk({request,page,denied}:{request:Request;page:
   {('register' in data||('rows' in data&&!data.waControl))&&!member.id&&<section className="pd-register"><div className="pd-section-head"><div><small className="pd-kicker">AUTHORIZED REGISTER</small><h2>{users?'Users by hospital and branch':comms?'Hospital communications':'Hospital applications and requests'}</h2><p>{users?'Select a person to review role, scope, status and expiry.':comms?'Requests and support interactions only; secure messaging is not active.':'Select a hospital entry to review its request history and permitted decision actions.'}</p></div></div>
  {!(data.register??data.rows)?.length&&<p>No matching records.</p>}
   {users?(data.register??[]).map((x:Row)=><article className="pd-register-row" key={x.id}>{x.test&&<span className="pd-test">TEST · Practice account</span>}<div><button className="pd-record-title" onClick={()=>edit(x)}>{x.name}</button><small>{x.email}</small></div><div className="pd-row-meta"><span>{x.branch_name||'Organization access'}</span><span>{label(x.status)}</span><span>{x.eligible?'Eligible':'No current access'}</span><span>{x.expires_at?`Expires ${stamp(x.expires_at)}`:'No expiry recorded'}</span><b className={`pd-state pd-state-${String(x.status).toLowerCase()}`}>{x.activated?'Activated':'Awaiting activation'}</b></div></article>):requestGroups.sort((a,b)=>Number(b.rows.some(x=>['Submitted','Correction'].includes(x.state)))-Number(a.rows.some(x=>['Submitted','Correction'].includes(x.state)))).map(g=><article className="pd-hospital-card" key={g.key}><div className="pd-register-row"><div><strong className="pd-record-title">{g.name}</strong><small>{g.branch} · {g.rows.length} request{g.rows.length===1?'':'s'}</small></div><div className="pd-row-meta"><span>{g.rows.filter(x=>x.state==='Submitted').length} requiring action</span><span>{g.rows.filter(x=>x.state==='Correction').length} corrections</span><span>Latest {stamp(g.rows[0]?.happened)}</span></div></div><div className="pd-request-list">{g.rows.map((x:Row)=><div className="pd-request-item" key={x.id}><div><button className="pd-record-title" onClick={()=>call('detail',{id:x.id})}>{x.test&&<span className="pd-test">TEST</span>} {requestCategory(x.area)} <small>Request {x.id.slice(0,8)} · R{x.rev}</small></button><small>{x.email} · {stamp(x.happened)}</small></div><b className={`pd-state pd-state-${String(x.state).toLowerCase()}`}>{x.state}</b></div>)}</div></article>)}
- {offset>0&&<button onClick={()=>list(offset-25)}>Previous</button>}{(data.register??data.rows)?.length===25&&<button onClick={()=>list(offset+25)}>Next</button>}</section>}
+ {initial==='requests'&&<Hospitals rows={data.rows} open={x=>{note('');openSite(x)}}/>}
+ {offset>0&&<button onClick={()=>list(offset-25)}>Previous</button>}{(initial==='requests'?data.more:(data.register??data.rows)?.length===25)&&offset<10000&&<button onClick={()=>list(offset+25)}>Next</button>}</section>}
  {!users&&data.events&&!data.waControl&&activity}
  {(!row&&(member.id||data.sites||scope.site||scope.organization))&&<label>Reason · decision feedback is visible to the sender<textarea maxLength={500} value={reason} onChange={e=>explain(e.target.value)}/></label>}
-  {row&&<Review data={data} busy={busy} error={msg} close={()=>{set(register);explain('');check(false);note('')}} reason={reason} explain={explain} distinct={distinct} check={check} evidence={evidence} call={call} decision={decision}/>}
- {last.op==='scope'&&!scope.site&&!scope.organization&&<section><h2>Access scopes</h2>
+  {last.op==='scope'&&!scope.site&&!scope.organization&&<section><h2>Access scopes</h2>
  <p>Search by hospital, branch or organization above. Only registered genuine sites can enable operational access.</p>
  {data.sites?.map((s:Row)=><article key={s.site}><strong>{s.name} · {s.branch_name}</strong> {s.registration} · {s.provenance} · {s.portal}
  {s.provenance==='genuine'&&<>{['enabled','suspended','revoked'].map(state=><button key={state} disabled={s.portal==='revoked'||s.portal===state||(state==='enabled'&&s.registration!=='registered')} onClick={()=>call('gate',{site:s.site,rev:s.revision,state})}>{state==='revoked'?'Revoke permanently':state}</button>)}
@@ -119,5 +123,8 @@ export default function PartnerDesk({request,page,denied}:{request:Request;page:
  <button className="pd-go" disabled={!email.trim()} onClick={()=>call(test?'testGrant':'grant',{...scope,email,rights})}>{test?'Issue test access key':'Provision individual access'}</button>}
  <button onClick={()=>list()}>Back to register</button></section>}
  </>}
- </fieldset></div>
+ </fieldset>
+ {site&&<HospitalTickets site={site} read={read} open={id=>call('detail',{id})} close={()=>openSite(undefined)} busy={busy} message={msg} revision={revision} denied={()=>{openSite(undefined);set({});denied()}}/>}
+ {row&&<Review data={data} busy={busy} error={msg} close={()=>{set(register);explain('');check(false);note('')}} reason={reason} explain={explain} distinct={distinct} check={check} evidence={evidence} call={call} decision={decision}/>}
+ </div>
 }

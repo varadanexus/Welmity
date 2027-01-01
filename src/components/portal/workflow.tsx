@@ -9,9 +9,9 @@ export function Workflow({title,reference,state,steps,index,go,close,busy,dirty,
  const ref=useRef<HTMLDialogElement>(null),panel=useRef<HTMLDivElement>(null),id=useId();
  const applicable=steps.filter(x=>x.status!=='Not applicable'),done=applicable.filter(x=>['Completed','Reviewed'].includes(x.status)).length;
  useEffect(()=>{
-  const node=ref.current!,root=document.documentElement,prior=root.style.overflow;
+  const node=ref.current!,root=document.documentElement,prior=root.style.overflow,trigger=document.activeElement;
   node.showModal();root.style.overflow='hidden';
-  return()=>{node.close();root.style.overflow=prior};
+  return()=>{node.close();root.style.overflow=prior;if(trigger instanceof HTMLElement&&trigger.isConnected)trigger.focus({preventScroll:true})};
  },[]);
  useEffect(()=>{if(panel.current){panel.current.scrollTop=0;panel.current.focus({preventScroll:true})}ref.current?.querySelector('nav [aria-current]')?.scrollIntoView({block:'nearest',inline:'nearest'})},[index]);
  useEffect(()=>{if(!dirty)return;const leave=(e:BeforeUnloadEvent)=>{e.preventDefault();e.returnValue=true};window.addEventListener('beforeunload',leave);return()=>window.removeEventListener('beforeunload',leave)},[dirty]);

@@ -10,7 +10,10 @@ type Input=Record<string,unknown>;
 export async function partnerDesk(c:PoolClient,a:Parameters<typeof hospitalDesk>[1],b:Input,fail:(status:number,message:string)=>never){
  const op=String(b.op);
  const institution=async()=>(await c.query('select welmity_admin.institution(null,$1,$2::jsonb) result',[op,JSON.stringify(b)])).rows[0].result;
- if(op==='requests'){const r=await institution();return {...r,rows:r.rows.slice(0,25)}}
+ if(op==='requests'){
+  const r=await institution();
+  return {...r,rows:r.rows.slice(0,25),tickets:r.tickets?.slice(0,12),hasNext:r.tickets?.length>12};
+ }
  if(op==='retentionReview'||op==='retentionApply')return (await c.query('select welmity_admin.support_retention($1) result',[op==='retentionApply'])).rows[0].result;
  const invoke=async(action:string,data:Input)=>(await c.query('select welmity_admin.partner_staff($1,$2::jsonb) result',[action,JSON.stringify(data)])).rows[0].result;
  if(op==='grant'||op==='testGrant'||op==='rotate'){
