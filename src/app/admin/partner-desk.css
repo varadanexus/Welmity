@@ -19,3 +19,4 @@
 .pd .pd-request-list{border-top:1px solid var(--edge);margin-top:4px}.pd .pd-request-item{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:13px 0;border-bottom:1px solid #edf2f4}.pd .pd-request-item .pd-record-title{font-size:14px}.pd .pd-request-item .pd-record-title small{display:inline;color:#486279}
 .pd .pd-modal-summary{display:grid;gap:8px;margin-bottom:18px}.pd .pd-modal-summary h3{margin:0}
 .pd .pd-hospital-card{padding-bottom:8px}.pd .pd-request-item small{display:block;margin-top:3px;color:#486279}
+.pd .pd-modal-actions{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;width:100%}.pd .pd-feedback{border-left:4px solid var(--sea);background:#eef8f7;padding:12px 16px;border-radius:10px;margin:14px 0}.pd .pd-feedback p{margin:4px 0;color:#23495b}.pd dialog .pd-row-meta{justify-content:flex-start}
