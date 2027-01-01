@@ -18,10 +18,13 @@ export function stamp(v?:string){
 }
 export function Badge({children}:{children:ReactNode}){return <span className="ep-badge" data-tone={/correction|draft|expir|renew|test|declined|suspend/i.test(String(children))?'gold':'teal'}>{children}</span>}
 export function Card({title,children,action}:{title:string;children:ReactNode;action?:ReactNode}){return <section className="ep-card"><div className="ep-row"><h2>{title}</h2>{action}</div>{children}</section>}
-export function Modal({title,close,children,drawer=false}:{title:string;close:()=>void;children:ReactNode;drawer?:boolean}){
+export function Modal({title,close,children,drawer=false,footer}:{title:string;close:()=>void;children:ReactNode;drawer?:boolean;footer?:ReactNode}){
  const ref=useRef<HTMLDialogElement>(null);
  useEffect(()=>{const dialog=ref.current!;dialog.showModal();return()=>dialog.close()},[]);
- return <dialog ref={ref} aria-label={title} className={drawer?'ep-drawer':''} onCancel={e=>{e.preventDefault();close()}}><div className="ep-row"><h2>{title}</h2><button aria-label="Close" type="button" onClick={close}><Icon name="close"/></button></div>{children}</dialog>;
+ return <dialog ref={ref} aria-label={title} className={drawer?'ep-drawer':''} onCancel={e=>{e.preventDefault();close()}}><header className="ep-modal-head"><h2>{title}</h2><button aria-label="Close" type="button" onClick={close}><Icon name="close"/></button></header><div className="ep-modal-body">{children}</div>{footer&&<footer className="ep-modal-foot">{footer}</footer>}</dialog>;
 }
+export function Status({children,tone='teal'}:{children:ReactNode;tone?:'teal'|'gold'|'red'|'slate'}){return <span className="ep-status" data-tone={tone}>{children}</span>}
+export function Metric({label,value,detail,icon}:{label:string;value:ReactNode;detail?:ReactNode;icon?:string}){return <article className="ep-metric">{icon&&<Icon name={icon}/>}<small>{label}</small><strong>{value}</strong>{detail&&<p>{detail}</p>}</article>}
+export function EmptyState({title='Nothing to show yet',children,action}:{title?:string;children?:ReactNode;action?:ReactNode}){return <div className="ep-empty"><strong>{title}</strong>{children&&<p>{children}</p>}{action}</div>}
 export function Timeline({items}:{items:{date:string;title:string;note?:string}[]}){return items.length?<ol className="ep-timeline">{items.map((x,i)=><li key={i}><strong>{x.title}</strong><small>{stamp(x.date)}</small>{x.note&&<p>{x.note}</p>}</li>)}</ol>:<p>No recent activity in this workspace.</p>}
 export function Table({headers,rows}:{headers:string[];rows:ReactNode[][]}){return rows.length?<div className="ep-scroll" tabIndex={0}><table><thead><tr>{headers.map(h=><th scope="col" key={h}>{h}</th>)}</tr></thead><tbody>{rows.map((cells,i)=><tr key={i}>{cells.map((c,j)=><td key={j}>{c??'—'}</td>)}</tr>)}</tbody></table></div>:<p>No matching records in this view.</p>}

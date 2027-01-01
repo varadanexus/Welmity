@@ -2,7 +2,7 @@
 import {useEffect,useState} from 'react';
 import {sections,fields,label} from '@/lib/institution';
 import {Evidence,externalFiles} from '@/components/portal/support-files';
-import {Table} from '@/components/portal/ui';
+import {Table,EmptyState,Status} from '@/components/portal/ui';
 import {Editor,Compare,invoke,display} from './institution-editor';
 import type {Portal} from './use-portal';
 import type {Row} from './navigation';
@@ -45,15 +45,15 @@ export default function Institution({c}:{c:Portal}){
  async function withdraw(x:Row){if(!confirm('Withdraw this proposal?'))return;try{await invoke(data,s,'withdraw',{id:x.id,rev:x.rev});reload()}catch{note('Refresh the request before withdrawing.')}}
  const send=externalFiles(data);
  const status=(x:Row)=>x.state==='Submitted'?(x.reviewed?'Under review':x.corrected?'Resubmitted':'Submitted'):x.state==='Declined'?(x.feedback==='Withdrawn by author'?'Withdrawn':'Rejected'):x.state==='Correction'?'Correction requested':x.state;
- return <div className="hi">
+  return <div className="hi">
  {preview&&test&&<strong className="hi-test">TEST · PRIVATE SYNTHETIC PREVIEW</strong>}
- <div className="ep-row"><h1>{sections[s]}</h1><div className="ep-tools"><button onClick={()=>filter({...q})}>Refresh</button>{can&&<button onClick={()=>start()}>{group?'Add branch':single?'Propose changes':files?'Add media':'Add record'}</button>}</div></div>
+  <div className="ep-row"><div><small className="ep-path">Hospital Management</small><h2>{sections[s]}</h2><p>{preview?'Review the private profile view and separate it from pending or unpublished information.':files?'Review approved media and private document submissions.':'Review the current hospital information and propose permitted changes.'}</p></div><div className="ep-tools"><button onClick={()=>filter({...q})}>Refresh</button>{can&&<button className="ep-primary" onClick={()=>start()}>{group?'Add branch':single?'Propose changes':files?'Add media':'Add record'}</button>}</div></div>
  {error&&<div role="alert"><p>{error}</p><div className="ep-tools"><button onClick={retry}>Retry</button></div></div>}
  {(s==='profile'||preview||group)&&<div className="hi-hero">{['Cover','Logo'].map(k=>{const x=media.find(m=>m.payload.category===k);return x?<Photo key={x.id} row={x} data={data}/>:null})}<h2>{h.name} · {h.branch_name||h.city}</h2><small>{h.hospital_id} · {h.group_name||h.hospital_type}</small>
  {preview?<><p>Private preview · {d.publishedProfile?'Published facts listed separately':'Unpublished'}</p><p>{h.description}</p>{h.partnership==='active'&&h.verified&&<strong>Active partner</strong>}</>:<><p>Profile fields recorded · {pct}%</p><progress max={100} value={pct}/></>}</div>}
  {group&&<Network rows={d.branches} c={c} query={q} filter={filter}/>}
  {s==='profile'&&<article><Facts v={h} keys={['registration','verified','partnership','listing']}/></article>}
- {s==='capacity'&&<small>Recorded infrastructure · not live availability</small>}
+  {s==='capacity'&&<div className="ep-notice">Recorded infrastructure only. These figures are not live capacity or availability.</div>}
  {single&&<article><h2>{test&&approved.length?'Practice record':'Current register'}</h2><Facts v={current} keys={fields[s]}/></article>}
   {preview&&<>{d.publishedProfile?<article><h2>Currently published</h2><Facts v={d.publishedProfile} keys={Object.keys(d.publishedProfile)}/></article>:<p>No current public listing.</p>}
  {d.doctors?.length>0&&<Table headers={['Published doctors','Designation','Department']} rows={d.doctors.map((x:Row)=>[x.name,x.designation,x.department])}/>}
@@ -63,9 +63,9 @@ export default function Institution({c}:{c:Portal}){
  <div className="hi-grid">{media.filter(m=>!['Cover','Logo'].includes(m.payload.category)).slice(0,6).map(m=><Photo key={m.id} row={m} data={data}/>)}</div><p>Proposed sections · not public: {d.pending?.map((k:string)=>sections[k]).join(', ')||'None'}</p><h2>Current verified credentials</h2></>}
  {s==='clinical'&&<p>Catalogue specialties · {h.specialties?.join(', ')||'None recorded'}</p>}
  <div className="hi-grid">{items.map((x,i)=><article key={x.ref||i}><Facts v={x} keys={Object.keys(x).filter(k=>!['ref','version','revision'].includes(k)&&(!preview||x[k]!=null))}/>{can&&!single&&!group&&<button onClick={()=>start({...x,ref:x.ref||String(i+1)})}>Propose correction</button>}</article>)}</div>
- {!items.length&&!single&&!group&&!files&&<p>No current records in this register.</p>}
+  {!items.length&&!single&&!group&&!files&&<EmptyState title="No current records in this section">There are no authorized records to display for this hospital scope.</EmptyState>}
  {files&&<><div className="ep-tools">{['All','Gallery','Documents'].map(k=><button key={k} onClick={()=>choose(k)}>{k}</button>)}</div>
- {!media.length&&<p>No approved portal media.</p>}<div className="hi-grid">{media.filter(x=>!kind||kind==='All'||(kind==='Documents')===['Brochure','General document'].includes(x.payload.category)).map((x,i)=><article key={x.id}>{i<6&&!['Brochure','General document'].includes(x.payload.category)&&<Photo data={data} row={x}/>}<h3>{x.payload.caption}</h3><p>{x.payload.category} · {stamp(x.happened)}</p><p>{x.payload.description}</p><Evidence send={send} ticket={x.id} rev={x.rev}/>{can&&<button onClick={()=>start({...x.payload,action:'Replace',ref:x.payload.ref||x.id})}>Replace or remove</button>}</article>)}</div></>}
+  {!media.length&&<EmptyState title="No approved media yet">Approved photos and documents will appear here after the authorized review process.</EmptyState>}<div className="hi-grid">{media.filter(x=>!kind||kind==='All'||(kind==='Documents')===['Brochure','General document'].includes(x.payload.category)).map((x,i)=><article key={x.id}>{i<6&&!['Brochure','General document'].includes(x.payload.category)&&<Photo data={data} row={x}/>}<div className="ep-row"><h3>{x.payload.caption}</h3><Status>{x.payload.category}</Status></div><p>{stamp(x.happened)}</p><p>{x.payload.description}</p><Evidence send={send} ticket={x.id} rev={x.rev}/>{can&&<button onClick={()=>start({...x.payload,action:'Replace',ref:x.payload.ref||x.id})}>Replace or remove</button></article>)}</div></>}
  {!files&&!preview&&approved.length>0&&<><h2>{test?'TEST · Approved practice proposals':group?'Approved intake · registration separate':'Approved proposals · Register shown separately'}</h2>
  {approved.map(x=><details key={x.id}><summary>{x.payload.branch_name||x.payload.department||x.payload.name||x.payload.issuer||sections[s]} · {stamp(x.happened)}</summary><Facts v={x.payload} keys={fields[s].filter(k=>x.payload[k])}/>{can&&!single&&(group||test)&&<button onClick={()=>start({...x.payload,ref:x.payload.ref||x.id})}>Propose amendment</button>}</details>)}</>}
  {!preview&&<><h2>My changes & decisions</h2>{!history.length&&<p>No proposals in this section.</p>}

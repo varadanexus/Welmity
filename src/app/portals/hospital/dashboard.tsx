@@ -1,5 +1,5 @@
 'use client';
-import {Badge,Card,Icon,initials,stamp,Timeline} from '@/components/portal/ui';
+import {Badge,Card,Icon,initials,stamp,Timeline,Metric,EmptyState} from '@/components/portal/ui';
 import {navigation,nameOf,type Row} from './navigation';
 import {label,pages} from '@/lib/partner';
 export const area=(id:string)=>(pages as Record<string,string>)[id]||label(id);
@@ -20,7 +20,7 @@ export default function Dashboard({d,go}:{d:Row;go:(id:string)=>void}){
  const renewals=[...(d.credentials||[]),...(d.agreements||[])].filter(x=>x.alert);
  return <div className="ep-stack">
   <div className="ep-row"><strong>Welcome back, {d.display||d.email}</strong><small>Access ends {stamp(g.expires_at)}</small></div><Identity d={d}/>
-  <div className="pc-kpi">{[['In review',m?.more?null:m?.pending,'clock'],['Needs correction',m?.more?null:m?.corrections,'file'],['Affiliated doctors',o?.affiliated_doctors,'doctor'],['Departments',o?.departments,'hospital']].map(([title,n,icon])=><div className="ep-card" key={title}><Icon name={icon}/><small>{title}</small><strong>{n??'—'}</strong>{n==null&&<small>Not available</small>}</div>)}</div>
+   <div className="pc-kpi">{[['In review',m?.more?null:m?.pending,'clock'],['Needs correction',m?.more?null:m?.corrections,'file'],['Affiliated doctors',o?.affiliated_doctors,'doctor'],['Departments',o?.departments,'hospital']].map(([title,n,icon])=><Metric key={title as string} label={title as string} value={n??'—'} detail={n==null?'Not available':undefined} icon={icon as string}/>)}</div>
   <div className="ep-tools">{available.filter(i=>['actions','profile','invite','contact','files','account'].includes(i.id)).map(i=><button key={i.id} className={i.id==='actions'?'ep-primary':''} onClick={()=>go(i.id)}>{i.title}<Icon name="arrow"/></button>)}</div>
   <div className="ep-grid">
    <Card title="Profile completeness" action={available.some(i=>i.id==='profile')&&<button onClick={()=>go('profile')}>View profile</button>}>
@@ -32,7 +32,7 @@ export default function Dashboard({d,go}:{d:Row;go:(id:string)=>void}){
    <Card title="Renewal watch"><p>Accreditations & licences · {g.rights.includes('profile')&&!d.test&&g.site?`${d.credentials?.length??0} shown (up to 40)`:'Unavailable'}</p><p>Agreements · {g.rights.includes('contracts')&&g.site?`${d.agreements?.length??0} shown (up to 30)`:'Unavailable'}</p>{renewals.slice(0,6).map((x,i)=><p key={i}>{x.kind||x.agreement_type} · <Badge>{x.alert}</Badge></p>)}{!renewals.length&&<small>No alerts in the available records.</small>}</Card>
    <Card title="Specialty coverage">{d.specialties?.length?<div className="ep-tools">{d.specialties.slice(0,12).map((s:string)=><Badge key={s}>{s}</Badge>)}</div>:<p>No specialty information available.</p>}</Card>
    <Managers d={d} go={go}/>
-   <Card title="Action centre">{rows.filter(x=>['Draft','Correction'].includes(x.state)).slice(0,4).map(x=><div className="ep-row" key={x.id}><Badge>{x.state}</Badge><button onClick={()=>go(x.area)}>{area(x.area)} →</button></div>)}<p>Review drafts and requested corrections across your authorized submissions.</p><button onClick={()=>go('actions')}>Review all requests</button></Card>
+    <Card title="Action centre">{rows.filter(x=>['Draft','Correction'].includes(x.state)).slice(0,4).map(x=><div className="ep-row" key={x.id}><Badge>{x.state}</Badge><button onClick={()=>go(x.area)}>{area(x.area)} →</button></div>)}{!rows.some(x=>['Draft','Correction'].includes(x.state))&&<EmptyState title="No action is required">Your authorized submissions are up to date.</EmptyState>}<p>Review drafts and requested corrections across your authorized submissions.</p><button onClick={()=>go('actions')}>Review all requests</button></Card>
   </div>
  </div>;
 }

@@ -8,3 +8,12 @@
 @media(max-width:920px){.ep .ep-rail,.ep .ep-desktop{display:none}.ep .ep-mobile{display:inline-flex}.ep-work{margin-left:0}.ep .ep-top{padding:9px;gap:2px}.ep .ep-top button{padding:6px}.ep .ep-top button:last-child svg{display:none}}
 @media(max-width:600px){.ep .ep-top{flex-wrap:wrap}.ep .ep-selector{order:5;flex-basis:100%}.ep .ep-selector select{max-width:none}.ep .ep-mobile{margin-right:auto}.ep dialog{padding:16px}.ep .ep-card{border-radius:14px}}
 @media(prefers-reduced-motion:reduce){.ep *{transition:none!important;scroll-behavior:auto!important}}
+
+/* Shared premium modal and register primitives. Keep actions visible while detail content scrolls. */
+.ep dialog{padding:0;width:min(820px,94vw);height:min(90dvh,900px);max-height:90dvh;overflow:hidden;display:grid;grid-template-rows:auto minmax(0,1fr) auto}
+.ep .ep-modal-head,.ep .ep-modal-foot{padding:16px 24px;background:#f9fcfd;z-index:1}
+.ep .ep-modal-head{border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;gap:12px}
+.ep .ep-modal-head h2{margin:0}.ep .ep-modal-body{overflow:auto;padding:20px 24px;min-height:0}.ep .ep-modal-foot{border-top:1px solid var(--line);display:flex;justify-content:flex-end;gap:10px;flex-wrap:wrap}
+.ep .ep-status{display:inline-flex;align-items:center;border-radius:999px;padding:5px 11px;font-size:12px;font-weight:750;background:#dff4ee;color:#005954}.ep .ep-status[data-tone=gold]{background:#fff3d7;color:#714609}.ep .ep-status[data-tone=red]{background:#fff0eb;color:#872f20}.ep .ep-status[data-tone=slate]{background:#e9eff3;color:#486279}
+.ep .ep-metric{position:relative;background:white;border:1px solid #dfeaed;border-radius:16px;padding:16px;box-shadow:var(--depth)}.ep .ep-metric svg{position:absolute;right:15px;top:15px;color:var(--sea)}.ep .ep-metric strong{display:block;font-size:30px;letter-spacing:-.03em;margin-top:3px}.ep .ep-metric p{font-size:13px;margin:3px 0 0}
+.ep .ep-empty{border:1px dashed #aac7d0;border-radius:15px;padding:28px;text-align:center;background:#f7fbfc}.ep .ep-empty strong{font-size:17px}.ep .ep-empty p{max-width:52ch;margin:7px auto 15px}

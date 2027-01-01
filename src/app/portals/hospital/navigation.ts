@@ -29,7 +29,7 @@ export function navigation(g:Row):Section[]{
   const branch=!g.site&&!['dashboard','groups','account','users'].includes(page);
   const reason=id==='files'&&g.site&&!g.test&&!g.rights.includes('files')?'Document permission required':planned?`${planned} · Not yet available`:restricted?'Outside practice access':branch?'Select a hospital branch':right&&!g.rights.includes(right)||id==='invite'&&!g.rights.includes('invite')?'Permission required':id==='terms'&&!g.rights.includes('files')?'Document permission required':undefined;
   return {id,title,page,reason};
- })}));
+  }).filter(i=>!i.reason)})).filter(s=>s.items.length);
 }
 export const nameOf=(g:Row)=>[g.name||g.organization_name,g.branch_name].filter(Boolean).join(' · ');
 export const canEdit=(p:string,g?:Row)=>p==='registration'?!g:!!g?.site&&(p==='contact'||g.rights.includes(({profile:'propose',users:'manage',doctors:'invite',files:'upload'} as Record<string,string>)[p]));
