@@ -88,7 +88,7 @@ export default function PartnerDesk({request,page,denied}:{request:Request;page:
  {offset>0&&<button onClick={()=>list(offset-25)}>Previous</button>}{(data.register??data.rows)?.length===25&&<button onClick={()=>list(offset+25)}>Next</button>}</section>}
  {!users&&data.events&&!data.waControl&&activity}
  {(row||member.id||data.sites||scope.site||scope.organization)&&<label>Reason · decision feedback is visible to the sender<textarea maxLength={500} value={reason} onChange={e=>explain(e.target.value)}/></label>}
-  {row&&<Modal title={`${row.site||'Hospital request'} · ${label(row.area)}`} close={()=>{set({...data,item:undefined,history:undefined});void list(offset)}}>
+  {row&&<Modal title={`${row.site||'Hospital request'} · ${label(row.area)}`} close={()=>set({...data,item:undefined,history:undefined})}>
   <div className="pd-modal-summary"><h3>{data.test?'TEST · ':''}{row.site} · {data.email}</h3><div className="pd-row-meta"><span>Request {row.id}</span><span>Revision {row.rev}</span><span>{stamp(row.happened)}</span><b className={`pd-state pd-state-${String(row.state).toLowerCase()}`}>{row.state}</b></div></div><Comparison now={row.payload} before={row.baseline||data.history?.[1]?.payload}/>
  {(row.area==='contact'||row.area.startsWith('Hospital:'))&&<Evidence send={evidence} ticket={row.id} rev={row.rev}/>}
  {data.preview?.map((x:Row)=><p key={x.slug}>{x.resume?'Exact match · reuse '+x.resume:x.candidate?'Possible duplicate. Review the existing register first.':'No matching registration found.'}{x.candidate&&!x.resume&&<label><input type="checkbox" checked={distinct} onChange={e=>check(e.target.checked)}/>Confirmed distinct branch</label>}</p>)}
